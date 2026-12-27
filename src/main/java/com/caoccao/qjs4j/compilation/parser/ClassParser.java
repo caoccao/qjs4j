@@ -40,7 +40,11 @@ final class ClassParser extends GrammarProduction {
             // Per ES spec 14.6: class definitions (including heritage and body) are strict mode code.
             Identifier id = null;
             if (tokens.hasFunctionName()) {
-                id = parserContext.parseIdentifier();
+                if (!savedStrictMode && parserContext.generatorFunctionNesting > 0 && tokens.match(TokenType.YIELD)) {
+                    // The name belongs to the code around the class.
+                    throw new JSSyntaxErrorException("Unexpected identifier 'yield'");
+                }
+                id = parserContext.parseDefinitionName();
                 validateClassBindingName(id);
             } else if (declaration) {
                 throw tokens.unexpectedToken();
@@ -227,14 +231,11 @@ final class ClassParser extends GrammarProduction {
         if (!tokens.consumeIf(TokenType.ASSIGN)) {
             return null;
         }
-        boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
-        parserContext.superPropertyAllowed = true;
         parserContext.enterClassInitializer(false);
         try {
             return parserContext.expressions.parseAssignmentExpression();
         } finally {
             parserContext.exitFunctionContext();
-            parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
         }
     }
 
@@ -244,18 +245,9 @@ final class ClassParser extends GrammarProduction {
         // Computed ["constructor"]() is a regular method, not the constructor.
         String keyName = isComputed ? null : getSimpleClassElementName(key);
         boolean isConstructorMethod = !isStatic && "method".equals(kind) && JSKeyword.CONSTRUCTOR.equals(keyName);
-        boolean savedInDerivedConstructor = parserContext.inDerivedConstructor;
-        boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
-        if (isConstructorMethod && parserContext.parsingClassWithSuper) {
-            parserContext.inDerivedConstructor = true;
-        }
-        parserContext.superPropertyAllowed = true;
-        try {
-            return parserContext.functions.parseMethod(kind, methodStartLocation, isAsync, isGenerator);
-        } finally {
-            parserContext.inDerivedConstructor = savedInDerivedConstructor;
-            parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
-        }
+        return parserContext.functions.parseMethod(
+                isConstructorMethod && parserContext.parsingClassWithSuper ? FunctionParser.DERIVED_CONSTRUCTOR : kind,
+                methodStartLocation, isAsync, isGenerator);
     }
 
     void parseDecoratorList() {
@@ -324,8 +316,6 @@ final class ClassParser extends GrammarProduction {
      * Parse a static initialization block: static { statements }
      */
     private StaticBlock parseStaticBlock() {
-        boolean savedSuperPropertyAllowed = parserContext.superPropertyAllowed;
-        parserContext.superPropertyAllowed = true;
         parserContext.enterClassInitializer(true);
         Deque<Set<String>> enclosingLabels = parserContext.enterFunctionLabelScope();
         try {
@@ -334,7 +324,6 @@ final class ClassParser extends GrammarProduction {
         } finally {
             parserContext.exitFunctionLabelScope(enclosingLabels);
             parserContext.exitFunctionContext();
-            parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
         }
     }
 

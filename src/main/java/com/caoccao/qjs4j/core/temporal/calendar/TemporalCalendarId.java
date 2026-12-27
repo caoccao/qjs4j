@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core.temporal.calendar;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
-import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.iso.IsoStringParser;
@@ -225,15 +224,19 @@ public enum TemporalCalendarId {
             case HEBREW -> TemporalUtils.isHebrewLeapYear(calendarYear);
             case INDIAN -> TemporalUtils.isLeapYear(calendarYear + 78);
             case ISLAMIC_CIVIL, ISLAMIC_TBLA -> TemporalUtils.islamicDaysInMonth(calendarYear, 12) == 30;
-            case ISLAMIC_UMALQURA -> TemporalConstants.UMALQURA_KNOWN_LEAP_YEARS_1390_TO_1469.contains(calendarYear)
-                    || (calendarYear < 1390 || calendarYear > 1469) && umalquraDaysInMonth(calendarYear, 12) == 30;
-            case PERSIAN -> IsoGregorianYear.isPersianLeapYear(calendarYear);
+            case ISLAMIC_UMALQURA -> TemporalMonths.get(this, calendarYear).daysInYear() == 355;
+            case PERSIAN -> PersianYear.isLeapYear(calendarYear);
             case CHINESE, DANGI -> LunisolarYear.months(this, calendarYear) % 16 != 0;
         };
     }
 
     public boolean isChineseOrDangiCalendar() {
         return this == CHINESE || this == DANGI;
+    }
+
+    /** Whether some years have a leap month. */
+    boolean isLunisolar() {
+        return isChineseOrDangiCalendar() || this == HEBREW;
     }
 
     public String resolveFallbackMonthCodeForMissingLeapMonth(String leapMonthCode) {

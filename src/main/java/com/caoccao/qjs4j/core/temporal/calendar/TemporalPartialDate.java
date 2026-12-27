@@ -203,10 +203,12 @@ public record TemporalPartialDate(Integer day, Integer month, IsoMonth monthCode
         IsoCalendarMonth last = months.getByMonthNumber(months.size());
         IsoDate start = TemporalCalendarConversion.toIso(calendar, year, months.getByMonthNumber(1), 1);
         IsoDate end = TemporalCalendarConversion.toIso(calendar, year, last, last.daysInMonth());
-        if (start != null && start.isWithinSupportedRange() || end != null && end.isWithinSupportedRange()) {
+        if (start.isWithinSupportedRange() || end.isWithinSupportedRange()) {
             return true;
         }
-        TemporalError.DATE_OUT_OF_RANGE.raise(context);
+        (start.isBeyondCalendars() || end.isBeyondCalendars()
+                ? TemporalError.DATE_ERROR
+                : TemporalError.DATE_OUT_OF_RANGE).raise(context);
         return false;
     }
 

@@ -336,7 +336,11 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      */
     public static boolean installErrorCause(JSContext context, JSObject obj, JSValue options) {
         if (options instanceof JSObject optionsObj) {
-            if (optionsObj.has("cause")) {
+            boolean hasCause = optionsObj.has("cause");
+            if (context.hasPendingException()) {
+                return false;
+            }
+            if (hasCause) {
                 JSValue cause = optionsObj.get(JSPropertyKey.CAUSE);
                 if (context.hasPendingException()) {
                     return false;

@@ -66,4 +66,25 @@ public class LargeDurationTest extends BaseJavetTest {
                 """
                         ['2020-11-01T01:20-08:00', '2020-11-01T01:20-07:00', '2020-11-01T01:50-07:00', '2020-11-01T01:59:59.9-07:00', '2020-11-01T01:59:59.9-08:00', '2020-03-08T01:59:59.9-08:00'].flatMap((text) => ['hour', 'minute', 'second', 'day'].map((unit) => `${text} ${unit}: ${Temporal.ZonedDateTime.from(`${text}[America/Los_Angeles]`).round(unit)}`)).join('\\n');""");
     }
+
+    @Test
+    public void testRoundingOfDaysThatStartTwice() {
+        // The clocks went back from 00:01 to 23:01, so the last hour of the day comes after the first midnight.
+        assertStringWithJavet(
+                """
+                        ['2006-10-29T02:30Z', '2006-10-29T02:31Z', '2006-10-29T03:29Z', '2006-10-29T03:30Z', '2006-10-28T02:30Z'].flatMap((text) => ['day', 'hour', 'minute'].flatMap((smallestUnit) => ['ceil', 'floor', 'halfExpand'].map((roundingMode) => {
+                          const dateTime = Temporal.Instant.from(text).toZonedDateTimeISO('America/St_Johns');
+                          try { return `${dateTime} ${dateTime.round({ smallestUnit, roundingMode })}`; } catch (error) { return `${dateTime} ${error}`; }
+                        }))).join('\\n');""");
+    }
+
+    @Test
+    public void testRoundingPastTheMaximum() {
+        assertStringWithJavet(
+                """
+                        const maximum = Temporal.Duration.from('PT9007199254740991.999999999S');
+                        [maximum, maximum.negated()].flatMap((duration) => ['second', 'minute', 'hour', 'day'].flatMap((smallestUnit) => ['expand', 'trunc', 'halfExpand'].map((roundingMode) => {
+                          try { return String(duration.round({ largestUnit: 'day', smallestUnit, roundingMode })); } catch (error) { return String(error); }
+                        }))).join('\\n');""");
+    }
 }

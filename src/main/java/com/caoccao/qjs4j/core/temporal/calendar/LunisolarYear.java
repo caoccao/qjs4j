@@ -52,6 +52,8 @@ record LunisolarYear(long start, int months) {
             0x054e4, 0x0d160, 0x0e968, 0x0d520, 0x0daa0, 0x16aa6, 0x056d0, 0x04ae0, 0x0a9d4, 0x0a2d0, 0x0d150, 0x0f252,
             0x0d520, 0x0db27, 0x0b5a0};
     private static final long DAY = 86_400_000L;
+    /** The mean length of a month. */
+    static final double DAYS_PER_MONTH = 2_551_442_876D / 86_400_000D;
     /** The first year in the tables. */
     static final int FIRST_YEAR = 1900;
     private static final long HOUR = 3_600_000L;

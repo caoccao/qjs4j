@@ -264,8 +264,9 @@ final class RegExpCharacterClass {
             case 'c' -> {
                 int code = readControlLetter(context, true);
                 if (code < 0) {
-                    ranges.add((int) '\\', (int) '\\');
-                    yield 'c';
+                    // The backslash stands for itself, and the letter is the next character of the class.
+                    context.pos--;
+                    yield '\\';
                 }
                 yield code;
             }

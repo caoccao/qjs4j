@@ -27,12 +27,7 @@ import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 
-/**
- * Parsed and validated settings for Temporal round() operations.
- * <p>
- * The {@link #parse} factory method consolidates the duplicated round-option parsing logic from PlainTime,
- * PlainDateTime, and ZonedDateTime prototypes.
- */
+/** The options of the methods {@code round} of Temporal, checked. */
 public record TemporalRoundSettings(TemporalUnit smallestUnit, long roundingIncrement,
         TemporalRoundingMode roundingMode) {
 

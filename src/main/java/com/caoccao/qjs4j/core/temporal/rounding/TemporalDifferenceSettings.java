@@ -26,12 +26,7 @@ import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 
 import java.math.BigInteger;
 
-/**
- * Parsed and validated settings for Temporal since()/until() operations.
- * <p>
- * The {@link #parse} factory method holds the option-parsing logic that every Temporal prototype's since()/until()
- * shares.
- */
+/** The options of the methods {@code since} and {@code until} of Temporal, checked. */
 public record TemporalDifferenceSettings(TemporalUnit largestUnit, TemporalUnit smallestUnit, long roundingIncrement,
         TemporalRoundingMode roundingMode) {
 

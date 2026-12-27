@@ -22,6 +22,19 @@ import org.junit.jupiter.api.Test;
 /** Compares which patterns are syntax errors, and with which text, with V8. In the patterns, # is a backslash. */
 public class RegExpSyntaxErrorTest extends BaseJavetTest {
     @Test
+    public void testBackslashBeforeCInRanges() {
+        // The backslash of an incomplete control escape is a character of its own, also at the end of a range.
+        assertStringWithJavet(
+                """
+                        ['[+-#c]', '[+-#c-e]', '[A-#c!]', '[#c-d]', '[#c]', '[!-#cA]', '[a-#c]', '[A-#c1]', '[#c1-9]', '[^+-#c]'].map((pattern) => {
+                          try {
+                            const expression = new RegExp(pattern.replaceAll('#', String.fromCharCode(92)));
+                            return Array.from({ length: 128 }, (_, code) => String.fromCharCode(code)).filter((text) => expression.test(text)).join('');
+                          } catch (error) { return String(error); }
+                        }).join('\\n');""");
+    }
+
+    @Test
     public void testCharactersInClasses() {
         assertStringWithJavet(
                 """
@@ -74,5 +87,15 @@ public class RegExpSyntaxErrorTest extends BaseJavetTest {
                         [
                           ...names.map((name) => { try { return new RegExp(`(?<${name}>x)`).source.length; } catch (error) { return String(error); } }),
                           ...references.map(([pattern, text]) => new RegExp(pattern.replaceAll('#', String.fromCharCode(92))).test(text))].join('\\n');""");
+    }
+
+    @Test
+    public void testOrderOfErrors() {
+        assertStringWithJavet(
+                """
+                        const patterns = ['(?=a){2,1}', '(?!a){', '(?<=a){1', '(?<!a){,2}', '(?<=a){2,1}', '(?=a){1}', '#k<a>{2,1}', '#k<a>{1', '#k<a>}', '#k<a>(', '(?<b>)#k<a>', '(?<#u>a)', '(?<a#u>a)', '(?<a#u{110000}>a)', '(?<#x>a)', '#k<#u>', '[+-[]', '[+-[a]]', '[a-[b--]]'];
+                        patterns.flatMap((pattern) => ['', 'u', 'v'].map((flags) => {
+                          try { return String(new RegExp(pattern.replaceAll('#', String.fromCharCode(92)), flags)); } catch (error) { return String(error); }
+                        })).join('\\n');""");
     }
 }

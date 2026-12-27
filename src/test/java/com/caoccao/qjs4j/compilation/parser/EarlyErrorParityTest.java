@@ -61,6 +61,20 @@ public class EarlyErrorParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCallsAsTargetsAndMetaProperties() {
+        assertStringWithJavet(
+                """
+                        const codes = [
+                          'f() = 5', 'f() += 1', 'f() ??= 1', 'f() &&= 1', 'f()++', '--f()', 'for (f() of [1]);', 'for (f() in { a: 1 });', "'use strict'; f() = 5", '({ ...this } = a)', '({ ...a?.b } = a)', '({ ...f() } = a)',
+                          "import.source('x')", 'import.foo', 'new import.foo', 'import.', 'import.if', "import.'x'", 'import.#x', 'import.met\\u0061', '({ m() { super.#a } })', '(class { #a; m() { super.#a } })', '(class { static { function arguments() { } } })', '(class { static { class arguments { } } })'];
+                        globalThis.f = () => ({});
+                        globalThis.a = {};
+                        codes.map((code) => {
+                          try { (0, eval)(code); return 'none'; } catch (error) { return String(error); }
+                        }).join('\\n');""");
+    }
+
+    @Test
     public void testClassElementNames() {
         assertStringWithJavet(
                 """
@@ -258,6 +272,19 @@ public class EarlyErrorParityTest extends BaseJavetTest {
     }
 
     @Test
+    public void testSuperInNestedFunctions() {
+        // Only methods and class initializers have a super class, and an arrow function shares the one around it.
+        assertStringWithJavet(
+                """
+                        const codes = ['super.x', "super['x']", 'super.x()', 'new super.x', 'super()', 'super.#p', 'super?.x', 'typeof super.x'];
+                        const functions = [(code) => `(function () { ${code} })`, (code) => `(function (a = ${code}) { })`, (code) => `(function* () { ${code} })`, (code) => `(async function () { ${code} })`, (code) => `(() => { ${code} })`, (code) => `((a = ${code}) => a)`, (code) => `({ m() { ${code} } })`, (code) => `({ f: function () { ${code} } })`, (code) => `(class { constructor() { ${code} } })`, (code) => `(class { x = ${code} })`, (code) => `(class { [${code}]() { } })`, (code) => `(class extends (${code}) { })`];
+                        const wrappers = [(code) => `({ m() { ${code} } })`, (code) => `(class extends Object { constructor() { ${code} } })`, (code) => `(class { static { ${code} } })`, (code) => `(class { x = ${code} })`, (code) => `(function () { ${code} })`];
+                        codes.flatMap((code) => functions.flatMap((inner) => wrappers.map((outer) => {
+                          try { (0, eval)(outer(inner(code))); return 'none'; } catch (error) { return error instanceof SyntaxError ? String(error) : 'none'; }
+                        }))).join('\\n');""");
+    }
+
+    @Test
     public void testTargetsAfterOptionalChains() {
         // Parentheses end an optional chain, so what follows them can be assigned.
         assertStringWithJavet(
@@ -295,5 +322,22 @@ public class EarlyErrorParityTest extends BaseJavetTest {
                         codes.flatMap((code) => wrappers.map((wrap) => {
                           try { (0, eval)(wrap(code)); return 'none'; } catch (error) { return String(error); }
                         })).join('\\n');""");
+    }
+
+    @Test
+    public void testYieldAndAwaitInArrowFunctions() {
+        // An arrow function is not part of the generator, the async function or the parameters around it.
+        assertStringWithJavet(
+                """
+                        const codes = ['yield 1', 'yield', 'await 1', 'await', 'yield: 1', 'await: 1', 'var yield', 'let await', 'function yield() { }', 'class yield { }', 'class { [yield] = 1 }', 'for await (var x of y);'];
+                        const arrows = [(code) => `(() => { ${code} })`, (code) => `(async () => { ${code} })`, (code) => `(() => (${code}))`, (code) => `(async () => (${code}))`, (code) => `((a = ${code}) => a)`, (code) => code];
+                        const wrappers = [(code) => `(function* () { ${code} })`, (code) => `(async function () { ${code} })`, (code) => `(async function* () { ${code} })`, (code) => `(function* (a = ${code}) { })`, (code) => `(async function (a = ${code}) { })`, (code) => `(async (a = ${code}) => a)`, (code) => `'use strict'; (function* () { ${code} })`, (code) => `(class { static { ${code} } })`];
+                        const results = codes.flatMap((code) => arrows.flatMap((arrow) => wrappers.map((wrap) => {
+                          try { (0, eval)(wrap(arrow(code))); return 'none'; } catch (error) { return error instanceof SyntaxError ? String(error) : 'none'; }
+                        })));
+                        const values = [
+                          (function* () { var f = () => { var yield = 5; return yield; }; return f(); })().next().value, (function* (a = () => typeof yield) { return a(); })().next().value, (function* () { return (() => { yield: 1; return 2; })(); })().next().value,
+                          typeof (async (a = async () => await 3) => a())().then, (function* (a = async () => await 3) { yield typeof a(); })().next().value, (function* () { return (() => function* () { yield 1; })()().next().value; })().next().value];
+                        [...results, ...values].join('\\n');""");
     }
 }

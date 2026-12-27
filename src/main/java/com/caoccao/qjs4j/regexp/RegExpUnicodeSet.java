@@ -181,8 +181,9 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
                 && context.codePoints[context.pos + 1] != ']') {
             int rangeStart = firstElement.singleCodePoint();
             context.pos++;
-            RegExpUnicodeSet rangeEndElement = parseUnicodeSetsElement(context);
-            if (rangeEndElement.singleCodePoint() == null) {
+            boolean nestedClass = context.at('[');
+            RegExpUnicodeSet rangeEndElement = nestedClass ? read(context) : parseUnicodeSetsElement(context);
+            if (nestedClass || rangeEndElement.singleCodePoint() == null) {
                 throw new RegExpSyntaxException("Invalid character class");
             }
             int rangeEnd = rangeEndElement.singleCodePoint();

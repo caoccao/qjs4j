@@ -9,6 +9,7 @@
 - **Changed:** Getters, setters, targets of bound functions and handlers of promises can be any callable object, such as a proxy of a function. `JSPropertyDescriptor.getGetter()` and `getSetter()`, `JSBoundFunction.getTarget()` and `JSPromise.ReactionRecord.handler()` return `JSObject` instead of `JSFunction`.
 - **Changed:** `JSPropertyDescriptor.readDefinition(...)` takes only the context and the object that describes the property.
 - **Changed:** `TemporalDuration.microseconds()`, `nanoseconds()` and `toComponents()` use `double`, because a duration can have more of them than fit into a `long`.
+- **Changed:** `toJavaObject()` throws a `JSException` when a getter or a proxy trap of the object throws.
 - **Moved:** Most types of `com.caoccao.qjs4j.vm` are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals.
 - **Removed:** `JSContext.moduleLinker()`, `JSContext.importBindingInstaller()` and the types behind them. To import a module from Java, use `JSContext.loadDynamicImportModule(specifier, referrerFilename)`.
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.

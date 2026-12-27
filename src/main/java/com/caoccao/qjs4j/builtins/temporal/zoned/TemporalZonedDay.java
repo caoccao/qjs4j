@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.temporal.zoned;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
@@ -41,7 +42,22 @@ record TemporalZonedDay(BigInteger start, BigInteger end) {
         return end.subtract(start);
     }
 
-    BigInteger round(BigInteger epochNanoseconds, TemporalRoundingMode roundingMode) {
+    /**
+     * Round an instant of the day to its start or its end.
+     *
+     * @param context
+     *            the context
+     * @param epochNanoseconds
+     *            the instant
+     * @param roundingMode
+     *            how to round
+     * @return the start or the end, or null after an error
+     */
+    BigInteger round(JSContext context, BigInteger epochNanoseconds, TemporalRoundingMode roundingMode) {
+        // If the clocks go back over midnight, the last hour of a day comes after the first start of the next day.
+        if (epochNanoseconds.compareTo(start) < 0 || epochNanoseconds.compareTo(end) >= 0) {
+            return TemporalError.DAY_BOUNDS.reject(context);
+        }
         BigInteger elapsed = epochNanoseconds.subtract(start);
         return start.add(roundingMode.roundBigIntegerToIncrementAsIfPositive(elapsed, length()));
     }

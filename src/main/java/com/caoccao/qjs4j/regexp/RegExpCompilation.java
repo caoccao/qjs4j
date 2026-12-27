@@ -31,6 +31,8 @@ final class RegExpCompilation {
     final int[] codePoints;
     int currentFlags;
     final int flags;
+    /** Whether a named reference has no group. It is reported after all other errors. */
+    private boolean hasUnknownReference;
     boolean lastAtomCanRepeat;
     private boolean lastAtomIsLookaround;
     boolean lastUnicodeSetsOperandWasRange;
@@ -246,10 +248,10 @@ final class RegExpCompilation {
                 String name = RegExpCaptures.readName(this);
                 Integer groupNum = captures.indexOf(name);
                 if (groupNum == null) {
-                    throw new RegExpSyntaxException("Invalid named capture referenced");
+                    hasUnknownReference = true;
+                } else {
+                    emitBackReference(isBackwardDirection, groupNum);
                 }
-
-                emitBackReference(isBackwardDirection, groupNum);
             }
             case 'p', 'P' -> {
                 if (!isUnicodeMode()) {
@@ -438,6 +440,9 @@ final class RegExpCompilation {
         emitU16(RegExpOpcode.SAVE_START, 0); // Capture group 0
 
         compileDisjunction(false);
+        if (hasUnknownReference && !hasMore()) {
+            throw new RegExpSyntaxException("Invalid named capture referenced");
+        }
 
         // Save end of capture group 0
         emitU16(RegExpOpcode.SAVE_END, 0); // Capture group 0
@@ -465,12 +470,15 @@ final class RegExpCompilation {
 
             RegExpQuantifier quantifier = RegExpQuantifier.read(this);
             if (quantifier != null) {
+                if (lastAtomIsLookaround || lastAtomCanRepeat) {
+                    quantifier.requireOrder();
+                }
                 if (!lastAtomCanRepeat) {
                     throw new RegExpSyntaxException(lastAtomIsLookaround ? "Invalid quantifier" : "Nothing to repeat");
                 }
                 nextRegister = atomPeak;
                 quantifier.emit(this, atomStart, captureCountBeforeAtom, captures.count());
-            } else if (ch == '{' && isUnicodeMode() && lastAtomCanRepeat) {
+            } else if (ch == '{' && isUnicodeMode() && (lastAtomIsLookaround || lastAtomCanRepeat)) {
                 // After an atom an unparsable '{' is a broken quantifier, as V8 reports it, not a lone bracket.
                 throw new RegExpSyntaxException("Incomplete quantifier");
             }

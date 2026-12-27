@@ -44,6 +44,12 @@ final class TemporalLunisolarCalendar {
         return TemporalMonths.get(calendar, year).dateAtDayOffset(year, epochDay - start);
     }
 
+    /** The months from the start of {@link LunisolarYear#FIRST_YEAR} to the start of another year. */
+    static long monthsBeforeYear(TemporalCalendarId calendar, int year) {
+        // Months begin at most two days before or after the mean new moons, wherever the year is.
+        return Math.round((startOfYear(calendar, year) - FIRST_DAY) / LunisolarYear.DAYS_PER_MONTH);
+    }
+
     private static long startOfYear(TemporalCalendarId calendar, int year) {
         long[] starts = calendar == TemporalCalendarId.DANGI ? DANGI_YEARS : CHINESE_YEARS;
         int index = year - LunisolarYear.FIRST_YEAR;

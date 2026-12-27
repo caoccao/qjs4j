@@ -70,9 +70,16 @@ deliberate limit.
 - The fields of a `Temporal.Duration` are rounded to the nearest number, as the specification has it, where V8 keeps
   digits that a number does not have.
 - `Intl.DurationFormat` formats all durations exactly, where V8 stops at 2^63 nanoseconds.
+- Rounding a `Temporal.Duration` or a difference leaves a unit at zero if nothing remains for it, as the specification
+  has it. V8 rounds such a unit up when there is a larger one: exactly one year becomes `P1Y1M` with `halfExpand`.
+- An empty string as the `era` of a date is an error, as the specification has it. V8 ignores it.
 - Without `new`, `Intl.NumberFormat` and `Intl.DateTimeFormat` never return the object they are called on, and
   `resolvedOptions` and `format` do not look for a formatter in it (the normative optional parts of ECMA-402).
-- The names of eras in dates are English, except in the formats that the JDK has.
+- The names of eras in dates are English, except in the formats that the JDK has. Dates in other calendars than the
+  Gregorian lack the era that V8 adds to the year (`9/24/1420 AH`), and the Hebrew and the Chinese one the order and the
+  form of the year (`23 Tevet 5760`). V8 also counts years before 1582 of calendars such as `buddhist` in the Julian
+  calendar.
+- `Intl.Collator` and `localeCompare` sort punctuation in the order of the JDK: `-1` comes after `1`, and in V8 before it.
 - `new ArrayBuffer(length, options)` converts the length before it reads the options, as the specification has it.
 - `Atomics` rejects a `Float16Array`, and `Intl` rejects an invalid language tag wherever it is in a list. V8 looks at
   no more than it needs.
@@ -80,13 +87,18 @@ deliberate limit.
   has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
 - A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
   array-like, as the specification has it. V8 calls the iterator or reads the length first.
+- The names of the variables in `with (o) { x = f() }` and `({ x } = y)` are looked up before the value is computed, a
+  property key is converted once in `o[key]++`, and the base class is checked before the names of the members are
+  computed, as the specification has it. V8 does all of these later or twice.
+- `Atomics.isLockFree` answers `false` on a JDK without atomic access to byte arrays (JDK 25).
 - `Math` functions other than `sinh`, `cosh` and `tanh` can differ from V8's correctly rounded
   results in the last digit, which the specification leaves open.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `console` string quoting/layout differs from V8's.
 - Error texts are V8's where both engines report the same error. They can still differ for syntax errors, whose text
-  depends on what the parser expected next.
+  depends on what the parser expected next. V8 replaces the error of a misplaced declaration after a label in a `try`
+  block by `Missing catch or finally after try`.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
   follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a

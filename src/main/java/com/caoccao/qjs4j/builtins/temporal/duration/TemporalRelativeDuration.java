@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDateWeek;
+import com.caoccao.qjs4j.core.temporal.rounding.TemporalDifferenceSettings;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalSign;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalUnsignedRoundingMode;
@@ -141,11 +142,8 @@ final class TemporalRelativeDuration {
                 correction++;
             }
         }
-        TemporalDurationDateWeek date = TemporalDurationDateWeek.calendarDateUntil(context, start.date(), endDate,
-                calendar, dateUnit);
-        if (date == null || context.hasPendingException()) {
-            return null;
-        }
+        TemporalDurationDateWeek date = TemporalDurationDateWeek.calendarDateUntil(start.date(), endDate, calendar,
+                dateUnit);
         if (!largestUnit.isDateUnit()) {
             time = time.add(DAY_NANOSECONDS.multiply(BigInteger.valueOf(date.days())));
             date = TemporalDurationDateWeek.ZERO;
@@ -262,6 +260,24 @@ final class TemporalRelativeDuration {
 
     private <T> T outOfRange() {
         return TemporalError.INSTANT_OUT_OF_RANGE.reject(context);
+    }
+
+    /** RoundRelativeDuration: round the time from the start to an end. */
+    private TemporalDuration round(Difference difference, BigInteger end, TemporalUnit largestUnit,
+            TemporalUnit smallestUnit, long increment, TemporalRoundingMode mode) {
+        int sign = difference.sign() < 0 ? -1 : 1;
+        Rounded rounded;
+        if (smallestUnit.requiresRelativeTo() || smallestUnit == TemporalUnit.DAY && timeZoneId != null) {
+            rounded = nudgeToCalendarUnit(sign, difference, end, smallestUnit, increment, mode);
+        } else if (timeZoneId != null) {
+            rounded = nudgeToZonedTime(sign, difference, smallestUnit, increment, mode);
+        } else {
+            rounded = nudgeToDayOrTime(difference, end, largestUnit, smallestUnit, increment, mode);
+        }
+        if (rounded != null && rounded.expanded() && smallestUnit != TemporalUnit.WEEK) {
+            rounded = bubble(sign, rounded, largestUnit, smallestUnit.isDateUnit() ? smallestUnit : TemporalUnit.DAY);
+        }
+        return rounded == null ? null : toDuration(rounded.date(), rounded.time(), largestUnit);
     }
 
     /**
@@ -403,19 +419,31 @@ final class TemporalRelativeDuration {
         if (smallestUnit == TemporalUnit.NANOSECOND && increment == 1) {
             return toDuration(difference.date(), difference.time(), largestUnit);
         }
-        int sign = difference.sign() < 0 ? -1 : 1;
-        Rounded rounded;
-        if (smallestUnit.requiresRelativeTo() || smallestUnit == TemporalUnit.DAY && timeZoneId != null) {
-            rounded = nudgeToCalendarUnit(sign, difference, end, smallestUnit, increment, mode);
-        } else if (timeZoneId != null) {
-            rounded = nudgeToZonedTime(sign, difference, smallestUnit, increment, mode);
-        } else {
-            rounded = nudgeToDayOrTime(difference, end, largestUnit, smallestUnit, increment, mode);
-        }
-        if (rounded != null && rounded.expanded() && smallestUnit != TemporalUnit.WEEK) {
-            rounded = bubble(sign, rounded, largestUnit, smallestUnit.isDateUnit() ? smallestUnit : TemporalUnit.DAY);
-        }
-        return rounded == null ? null : toDuration(rounded.date(), rounded.time(), largestUnit);
+        return round(difference, end, largestUnit, smallestUnit, increment, mode);
+    }
+
+    /**
+     * The rounded duration from the start, which is the midnight of a day without a time zone, to another day.
+     *
+     * @param end
+     *            the other day
+     * @param settings
+     *            the units and how to round
+     * @return the duration
+     */
+    TemporalDuration untilDate(IsoDate end, TemporalDifferenceSettings settings) {
+        TemporalUnit largestUnit = settings.largestUnit();
+        return round(
+                new Difference(TemporalDurationDateWeek.calendarDateUntil(start.date(), end, calendar, largestUnit),
+                        BigInteger.ZERO),
+                toUtcNanoseconds(end.atMidnight()), largestUnit, settings.smallestUnit(), settings.roundingIncrement(),
+                settings.roundingMode());
+    }
+
+    /** The duration from the start, which is the midnight of a day without a time zone, to another day. */
+    TemporalDuration untilDate(IsoDate end, TemporalUnit largestUnit) {
+        return toDuration(TemporalDurationDateWeek.calendarDateUntil(start.date(), end, calendar, largestUnit),
+                BigInteger.ZERO, largestUnit);
     }
 
     /**

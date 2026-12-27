@@ -42,7 +42,7 @@ final class AssignmentExpressionCompiler {
         if (left instanceof CallExpression) {
             compilerContext.compileExpression(left);
             emitter.emitOpcode(Opcode.DROP);
-            emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
+            emitter.emitThrowError("Invalid left-hand side in assignment", BytecodeOperands.THROW_ERROR_REFERENCE);
             // It never runs, but it can have early errors.
             compilerContext.compileExpression(assignExpr.getRight());
             return;
@@ -203,7 +203,7 @@ final class AssignmentExpressionCompiler {
             privateMemberAssignment = !member.getObject().isSuperIdentifier() && !member.isComputed()
                     && member.getProperty() instanceof PrivateIdentifier;
         } else {
-            throw new JSCompilerException("Invalid left-hand side in logical assignment", assignExpr);
+            throw new JSCompilerException("Invalid left-hand side in assignment", assignExpr);
         }
 
         emitter.emitOpcode(Opcode.DUP);
@@ -321,6 +321,8 @@ final class AssignmentExpressionCompiler {
         if (compilerContext.strictMode) {
             slot.emitConstError(emitter, name);
         } else if (!keepValue) {
+            // Without the NOP, the target of an array pattern would look like a hole, for which no value is read.
+            emitter.emitOpcode(Opcode.NOP);
             emitter.emitOpcode(Opcode.DROP);
         }
     }

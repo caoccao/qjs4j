@@ -172,6 +172,18 @@ final class AssignmentPatterns {
         return new JSSyntaxErrorException("Invalid destructuring assignment target");
     }
 
+    /** Whether an expression names a variable or a property that can be assigned. */
+    private static boolean isReference(Expression expression) {
+        return expression instanceof Identifier identifier
+                ? !isReservedReference(identifier)
+                : expression instanceof MemberExpression && !expression.isPartOfOptionalChain();
+    }
+
+    private static boolean isReservedReference(Identifier identifier) {
+        return "import.meta".equals(identifier.getName()) || "new.target".equals(identifier.getName())
+                || JSKeyword.THIS.equals(identifier.getName());
+    }
+
     private static void validateArrayAssignmentPatternTarget(ParserContext parserContext,
             ArrayExpression arrayExpression) {
         for (Expression elementExpression : arrayExpression.getElements()) {
@@ -190,8 +202,7 @@ final class AssignmentPatterns {
             }
         }
         if (expression instanceof Identifier identifier) {
-            if ("import.meta".equals(identifier.getName()) || "new.target".equals(identifier.getName())
-                    || JSKeyword.THIS.equals(identifier.getName())) {
+            if (isReservedReference(identifier)) {
                 throw invalidTarget();
             }
             // Per spec: IdentifierReference cannot be a ReservedWord.
@@ -243,8 +254,7 @@ final class AssignmentPatterns {
         for (ObjectExpressionProperty property : objectExpression.getProperties()) {
             if ("spread".equals(property.getKind())) {
                 Expression target = property.getValue();
-                if (!(target instanceof Identifier) && !(target instanceof MemberExpression)
-                        && !parserContext.isSpreadBeforeComma(target)) {
+                if (!isReference(target) && !parserContext.isSpreadBeforeComma(target)) {
                     throw new JSSyntaxErrorException(
                             "`...` must be followed by an assignable reference in assignment contexts");
                 }

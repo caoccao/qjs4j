@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.external.javadoc.StandardJavadocDocletOptions
 import org.gradle.internal.os.OperatingSystem
 
@@ -620,6 +621,8 @@ tasks {
         // Keep progress visible without streaming two messages for every test to CI. Large
         // live-console streams can leave affected Actions runners stuck during log shutdown
         // (actions/runner#4767). Per-case results remain in the XML and HTML reports.
+        // By default, the log of a CI job says only in which line a test failed.
+        testLogging.exceptionFormat = TestExceptionFormat.FULL
         testLogging.info {
             events("skipped", "failed")
         }

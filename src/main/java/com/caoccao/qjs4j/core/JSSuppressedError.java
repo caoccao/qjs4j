@@ -80,11 +80,6 @@ public final class JSSuppressedError extends JSError {
         jsSuppressedError.defineProperty(JSPropertyKey.SUPPRESSED, suppressed,
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
 
-        // InstallErrorCause(O, options)
-        if (args.length > 3 && !JSError.installErrorCause(context, jsSuppressedError, args[3])) {
-            return JSUndefined.INSTANCE;
-        }
-
         JSError.captureStackTraceBelowNewTarget(context, jsSuppressedError);
         return jsSuppressedError;
     }

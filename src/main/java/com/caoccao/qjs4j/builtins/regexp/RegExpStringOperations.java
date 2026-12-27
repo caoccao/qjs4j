@@ -177,21 +177,6 @@ final class RegExpStringOperations {
         return regExpStringIterator.next(context);
     }
 
-    private static boolean restoreLastIndex(JSContext context, JSObject regexpObject, JSValue previousLastIndex) {
-        JSValue savedException = context.hasPendingException() ? context.getPendingException() : null;
-        if (savedException != null) {
-            context.clearPendingException();
-        }
-        setLastIndexOrThrow(context, regexpObject, previousLastIndex);
-        if (context.hasPendingException()) {
-            return false;
-        }
-        if (savedException != null) {
-            context.setPendingException(savedException);
-        }
-        return true;
-    }
-
     static JSValue setLastIndexOrThrow(JSContext context, JSObject regexpObject, JSValue value) {
         PropertyOperations.setOrThrow(context, regexpObject, JSPropertyKey.LAST_INDEX, value);
         return JSUndefined.INSTANCE;
@@ -411,8 +396,7 @@ final class RegExpStringOperations {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        boolean restoreRequired = !isSameValuePositiveZero(previousLastIndex);
-        if (restoreRequired) {
+        if (!isSameValuePositiveZero(previousLastIndex)) {
             setLastIndexOrThrow(context, regexpObject, JSNumber.of(0));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
@@ -421,22 +405,17 @@ final class RegExpStringOperations {
 
         Match match = nextMatch(context, regexpObject, inputString);
         if (context.hasPendingException()) {
-            if (restoreRequired) {
-                restoreLastIndex(context, regexpObject, previousLastIndex);
-            }
             return JSUndefined.INSTANCE;
         }
 
         // ES2024 22.2.5.10 steps 8-9: Restore lastIndex BEFORE reading result properties
         JSValue currentLastIndex = regexpObject.get(JSPropertyKey.LAST_INDEX);
         if (context.hasPendingException()) {
-            if (restoreRequired) {
-                restoreLastIndex(context, regexpObject, previousLastIndex);
-            }
             return JSUndefined.INSTANCE;
         }
         if (!JSObject.sameValue(currentLastIndex, previousLastIndex)) {
-            if (!restoreLastIndex(context, regexpObject, previousLastIndex)) {
+            setLastIndexOrThrow(context, regexpObject, previousLastIndex);
+            if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
         }

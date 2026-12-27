@@ -234,7 +234,11 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 tokens.expect(TokenType.RPAREN);
                 return new ImportExpression(source, null, true, location);
             } else {
-                throw new JSSyntaxErrorException("The only valid meta property for import is 'import.meta'");
+                tokens.advance(); // consume '.'
+                if (tokens.match(TokenType.IDENTIFIER) && "meta".equals(tokens.current().value())) {
+                    throw new JSSyntaxErrorException("'import.meta' must not contain escaped characters");
+                }
+                throw tokens.unexpectedToken();
             }
         } else if (tokens.consumeIf(TokenType.LPAREN)) {
             if (tokens.match(TokenType.RPAREN)) {
@@ -363,6 +367,9 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     private Expression parseNamedMember(Expression base, SourceLocation location) {
+        if (base.isSuperIdentifier() && tokens.match(TokenType.PRIVATE_NAME)) {
+            throw new JSSyntaxErrorException("Unexpected private field");
+        }
         return createMemberExpression(base, parseMemberPropertyName(), false, false, location);
     }
 

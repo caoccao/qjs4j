@@ -57,9 +57,11 @@ public final class TemporalCalendarFields {
             return null;
         }
         IsoDate date = TemporalCalendarConversion.toIso(calendar, year, month, 1);
-        return date != null && IsoDate.isValidYearMonth(date.year(), date.month())
-                ? date
-                : TemporalError.YEAR_MONTH_OUT_OF_RANGE.reject(context);
+        if (IsoDate.isValidYearMonth(date.year(), date.month())) {
+            return date;
+        }
+        return (date.isBeyondCalendars() ? TemporalError.DATE_ERROR : TemporalError.YEAR_MONTH_OUT_OF_RANGE)
+                .reject(context);
     }
 
     static JSValue constructPartialDate(JSContext context, JSValue[] args, int referenceDefault,

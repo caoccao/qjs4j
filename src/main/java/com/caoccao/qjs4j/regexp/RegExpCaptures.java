@@ -82,6 +82,11 @@ final class RegExpCaptures {
         return totalCount;
     }
 
+    private static RegExpSyntaxException invalidName() {
+        return new RegExpSyntaxException("Invalid capture group name");
+    }
+
+    /** Read the name of a group, up to the {@code >} that ends it. */
     private static GroupNameParseResult parseGroupName(int[] codePoints, int startPos) {
         StringBuilder name = new StringBuilder();
         int pos = startPos;
@@ -90,7 +95,7 @@ final class RegExpCaptures {
             int codePoint = codePoints[pos];
             if (codePoint == '>') {
                 if (name.isEmpty()) {
-                    return null;
+                    throw invalidName();
                 }
                 return new GroupNameParseResult(name.toString(), pos + 1);
             }
@@ -98,7 +103,9 @@ final class RegExpCaptures {
             if (codePoint == '\\') {
                 EscapedCodePoint escapedCodePoint = tryParseUnicodeEscapeAt(codePoints, pos, true);
                 if (escapedCodePoint == null) {
-                    return null;
+                    throw pos + 1 < codePoints.length && codePoints[pos + 1] == 'u'
+                            ? new RegExpSyntaxException("Invalid Unicode escape")
+                            : invalidName();
                 }
                 codePoint = escapedCodePoint.codePoint();
                 pos = escapedCodePoint.nextPos();
@@ -125,22 +132,19 @@ final class RegExpCaptures {
 
             if (name.isEmpty()) {
                 if (!UnicodeData.isIdentifierStart(codePoint)) {
-                    return null;
+                    throw invalidName();
                 }
             } else if (!UnicodeData.isIdentifierPart(codePoint)) {
-                return null;
+                throw invalidName();
             }
             name.appendCodePoint(codePoint);
         }
 
-        return null;
+        throw invalidName();
     }
 
     static String readName(RegExpCompilation context) {
         GroupNameParseResult result = parseGroupName(context.codePoints, context.pos);
-        if (result == null) {
-            throw new RegExpSyntaxException("Invalid capture group name");
-        }
         context.pos = result.nextPos();
         return result.name();
     }
@@ -171,8 +175,13 @@ final class RegExpCaptures {
                     next++;
                 } else if (i + 2 < source.length && source[i + 2] == '<'
                         && (i + 3 == source.length || source[i + 3] != '=' && source[i + 3] != '!')) {
-                    GroupNameParseResult named = parseGroupName(source, i + 3);
-                    // An invalid name is reported when the pattern is compiled, after the errors before it.
+                    GroupNameParseResult named;
+                    try {
+                        named = parseGroupName(source, i + 3);
+                    } catch (RegExpSyntaxException ignored) {
+                        // It is reported when the pattern is compiled, after the errors before it.
+                        named = null;
+                    }
                     if (named != null) {
                         if (!groups.peek().current.add(named.name())) {
                             throw new RegExpSyntaxException("Duplicate capture group name");

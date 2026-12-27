@@ -42,17 +42,12 @@ final class ExpressionParser extends GrammarProduction {
     }
 
     private ArrowFunctionExpression parseArrowBody(FunctionParams params, boolean async, SourceLocation location) {
-        int enclosingAsyncNesting = parserContext.enterArrowFunction(async);
-        boolean enclosingStaticInit = parserContext.inClassStaticInit;
-        parserContext.inClassStaticInit = false;
-        boolean enclosingAwaitIsIdentifier = parserContext.awaitIsIdentifier;
+        ParserContext.ArrowContext enclosing = parserContext.enterArrowFunction(async);
         ASTNode body;
         try {
             body = readArrowBody();
         } finally {
-            parserContext.awaitIsIdentifier = enclosingAwaitIsIdentifier;
-            parserContext.inClassStaticInit = enclosingStaticInit;
-            parserContext.exitArrowFunction(enclosingAsyncNesting);
+            parserContext.exitArrowFunction(enclosing);
         }
         return finishArrow(params, body, async, location);
     }

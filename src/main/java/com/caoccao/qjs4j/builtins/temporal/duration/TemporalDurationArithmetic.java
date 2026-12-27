@@ -16,7 +16,10 @@
 
 package com.caoccao.qjs4j.builtins.temporal.duration;
 
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
+import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundOptions;
 
@@ -47,13 +50,19 @@ final class TemporalDurationArithmetic {
         return quotient.doubleValue();
     }
 
-    static TemporalDuration roundWithoutRelativeTo(TemporalDuration durationRecord, TemporalRoundOptions roundOptions) {
+    static TemporalDuration roundWithoutRelativeTo(JSContext context, TemporalDuration durationRecord,
+            TemporalRoundOptions roundOptions) {
         BigInteger totalNanoseconds = durationRecord.dayTimeNanoseconds();
         BigInteger roundingUnitNanoseconds = roundOptions.smallestUnit().fixedNanoseconds();
         BigInteger incrementNanoseconds = roundingUnitNanoseconds
                 .multiply(BigInteger.valueOf(roundOptions.roundingIncrement()));
         BigInteger roundedNanoseconds = roundOptions.roundingMode().roundBigIntegerToIncrementSigned(totalNanoseconds,
                 incrementNanoseconds);
+        if (roundedNanoseconds.abs().compareTo(TemporalConstants.MAX_ABSOLUTE_TIME_NANOSECONDS) > 0) {
+            return (roundOptions.smallestUnit() == TemporalUnit.DAY
+                    ? TemporalError.INVALID_DATE_DURATION
+                    : TemporalError.TIME_DURATION_OUT_OF_RANGE).reject(context);
+        }
         return TemporalDuration.createBalance(roundedNanoseconds, roundOptions.largestUnit());
     }
 

@@ -77,6 +77,14 @@ public class NumberFormatDigitsTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumbersBesideTheLimitsOfIntegers() {
+        assertStringWithJavet(
+                """
+                        const format = new Intl.NumberFormat('en');
+                        [2 ** 63, -(2 ** 63), 2 ** 62, -(2 ** 62), 2 ** 53, -(2 ** 53), 2 ** 53 - 1, 1 - 2 ** 53, 1e21, -1e21, 5e-324, 2e-3, 2 ** -44, 1.7976931348623157e308, -(2n ** 63n)].map((value) => format.format(value)).join('\\n') + new Intl.DurationFormat('en').format({ nanoseconds: -(2 ** 63) });""");
+    }
+
+    @Test
     public void testResolvedOptions() {
         assertStringWithJavet(
                 """

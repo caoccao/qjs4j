@@ -25,6 +25,9 @@ import java.util.*;
 
 /** Function declarations, expressions, and methods share parameter and body parsing. */
 final class FunctionParser extends GrammarProduction {
+    /** The kind of a method that is the constructor of a class with a base class. */
+    static final String DERIVED_CONSTRUCTOR = "derived constructor";
+
     FunctionParser(ParserContext parserContext) {
         super(parserContext);
     }
@@ -136,7 +139,7 @@ final class FunctionParser extends GrammarProduction {
         if (tokens.match(TokenType.LPAREN)) {
             throw new JSSyntaxErrorException("Function statements require a function name", tokens.getLocation());
         }
-        Identifier id = parserContext.parseIdentifier();
+        Identifier id = parserContext.parseDefinitionName();
 
         return parseFunctionDefinition(id, location, isAsync, isGenerator, null, FunctionDeclaration::new);
     }
@@ -146,6 +149,8 @@ final class FunctionParser extends GrammarProduction {
         int parametersEnd = parserContext.parametersEnd;
         parserContext.parametersEnd = -1;
         parserContext.enterFunctionContext(isAsync, isGenerator);
+        parserContext.superPropertyAllowed = methodKind != null;
+        parserContext.inDerivedConstructor = DERIVED_CONSTRUCTOR.equals(methodKind);
         boolean savedInFunctionBody = parserContext.inFunctionBody;
         try {
             // A declaration's name was read in its enclosing scope. An expression binds its name here.

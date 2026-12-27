@@ -307,14 +307,11 @@ public final class ObjectPrototype {
         if (thisArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
-        // The object for a primitive is a new one, which no chain has.
-        if (!(thisArg instanceof JSObject thisObject)) {
-            return JSBoolean.FALSE;
-        }
 
         PrototypeWalk walk = new PrototypeWalk(context);
         for (JSObject link = walk.next(obj); link != null; link = walk.next(link)) {
-            if (link == thisObject) {
+            // The object for a primitive would be a new one, which no chain has.
+            if (link == thisArg) {
                 return JSBoolean.TRUE;
             }
         }

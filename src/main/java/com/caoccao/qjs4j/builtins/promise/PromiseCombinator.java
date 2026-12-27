@@ -120,6 +120,9 @@ enum PromiseCombinator {
 
         JSObject resultObject = context.createJSObject();
         JSPropertyKey[] propertyKeys = dictionaryObject.enumerableKeys();
+        if (context.hasPendingException()) {
+            return promiseCapability.rejectPending(context);
+        }
 
         int[] remainingCount = {propertyKeys.length};
 
@@ -131,6 +134,9 @@ enum PromiseCombinator {
         for (JSPropertyKey key : propertyKeys) {
             JSPropertyKey resultKey = JSPropertyKey.fromString(key.toString());
             JSValue value = dictionaryObject.get(resultKey);
+            if (context.hasPendingException()) {
+                return promiseCapability.rejectPending(context);
+            }
             JSValue nextPromise = callCallable(context, promiseResolve, thisArg, new JSValue[]{value});
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);

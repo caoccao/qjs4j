@@ -86,17 +86,36 @@ public final class JSNumberObject extends JSPrimitiveObject<JSNumber> {
         return value.toString();
     }
 
-    public static JSObject create(JSContext context, JSValue... args) {
-        JSNumber numValue;
+    /**
+     * What {@code Number} makes of its argument, whether it is called or constructed: a BigInt becomes the number next
+     * to it, also one that an object is converted to.
+     *
+     * @param context
+     *            the context
+     * @param args
+     *            the arguments
+     * @return the number, or null after an error
+     */
+    public static JSNumber convertArgument(JSContext context, JSValue... args) {
         if (args.length == 0) {
-            numValue = JSNumber.of(0.0);
-        } else if (args[0] instanceof JSBigInt bigInt) {
-            // ES2024 20.1.1.1: If prim is a BigInt, let n be 𝔽(ℝ(prim))
-            numValue = JSNumber.of(bigInt.value().doubleValue());
-        } else {
-            numValue = JSTypeConversions.toNumber(context, args[0]);
+            return JSNumber.of(0);
         }
-        JSObject jsObject = new JSNumberObject(context, numValue);
+        JSValue primitive = JSTypeConversions.toPrimitive(context, args[0], JSTypeConversions.PreferredType.NUMBER);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        JSNumber number = primitive instanceof JSBigInt bigInt
+                ? JSNumber.of(bigInt.value().doubleValue())
+                : JSTypeConversions.toNumber(context, primitive);
+        return context.hasPendingException() ? null : number;
+    }
+
+    public static JSValue create(JSContext context, JSValue... args) {
+        JSNumber number = convertArgument(context, args);
+        if (number == null) {
+            return JSUndefined.INSTANCE;
+        }
+        JSObject jsObject = new JSNumberObject(context, number);
         context.transferPrototype(jsObject, NAME);
         return jsObject;
     }

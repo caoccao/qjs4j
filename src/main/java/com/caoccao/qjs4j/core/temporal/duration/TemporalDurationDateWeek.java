@@ -16,82 +16,75 @@
 
 package com.caoccao.qjs4j.core.temporal.duration;
 
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
+import com.caoccao.qjs4j.core.temporal.calendar.CalendarYearMonth;
+import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
+import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarMonth;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.calendar.TemporalYearMonth;
 
 public record TemporalDurationDateWeek(long years, long months, long weeks, long days) {
     public static final TemporalDurationDateWeek ZERO = new TemporalDurationDateWeek(0, 0, 0, 0);
 
-    public static TemporalDurationDateWeek calendarDateUntil(JSContext context, IsoDate firstDate, IsoDate secondDate,
-            TemporalCalendarId calendarId, TemporalUnit largestUnit) {
-        int sign = -Integer.signum(firstDate.compareTo(secondDate));
+    /**
+     * CalendarDateUntil: the calendar units between two dates.
+     *
+     * @param first
+     *            the date to begin at
+     * @param second
+     *            the other date, which can be earlier
+     * @param calendar
+     *            the calendar
+     * @param largestUnit
+     *            the largest unit of the result
+     * @return the duration
+     */
+    public static TemporalDurationDateWeek calendarDateUntil(IsoDate first, IsoDate second, TemporalCalendarId calendar,
+            TemporalUnit largestUnit) {
+        int sign = Integer.signum(second.compareTo(first));
         if (sign == 0) {
             return ZERO;
         }
-        if (calendarId == TemporalCalendarId.ISO8601) {
-            return calendarDateUntilIso(firstDate, secondDate, largestUnit, sign);
+        if (largestUnit != TemporalUnit.YEAR && largestUnit != TemporalUnit.MONTH) {
+            return withRemainingDays(0, 0, second.toEpochDay() - first.toEpochDay(), largestUnit);
         }
-
-        long years = 0;
-        long months = 0;
-        if (largestUnit == TemporalUnit.YEAR || largestUnit == TemporalUnit.MONTH) {
-            TemporalDurationYearMonth difference = TemporalDurationYearMonth.betweenCalendarDates(context, firstDate,
-                    secondDate, calendarId, largestUnit);
-            if (difference == null) {
-                return null;
+        IsoCalendarDate start = first.toIsoCalendarDate(calendar);
+        IsoCalendarDate end = second.toIsoCalendarDate(calendar);
+        int years = 0;
+        if (largestUnit == TemporalUnit.YEAR) {
+            years = end.year() - start.year();
+            if (surpassesInYear(sign, start, end, calendar)) {
+                years -= sign;
             }
-            years = difference.years();
-            months = difference.months();
         }
-
-        TemporalDurationDateWeek intermediateDuration = new TemporalDurationDateWeek(years, months, 0, 0);
-        IsoDate constrainedDate = firstDate.calendarDateAddConstrain(context, calendarId, intermediateDuration);
-        if (context.hasPendingException() || constrainedDate == null) {
-            return null;
+        // A month is complete on the day with the same number, even if it does not have that day.
+        IsoCalendarMonth startMonth = IsoCalendarMonth.constrain(calendar, start.year() + years, start.monthCode());
+        CalendarYearMonth month = new CalendarYearMonth(start.year() + years, startMonth.monthNumber());
+        long months = month.monthsUntil(calendar, new CalendarYearMonth(end.year(), end.month()));
+        if (sign * Integer.compare(start.day(), end.day()) > 0) {
+            months -= sign;
         }
-        return withRemainingDays(years, months, secondDate.toEpochDay() - constrainedDate.toEpochDay(), largestUnit);
+        long lastDay = month.plusMonths(calendar, months).toDate(calendar, start.day()).toEpochDay();
+        return withRemainingDays(years, months, second.toEpochDay() - lastDay, largestUnit);
     }
 
-    private static TemporalDurationDateWeek calendarDateUntilIso(IsoDate firstDate, IsoDate secondDate,
-            TemporalUnit largestUnit, int sign) {
-        long years = 0;
-        long months = 0;
-        if (largestUnit == TemporalUnit.YEAR || largestUnit == TemporalUnit.MONTH) {
-            long candidateYears = (long) secondDate.year() - firstDate.year();
-            if (candidateYears != 0) {
-                candidateYears -= sign;
-            }
-            while (!secondDate.isSurpassedBy(sign, firstDate.year() + candidateYears, firstDate.month(),
-                    firstDate.day())) {
-                years = candidateYears;
-                candidateYears += sign;
-            }
-
-            long candidateMonths = sign;
-            TemporalYearMonth intermediateYearMonth = TemporalYearMonth.createBalanced(firstDate.year() + years,
-                    firstDate.month() + candidateMonths);
-            while (!secondDate.isSurpassedBy(sign, intermediateYearMonth.year(), intermediateYearMonth.month(),
-                    firstDate.day())) {
-                months = candidateMonths;
-                candidateMonths += sign;
-                intermediateYearMonth = TemporalYearMonth.createBalanced(intermediateYearMonth.year(),
-                        intermediateYearMonth.month() + sign);
-            }
-
-            if (largestUnit == TemporalUnit.MONTH) {
-                months += years * 12;
-                years = 0;
-            }
+    /** NonISODateSurpasses: whether a date is beyond the end if it is moved to the year of the end. */
+    private static boolean surpassesInYear(int sign, IsoCalendarDate start, IsoCalendarDate end,
+            TemporalCalendarId calendar) {
+        // The codes sort like the months. A leap month comes after the month with the same number.
+        int comparison = start.monthCode().compareTo(end.monthCode());
+        if (comparison == 0) {
+            comparison = Integer.compare(start.day(), end.day());
         }
-
-        TemporalYearMonth intermediateYearMonth = TemporalYearMonth.createBalanced(firstDate.year() + years,
-                firstDate.month() + months);
-        IsoDate constrainedDate = IsoDate.createConstrained(intermediateYearMonth.year(), intermediateYearMonth.month(),
-                firstDate.day());
-        return withRemainingDays(years, months, secondDate.toEpochDay() - constrainedDate.toEpochDay(), largestUnit);
+        if (sign * comparison > 0) {
+            return true;
+        }
+        comparison = Integer.compare(IsoCalendarMonth.constrain(calendar, end.year(), start.monthCode()).monthNumber(),
+                end.month());
+        if (comparison == 0) {
+            comparison = Integer.compare(start.day(), end.day());
+        }
+        return sign * comparison > 0;
     }
 
     private static TemporalDurationDateWeek withRemainingDays(long years, long months, long dayDifference,
@@ -108,45 +101,6 @@ public record TemporalDurationDateWeek(long years, long months, long weeks, long
         long adjustedMonths = newMonths == null ? months : newMonths;
         long adjustedWeeks = newWeeks == null ? weeks : newWeeks;
         return new TemporalDurationDateWeek(years, adjustedMonths, adjustedWeeks, newDays);
-    }
-
-    public TemporalDurationDateWeek bubbleRelativeDuration(JSContext context, int sign, long nudgedEpochDay,
-            IsoDate originDate, TemporalCalendarId calendarId, TemporalUnit largestUnit, TemporalUnit smallestUnit) {
-        TemporalDurationDateWeek duration = this;
-        if (smallestUnit == largestUnit) {
-            return duration;
-        }
-
-        // Bubble through progressively larger calendar units, independently of enum positions.
-        for (TemporalUnit unit : new TemporalUnit[]{TemporalUnit.WEEK, TemporalUnit.MONTH, TemporalUnit.YEAR}) {
-            if (!unit.isLargerThan(smallestUnit) || unit.isLargerThan(largestUnit)) {
-                continue;
-            }
-            if (unit == TemporalUnit.WEEK && largestUnit != TemporalUnit.WEEK) {
-                continue;
-            }
-
-            TemporalDurationDateWeek endDuration;
-            if (unit == TemporalUnit.YEAR) {
-                endDuration = new TemporalDurationDateWeek(duration.years() + sign, 0, 0, 0);
-            } else if (unit == TemporalUnit.MONTH) {
-                endDuration = duration.adjust(0, 0L, duration.months() + sign);
-            } else {
-                endDuration = duration.adjust(0, duration.weeks() + sign, null);
-            }
-
-            IsoDate endDate = originDate.calendarDateAddConstrain(context, calendarId, endDuration);
-            if (context.hasPendingException() || endDate == null) {
-                return null;
-            }
-            boolean didExpandToEnd = Long.compare(nudgedEpochDay, endDate.toEpochDay()) != -sign;
-            if (didExpandToEnd) {
-                duration = endDuration;
-            } else {
-                break;
-            }
-        }
-        return duration;
     }
 
     public int sign() {

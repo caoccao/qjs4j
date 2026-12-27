@@ -93,7 +93,7 @@ final class ExpressionDestructuringAssignmentCompiler {
             emitter.emitOpcode(Opcode.DROP);
             compilerContext.compileExpression(leftExpression);
             emitter.emitOpcode(Opcode.DROP);
-            emitter.emitThrowError("invalid assignment left-hand side", BytecodeOperands.THROW_ERROR_REFERENCE);
+            emitter.emitThrowError("Invalid left-hand side in for-loop", BytecodeOperands.THROW_ERROR_REFERENCE);
             return;
         }
         compile(compilerContext, leftExpression);

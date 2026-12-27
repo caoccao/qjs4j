@@ -62,6 +62,9 @@ public final class ObjectConstructor {
 
             // Step 4b.ii: Let keys be from.[[OwnPropertyKeys]]()
             List<JSPropertyKey> keys = sourceObj.getOwnPropertyKeys();
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
             for (JSPropertyKey key : keys) {
                 // Step 4c.i / 4c.iii: enumerable own property? Only that bit is needed.
                 if (!sourceObj.isOwnPropertyEnumerable(key)) {
@@ -502,6 +505,9 @@ public final class ObjectConstructor {
 
         for (JSPropertyKey key : keys) {
             JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
             if (desc != null) {
                 result.set(key, desc.toDescriptorObject(context));
             }

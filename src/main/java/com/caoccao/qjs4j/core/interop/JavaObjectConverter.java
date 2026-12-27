@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.interop;
 
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSDate;
 import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNumber;
@@ -25,6 +26,7 @@ import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSSet;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
+import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.time.ZonedDateTime;
 import java.util.*;
@@ -312,8 +314,11 @@ public final class JavaObjectConverter {
                 addValue(node, array.get(i));
             }
         } else if (node.kind == Kind.OBJECT) {
-            for (JSPropertyKey key : object.getOwnPropertyKeys()) {
+            List<JSPropertyKey> keys = object.getOwnPropertyKeys();
+            throwPendingException(object);
+            for (JSPropertyKey key : keys) {
                 JSValue value = object.get(key);
+                throwPendingException(object);
                 node.propertyNames.add(key.toPropertyString());
                 addValue(node, value);
             }
@@ -342,6 +347,14 @@ public final class JavaObjectConverter {
         converter.fillMapsAndSets(components);
         JavaCollectionKeys.forget(converter.keyHashes);
         return converter.converted.get(root);
+    }
+
+    /** Give the host the error of a getter or a proxy trap. */
+    private static void throwPendingException(JSObject object) {
+        JSContext context = object.getContext();
+        if (context != null && context.hasPendingException()) {
+            throw new JSException(context.takePendingException());
+        }
     }
 
     /**

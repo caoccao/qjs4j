@@ -100,6 +100,21 @@ public class TemporalCalendarIdReferenceIsoDateIndexTest {
     }
 
     @Test
+    public void testMonthCountsOfYearsWithLeapMonths() {
+        for (TemporalCalendarId calendar : new TemporalCalendarId[]{TemporalCalendarId.CHINESE,
+                TemporalCalendarId.DANGI, TemporalCalendarId.HEBREW}) {
+            for (int[] years : new int[][]{{-276000, -270000}, {-60000, -59000}, {-1000, 3000}, {5000, 6500},
+                    {99000, 101000}, {270000, 280000}}) {
+                long count = TemporalMonths.countBeforeYear(calendar, years[0]);
+                for (int year = years[0]; year < years[1]; year++) {
+                    count += TemporalMonths.get(calendar, year).size();
+                    assertEquals(count, TemporalMonths.countBeforeYear(calendar, year + 1), calendar + " " + year);
+                }
+            }
+        }
+    }
+
+    @Test
     public void testUmalquraUsesCivilMonthsBeyondJdkTable() {
         int nextYear = Math.toIntExact(HijrahChronology.INSTANCE.range(ChronoField.YEAR).getMaximum() + 1);
         assertEquals(TemporalMonths.get(TemporalCalendarId.ISLAMIC_CIVIL, nextYear),

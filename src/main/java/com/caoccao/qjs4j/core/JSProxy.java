@@ -81,11 +81,16 @@ public final class JSProxy extends JSObject {
 
     /** Call a trap. The result is undefined, or null, when the trap leaves an exception pending in the caller. */
     private JSValue callTrap(JSContext caller, JSContext trapContext, JSValue trap, JSValue... args) {
-        if (trap instanceof JSProxy proxy) {
+        try {
             // Keep the native trap's interrupt and cross-realm exception boundary without allocating a JS function.
-            return JSNativeFunction.callInRealm(caller, trapContext, proxy::apply, handler, args);
+            return trap instanceof JSProxy proxy
+                    ? JSNativeFunction.callInRealm(caller, trapContext, proxy::apply, handler, args)
+                    : ((JSFunction) trap).call(caller, handler, args);
+        } catch (RuntimeException failure) {
+            // An uncaught error of script leaves its activation as a Java exception.
+            caller.setPendingException(caller.takeRejectionReason(failure));
+            return JSUndefined.INSTANCE;
         }
-        return ((JSFunction) trap).call(caller, handler, args);
     }
 
     private boolean checkExtensibility(boolean prevent) {
@@ -107,13 +112,21 @@ public final class JSProxy extends JSObject {
             return false;
         }
         boolean reported = JSTypeConversions.toBoolean(result) == JSBoolean.TRUE;
+        if (prevent && !reported) {
+            return false;
+        }
+        // The target can be a proxy too, whose traps can throw. That holds for all the checks of what a trap reports.
+        boolean extensible = object.isExtensible();
+        if (runningContext.hasPendingException()) {
+            return false;
+        }
         if (prevent) {
-            if (reported && object.isExtensible()) {
+            if (extensible) {
                 runningContext.throwTypeError(
                         "'preventExtensions' on proxy: trap returned truish but the proxy target is extensible");
                 return false;
             }
-        } else if (reported != object.isExtensible()) {
+        } else if (reported != extensible) {
             runningContext.throwTypeError(
                     "'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is '"
                             + !reported + "')");
@@ -168,8 +181,12 @@ public final class JSProxy extends JSObject {
         }
 
         JSPropertyDescriptor current = targetObj.getOwnPropertyDescriptor(key);
-        return ProxyDescriptorInvariants.validateDefinition(runningContext, key, descriptor, current,
-                targetObj.isExtensible());
+        if (runningContext.hasPendingException()) {
+            return false;
+        }
+        boolean extensible = targetObj.isExtensible();
+        return !runningContext.hasPendingException()
+                && ProxyDescriptorInvariants.validateDefinition(runningContext, key, descriptor, current, extensible);
     }
 
     public boolean definePropertyWithResult(JSPropertyKey key, JSPropertyDescriptor descriptor) {
@@ -221,6 +238,9 @@ public final class JSProxy extends JSObject {
         List<JSPropertyKey> enumerableKeys = new ArrayList<>(ownKeys.size());
         for (JSPropertyKey key : ownKeys) {
             JSPropertyDescriptor descriptor = getOwnPropertyDescriptor(key);
+            if (descriptor == null && resolveExecutionContext(null).hasPendingException()) {
+                break;
+            }
             if (descriptor != null && descriptor.isEnumerable()) {
                 enumerableKeys.add(key);
             }
@@ -303,6 +323,9 @@ public final class JSProxy extends JSObject {
                 // Since JSFunction extends JSObject, target is always a JSObject
                 if (target instanceof JSObject targetObj) {
                     JSPropertyDescriptor targetDesc = targetObj.getOwnPropertyDescriptor(key);
+                    if (runningContext.hasPendingException()) {
+                        return null;
+                    }
                     if (targetDesc != null && !targetDesc.isConfigurable() && targetDesc.isAccessorDescriptor()
                             && targetDesc.getGetter() == null) {
                         // Non-configurable accessor without getter
@@ -318,7 +341,7 @@ public final class JSProxy extends JSObject {
                     if (targetDesc != null && targetDesc.isDataDescriptor() && !targetDesc.isConfigurable()
                             && !targetDesc.isWritable()) {
                         // Non-writable, non-configurable data property
-                        if (!JSTypeConversions.strictEquals(trapResult, targetDesc.getValue())) {
+                        if (!sameValue(trapResult, targetDesc.getValue())) {
                             String keyStr = key.isString() ? key.asString() : String.valueOf(key.getValue());
                             return runningContext.rejectTypeError("'get' on proxy: property '" + keyStr
                                     + "' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '"
@@ -488,8 +511,15 @@ public final class JSProxy extends JSObject {
         JSObject handlerPrototype = result instanceof JSNull ? null : (JSObject) result;
 
         // Check invariants if target is not extensible
-        if (!targetObj.isExtensible()) {
+        boolean extensible = targetObj.isExtensible();
+        if (runningContext.hasPendingException()) {
+            return null;
+        }
+        if (!extensible) {
             JSObject targetProto = targetObj.getPrototype();
+            if (runningContext.hasPendingException()) {
+                return null;
+            }
             if (!sameValue(targetProto, handlerPrototype)) {
                 return runningContext.rejectTypeError(
                         "'getPrototypeOf' on proxy: proxy target is non-extensible but the trap did not return its actual prototype");
@@ -663,6 +693,9 @@ public final class JSProxy extends JSObject {
             }
 
             JSPropertyDescriptor targetDesc = targetObj.getOwnPropertyDescriptor(key);
+            if (effectiveContext.hasPendingException()) {
+                return false;
+            }
             if (targetDesc != null) {
                 if (targetDesc.isDataDescriptor() && !targetDesc.isConfigurable() && !targetDesc.isWritable()) {
                     if (!sameValue(targetDesc.getValue(), value)) {
@@ -816,8 +849,15 @@ public final class JSProxy extends JSObject {
         boolean boolResult = JSTypeConversions.toBoolean(result).isBooleanTrue();
         if (boolResult) {
             // Check invariants if target is not extensible
-            if (!targetObj.isExtensible()) {
+            boolean extensible = targetObj.isExtensible();
+            if (runningContext.hasPendingException()) {
+                return false;
+            }
+            if (!extensible) {
                 JSObject targetProto = targetObj.getPrototype();
+                if (runningContext.hasPendingException()) {
+                    return false;
+                }
                 if (!sameValue(targetProto, proto)) {
                     runningContext.throwTypeError(
                             "'setPrototypeOf' on proxy: trap returned truish for setting a new prototype on the non-extensible proxy target");

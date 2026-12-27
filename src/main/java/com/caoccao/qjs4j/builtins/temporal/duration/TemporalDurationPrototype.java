@@ -195,7 +195,7 @@ public final class TemporalDurationPrototype {
         }
 
         TemporalDuration rounded = relativeTo == null
-                ? TemporalDurationArithmetic.roundWithoutRelativeTo(durationRecord, roundOptions)
+                ? TemporalDurationArithmetic.roundWithoutRelativeTo(context, durationRecord, roundOptions)
                 : relativeTo.durations(context).round(durationRecord, roundOptions.largestUnit(),
                         roundOptions.smallestUnit(), roundOptions.roundingIncrement(), roundOptions.roundingMode());
         if (rounded == null) {

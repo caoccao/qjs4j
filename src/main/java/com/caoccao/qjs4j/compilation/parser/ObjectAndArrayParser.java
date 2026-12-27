@@ -176,7 +176,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
                     boolean computed = tokens.match(TokenType.LBRACKET);
                     Expression key = parseObjectKey();
 
-                    FunctionExpression value = parseObjectMethod(kind, methodStartLocation, false, false);
+                    FunctionExpression value = parserContext.functions.parseMethod(kind, methodStartLocation, false,
+                            false);
                     properties.add(new ObjectExpressionProperty(key, value, kind, computed, false, false));
 
                     if (!tokens.consumeIf(TokenType.COMMA)) {
@@ -202,7 +203,8 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
             if (tokens.match(TokenType.LPAREN)) {
                 // Method shorthand: name() {} or async name() {} or *name() {} or async *name() {}
-                FunctionExpression value = parseObjectMethod("method", methodStartLocation, isAsync, isGenerator);
+                FunctionExpression value = parserContext.functions.parseMethod("method", methodStartLocation, isAsync,
+                        isGenerator);
                 properties.add(new ObjectExpressionProperty(key, value, "init", computed, false, true));
             } else if (tokens.match(TokenType.COLON)) {
                 // Regular property: key: value
@@ -271,17 +273,6 @@ final class ObjectAndArrayParser extends GrammarProduction {
             throw tokens.unexpectedToken();
         }
         return parserContext.primary.parsePropertyName();
-    }
-
-    private FunctionExpression parseObjectMethod(String kind, SourceLocation location, boolean async,
-            boolean generator) {
-        boolean saved = parserContext.superPropertyAllowed;
-        parserContext.superPropertyAllowed = true;
-        try {
-            return parserContext.functions.parseMethod(kind, location, async, generator);
-        } finally {
-            parserContext.superPropertyAllowed = saved;
-        }
     }
 
     private ObjectPattern parseObjectPattern() {

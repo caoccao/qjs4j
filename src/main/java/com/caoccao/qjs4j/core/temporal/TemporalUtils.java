@@ -204,14 +204,6 @@ public final class TemporalUtils {
         return year % 400 == 0;
     }
 
-    /**
-     * Returns true if firstDate surpasses secondDate in the direction indicated by sign. Positive sign means firstDate
-     * is later; negative sign means firstDate is earlier.
-     */
-    public static boolean isoDateSurpasses(int sign, IsoDate firstDate, IsoDate secondDate) {
-        return sign * firstDate.compareTo(secondDate) > 0;
-    }
-
     public static boolean isOffsetTimeZoneIdentifier(String timeZoneId) {
         if (timeZoneId == null || timeZoneId.isEmpty()) {
             return false;
@@ -349,13 +341,6 @@ public final class TemporalUtils {
             absoluteOffsetMinutes++;
         }
         return sign * absoluteOffsetMinutes * 60;
-    }
-
-    public static int toArithmeticPersianYear(int persianYear) {
-        if (persianYear <= 0) {
-            return persianYear - 1;
-        }
-        return persianYear;
     }
 
     public static BigInteger toBigIntegerFromIntegralDouble(double value) {

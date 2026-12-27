@@ -76,6 +76,9 @@ public final class TemporalPlainDateTimePrototype {
         }
 
         IsoDateTime rounded = roundSettings.roundDateTime(plainDateTime.getIsoDateTime());
+        if (!rounded.date().isWithinSupportedRange()) {
+            return TemporalError.DATE_TIME_OUT_OF_RANGE.undefined(context);
+        }
         return TemporalPlainDateTimeConstructor.dateTime(context, rounded.date(), rounded.time(),
                 plainDateTime.getCalendarId());
     }

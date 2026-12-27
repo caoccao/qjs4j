@@ -22,6 +22,15 @@ import com.caoccao.qjs4j.core.temporal.TemporalOverflow;
 
 public record IsoCalendarMonth(int monthNumber, boolean leapMonth, String monthCode, int daysInMonth) {
 
+    /** The month with a code, or the one that takes the place of a leap month in a year without it. */
+    public static IsoCalendarMonth constrain(TemporalCalendarId calendar, int year, String monthCode) {
+        TemporalMonths months = TemporalMonths.get(calendar, year);
+        IsoCalendarMonth month = months.getByMonthCode(monthCode);
+        return month == null
+                ? months.getByMonthCode(calendar.resolveFallbackMonthCodeForMissingLeapMonth(monthCode))
+                : month;
+    }
+
     /**
      * The month that the fields of a date say.
      *
@@ -54,10 +63,9 @@ public record IsoCalendarMonth(int monthNumber, boolean leapMonth, String monthC
         if (code == null || !calendarId.hasMonthCode(code)) {
             return TemporalError.MONTH_CODE_NOT_IN_CALENDAR.reject(context);
         }
-        IsoCalendarMonth result = months.getByMonthCode(monthCode);
-        if (result == null && !reject && code.leapMonth()) {
-            result = months.getByMonthCode(calendarId.resolveFallbackMonthCodeForMissingLeapMonth(monthCode));
-        }
+        IsoCalendarMonth result = reject
+                ? months.getByMonthCode(monthCode)
+                : constrain(calendarId, calendarYear, monthCode);
         if (result == null) {
             return TemporalError.MONTH_CODE_NOT_IN_YEAR.reject(context);
         }

@@ -214,7 +214,8 @@ public final class TemporalZonedDateTimePrototype {
             if (day == null) {
                 return JSUndefined.INSTANCE;
             }
-            roundedEpochNanoseconds = day.round(zonedDateTime.getEpochNanoseconds(), roundSettings.roundingMode());
+            roundedEpochNanoseconds = day.round(context, zonedDateTime.getEpochNanoseconds(),
+                    roundSettings.roundingMode());
         } else {
             IsoDateTime rounded = roundSettings.roundDateTime(zonedDateTime.toLocalDateTime());
             if (!rounded.requireInRange(context)) {

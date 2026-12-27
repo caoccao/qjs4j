@@ -45,7 +45,10 @@ final class StatementParser extends GrammarProduction {
     private boolean isLabelStart() {
         // The current token first: reading the next one is only safe once this one is known not to be a slash, whose
         // lexical goal the expression parser has yet to settle.
-        return tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.COLON);
+        TokenType type = tokens.current().type();
+        boolean isOperator = type == TokenType.YIELD && parserContext.generatorFunctionNesting > 0
+                || type == TokenType.AWAIT && parserContext.isAwaitExpressionAllowed();
+        return type.isIdentifierCandidate() && !isOperator && tokens.nextIs(TokenType.COLON);
     }
 
     /**
