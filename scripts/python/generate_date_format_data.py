@@ -10,13 +10,14 @@ Run spotlessApply afterwards.
 """
 import re
 
-from icu_resources import Alias, DATA, TARGET, chain, constant, groups, header, load, locales, method, parse, quote
+from icu_resources import Alias, DATA, TARGET, chain, constant, dependencies, groups, header, load, locales, method, parse, quote
 
 DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-'
 CHUNK = 64
 SECTIONS = 'AmPmMarkers AmPmMarkersAbbr AmPmMarkersNarrow DateTimePatterns DateTimePatterns%atTime appendItems ' \
     'availableFormats cyclicNameSets dayNames dayPeriod eras intervalFormats monthNames monthPatterns'.split()
-FIELDS = 'era year month weekday day dayperiod hour minute second zone'.split()
+FIELDS = [field + width for field in 'era year quarter month week weekday day dayperiod hour minute second zone'.split()
+          for width in ('', '-short', '-narrow')]
 # Between the parts of a pattern with numbers that are not digits, which are its text and the kind of numbers.
 OVERRIDE = '\x01'
 
@@ -52,7 +53,9 @@ def texts(locale):
             visit(sections, calendar)
     for field in FIELDS:
         name = (content.get('fields') or {}).get(field, {})
-        if isinstance(name, dict) and 'dn' in name:
+        if isinstance(name, Alias):
+            visit(name, 'fields/' + field)
+        elif 'dn' in name:
             result['fields/' + field] = name['dn']
     # generate_zone_name_data.py has the names of time zones.
     for name, node in (load('zone', locale).get('zoneStrings') or {}).items():
@@ -83,13 +86,16 @@ def hour_cycles():
 
 
 def known_regions():
-    """The languages, with or without a script, with the regions that CLDR knows them for."""
+    """The languages, with or without a script, with the regions that CLDR knows them for. A language that has all from a
+    locale of another one, such as ars from ar_SA, has none."""
     result = {}
     for name in locales('locales'):
+        if name in dependencies('locales')['aliases'] and '_' not in name:
+            result.setdefault(name, [])
         language, _, region = name.rpartition('_')
         if re.fullmatch('[A-Z]{2}|[0-9]{3}', region):
             result.setdefault(language, []).append(region)
-    return [language + ' ' + ' '.join(regions) for language, regions in sorted(result.items())]
+    return [' '.join([language] + regions) for language, regions in sorted(result.items())]
 
 
 def calendars():

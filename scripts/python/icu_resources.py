@@ -78,14 +78,15 @@ def header(package, script):
     return HEADER % (package, script)
 
 
-# Chrome's copy of ICU has no formats for some languages, whose files say that they are abridged.
-ABRIDGED = parse('root{' + Path(__file__).with_name('abridged_locales.txt').read_text(encoding='utf-8') + '}')
+# Chrome's copy of ICU has no formats and names for some languages, whose files say that they are abridged.
+ABRIDGED = {tree: parse('root{' + Path(__file__).with_name(name).read_text(encoding='utf-8') + '}')
+            for tree, name in (('locales', 'abridged_locales.txt'), ('lang', 'abridged_language_names.txt'))}
 
 
 @lru_cache(None)
 def load(tree, locale):
-    if tree == 'locales' and locale in ABRIDGED:
-        return ABRIDGED[locale]
+    if locale in ABRIDGED.get(tree, {}):
+        return ABRIDGED[tree][locale]
     path = DATA / tree / (locale + '.txt')
     content = parse(path.read_text(encoding='utf-8-sig')) if path.exists() else None
     return content if isinstance(content, dict) else {}
@@ -142,6 +143,19 @@ def inherited(tree, locale, path):
             merge(result, node)
         elif node is not None:
             return node
+    return result
+
+
+def own(tables):
+    """The texts of the locales without those that they inherit, which is the same in all trees."""
+    result = {}
+    for locale, table in tables.items():
+        inherited = {}
+        for name in reversed(list(chain('locales', locale))[1:]):
+            inherited.update(tables[name])
+        table = {key: text for key, text in table.items() if inherited.get(key) != text}
+        if table:
+            result[locale] = table
     return result
 
 

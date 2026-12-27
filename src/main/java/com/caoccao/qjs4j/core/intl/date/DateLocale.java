@@ -38,6 +38,7 @@ public final class DateLocale {
     private static final Map<String, Character> HOURS = new HashMap<>();
     /** The languages together with each region that CLDR has them for, such as de_AT. */
     private static final Set<String> LANGUAGE_REGIONS = new HashSet<>();
+    private static final Set<String> LANGUAGES = new HashSet<>();
     /** The skeletons of the times in each style. */
     private static final String[] TIMES = {"jmmsszzzz", "jmmssz", "jmmss", "jmm"};
     private static final Map<String, Week> WEEKS = new HashMap<>();
@@ -58,6 +59,7 @@ public final class DateLocale {
         }
         for (String line : DateFormatData.LANGUAGE_REGIONS) {
             String[] names = line.split(" ");
+            LANGUAGES.add(names[0].split("_")[0]);
             for (int index = 1; index < names.length; index++) {
                 LANGUAGE_REGIONS.add(names[0] + '_' + names[index]);
             }
@@ -216,6 +218,30 @@ public final class DateLocale {
     public static List<String> calendars(String region) {
         List<String> calendars = CALENDARS.get(region);
         return calendars == null ? CALENDARS.get(WORLD) : calendars;
+    }
+
+    /**
+     * The name of a field of a date.
+     *
+     * @param locale
+     *            the locale that the name is for
+     * @param field
+     *            the field as CLDR names it, with {@code -short} or {@code -narrow} at its end for a shorter name
+     * @return the name
+     */
+    public static String fieldName(Locale locale, String field) {
+        return DateTexts.of(locale).find("fields/" + field);
+    }
+
+    /**
+     * Whether CLDR has data for a language.
+     *
+     * @param language
+     *            the canonical code of the language
+     * @return whether there is data
+     */
+    public static boolean hasLanguage(String language) {
+        return LANGUAGES.contains(language);
     }
 
     /** The letter of a pattern for an hour cycle. */

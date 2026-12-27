@@ -337,34 +337,17 @@ final class IntlLocaleBuiltins {
 
         try {
             // The tag is checked before any option is read.
-            Locale locale = IntlLocaleTag.parseLocaleTag(localeTag);
+            String tag = canonicalizeLocaleTag(localeTag);
             IntlLocaleOptions overrides = IntlLocaleOptions.read(options);
             if (overrides == null) {
                 return JSUndefined.INSTANCE;
             }
 
-            // Strip Java-added private use for grandfathered tags.
-            // Java maps grandfathered tags like "cel-gaulish" to "xtg-x-cel-gaulish"
-            // but the x-cel-gaulish part is not from user input and must be removed.
-            if (!localeTag.toLowerCase(Locale.ROOT).contains("-x-") && locale.getExtension('x') != null) {
-                locale = new Locale.Builder().setLocale(locale).setExtension('x', null).build();
-            }
+            String changedTag = overrides.applyTo(tag);
+            tag = changedTag.equals(tag) ? tag : canonicalizeLocaleTag(changedTag);
+            Locale locale = Locale.forLanguageTag(tag);
+            Map<String, String> extensions = IntlLocaleTag.parseUnicodeExtensions(tag);
 
-            // Apply language/script/region/variants overrides from options
-            Locale.Builder builder = new Locale.Builder().setLocale(locale);
-            overrides.applyLanguageId(builder);
-            Map<String, String> extensions = new TreeMap<>(
-                    IntlLocaleTag.parseUnicodeExtensions(locale.toLanguageTag()));
-            overrides.applyExtensions(builder, extensions);
-            locale = builder.build();
-            String rawTag = locale.toLanguageTag();
-            // Java omits "und" prefix for undetermined language with only extensions/private-use
-            if (locale.getLanguage().isEmpty() && rawTag.startsWith("x-")) {
-                rawTag = "und-" + rawTag;
-            }
-            String tag = canonicalizeLocaleTag(rawTag);
-
-            // Compute final values for the JSIntlLocale fields from the merged extensions
             String calendar = localeOption(extensions, "ca", null);
             String caseFirst = localeOption(extensions, "kf", "");
             String collation = localeOption(extensions, "co", null);

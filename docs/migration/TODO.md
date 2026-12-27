@@ -58,8 +58,16 @@ deliberate limit.
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
 - `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
   German, Japanese, Chinese and French.
-- `Intl`: `DisplayNames` has the names of the JDK, whose CLDR version differs from that of V8, and a few hundred
-  withdrawn codes of languages and regions, such as `RH`, are not replaced by the present ones.
+- `Intl.Locale`: `getTimeZones()` knows the time zones of about 50 regions only and has `Etc/UTC` for the others,
+  `getTextInfo()` misses some 250 languages that are written from right to left, such as `acm`, and
+  `getNumberingSystems()` has `latn` for all languages.
+- Withdrawn codes in locale identifiers are replaced with the data of CLDR, as the specification has it. V8 keeps `tw`
+  and `bh`, and has `nsl` for `sgn-NO`, `jv` for `jaw`, `-u-va-posix` for the variant `posix` and nothing for the value
+  `yes` of all keys.
+- `Intl.DisplayNames` looks for the canonical form of a code: `us` is the United States, and `gregory` stays as it is in
+  a locale without a name for it. V8 looks for the code as it is written, except for the code of a language. The names
+  are complete, as in Node.js, where Chrome's copy of ICU has only the names of common languages and currencies.
+  `Intl.supportedValuesOf('currency')` has all currencies with a name, as the specification has it.
 - `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
   currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
   of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than

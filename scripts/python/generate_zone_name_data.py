@@ -6,12 +6,12 @@ Data license: Unicode-3.0 (see LICENSE-UNICODE).
 
 Most time zones have the names of a group of zones, which CLDR calls a meta zone. A locale has a line for each one that
 it does not inherit, in the order of the list of names. The names of cities are not there, because V8 has them in English
-only.
+only. generate_display_name_data.py has those of regions.
 Run spotlessApply afterwards.
 """
 import re
 
-from icu_resources import TARGET, chain, constant, groups, header, load, locale_method, locales, quote
+from icu_resources import TARGET, constant, groups, header, load, locale_method, locales, own, quote
 
 # The names for the standard time, the summer time and both of them, first the long and then the short ones.
 KINDS = 'ls ld lg ss sd sg'.split()
@@ -75,19 +75,6 @@ def zone_aliases():
     return groups((zone_name(alias), zone) for alias, zone in sorted(aliases.items()))
 
 
-def own(tables):
-    """The texts of the locales without those that they inherit."""
-    result = {}
-    for locale, table in tables.items():
-        inherited = {}
-        for name in reversed(list(chain('zone', locale))[1:]):
-            inherited.update(tables[name])
-        table = {key: text for key, text in table.items() if inherited.get(key) != text}
-        if table:
-            result[locale] = table
-    return result
-
-
 def write(name, fields, methods):
     content = fields + ['    private ' + name + '() {\n    }\n'] + methods
     (TARGET / 'date' / (name + '.java')).write_text(
@@ -97,12 +84,8 @@ def write(name, fields, methods):
 
 def main():
     regions = zone_regions()
-    codes = [line.split()[0] for line in regions]
     names = own(NAMES)
-    countries = own({locale: {code: name for code, name in (load('region', locale).get('Countries') or {}).items()
-                              if code in codes} for locale in ZONES})
-    assert not re.search('[\t\n]', ''.join(text for tables in (names, countries) for table in tables.values()
-                                           for text in table.values()))
+    assert not re.search('[\t\n]', ''.join(text for table in names.values() for text in table.values()))
 
     def lines(table):
         return '\n'.join('\t'.join(table.get((name, kind), '') for kind in KINDS).rstrip('\t')
@@ -122,11 +105,7 @@ def main():
         'The names that a locale does not inherit: a line for each group or time zone, with those of the standard time, '
         'the summer time and both, first the long and then the short ones.',
         {locale: lines(table) for locale, table in names.items()})])
-    write('ZoneRegionNameData', [], [locale_method(
-        'The names of the regions with time zones that a locale does not inherit, in the order of ZoneData.',
-        {locale: '\n'.join(table.get(code, '') for code in codes).rstrip('\n')
-         for locale, table in countries.items()})])
-    print(len(NAMED), 'groups and zones', len(codes), 'regions', len(names), 'and', len(countries), 'locales')
+    print(len(NAMED), 'groups and zones', len(regions), 'regions', len(names), 'locales')
 
 
 main()

@@ -374,7 +374,7 @@ public final class StringPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        Locale locale = JSIntlObject.resolveLocale(context, args, 0);
+        Locale locale = JSIntlObject.requestedLocale(context, args, 0);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }

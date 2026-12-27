@@ -27,9 +27,7 @@ public class LocaleRegionInfoTest extends BaseJavetTest {
         assertStringWithJavet(
                 """
                         const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
-                        const withdrawn = ['CT', 'DD', 'DY', 'FQ', 'FX', 'HV', 'JT', 'MI', 'NH', 'NQ', 'PC', 'PU', 'PZ', 'QU', 'RH', 'SU', 'TP', 'UK', 'VD', 'WK', 'YD', 'ZR'];
                         letters.flatMap((first) => letters.map((second) => first + second))
-                          .filter((region) => !withdrawn.includes(region))
                           .map((region) => `${region} ${JSON.stringify(new Intl.Locale('en-' + region).getWeekInfo())}`).join('\\n');""",
                 """
                         ['ar-SA', 'ar', 'ars', 'fa', 'fa-AF', 'he', 'hi', 'ps', 'bn', 'bho', 'brx', 'ckb', 'dv', 'sa', 'sd', 'sd-Deva', 'pa-Arab', 'cgg', 'ceb', 'chr', 'yue', 'tl', 'und', 'und-Arab', 'qqq', 'en-001', 'es-419', 'en-150']
