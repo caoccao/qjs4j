@@ -81,11 +81,7 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
     }
 
     public String format(double value, String unit) {
-        String normalizedUnit = normalizeUnit(unit);
-        if (normalizedUnit == null) {
-            throw new JSRangeErrorException("Invalid unit: " + unit);
-        }
-        requireFinite(value);
+        String normalizedUnit = checkArguments(value, unit, "format");
         return format(value, normalizedUnit, numberFormat().format(Math.abs(value)));
     }
 
@@ -165,11 +161,7 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
     }
 
     public JSArray formatToParts(JSContext context, double value, String unit) {
-        String normalizedUnit = normalizeUnit(unit);
-        if (normalizedUnit == null) {
-            throw new IllegalArgumentException("Invalid unit: " + unit);
-        }
-        requireFinite(value);
+        String normalizedUnit = checkArguments(value, unit, "formatToParts");
         double absoluteValue = Math.abs(value);
         JSIntlNumberFormat numberFormat = numberFormat();
         String numberText = numberFormat.format(absoluteValue);
@@ -242,6 +234,24 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
         return "many";
     }
 
+    /**
+     * Check the arguments of a method in V8's order.
+     *
+     * @return the unit in its singular form
+     */
+    private static String checkArguments(double value, String unit, String method) {
+        if (!Double.isFinite(value)) {
+            throw new JSRangeErrorException(
+                    "Value need to be finite number for Intl.RelativeTimeFormat.prototype." + method + "()");
+        }
+        String normalizedUnit = normalizeUnit(unit);
+        if (normalizedUnit == null) {
+            throw new JSRangeErrorException(
+                    "Invalid unit argument for Intl.RelativeTimeFormat.prototype." + method + "() '" + unit + "'");
+        }
+        return normalizedUnit;
+    }
+
     private static JSObject createRelativeTimeLiteralPart(JSContext context, String value) {
         JSObject part = context.createJSObject();
         part.createDataProperty(JSPropertyKey.TYPE, new JSString("literal"));
@@ -290,11 +300,5 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
             case "years", "year" -> "year";
             default -> null;
         };
-    }
-
-    private static void requireFinite(double value) {
-        if (!Double.isFinite(value)) {
-            throw new JSRangeErrorException("Invalid value");
-        }
     }
 }

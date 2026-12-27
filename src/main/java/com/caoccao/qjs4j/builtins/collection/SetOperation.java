@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.utils.DtoaConverter;
 
 /** Set composition methods, including observable access to the other set-like object's methods. */
 enum SetOperation {
@@ -39,7 +40,10 @@ enum SetOperation {
         if (!(receiver instanceof JSSet set)) {
             return context.throwTypeError("Set.prototype." + method + " called on non-Set");
         }
-        SetRecord other = getSetRecord(context, JSValue.argumentOrUndefined(args, 0));
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject setLike)) {
+            return context.throwTypeError("Set.prototype." + method + " argument must be an object");
+        }
+        SetRecord other = getSetRecord(context, setLike);
         if (other == null) {
             return JSUndefined.INSTANCE;
         }
@@ -172,57 +176,43 @@ enum SetOperation {
             return null;
         }
         if (!(iteratorValue instanceof JSObject iteratorObject)) {
-            return context.rejectTypeError("Iterator is not an object");
+            return context.rejectTypeError("Result of the keys method is not an object");
         }
         JSIteratorHelper.IteratorRecord iteratorRecord = JSIteratorHelper.getIteratorDirect(context, iteratorObject);
         if (iteratorRecord != null && !JSTypeChecking.isCallable(iteratorRecord.nextMethod())) {
-            return context.rejectTypeError("Iterator next is not a function");
+            return rejectMethod(context, JSPropertyKey.NEXT);
         }
         return iteratorRecord;
     }
 
     private static JSValue getMethod(JSContext context, JSObject object, JSPropertyKey key) {
-        JSValue method = object != null ? object.get(key) : JSUndefined.INSTANCE;
+        JSValue method = object.get(key);
         if (context.hasPendingException()) {
             return null;
         }
         if (!JSTypeChecking.isCallable(method)) {
-            return context.rejectTypeError("." + key.toPropertyString()
-                    + (method instanceof JSUndefined ? " is undefined" : " is not a function"));
+            return rejectMethod(context, key);
         }
         return method;
     }
 
-    private static SetRecord getSetRecord(JSContext context, JSValue value) {
-        if (JSTypeChecking.isNullish(value)) {
-            return context.rejectTypeError("Cannot convert undefined or null to object");
+    private static SetRecord getSetRecord(JSContext context, JSObject object) {
+        JSValue sizeValue = object.get(JSPropertyKey.SIZE);
+        if (context.hasPendingException()) {
+            return null;
         }
-
-        JSObject object = value instanceof JSObject jsObject ? jsObject : null;
-        long size;
-        if (value instanceof JSSet set) {
-            size = set.size();
-        } else {
-            JSValue sizeValue = object != null ? object.get(JSPropertyKey.SIZE) : JSUndefined.INSTANCE;
-            if (context.hasPendingException()) {
-                return null;
-            }
-            double sizeDouble = JSTypeConversions.toDouble(context, sizeValue);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (Double.isNaN(sizeDouble)) {
-                return context.rejectTypeError(".size is not a number");
-            }
-            if (sizeDouble < 0) {
-                return context.rejectRangeError(".size must be positive");
-            }
-            if (sizeDouble >= Long.MAX_VALUE) {
-                size = Long.MAX_VALUE;
-            } else {
-                size = (long) sizeDouble;
-            }
+        double number = JSTypeConversions.toDouble(context, sizeValue);
+        if (context.hasPendingException()) {
+            return null;
         }
+        if (Double.isNaN(number)) {
+            return context.rejectTypeError("The .size property is NaN");
+        }
+        // ToIntegerOrInfinity. An infinite size becomes the largest one.
+        if (number <= -1) {
+            return context.rejectRangeError("'" + DtoaConverter.convert(Math.ceil(number)) + "' is an invalid size");
+        }
+        long size = (long) number;
 
         JSValue hasValue = getMethod(context, object, JSPropertyKey.HAS);
         if (hasValue == null) {
@@ -232,7 +222,15 @@ enum SetOperation {
         if (keysValue == null) {
             return null;
         }
-        return new SetRecord(value, size, hasValue, keysValue);
+        return new SetRecord(object, size, hasValue, keysValue);
+    }
+
+    /**
+     * Leave the error for a method of the set-like that is not callable. V8 names it by its key: {@code string "has"}.
+     */
+    private static <T> T rejectMethod(JSContext context, JSPropertyKey key) {
+        JSCall.throwNotFunction(context, new JSString(key.toPropertyString()));
+        return null;
     }
 
     private record SetRecord(JSValue objectValue, long size, JSValue hasFunction, JSValue keysFunction) {

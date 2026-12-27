@@ -147,7 +147,13 @@ final class ArrayLikeElements {
             return missing;
         }
         JSValue needle = JSValue.argumentOrUndefined(args, 0);
-        double offset = args.length > 1 ? JSTypeConversions.toInteger(context, args[1]) : reverse ? length - 1 : 0;
+        double offset = args.length < 2
+                ? reverse ? length - 1 : 0
+                : JSTypeConversions.toInteger(context,
+                        reverse
+                                ? args[1]
+                                : JSTypeConversions.toPrimitiveNatively(context, args[1],
+                                        JSTypeConversions.PreferredType.NUMBER));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -195,7 +201,7 @@ final class ArrayLikeElements {
     static long callbackLength(JSContext context, JSObject object, JSValue[] args) {
         long length = ArrayPrototype.checkedLength(context, object);
         if (length >= 0 && (args.length == 0 || !JSTypeChecking.isCallable(args[0]))) {
-            context.throwTypeError("Callback must be a function");
+            JSCall.throwNotFunction(context, JSValue.argumentOrUndefined(args, 0));
             return -1;
         }
         return length;

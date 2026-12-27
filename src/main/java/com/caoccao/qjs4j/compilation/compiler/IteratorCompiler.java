@@ -89,8 +89,8 @@ final class IteratorCompiler {
 
     static void startArrayDestructuring(CompilerContext compilerContext) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        emitter.emitCallDescription(compilerContext.arrayPatternNotIterable);
-        compilerContext.arrayPatternNotIterable = null;
+        emitter.emitCallSite(compilerContext.arrayPatternSite);
+        compilerContext.arrayPatternSite = null;
         emitter.emitOpcode(Opcode.FOR_OF_START);
     }
 }

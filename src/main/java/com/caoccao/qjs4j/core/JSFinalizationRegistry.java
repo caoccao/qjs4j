@@ -155,7 +155,7 @@ public final class JSFinalizationRegistry extends JSObject {
     public static JSObject create(JSContext context, JSValue... args) {
         JSValue cbArg = JSValue.argumentOrUndefined(args, 0);
         if (!(cbArg instanceof JSObject callback) || !JSTypeChecking.isCallable(callback)) {
-            return context.throwTypeError("argument must be a function");
+            return context.throwTypeError("FinalizationRegistry: cleanup must be callable");
         }
         JSObject jsObject = new JSFinalizationRegistry(context, callback);
         context.transferPrototype(jsObject, NAME);

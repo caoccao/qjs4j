@@ -62,6 +62,7 @@ final class BinaryExpressionCompiler {
                 // An operator can call valueOf, toString or Symbol.hasInstance; a frame stopped there reports
                 // the operator's position, as V8 does.
                 emitter.emitSourcePosition(binaryExpression.getLocation());
+                compilerContext.callSiteNames.nameOperation(binaryExpression);
                 emitter.emitOpcode(binaryExpression.getOperator().getOpcode());
             } else {
                 compilerContext.popState();

@@ -20,7 +20,9 @@ import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import org.junit.jupiter.api.Test;
@@ -63,15 +65,29 @@ public class BytecodeEmitterTest extends BaseTest {
     }
 
     @Test
-    public void testBuiltCallDescriptionsAreIndependentOfTheEmitter() {
+    public void testBuiltCallSitesAreIndependentOfTheEmitter() {
         BytecodeEmitter emitter = new BytecodeEmitter();
-        emitter.emitCallDescription("first");
+        emitter.emitCallSite(new CallSite("first", CallSites.Kind.CALL));
         Bytecode first = emitter.build(0);
-        emitter.emitCallDescription("second");
-        Bytecode second = emitter.build(0);
-        assertThat(first.getMetadata().getCallDescription(0)).isEqualTo("first");
-        assertThat(second.getMetadata().getCallDescription(0)).isEqualTo("second");
-        assertThat(first.getMetadata().getCallDescription(1)).isNull();
+        emitter.emitOpcode(Opcode.NULL);
+        emitter.emitCallSite(null);
+        emitter.emitOpcode(Opcode.NULL);
+        for (int i = 2; i < 40; i++) {
+            emitter.emitCallSite(new CallSite("site" + i, CallSites.Kind.ITERATION));
+            emitter.emitOpcode(Opcode.NULL);
+        }
+        CallSites sites = emitter.build(0).getMetadata().getCallSites();
+        assertThat(sites.getName(0)).isEqualTo("first");
+        assertThat(sites.getKind(0)).isEqualTo(CallSites.Kind.CALL);
+        assertThat(sites.describeNotFunction(0)).isEqualTo("first is not a function");
+        assertThat(sites.getName(1)).isNull();
+        assertThat(sites.getKind(1)).isNull();
+        assertThat(sites.describeNotFunction(1)).isNull();
+        assertThat(sites.getName(39)).isEqualTo("site39");
+        assertThat(sites.describeNotFunction(39)).isEqualTo("site39 is not iterable");
+        assertThat(first.getMetadata().getCallSites().getName(39)).isNull();
+        assertThat(new Bytecode(new byte[0], new JSValue[0], new String[0], 0).getMetadata().getCallSites().getName(0))
+                .isNull();
     }
 
     @Test

@@ -76,6 +76,7 @@ final class ExpressionDestructuringAssignmentCompiler {
                 && assignment.getOperator() == AssignmentOperator.ASSIGN) {
             target = assignment.getLeft();
             PatternCompiler.emitDefaultValue(compilerContext, assignment.getNamingTarget(), assignment.getRight());
+            compilerContext.callSiteNames.useDefaultValue(compilerContext, target, assignment.getRight());
         }
         if (depth == 0) {
             compile(compilerContext, target);

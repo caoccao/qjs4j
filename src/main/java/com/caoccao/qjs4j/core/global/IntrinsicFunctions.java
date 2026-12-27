@@ -54,7 +54,10 @@ import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 import java.util.function.Consumer;
 
-/** Ordered native property definitions shared across realms. Symbol aliases are installed separately. */
+/**
+ * Ordered native property definitions shared across realms. Symbol aliases are installed separately. The functions that
+ * V8 has implemented in C++ are transparent, which decides how errors name what they call.
+ */
 enum IntrinsicFunctions {
     ARRAY_BUFFER_PROTOTYPE(properties -> {
         properties.method("resize", 1, ArrayBufferPrototype::resize);
@@ -67,6 +70,7 @@ enum IntrinsicFunctions {
         properties.getter("immutable", ArrayBufferPrototype::getImmutable);
         properties.getter("maxByteLength", ArrayBufferPrototype::getMaxByteLength);
         properties.getter("resizable", ArrayBufferPrototype::getResizable);
+        properties.transparent();
     }),
     ARRAY_CONSTRUCTOR(properties -> {
         properties.method(Method.FROM, ArrayConstructor::from);
@@ -111,15 +115,18 @@ enum IntrinsicFunctions {
         properties.method("toSpliced", 2, ArrayPrototype::toSpliced);
         properties.method("toString", 0, ArrayPrototype::toString);
         properties.method("unshift", 1, ArrayPrototype::unshift);
+        properties.transparent("concat", "fill", "pop", "push");
     }),
     BIG_INT_PROTOTYPE(properties -> {
         properties.method(Method.TO_LOCALE_STRING, BigIntPrototype::toLocaleString);
         properties.method("toString", 0, BigIntPrototype::toString);
         properties.method(Method.VALUE_OF, BigIntPrototype::valueOf);
+        properties.transparent();
     }),
     COLLATOR_PROTOTYPE(properties -> {
         properties.getter("compare", JSIntlObject::collatorCompareGetter);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::collatorResolvedOptions);
+        properties.transparent();
     }),
     DATA_VIEW_ACCESSORS(properties -> {
         properties.getter("buffer", DataViewPrototype::getBuffer);
@@ -154,6 +161,7 @@ enum IntrinsicFunctions {
         properties.method("UTC", 7, DateConstructor::UTC);
         properties.method("now", 0, DateConstructor.NOW);
         properties.method("parse", 1, DateConstructor::parse);
+        properties.transparent();
     }),
     DATE_PROTOTYPE(properties -> {
         properties.method("getDate", 0, DatePrototype.Component.DATE);
@@ -192,6 +200,7 @@ enum IntrinsicFunctions {
         properties.method("setUTCSeconds", 2, DatePrototype::setUTCSeconds);
         properties.method("setYear", 1, DatePrototype::setYear);
         properties.pure(JSDate.class, "toDateString", 0, DatePrototype::toDateString);
+        properties.transparent();
     }),
     DATE_STRING_METHODS(properties -> {
         properties.pure(JSDate.class, "toISOString", 0, DatePrototype::toISOString);
@@ -201,6 +210,7 @@ enum IntrinsicFunctions {
         properties.method("toLocaleTimeString", 0, DatePrototype::toLocaleTimeString);
         properties.pure(JSDate.class, "toString", 0, DatePrototype::toStringMethod);
         properties.pure(JSDate.class, "toTimeString", 0, DatePrototype::toTimeString);
+        properties.transparent();
     }),
     DATE_TIME_FORMAT_PROTOTYPE(properties -> {
         properties.getter("format", JSIntlObject::dateTimeFormatFormatGetter);
@@ -208,21 +218,25 @@ enum IntrinsicFunctions {
         properties.method("formatToParts", 1, JSIntlObject::dateTimeFormatFormatToParts);
         properties.method(Method.FORMAT_RANGE, JSIntlObject::dateTimeFormatFormatRange);
         properties.method(Method.FORMAT_RANGE_TO_PARTS, JSIntlObject::dateTimeFormatFormatRangeToParts);
+        properties.transparent();
     }),
     DISPLAY_NAMES_PROTOTYPE(properties -> {
         properties.method("of", 1, JSIntlObject::displayNamesOf);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::displayNamesResolvedOptions);
+        properties.transparent();
     }),
     DURATION_FORMAT_PROTOTYPE(properties -> {
         properties.method("format", 1, JSIntlObject::durationFormatFormat);
         properties.method("formatToParts", 1, JSIntlObject::durationFormatFormatToParts);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::durationFormatResolvedOptions);
+        properties.transparent();
     }),
     FUNCTION_PROTOTYPE(properties -> {
         properties.method("apply", 2, FunctionPrototype::apply);
         properties.method("bind", 1, FunctionPrototype::bind);
         properties.method("call", 1, FunctionPrototype.CALL);
         properties.method("toString", 0, FunctionPrototype::toString_);
+        properties.transparent();
     }),
     GENERATOR_PROTOTYPE(properties -> {
         properties.method("next", 1, GeneratorPrototype::next);
@@ -240,6 +254,8 @@ enum IntrinsicFunctions {
         properties.method("encodeURIComponent", 1, GlobalFunction::encodeURIComponent);
         properties.method("escape", 1, GlobalFunction::escape);
         properties.method("unescape", 1, GlobalFunction::unescape);
+        properties.transparent("decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape",
+                "unescape");
     }),
     ITERATOR_CONSTRUCTOR(properties -> {
         properties.method("concat", 0, IteratorPrototype::concat);
@@ -289,6 +305,7 @@ enum IntrinsicFunctions {
         properties.method("getTextInfo", 0, JSIntlObject::localeGetTextInfo);
         properties.method("getTimeZones", 0, JSIntlObject::localeGetTimeZones);
         properties.method("getWeekInfo", 0, JSIntlObject::localeGetWeekInfo);
+        properties.transparent();
     }),
     MAP_PROTOTYPE(properties -> {
         properties.method(Method.CLEAR, MapPrototype::clear);
@@ -338,6 +355,7 @@ enum IntrinsicFunctions {
         properties.method("tan", 1, MathObject.Unary.TAN);
         properties.method("tanh", 1, MathObject.Unary.TANH);
         properties.method("trunc", 1, MathObject::trunc);
+        properties.transparent("sumPrecise");
     }),
     NUMBER_CONSTRUCTOR(properties -> {
         properties.method(Method.IS_FINITE, NumberPrototype::isFinite);
@@ -351,6 +369,7 @@ enum IntrinsicFunctions {
         properties.method(Method.FORMAT_RANGE_TO_PARTS, JSIntlObject::numberFormatFormatRangeToParts);
         properties.method("formatToParts", 1, JSIntlObject::numberFormatFormatToParts);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::numberFormatResolvedOptions);
+        properties.transparent();
     }),
     NUMBER_PROTOTYPE(properties -> {
         properties.pure(JSNumber.class, "toExponential", 1, NumberPrototype::toExponential);
@@ -359,6 +378,7 @@ enum IntrinsicFunctions {
         properties.pure(JSNumber.class, "toPrecision", 1, NumberPrototype::toPrecision);
         properties.pure(JSNumber.class, "toString", 1, NumberPrototype::toString);
         properties.method(Method.VALUE_OF, NumberPrototype::valueOf);
+        properties.transparent("toExponential", "toFixed", "toLocaleString", "toPrecision");
     }),
     OBJECT_CONSTRUCTOR(properties -> {
         properties.method("assign", 2, ObjectConstructor::assign);
@@ -384,6 +404,8 @@ enum IntrinsicFunctions {
         properties.method("seal", 1, ObjectConstructor::seal);
         properties.method(Method.SET_PROTOTYPE_OF, ObjectConstructor::setPrototypeOf);
         properties.method("values", 1, ObjectConstructor::values);
+        properties.transparent("defineProperties", "defineProperty", "freeze", "getOwnPropertyDescriptors",
+                "getOwnPropertySymbols", "isFrozen", "isSealed", "seal");
     }),
     OBJECT_PROTOTYPE(properties -> {
         properties.method("__defineGetter__", 2, ObjectPrototype::__defineGetter__);
@@ -396,11 +418,14 @@ enum IntrinsicFunctions {
         properties.method(Method.TO_LOCALE_STRING, ObjectPrototype::toLocaleString);
         properties.method("toString", 0, ObjectPrototype::toString);
         properties.method(Method.VALUE_OF, ObjectPrototype::valueOf);
+        properties.transparent("__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__",
+                "propertyIsEnumerable");
     }),
     PLURAL_RULES_PROTOTYPE(properties -> {
         properties.method("select", 1, JSIntlObject::pluralRulesSelect);
         properties.method("selectRange", 2, JSIntlObject::pluralRulesSelectRange);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::pluralRulesResolvedOptions);
+        properties.transparent();
     }),
     PROMISE_CONSTRUCTOR(properties -> {
         properties.method("all", 1, PromiseConstructor::all);
@@ -433,6 +458,7 @@ enum IntrinsicFunctions {
         properties.method(Method.PREVENT_EXTENSIONS, JSReflectObject::preventExtensions);
         properties.method("set", 3, JSReflectObject::set);
         properties.method(Method.SET_PROTOTYPE_OF, JSReflectObject::setPrototypeOf);
+        properties.transparent("apply", "construct", "defineProperty", "ownKeys", "set");
     }),
     REGEXP_PROTOTYPE(properties -> {
         properties.getter("dotAll", RegExpPrototype::getDotAllAccessor);
@@ -450,10 +476,12 @@ enum IntrinsicFunctions {
         properties.method("format", 2, JSIntlObject::relativeTimeFormatFormat);
         properties.method("formatToParts", 2, JSIntlObject::relativeTimeFormatFormatToParts);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::relativeTimeFormatResolvedOptions);
+        properties.transparent();
     }),
     SEGMENTER_PROTOTYPE(properties -> {
         properties.method("segment", 1, JSIntlObject::segmenterSegment);
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::segmenterResolvedOptions);
+        properties.transparent();
     }),
     SET_PROTOTYPE(properties -> {
         properties.method(Method.ADD, SetPrototype.ADD);
@@ -476,11 +504,13 @@ enum IntrinsicFunctions {
         properties.getter("byteLength", SharedArrayBufferPrototype::getByteLength);
         properties.getter("growable", SharedArrayBufferPrototype::getGrowable);
         properties.getter("maxByteLength", SharedArrayBufferPrototype::getMaxByteLength);
+        properties.transparent();
     }),
     STRING_CONSTRUCTOR(properties -> {
         properties.method("fromCharCode", 1, StringConstructor.Conversion.CODE_UNIT);
         properties.method("fromCodePoint", 1, StringConstructor::fromCodePoint);
         properties.method("raw", 1, StringConstructor::raw);
+        properties.transparent("fromCodePoint", "raw");
     }),
     STRING_PROTOTYPE(properties -> {
         properties.method(Method.AT, StringPrototype.CharacterAt.AT);
@@ -510,6 +540,7 @@ enum IntrinsicFunctions {
         properties.method("toString", 0, StringPrototype::toString_);
         properties.pure(JSString.class, "toUpperCase", 0, StringPrototype::toUpperCase);
         properties.pure(JSString.class, "trim", 0, StringPrototype::trim);
+        properties.transparent("lastIndexOf", "localeCompare", "toUpperCase");
     }),
     STRING_PROTOTYPE_AFTER_TRIM(properties -> {
         properties.method(Method.VALUE_OF, StringPrototype::valueOf);
@@ -533,6 +564,7 @@ enum IntrinsicFunctions {
         properties.method("toLocaleLowerCase", 0, StringPrototype::toLocaleLowerCase);
         properties.method("toLocaleUpperCase", 0, StringPrototype::toLocaleUpperCase);
         properties.pure(JSString.class, "toWellFormed", 0, StringPrototype::toWellFormed);
+        properties.transparent("normalize", "toLocaleUpperCase");
     }),
     TYPED_ARRAY_ACCESSORS(properties -> {
         properties.getter("buffer", TypedArrayPrototype::getBuffer);
@@ -569,12 +601,14 @@ enum IntrinsicFunctions {
         properties.method(Method.TO_LOCALE_STRING, TypedArrayPrototype::toLocaleString);
         properties.method(Method.TO_REVERSED, TypedArrayPrototype::toReversed);
         properties.method(Method.TO_SORTED, TypedArrayPrototype::toSorted);
+        properties.transparent("copyWithin", "fill", "includes", "indexOf", "lastIndexOf", "reverse");
     }),
     UINT8_ARRAY_PROTOTYPE(properties -> {
         properties.method("toBase64", 0, Uint8ArrayBase64Hex::toBase64);
         properties.method("toHex", 0, Uint8ArrayBase64Hex::toHex);
         properties.method("setFromBase64", 1, Uint8ArrayBase64Hex::setFromBase64);
         properties.method("setFromHex", 1, Uint8ArrayBase64Hex::setFromHex);
+        properties.transparent();
     }),
     WEAK_MAP_PROTOTYPE(properties -> {
         properties.method("set", 2, WeakMapPrototype::set);

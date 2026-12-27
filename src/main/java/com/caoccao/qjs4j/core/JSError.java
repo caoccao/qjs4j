@@ -239,9 +239,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
 
     public static JSObject createPrototype(JSContext context, JSValue... args) {
         JSObject errorPrototype = newErrorPrototype(context, NAME, JSObject.NAME);
-        errorPrototype.defineProperty(JSPropertyKey.TO_STRING,
-                new JSNativeFunction(context, "toString", 0, JSError::errorToString),
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
+        defineTransparentMethod(errorPrototype, "toString", 0, JSError::errorToString);
 
         // Standard Error(message, options) — length = 1
         JSNativeFunction errorConstructor = new JSNativeFunction(context, NAME, 1,
@@ -249,14 +247,10 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         errorConstructor.defineProperty(JSPropertyKey.PROTOTYPE, errorPrototype, JSPropertyDescriptor.DataState.None);
 
         // Error.isError static method (ES2024)
-        errorConstructor.defineProperty(JSPropertyKey.fromString("isError"),
-                new JSNativeFunction(context, "isError", 1, JSError::isError),
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
+        defineTransparentMethod(errorConstructor, "isError", 1, JSError::isError);
 
         // V8 extensions: Error.captureStackTrace and Error.stackTraceLimit
-        errorConstructor.defineProperty(JSPropertyKey.fromString("captureStackTrace"),
-                new JSNativeFunction(context, "captureStackTrace", 2, JSError::captureStackTrace),
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
+        defineTransparentMethod(errorConstructor, "captureStackTrace", 2, JSError::captureStackTrace);
         errorConstructor.createDataProperty(STACK_TRACE_LIMIT, JSNumber.of(DEFAULT_STACK_TRACE_LIMIT));
 
         // Constructor property on prototype (writable, non-enumerable, configurable)
@@ -279,6 +273,14 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
                     JSPropertyDescriptor.DataState.ConfigurableWritable);
         }
         return error;
+    }
+
+    /** Define a method that is {@linkplain JSNativeFunction#isCallerTransparent() transparent}. */
+    private static void defineTransparentMethod(JSObject target, String name, int length, JSNativeCallback callback) {
+        JSNativeFunction function = new JSNativeFunction(target.getContext(), name, length, callback);
+        function.markCallerTransparent();
+        target.defineProperty(JSPropertyKey.fromString(name), function,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
     }
 
     /**
@@ -366,6 +368,9 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
 
     static String readMessage(JSContext context, JSValue[] args, int index) {
         JSValue value = JSValue.argumentOrUndefined(args, index);
-        return value instanceof JSUndefined ? null : JSTypeConversions.toJavaString(context, value);
+        return value instanceof JSUndefined
+                ? null
+                : JSTypeConversions.toJavaString(context,
+                        JSTypeConversions.toPrimitiveNatively(context, value, JSTypeConversions.PreferredType.STRING));
     }
 }

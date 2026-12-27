@@ -322,8 +322,8 @@ public final class Uint8ArrayBase64Hex {
         if (JSTypeChecking.isUndefinedOrMissing(options)) {
             return false;
         }
-        JSObject optionsObj = JSTypeConversions.toObject(context, options);
-        if (context.hasPendingException() || optionsObj == null) {
+        if (!(options instanceof JSObject optionsObj)) {
+            context.throwTypeError("invalid_argument");
             return false;
         }
         JSValue omitPaddingValue = optionsObj.get(JSPropertyKey.fromString("omitPadding"));
@@ -338,9 +338,8 @@ public final class Uint8ArrayBase64Hex {
         if (JSTypeChecking.isUndefinedOrMissing(options)) {
             return fallback;
         }
-        JSObject optionsObj = JSTypeConversions.toObject(context, options);
-        if (context.hasPendingException() || optionsObj == null) {
-            return null;
+        if (!(options instanceof JSObject optionsObj)) {
+            return context.rejectTypeError("invalid_argument");
         }
         JSValue raw = optionsObj.get(JSPropertyKey.fromString(key));
         if (context.hasPendingException()) {

@@ -74,10 +74,17 @@ final class IdentifierCompiler {
             emitter.emitSourcePosition(identifier.getLocation());
         }
 
+        CallSite site = compilerContext.callSiteNames.describeLookup(identifier);
+        if (site != null) {
+            emitter.setLookupSite(site);
+        }
         if (WithBindingCompiler.hasNearerObject(compilerContext, name)) {
             lookup.emitLookup(compilerContext, name);
         } else {
             emitBindingRead(compilerContext, name, lookup);
+        }
+        if (site != null) {
+            emitter.setLookupSite(null);
         }
     }
 

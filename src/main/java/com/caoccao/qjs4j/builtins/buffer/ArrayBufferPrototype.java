@@ -170,14 +170,15 @@ public final class ArrayBufferPrototype {
             return context.getPendingException();
         }
         long newLength = Math.max(end - start, 0);
-        JSValue constructor = speciesConstructor(context, source);
-        if (context.hasPendingException()) {
+        // Undefined stands for the default constructor, which needs no call.
+        JSValue constructor = JSCall.speciesConstructor(context, source, JSUndefined.INSTANCE);
+        if (constructor == null) {
             return context.getPendingException();
         }
+        String name = shared ? JSSharedArrayBuffer.NAME : JSArrayBuffer.NAME;
         JSValue result;
         if (!(constructor instanceof JSUndefined)) {
-            result = JSReflectObject.construct(context, JSUndefined.INSTANCE,
-                    new JSValue[]{constructor, new JSArray(context, JSNumber.of(newLength))});
+            result = JSReflectObject.constructSimple(context, constructor, new JSValue[]{JSNumber.of(newLength)});
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -189,19 +190,17 @@ public final class ArrayBufferPrototype {
             result = context.createJSArrayBuffer(newLength);
         }
         if (!(result instanceof IJSArrayBuffer target) || target.isShared() != shared) {
-            return context.throwTypeError(shared
-                    ? "Species constructor did not return a SharedArrayBuffer"
-                    : "Species constructor did not return an ArrayBuffer");
+            return context.throwTypeError("Method " + name + ".prototype.slice called on incompatible receiver "
+                    + JSCall.describeValue(result));
         }
-        String name = shared ? JSSharedArrayBuffer.NAME : JSArrayBuffer.NAME;
         if (target == source) {
-            return context.throwTypeError("cannot use identical " + name);
+            return context.throwTypeError(name + " subclass returned this from species constructor");
         }
         if (!shared && target.isDetached()) {
-            return context.throwTypeError("Species constructor returned a detached ArrayBuffer");
+            return context.throwTypeError("Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
         }
         if (target.getByteLength() < newLength) {
-            return context.throwTypeError("new " + name + " is too small");
+            return context.throwTypeError("Derived " + name + " constructor created a buffer which was too small");
         }
         if (!shared && source.isDetached()) {
             return context.throwTypeError("ArrayBuffer was detached during slice");
@@ -210,36 +209,6 @@ public final class ArrayBufferPrototype {
             source.getBuffer().copyTo(target.getBuffer(), start, 0, newLength);
         }
         return result;
-    }
-
-    /**
-     * SpeciesConstructor(O, defaultConstructor) per ES2020 7.3.20. Returns JSUndefined.INSTANCE to use the default
-     * constructor, or the species constructor function. Sets pending exception on error.
-     */
-    private static JSValue speciesConstructor(JSContext context, JSObject obj) {
-        JSValue ctor = obj.get(JSPropertyKey.CONSTRUCTOR);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (ctor instanceof JSUndefined) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!(ctor instanceof JSObject ctorObj)) {
-            context.throwTypeError("constructor is not an object");
-            return JSUndefined.INSTANCE;
-        }
-        JSValue species = ctorObj.get(JSPropertyKey.SYMBOL_SPECIES);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (JSTypeChecking.isNullish(species)) {
-            return JSUndefined.INSTANCE;
-        }
-        if (JSTypeChecking.isConstructor(species)) {
-            return species;
-        }
-        context.throwTypeError("Species is not a constructor");
-        return JSUndefined.INSTANCE;
     }
 
     /**

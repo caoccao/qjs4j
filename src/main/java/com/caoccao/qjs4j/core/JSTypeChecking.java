@@ -44,37 +44,27 @@ public final class JSTypeChecking {
      * @return 1 if array, 0 if not, -1 if exception (revoked proxy)
      */
     public static int isArray(JSContext context, JSValue value) {
-        JSValue hare = value;
-        JSValue tortoise = value;
-        boolean advanceTortoise = false;
-        while (hare instanceof JSProxy proxy) {
+        JSValue target = value;
+        // The target of a proxy exists before the proxy, so the chain ends.
+        while (target instanceof JSProxy proxy) {
             if (proxy.isRevoked()) {
-                context.throwTypeError("Cannot perform 'isArray' on a proxy that has been revoked");
+                context.throwTypeError("Cannot perform 'IsArray' on a proxy that has been revoked");
                 return -1;
             }
-            hare = proxy.getTarget();
-            if (advanceTortoise && tortoise instanceof JSProxy tortoiseProxy) {
-                tortoise = tortoiseProxy.getTarget();
-            }
-            advanceTortoise = !advanceTortoise;
-            if (hare == tortoise) {
-                // Only reachable through the raw embedder API; the Proxy constructor cannot make
-                // a cycle. Reported rather than spun on.
-                context.throwTypeError("Cyclic proxy chain");
-                return -1;
-            }
+            target = proxy.getTarget();
         }
-        return (hare instanceof JSObject obj && obj.isArrayObject()) ? 1 : 0;
+        return target instanceof JSObject object && object.isArrayObject() ? 1 : 0;
     }
 
     /**
      * Check if value is an array. Simple version without context that cannot throw on revoked proxies.
      */
     public static boolean isArray(JSValue value) {
-        if (value instanceof JSObject obj && obj.isArrayObject()) {
-            return true;
+        JSValue target = value;
+        while (target instanceof JSProxy proxy) {
+            target = proxy.getTarget();
         }
-        return unwrapTargets(value, false) instanceof JSObject target && target.isArrayObject();
+        return target instanceof JSObject object && object.isArrayObject();
     }
 
     /**
@@ -102,17 +92,16 @@ public final class JSTypeChecking {
      * Check if value is a constructor (can be used with new).
      */
     public static boolean isConstructor(JSValue value) {
-        // [[Construct]] follows both a Proxy's target and a bound function's target, and either
-        // can nest arbitrarily, so the unwrap is a loop rather than two mutual recursions.
-        JSValue target = unwrapTargets(value, true);
-        if (target instanceof JSBytecodeFunction bytecodeFunction) {
+        if (value instanceof JSBytecodeFunction bytecodeFunction) {
             return bytecodeFunction.isConstructor();
         }
-        if (target instanceof JSNativeFunction nativeFunction) {
+        if (value instanceof JSNativeFunction nativeFunction) {
             return nativeFunction.isConstructor();
         }
-        // Other function types default to constructor-capable.
-        return target instanceof JSFunction;
+        if (value instanceof JSBoundFunction boundFunction) {
+            return boundFunction.isConstructor();
+        }
+        return value instanceof JSProxy proxy && proxy.isConstructor();
     }
 
     /**
@@ -126,10 +115,7 @@ public final class JSTypeChecking {
      * Check if value is a function.
      */
     public static boolean isFunction(JSValue value) {
-        if (value instanceof JSFunction) {
-            return true;
-        }
-        return unwrapTargets(value, false) instanceof JSFunction;
+        return value instanceof JSFunction || value instanceof JSProxy proxy && proxy.isCallable();
     }
 
     /**
@@ -261,25 +247,6 @@ public final class JSTypeChecking {
     }
 
     /**
-     * One step of {@link #unwrapTargets(JSValue, boolean)}.
-     *
-     * @param value
-     *            the current value
-     * @param unwrapBoundFunctions
-     *            true to also follow {@code [[BoundTargetFunction]]}
-     * @return the next value, or {@code null} when this one is the end of the chain
-     */
-    private static JSValue nextTarget(JSValue value, boolean unwrapBoundFunctions) {
-        if (value instanceof JSProxy proxy) {
-            return proxy.getTarget();
-        }
-        if (unwrapBoundFunctions && value instanceof JSBoundFunction boundFunction) {
-            return boundFunction.getTarget();
-        }
-        return null;
-    }
-
-    /**
      * Require that value is a function.
      */
     public static JSFunction requireFunction(JSValue value) {
@@ -345,43 +312,5 @@ public final class JSTypeChecking {
      */
     public static String typeof(JSValue value) {
         return typeName(value, true);
-    }
-
-    /**
-     * Follow a chain of {@code Proxy} targets — and optionally bound-function targets — to the value at the end of it.
-     * <p>
-     * Iterative, and with no depth cutoff. A recursion limit of 1,000 that then answered {@code false} would change the
-     * {@code typeof} of a function wrapped in 1,002 proxies from {@code "function"} to {@code "object"} and make it
-     * unconstructable: a valid object's ECMAScript type would depend on how many times it had been wrapped. A target is
-     * fixed when its {@code Proxy} is created, so the walk cannot see a chain change under it.
-     * <p>
-     * Termination does not rely on the chain being acyclic. The {@code Proxy} constructor cannot build a cycle — the
-     * target must already exist — but the raw embedder API is not bound by that, so Floyd's algorithm runs alongside
-     * the walk and reports a cycle as "not found" instead of spinning.
-     *
-     * @param value
-     *            the value to unwrap
-     * @param unwrapBoundFunctions
-     *            true to also follow {@code [[BoundTargetFunction]]}
-     * @return the value at the end of the chain, or {@code null} when the chain is cyclic
-     */
-    private static JSValue unwrapTargets(JSValue value, boolean unwrapBoundFunctions) {
-        JSValue hare = value;
-        JSValue tortoise = value;
-        boolean advanceTortoise = false;
-        while (true) {
-            JSValue next = nextTarget(hare, unwrapBoundFunctions);
-            if (next == null) {
-                return hare;
-            }
-            hare = next;
-            if (advanceTortoise) {
-                tortoise = nextTarget(tortoise, unwrapBoundFunctions);
-            }
-            advanceTortoise = !advanceTortoise;
-            if (hare == tortoise) {
-                return null;
-            }
-        }
     }
 }

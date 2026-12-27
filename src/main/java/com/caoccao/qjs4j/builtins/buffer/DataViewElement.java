@@ -162,7 +162,8 @@ final class DataViewElement<T> {
     }
 
     private static JSBigInt toBigInt(JSContext context, JSValue value) {
-        JSValue primitive = JSTypeConversions.toBigIntPrimitive(context, value);
+        JSValue primitive = JSTypeConversions.toBigIntPrimitive(context,
+                JSTypeConversions.toPrimitiveNatively(context, value, JSTypeConversions.PreferredType.NUMBER));
         if (primitive instanceof JSBigInt bigInt) {
             return bigInt;
         }

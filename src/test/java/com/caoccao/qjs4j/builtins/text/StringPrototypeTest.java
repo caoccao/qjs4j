@@ -339,21 +339,12 @@ public class StringPrototypeTest extends BaseJavetTest {
     }
 
     @Test
-    public void testHtmlMethodArgumentChecks() {
+    public void testHtmlMethodsWithoutArgument() {
         callFunction(StringPrototype::blink);
         assertPendingException();
 
-        callBuiltin(StringPrototype::anchor, "x");
-        assertPendingException();
-
-        callBuiltin(StringPrototype::fontcolor, "x");
-        assertPendingException();
-
-        callBuiltin(StringPrototype::fontsize, "x");
-        assertPendingException();
-
-        callBuiltin(StringPrototype::link, "x");
-        assertPendingException();
+        assertStringWithJavet("'x'.anchor()", "'x'.fontcolor()", "'x'.fontsize(undefined)", "'x'.link(null)",
+                "'x'.anchor('\"')");
     }
 
     @Test

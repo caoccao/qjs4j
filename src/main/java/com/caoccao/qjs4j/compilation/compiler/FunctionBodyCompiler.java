@@ -31,6 +31,7 @@ enum FunctionBodyCompiler {
     ORDINARY;
 
     void compile(CompilerContext context, FunctionNode function, BlockStatement block) {
+        context.callSiteNames.setBody(block);
         List<Statement> statements = block.getBody();
         // V8 gives the body's vars a scope of their own for any non-simple parameter list, which only an eval in the
         // body can tell from a single scope when the parameters contain no expression.

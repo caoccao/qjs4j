@@ -974,9 +974,9 @@ public final class JSContext implements AutoCloseable {
      * The arrays whose {@code join} or {@code toLocaleString} is running in this realm. A join that meets an array
      * already on it renders that array as the empty string, as V8 does, instead of recursing until the stack overflows.
      *
-     * @return the arrays
+     * @return the set, by identity
      */
-    public ArrayJoinStack getArrayJoinStack() {
+    public Set<JSObject> getArrayJoinStack() {
         return arrayJoinStack;
     }
 
@@ -2004,7 +2004,7 @@ public final class JSContext implements AutoCloseable {
      * @param overflow
      *            what the caller has caught
      * @param required
-     *            whether the caller is where the script handles the error, so that it must not miss it
+     *            whether this is the last chance for a handler of the script to catch the error
      * @return the error
      * @throws StackOverflowError
      *             the same one if a caller further out is to create the error, because there is no room for it yet

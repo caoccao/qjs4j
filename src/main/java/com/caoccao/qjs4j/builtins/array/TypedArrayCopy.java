@@ -313,7 +313,7 @@ final class TypedArrayCopy {
         long count = range.count();
 
         // TypedArraySpeciesCreate
-        JSTypedArray resultArray = TypedArrayPrototype.speciesOfLength(context, typedArray, count);
+        JSTypedArray resultArray = TypedArrayPrototype.speciesOfLength(context, typedArray, count, "slice");
         if (resultArray == null) {
             return context.getPendingException();
         }
@@ -358,7 +358,7 @@ final class TypedArrayCopy {
 
         // SpeciesConstructor(O, defaultConstructor)
         IJSArrayBuffer buffer = typedArray.getBuffer();
-        JSValue chosenConstructor = TypedArrayPrototype.speciesConstructor(context, typedArray, false);
+        JSValue chosenConstructor = TypedArrayPrototype.speciesConstructor(context, typedArray);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -376,7 +376,9 @@ final class TypedArrayCopy {
             constructArgs = new JSValue[]{bufferArg, JSNumber.of(beginByteOffset), JSNumber.of(newLength)};
         }
 
-        return TypedArrayPrototype.constructTypedArray(context, chosenConstructor, constructArgs);
+        JSTypedArray result = TypedArrayPrototype.constructTypedArray(context, chosenConstructor, constructArgs, 0,
+                "prototype.subarray");
+        return result == null ? context.getPendingException() : result;
     }
 
     static JSValue toReversed(JSContext context, JSValue thisArg, JSValue[] args) {

@@ -74,6 +74,17 @@ public enum BinaryOperator {
         this.opcode = opcode;
     }
 
+    /** The operator as it is written. */
+    public String displayText() {
+        return switch (this) {
+            case EXP -> "**";
+            case LOGICAL_AND -> "&&";
+            case LOGICAL_OR -> "||";
+            case NULLISH_COALESCING -> "??";
+            default -> token.fixedText();
+        };
+    }
+
     /**
      * The opcode an eager operator applies to its two operands.
      *

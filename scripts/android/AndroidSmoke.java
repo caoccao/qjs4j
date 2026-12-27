@@ -246,6 +246,29 @@ public final class AndroidSmoke {
                     (2.675).toFixed(2) === '2.67' && (0.125).toFixed(2) === '0.13'
                       && (1e-22).toFixed(22) === '0.0000000000000000000001';
                     """);
+            check(context, "JSON parsing and stringify round trip", """
+                    (() => {
+                      const input = '{"items":[1,2,3],"ok":true}';
+                      if (JSON.stringify(JSON.parse(input)) !== input) return false;
+                      try { JSON.parse('{'); } catch (error) { return error instanceof SyntaxError; }
+                    })();
+                    """);
+            check(context, "proxy and bound function call chain", """
+                    (() => {
+                      const target = {value: 40, add(amount) { return this.value + amount; }};
+                      let callable = target.add.bind(target);
+                      for (let i = 0; i < 12; i++) callable = new Proxy(callable, {});
+                      return callable(2) === 42;
+                    })();
+                    """);
+            check(context, "failed call reports callable name", """
+                    (() => {
+                      const named = {call: null};
+                      try { named.call(); } catch (error) {
+                        return error instanceof TypeError && error.message === 'named.call is not a function';
+                      }
+                    })();
+                    """);
             check(context, "Array sort", "[3, 1, 2].sort().join(',') === '1,2,3'");
             check(context, "numeric sort and reduction callbacks", """
                     (() => {

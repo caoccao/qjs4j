@@ -50,12 +50,16 @@ public final class MapConstructor {
      * function, returning a Map where keys are callback results and values are arrays.
      */
     public static JSValue groupBy(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 2 || !JSTypeChecking.isCallable(args[1])) {
-            return context.throwTypeError("not a function");
-        }
-        ElementCallback callback = new ElementCallback(context, args[1]);
-
         JSValue items = JSValue.argumentOrUndefined(args, 0);
+        if (JSTypeChecking.isNullish(items)) {
+            return context.throwTypeError("Map.groupBy called on null or undefined");
+        }
+        JSValue callbackFunction = JSValue.argumentOrUndefined(args, 1);
+        if (!JSTypeChecking.isCallable(callbackFunction)) {
+            return context.throwTypeError(JSCall.describeValue(callbackFunction) + " is not a function");
+        }
+        ElementCallback callback = new ElementCallback(context, callbackFunction);
+
         JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIterator(context, items);
         if (iterator == null) {
             return context.getPendingException();

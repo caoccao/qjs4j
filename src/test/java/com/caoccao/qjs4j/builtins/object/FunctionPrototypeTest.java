@@ -180,6 +180,27 @@ public class FunctionPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCallerBehindNativeFunctions() {
+        // The built-ins that V8 has implemented in C++ leave no frame there, so the script behind them is the caller.
+        assertStringWithJavet(
+                """
+                        new Function(`
+                          var caller;
+                          function callback() { var c = callback.caller; caller = c === null ? 'null' : c.name; return 1; }
+                          function run(call) { try { call(callback); } catch (e) { } return caller; }
+                          return [
+                            function parse(f) { JSON.parse('1', f); }, function stringify(f) { JSON.stringify(1, f); },
+                            function construct(f) { Reflect.construct(f, []); }, function promise(f) { new Promise(f); },
+                            function map(f) { [1].map(f); }, function boundMap(f) { [].map.bind([1])(f); },
+                            function appliedMap(f) { Reflect.apply([].map, [1], [f]); },
+                            function calledMap(f) { [].map.call([1], f); }, function proxiedMap(f) { new Proxy([].map, {}).call([1], f); },
+                            function typed(f) { new Uint8Array({ length: { valueOf: f } }); }, function date(f) { new Date({ valueOf: f }); },
+                            function error(f) { new Error({ toString: f }); }, function call(f) { f.call(); }, function direct(f) { f(); }
+                          ].map(run).join();
+                        `)()""");
+    }
+
+    @Test
     public void testCallerIsASloppyFunctionArrowOrMethod() {
         // A sloppy function, arrow, method or accessor is reported as the caller, as in V8; a strict one is not.
         assertStringWithJavet("""

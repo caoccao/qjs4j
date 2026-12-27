@@ -1260,8 +1260,8 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         // Edge case: out of bounds negative index
         assertPendingRangeError(withMethod.call(-4, 1));
 
-        // Edge case: insufficient arguments
-        assertPendingTypeError(withMethod.call(1));
+        // Edge case: no value
+        assertThat(withMethod.call(1).asArray().orElseThrow().get(1)).isEqualTo(JSUndefined.INSTANCE);
 
         // Edge case: with on null/undefined
         assertPendingTypeError(callBuiltin(ArrayPrototype::with, JSNull.INSTANCE, 0, 1));

@@ -19,9 +19,13 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 final class ForLoopCompiler {
+    /** The variable that V8 passes the elements through, unless the target is an expression. */
+    private static final CallSite ELEMENT = new CallSite(".for", CallSites.Kind.ITERATION);
+
     private ForLoopCompiler() {
     }
 
@@ -176,6 +180,11 @@ final class ForLoopCompiler {
      */
     private static int compileBody(CompilerContext compilerContext, ForEachStatement statement, Pattern pattern,
             boolean lexical) {
+        if (pattern instanceof ArrayPattern) {
+            compilerContext.arrayPatternSite = ELEMENT;
+        } else if (pattern instanceof ObjectPattern) {
+            compilerContext.objectPatternSource = new CallSiteNames.PatternSource(ELEMENT.name(), null, false);
+        }
         if (statement.getLeft() instanceof Expression expression) {
             ExpressionDestructuringAssignmentCompiler.compileIterationTarget(compilerContext, expression);
         } else if (lexical) {
@@ -257,6 +266,11 @@ final class ForLoopCompiler {
 
         int jumpToEnd;
 
+        // V8 puts the step at the position of the variable that gets the element, which gives an array pattern its
+        // value.
+        if (pattern instanceof ArrayPattern) {
+            emitter.emitCallSite(ELEMENT);
+        }
         if (forOfStmt.isAsync()) {
             emitter.emitOpcode(Opcode.FOR_AWAIT_OF_NEXT);
             // An error from awaiting next(), or reading its result, does not close the iterator.
@@ -265,6 +279,7 @@ final class ForLoopCompiler {
             int nextError = emitter.emitJump(Opcode.CATCH);
             emitter.emitOpcode(Opcode.SWAP);
             emitter.emitOpcode(Opcode.AWAIT);
+            emitter.emitOpcode(Opcode.ITERATOR_CHECK_OBJECT);
             emitter.emitOpcodeAtom(Opcode.GET_FIELD2, "done");
             int doneJump = emitter.emitJump(Opcode.IF_TRUE);
             emitter.emitOpcodeAtom(Opcode.GET_FIELD, "value");
@@ -357,14 +372,16 @@ final class ForLoopCompiler {
 
     private static void startIteration(CompilerContext compilerContext, ForEachStatement statement) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        compilerContext.compileExpression(statement.getRight());
+        Expression iterable = statement.getRight();
         if (statement instanceof ForInStatement) {
+            compilerContext.compileExpression(iterable);
             emitter.emitOpcode(Opcode.FOR_IN_START);
         } else {
-            emitter.emitSourcePosition(statement.getRight().getLocation());
-            if (!statement.isAsync()) {
-                emitter.emitCallDescription(CallPrinter.describeNotIterable(statement.getRight()));
-            }
+            CallSiteNames.Role role = statement.isAsync() ? CallSiteNames.Role.ASYNC_LOOP : CallSiteNames.Role.LOOP;
+            compilerContext.callSiteNames.setStatementPosition(iterable.getLocation());
+            compilerContext.callSiteNames.compileIterable(compilerContext, iterable, role);
+            emitter.emitSourcePosition(iterable.getLocation());
+            emitter.emitCallSite(compilerContext.callSiteNames.describeIteration(iterable, role, true));
             emitter.emitOpcode(statement.isAsync() ? Opcode.FOR_AWAIT_OF_START : Opcode.FOR_OF_START);
         }
     }

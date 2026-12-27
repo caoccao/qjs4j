@@ -65,7 +65,8 @@ public final class JSONObject {
      * Check if an object was created by JSON.rawJSON
      */
     public boolean isRawJSONObject(JSObject obj) {
-        return rawJSONObjects.containsKey(obj);
+        // To ask a weak map for its size while it is empty is cheaper than a lookup.
+        return !rawJSONObjects.isEmpty() && rawJSONObjects.containsKey(obj);
     }
 
     /**
@@ -84,12 +85,7 @@ public final class JSONObject {
     }
 
     private JSValue parseText(JSValue[] args) {
-        if (args.length == 0) {
-            return context.throwSyntaxError("\"undefined\" is not valid JSON");
-        }
-
-        JSValue source = args[0];
-        JSString textString = JSTypeConversions.toString(context, source);
+        JSString textString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -108,14 +104,10 @@ public final class JSONObject {
      * [[IsRawJSON]] internal slot.
      */
     public JSValue rawJSON(JSValue thisArg, JSValue[] args) {
-        if (args.length == 0) {
-            return throwRawJSONInvalidJson("undefined");
-        }
-
         // Step 1: Let jsonString be ? ToString(text)
         JSString jsonString;
         try {
-            jsonString = JSTypeConversions.toString(context, args[0]);
+            jsonString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
         } catch (JSVirtualMachineException e) {
             context.restoreVMException(e);
             return JSUndefined.INSTANCE;
@@ -124,33 +116,11 @@ public final class JSONObject {
             return JSUndefined.INSTANCE;
         }
 
-        // Step 2: Throw a SyntaxError if jsonString is the empty String, or if
-        // either the first or last code unit is 0x0009, 0x000A, 0x000D, or 0x0020
-        String text = jsonString.value();
-        if (text.isEmpty()) {
-            return throwRawJSONInvalidValue();
-        }
-        char firstChar = text.charAt(0);
-        char lastChar = text.charAt(text.length() - 1);
-        if (JSONParser.isWhitespace(firstChar) || JSONParser.isWhitespace(lastChar)) {
-            return throwRawJSONUnexpectedToken(firstChar, text);
-        }
-
-        // Step 3: Parse jsonString and validate it is a single JSON value (not object/array)
+        // Steps 2 and 3: a single JSON value that is no object or array, without whitespace around it
         try {
-            char ch = text.charAt(0);
-            // Must not be an object or array
-            if (ch == '{' || ch == '[') {
-                return throwRawJSONUnexpectedToken(ch, text);
-            }
-            if (!new JSONParser(context, text, null).isCompleteValue()) {
-                return throwRawJSONInvalidValue();
-            }
+            new JSONParser(context, jsonString.value(), null).checkRawValue();
         } catch (JSONParser.JSONParseException e) {
-            if ("undefined".equals(text)) {
-                return throwRawJSONInvalidJson(text);
-            }
-            return throwRawJSONInvalidValue();
+            return context.throwSyntaxError(e.getMessage());
         }
 
         // Step 5: Let obj be OrdinaryObjectCreate(null, internalSlotsList)
@@ -186,18 +156,6 @@ public final class JSONObject {
         return JSUndefined.INSTANCE;
     }
 
-    private JSValue throwRawJSONInvalidJson(String text) {
-        return context.throwSyntaxError("\"" + text + "\" is not valid JSON");
-    }
-
-    private JSValue throwRawJSONInvalidValue() {
-        return context.throwSyntaxError("Invalid value for JSON.rawJSON");
-    }
-
-    private JSValue throwRawJSONUnexpectedToken(char token, String text) {
-        return context.throwSyntaxError("Unexpected token '" + token + "', \"" + text + "\" is not valid JSON");
-    }
-
     public static long arrayLength(JSContext context, JSObject array) {
         JSValue value = array.get(JSPropertyKey.LENGTH);
         return context.hasPendingException() ? 0 : JSTypeConversions.toLength(context, value);
@@ -209,30 +167,11 @@ public final class JSONObject {
      * getOwnPropertyDescriptor trap. This follows ES2024 EnumerableOwnPropertyNames.
      */
     public static List<String> getEnumerableStringKeys(JSContext context, JSObject obj) {
-        List<String> keys = new ArrayList<>();
-        if (obj.getClass() == JSObject.class) {
-            // The shape of a plain object has the answer for all keys, and asking runs no script.
-            for (JSPropertyKey key : obj.enumerableKeys()) {
-                context.checkExecutionInterrupt();
-                if (!key.isSymbol()) {
-                    keys.add(key.toPropertyString());
-                }
-            }
-            return keys;
+        List<String> names = new ArrayList<>();
+        for (JSPropertyKey key : JSONStringifier.enumerableKeys(context, obj)) {
+            names.add(key.toPropertyString());
         }
-        List<JSPropertyKey> ownKeys = obj.getOwnPropertyKeys();
-        for (JSPropertyKey key : ownKeys) {
-            context.checkExecutionInterrupt();
-            if (key.isSymbol()) {
-                continue;
-            }
-            if (obj.isOwnPropertyEnumerable(key)) {
-                keys.add(key.toPropertyString());
-            } else if (context.hasPendingException()) {
-                break;
-            }
-        }
-        return keys;
+        return names;
     }
 
 }

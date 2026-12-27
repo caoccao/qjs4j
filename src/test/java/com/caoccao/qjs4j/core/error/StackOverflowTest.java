@@ -98,6 +98,49 @@ public class StackOverflowTest extends BaseJavetTest {
     }
 
     @Test
+    public void testHandlerInOneCallOfARecursion() {
+        // The other calls of the same function are not inside the handler.
+        assertStringWithJavet(
+                """
+                        function f(depth) { if (depth === 0) { try { return f(1); } catch (e) { return 'caught ' + e.name; } } return f(depth + 1); }
+                        f(0)""",
+                """
+                        function f(depth) { if (depth === 50) { try { return f(51); } catch (e) { return depth + e.name; } } return f(depth + 1); }
+                        f(0)""",
+                """
+                        function f(depth) { try { return g(depth); } catch (e) { return depth + e.name; } }
+                        function g(depth) { return depth < 5 ? h(depth + 1) : k(0); }
+                        function h(depth) { return f(depth); }
+                        function k(depth) { return k(depth + 1); }
+                        f(0)""");
+    }
+
+    @Test
+    public void testHandlersInAllCallsOfARecursion() {
+        // The calls at the very end of the stack have no room for a handler, but no more than those are left out.
+        assertBooleanWithJavet("""
+                let calls = 0, handlers = 0;
+                function f() { calls++; try { f(); } finally { handlers++; } }
+                for (let i = 0; i < 20; i++) { try { f(); } catch (e) { if (e.name !== 'RangeError') { throw e; } } }
+                handlers > calls / 2""",
+                """
+                        let calls = 0, handlers = 0;
+                        const object = { get x() { calls++; try { return this.x; } catch (e) { handlers++; throw e; } } };
+                        for (let i = 0; i < 20; i++) { try { object.x; } catch (e) { if (e.name !== 'RangeError') { throw e; } } }
+                        handlers > calls / 2""",
+                """
+                        let calls = 0, handlers = 0;
+                        function f() { calls++; try { [1].forEach(g); } finally { handlers++; } }
+                        function g() { for (const value of [1]) { f(); } }
+                        for (let i = 0; i < 20; i++) { try { f(); } catch (e) { if (e.name !== 'RangeError') { throw e; } } }
+                        handlers > calls / 2""",
+                """
+                        let handlers = 0;
+                        function f() { try { return f(); } catch (e) { handlers++; return e.name === 'RangeError'; } }
+                        f() && handlers === 1""");
+    }
+
+    @Test
     public void testHandlersInTheSameFunction() {
         assertStringWithJavet("""
                 const proxy = new Proxy({}, {});
@@ -131,6 +174,37 @@ public class StackOverflowTest extends BaseJavetTest {
                         const object = { __proto__: proxy, read() { try { return super.x; } catch (e) { return e.name; } } };
                         Object.setPrototypeOf(proxy, proxy);
                         object.read()""");
+    }
+
+    @Test
+    public void testHandlerWithRoomBehindCallsWithout() throws InterruptedException {
+        // Most of the stack goes to flat, which is one call. At some of the depths the script functions that it calls
+        // are too few to give enough of the stack back, so that the first call with room is the one with the handler.
+        List<String> results = new ArrayList<>();
+        Thread thread = new Thread(null, () -> {
+            try (JSRuntime runtime = new JSRuntime(); JSContext smallStackContext = runtime.createContext()) {
+                smallStackContext
+                        .eval("""
+                                function recurse() { recurse(); }
+                                function flatten(array, call) {
+                                  if (call) { return flatten(array, false); }
+                                  try { array.flat(Infinity); return 'flat'; } catch (e) { return e.name; }
+                                }
+                                function run(depth) {
+                                  let array = new Proxy([1], { get(target, key) { if (key === '0') { recurse(); } return target[key]; } });
+                                  for (let i = 0; i < depth; i++) { array = [array]; }
+                                  return flatten(array, true);
+                                }""");
+                for (int depth = 0; depth < 6000; depth += 25) {
+                    results.add(smallStackContext.eval("run(" + depth + ")").toString());
+                }
+            } catch (RuntimeException e) {
+                results.add(e.toString());
+            }
+        }, "small-stack", 512 * 1024);
+        thread.start();
+        thread.join();
+        assertThat(results).hasSize(240).containsOnly("RangeError");
     }
 
     @Test

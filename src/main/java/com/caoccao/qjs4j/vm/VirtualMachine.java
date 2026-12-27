@@ -27,7 +27,6 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.codegen.CompiledLoop;
-import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 import com.caoccao.qjs4j.vm.opcode.GeneratorOpcodes;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
@@ -65,6 +64,8 @@ public final class VirtualMachine {
      * years, so that the deadline reading cannot wrap past the readings before it.
      */
     static final long MAX_EXECUTION_DEADLINE_MILLIS = Long.MAX_VALUE / 2 / 1_000_000L;
+    /** How many functions that call each other in a circle are recognized as a recursion. */
+    private static final int MAX_RECURSION_CYCLE = 8;
     /** The {@link #executionDeadlineNanoTime} of a VM without a deadline. */
     static final long NO_EXECUTION_DEADLINE = Long.MIN_VALUE;
     /**
@@ -93,7 +94,7 @@ public final class VirtualMachine {
     public JSValue lastConstructorThisArg;
     /** The steps that a register plan runs before it gets the code of a {@link CompiledLoop}. */
     public long loopCompilationThreshold;
-    /** The frame whose script called the native function now running, or null; see {@link CallOpcodes}. */
+    /** The frame whose script called the native function now running, or null; see {@link #enterNative}. */
     public StackFrame nativeCallFrame;
     public JSValue pendingException;
     final JSValue[] singleArgBuffer = new JSValue[1]; // Reusable 1-element args buffer
@@ -295,7 +296,7 @@ public final class VirtualMachine {
         for (int i = frame.frameStackBase; i < valueStack.stackTop && !handled; i++) {
             handled = valueStack.stack[i] instanceof JSCatchOffset;
         }
-        pendingException = context.throwStackOverflow(overflow, handled);
+        pendingException = context.throwStackOverflow(overflow, handled && !isRepeatedFurtherOut(frame));
         context.clearPendingException();
     }
 
@@ -398,7 +399,12 @@ public final class VirtualMachine {
             excludedKeys.add(JSPropertyKey.fromValue(context, excludeListValue));
         }
 
-        for (JSPropertyKey key : sourceObject.getOwnPropertyKeys()) {
+        List<JSPropertyKey> keys = sourceObject.getOwnPropertyKeys();
+        if (context.hasPendingException()) {
+            pendingException = context.takePendingException();
+            return;
+        }
+        for (JSPropertyKey key : keys) {
             if (isExcludedPropertyKey(excludedKeys, key)) {
                 continue;
             }
@@ -592,6 +598,23 @@ public final class VirtualMachine {
                 ensureConstantObjectPrototype(nestedObject);
             }
         }
+    }
+
+    /**
+     * Note that the running script calls a native function. The functions that this one calls then have no caller for
+     * the legacy {@code caller} accessor, and no call instruction names them in an error. A function that is
+     * {@linkplain JSNativeFunction#isCallerTransparent() transparent} changes neither.
+     *
+     * @param function
+     *            the native function
+     * @return the value of {@link #nativeCallFrame} to restore after the call
+     */
+    public StackFrame enterNative(JSNativeFunction function) {
+        StackFrame saved = nativeCallFrame;
+        if (!function.isCallerTransparent()) {
+            nativeCallFrame = currentFrame;
+        }
+        return saved;
     }
 
     /**
@@ -1332,12 +1355,19 @@ public final class VirtualMachine {
 
     /**
      * Convert a runtime value to an ECMAScript property key value (string or symbol).
+     *
+     * @throws JSVirtualMachineException
+     *             when the conversion has thrown
      */
     public JSValue toPropertyKeyValue(JSValue rawKey) {
         if (rawKey instanceof JSString || rawKey instanceof JSSymbol) {
             return rawKey;
         }
         JSPropertyKey key = JSPropertyKey.fromValue(context, rawKey);
+        if (context.hasPendingException()) {
+            throw new JSVirtualMachineException("The conversion to a property key has thrown",
+                    context.getPendingException());
+        }
         if (key.isSymbol()) {
             return key.asSymbol();
         }
@@ -1453,6 +1483,21 @@ public final class VirtualMachine {
      */
     public static boolean isGeneratorReturnSignal(JSValue value) {
         return value == GENERATOR_RETURN_SIGNAL;
+    }
+
+    /**
+     * Whether a call further out is at the same place of the same code, which means inside the same handlers: in a
+     * recursion, every call but the outermost one can leave an overflow to the next.
+     */
+    private static boolean isRepeatedFurtherOut(StackFrame frame) {
+        StackFrame outer = frame.getCaller();
+        for (int i = 0; i < MAX_RECURSION_CYCLE && outer != null; i++) {
+            if (outer.bytecode == frame.bytecode && outer.pc == frame.pc) {
+                return true;
+            }
+            outer = outer.getCaller();
+        }
+        return false;
     }
 
     /**

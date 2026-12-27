@@ -133,6 +133,38 @@ public class BuiltinArgumentEdgeCaseTest extends BaseJavetTest {
     }
 
     @Test
+    public void testMissingArguments() {
+        assertStringWithJavet(
+                """
+                        const calls = [
+                            () => [1, 2].with(0), () => [1, 2].with(), () => 'a'.anchor(), () => 'a'.link(), () => 'a'.fontcolor(null), () => Object.hasOwn({ undefined: 1 }), () => Reflect.deleteProperty({}),
+                            () => ({ get undefined() { return 1; } }).__lookupGetter__(), () => BigInt.asIntN(8), () => BigInt.asUintN(), () => new Intl.RelativeTimeFormat('en').format(1),
+                            () => new Intl.RelativeTimeFormat('en').formatToParts(), () => Object.defineProperty({}), () => Object.defineProperty({}, 'a'), () => Object.defineProperty({}, 'a', 1),
+                            () => Reflect.defineProperty({}, 'a'), () => /a/[Symbol.split]().length, () => Array.from(), () => Array.from(null)];
+                        calls.map(call => { try { return typeof call() === 'function' ? 'function' : String(call()); } catch (e) { return `${e.name}: ${e.message}`; } }).join('\\n')""");
+    }
+
+    @Test
+    public void testOrderOfConversions() {
+        assertStringWithJavet(
+                """
+                        const log = [];
+                        const argument = name => ({ [Symbol.toPrimitive]() { log.push(name); return 1; } }), options = name => new Proxy({}, { get(target, key) { log.push(`${name} ${String(key)}`); } });
+                        const target = new Proxy({}, { isExtensible() { log.push('isExtensible'); return true; }, ownKeys() { log.push('ownKeys'); return []; } });
+                        const calls = [
+                            () => new Date(0).setMilliseconds(argument('a'), argument('b')), () => new Date(0).setSeconds(argument('a'), argument('b'), argument('c')),
+                            () => new Date(0).setMinutes(argument('a'), argument('b'), argument('c'), argument('d')), () => new Date(0).setUTCHours(argument('a'), argument('b'), argument('c'), argument('d'), argument('e')),
+                            () => new Date(0).setFullYear(argument('a'), argument('b'), argument('c'), argument('d')), () => Object.defineProperty({}, argument('a'), 1), () => BigInt.asIntN(argument('a')),
+                            () => Intl.NumberFormat.supportedLocalesOf('a', options('b')), () => new Intl.Locale('a', options('b')), () => new Intl.Segmenter('en', 1), () => new Uint8Array(1).toBase64(1),
+                            () => Object.isFrozen(target), () => Object.isSealed(target)];
+                        calls.map(call => {
+                            log.length = 0;
+                            try { call(); } catch (e) { log.push(e.name); }
+                            return log.join();
+                        }).join('\\n')""");
+    }
+
+    @Test
     public void testStringMethodsWithoutArguments() {
         assertStringWithJavet("""
                 JSON.stringify(['abc'.at(), 'abc'.at(undefined), 'abc'.at(-1), ''.at(), 'undefined'.includes(),

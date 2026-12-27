@@ -170,7 +170,11 @@ public final class JSGlobalObject {
          * @see <a href="https://tc39.es/ecma262/#sec-parseint-string-radix">ECMAScript parseInt</a>
          */
         public static JSValue parseInt(JSContext context, JSValue thisArg, JSValue[] args) {
-            return GlobalNumberParser.parseInt(context, args, argumentString(context, args));
+            JSValue value = JSTypeConversions.toPrimitiveNatively(context, JSValue.argumentOrUndefined(args, 0),
+                    JSTypeConversions.PreferredType.STRING);
+            return context.hasPendingException()
+                    ? context.getPendingException()
+                    : GlobalNumberParser.parseInt(context, args, JSTypeConversions.toJavaString(context, value));
         }
 
         private static JSValue testNumber(JSContext context, JSValue[] args, boolean nan) {

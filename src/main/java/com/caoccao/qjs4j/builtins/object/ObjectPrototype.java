@@ -188,22 +188,23 @@ public final class ObjectPrototype {
      * Object.defineProperty(obj, prop, descriptor)
      */
     public static JSValue defineProperty(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 3) {
-            return context.throwTypeError("Object.defineProperty requires 3 arguments");
-        }
-
-        if (!(args[0] instanceof JSObject obj)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject obj)) {
             return context.throwTypeError("Object.defineProperty called on non-object");
         }
 
-        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
-
-        // Parse the descriptor object
-        if (!(args[2] instanceof JSObject descObj)) {
-            return context.throwTypeError("Property descriptor must be an object");
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSValue.argumentOrUndefined(args, 1));
+        if (context.hasPendingException()) {
+            return context.getPendingException();
         }
 
-        JSPropertyDescriptor desc = JSPropertyDescriptor.readDefinition(context, descObj, false);
+        // Parse the descriptor object
+        JSValue attributes = JSValue.argumentOrUndefined(args, 2);
+        if (!(attributes instanceof JSObject descObj)) {
+            return context
+                    .throwTypeError("Property description must be an object: " + JSCall.describeValue(attributes));
+        }
+
+        JSPropertyDescriptor desc = JSPropertyDescriptor.readDefinition(context, descObj);
         if (desc == null) {
             return context.getPendingException();
         }
@@ -338,16 +339,15 @@ public final class ObjectPrototype {
         if (thisArg.isNullOrUndefined()) {
             return context.throwTypeError(method + " called on null or undefined");
         }
-        if (args.length < 1) {
-            return JSUndefined.INSTANCE;
-        }
         JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
         if (obj == null) {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue prop = args[0];
-        JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSValue.argumentOrUndefined(args, 0));
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
 
         // Walk up the prototype chain per spec B.2.2.4
         PrototypeWalk walk = new PrototypeWalk(context);
@@ -380,8 +380,8 @@ public final class ObjectPrototype {
     private static JSValue testOwnProperty(JSContext context, JSValue thisArg, JSValue[] args, boolean enumerableOnly) {
         // ES2024 20.1.3.2:
         // Step 1: Let P be ? ToPropertyKey(V) - BEFORE ToObject
-        JSValue prop = JSValue.argumentOrUndefined(args, 0);
-        JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSTypeConversions.toPrimitiveNatively(context,
+                JSValue.argumentOrUndefined(args, 0), JSTypeConversions.PreferredType.STRING));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -425,7 +425,7 @@ public final class ObjectPrototype {
         }
         return JSTypeChecking.isCallable(toStringMethod)
                 ? JSCall.call(context, toStringMethod, thisArg)
-                : context.throwTypeError("toString is not a function");
+                : JSCall.throwNotFunction(context, toStringMethod);
     }
 
     /**
@@ -452,6 +452,10 @@ public final class ObjectPrototype {
         // Steps 4-14: Determine builtinTag based on internal slots per spec
         String builtinTag;
         // Step 4: Let isArray be ? IsArray(O)
+        if (obj instanceof JSProxy proxy && proxy.isRevoked()) {
+            return context
+                    .throwTypeError("Cannot perform 'Object.prototype.toString' on a proxy that has been revoked");
+        }
         int isArrayResult = JSTypeChecking.isArray(context, obj);
         if (isArrayResult < 0) {
             return context.getPendingException();

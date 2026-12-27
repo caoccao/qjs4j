@@ -187,6 +187,13 @@ final class IntlLocaleList {
 
     static JSValue supportedLocalesOf(JSContext context, JSValue thisArg, JSValue[] args) {
         try {
+            List<String> canonicalLocales = List.of();
+            if (args.length > 0) {
+                canonicalLocales = canonicalizeLocaleList(context, args[0]);
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
+            }
             // Validate and process options argument per SupportedLocales spec
             if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
                 JSValue optionsArg = args[1];
@@ -210,15 +217,9 @@ final class IntlLocaleList {
                 }
             }
             JSArray localesArray = context.createJSArray();
-            if (args.length > 0) {
-                List<String> canonicalLocales = canonicalizeLocaleList(context, args[0]);
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-                for (String localeTag : canonicalLocales) {
-                    if (supportedLocale(localeTag) != null) {
-                        localesArray.push(new JSString(localeTag));
-                    }
+            for (String localeTag : canonicalLocales) {
+                if (supportedLocale(localeTag) != null) {
+                    localesArray.push(new JSString(localeTag));
                 }
             }
             return localesArray;

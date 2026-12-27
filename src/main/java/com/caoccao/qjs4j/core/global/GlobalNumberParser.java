@@ -53,7 +53,7 @@ public final class GlobalNumberParser {
 
     public static JSValue numberConversionError(JSContext context, JSValue value) {
         if (value.isSymbol() || value.isSymbolObject()) {
-            return context.throwTypeError("cannot convert symbol to number");
+            return context.throwTypeError("Cannot convert a Symbol value to a number");
         }
         if (value.isBigInt() || value.isBigIntObject()) {
             return context.throwTypeError("cannot convert bigint to number");
@@ -113,7 +113,11 @@ public final class GlobalNumberParser {
             if (radixValue instanceof JSNumber number) {
                 radix = JSTypeConversions.toInt32(number.value());
             } else {
-                JSValue error = numberConversionError(context, radixValue);
+                radixValue = JSTypeConversions.toPrimitiveNatively(context, radixValue,
+                        JSTypeConversions.PreferredType.NUMBER);
+                JSValue error = context.hasPendingException()
+                        ? context.getPendingException()
+                        : numberConversionError(context, radixValue);
                 if (error != null) {
                     return error;
                 }

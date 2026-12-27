@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 /** Function, constructor and direct eval calls, including tail-call frame replacement. */
@@ -289,6 +290,24 @@ public final class CallOpcodes {
         return false;
     }
 
+    /**
+     * Whether V8 has the conversion of an object to a primitive value that is about to happen in C++: in a built-in
+     * that is implemented there, for the key that {@code in} tests and for the one that an assignment converts. The
+     * error for a {@code Symbol.toPrimitive} that is not callable has another text there.
+     */
+    public static boolean convertsNatively(VirtualMachine vm) {
+        StackFrame frame = vm.currentFrame;
+        if (frame == null || frame == vm.nativeCallFrame) {
+            return false;
+        }
+        return switch (Opcode.fromInt(frame.instructions[frame.pc] & 0xFF)) {
+            case APPLY, APPLY_EVAL, CALL, CALL_CONSTRUCTOR, CALL_METHOD, EVAL, IN, INIT_CTOR, PUT_ARRAY_EL, TAIL_CALL,
+                    TAIL_CALL_METHOD ->
+                true;
+            default -> false;
+        };
+    }
+
     private static void copyArguments(JSStackValue[] stack, int start, JSValue[] args, int count) {
         for (int i = 0; i < count; i++) {
             args[i] = (JSValue) stack[start + i];
@@ -308,22 +327,21 @@ public final class CallOpcodes {
     }
 
     /**
-     * How the TypeError a call or {@code new} with an unusable callee raises names it: as the compiler named the callee
-     * ({@code o.a.b is not a function}), or, for a literal callee, by its value.
+     * V8's TypeError for a call that fails because what it calls is not callable. V8 finds the instruction that the
+     * script has got to and names what that is about, even when the call is made on the way, by a proxy whose trap is
+     * not callable or by a getter: {@code o.f is not a function} for a call or {@code new}, {@code o is not iterable}
+     * where the value was going to be iterated.
+     *
+     * @param vm
+     *            the VM of the running script
+     * @return the message; null when nothing is named there, because no script is running, because a native function
+     *         makes the call, or because the instruction computes something else
      */
-    private static String describeCallee(StackFrame frame, JSValue callee) {
-        String description = frame.bytecode.getMetadata().getCallDescription(frame.pc);
-        if (description != null) {
-            return description;
-        }
-        // Described without running script: a literal's text, or "object" for a value the compiler did not name.
-        if (callee instanceof JSString str) {
-            return "\"" + str.value() + "\"";
-        }
-        if (callee instanceof JSObject) {
-            return "object";
-        }
-        return JSAsyncIterator.describeIteratorResult(callee);
+    public static String describeFailedCall(VirtualMachine vm) {
+        StackFrame frame = vm.currentFrame;
+        return frame == null || frame == vm.nativeCallFrame
+                ? null
+                : frame.bytecode.getMetadata().getCallSites().describeNotFunction(frame.pc);
     }
 
     /** The interpreter has already read the count to locate the callee. Keep a separate C2 profile per arity. */
@@ -338,15 +356,6 @@ public final class CallOpcodes {
                 frame.pc += OpcodeCodes.SIZE_U16;
             }
         }
-    }
-
-    /** Mark the boundary that callbacks observe through the legacy caller accessor. */
-    private static StackFrame enterNative(VirtualMachine vm, JSNativeFunction function) {
-        StackFrame saved = vm.nativeCallFrame;
-        if (!function.isCallerTransparent()) {
-            vm.nativeCallFrame = vm.currentFrame;
-        }
-        return saved;
     }
 
     private static void finishCall(StackFrame frame, int slot, JSValue result) {
@@ -425,13 +434,13 @@ public final class CallOpcodes {
         JSValue result;
         try {
             if (isConstructorCall != 0) {
-                // A `new` with spread arguments names its callee; a super(...) call has no description, and names the
-                // super constructor and the class, as V8 does.
-                String description = frame.bytecode.getMetadata().getCallDescription(pc);
+                // A `new` with spread arguments names its callee; a super(...) call names the super constructor and
+                // the class, as V8 does.
                 if (!JSTypeChecking.isConstructor(functionValue)) {
-                    frame.raiseTypeError(description != null
-                            ? description + " is not a constructor"
-                            : notSuperConstructor(frame, functionValue));
+                    frame.raiseTypeError(
+                            frame.bytecode.getMetadata().getCallSites().getKind(pc) == CallSites.Kind.SUPER_CALL
+                                    ? notSuperConstructor(frame, functionValue)
+                                    : notConstructor(frame, functionValue));
                     frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
@@ -453,7 +462,7 @@ public final class CallOpcodes {
                 } else if (functionValue instanceof JSFunction applyFunction) {
                     result = applyFunction.call(frame.virtualMachine.context, thisArgValue, applyArgs);
                 } else {
-                    frame.raiseTypeError(describeCallee(frame, functionValue) + " is not a function");
+                    frame.raiseTypeError(notFunction(frame, functionValue));
                     frame.finishWithResult(op, sp, JSUndefined.INSTANCE);
                     return;
                 }
@@ -524,7 +533,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, JSValue.NO_ARGS);
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -582,7 +591,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, new JSValue[]{arg0});
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -639,7 +648,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, new JSValue[]{arg0, arg1});
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -699,7 +708,7 @@ public final class CallOpcodes {
             if (function.requiresNew()) {
                 result = missingNew(vm, function);
             } else {
-                StackFrame saved = enterNative(vm, function);
+                StackFrame saved = vm.enterNative(function);
                 try {
                     result = function.call(vm.context, receiver, new JSValue[]{arg0, arg1, arg2});
                 } catch (JSException | JSVirtualMachineException | JSErrorException e) {
@@ -759,10 +768,7 @@ public final class CallOpcodes {
                 virtualMachine.captureHandlerException(e);
             }
         } else {
-            boolean named = frame.bytecode.getMetadata().getCallDescription(frame.pc) != null;
-            frame.raiseTypeError((constructor instanceof JSFunction function && !named
-                    ? function.getName()
-                    : describeCallee(frame, constructor)) + " is not a constructor");
+            frame.raiseTypeError(notConstructor(frame, constructor));
         }
         frame.finishWithResult(op, sp, constructed);
     }
@@ -800,7 +806,7 @@ public final class CallOpcodes {
         if (callee instanceof JSFunction function) {
             return invokeFunction(vm, function, receiver, args, argCount);
         }
-        frame.raiseTypeError(describeCallee(frame, callee) + " is not a function");
+        frame.raiseTypeError(notFunction(frame, callee));
         return JSUndefined.INSTANCE;
     }
 
@@ -815,8 +821,7 @@ public final class CallOpcodes {
 
         if (function instanceof JSBytecodeFunction bytecodeFunc && bytecodeFunc.isClassConstructor()) {
             JSContext errorContext = function.getRealmContext() != null ? function.getRealmContext() : context;
-            virtualMachine.pendingException = errorContext
-                    .throwTypeError("Class constructor " + function.getName() + " cannot be invoked without 'new'");
+            virtualMachine.pendingException = errorContext.throwTypeError(bytecodeFunc.describeMissingNew());
             errorContext.clearPendingException();
             return JSUndefined.INSTANCE;
         }
@@ -854,7 +859,7 @@ public final class CallOpcodes {
         }
         // Direct eval is a call spelled eval(...) whose callee is this realm's %eval% itself.
         boolean directEval = directEvalSyntax && nativeFunc == context.getIntrinsicGlobal(JSKeyword.EVAL);
-        StackFrame saved = directEval ? virtualMachine.nativeCallFrame : enterNative(virtualMachine, nativeFunc);
+        StackFrame saved = directEval ? virtualMachine.nativeCallFrame : virtualMachine.enterNative(nativeFunc);
         try {
             return directEval
                     ? JSGlobalObject.GlobalFunction.eval(context, context, args, true)
@@ -871,6 +876,25 @@ public final class CallOpcodes {
         vm.pendingException = function.throwMissingNew(vm.context);
         vm.context.clearPendingException();
         return JSUndefined.INSTANCE;
+    }
+
+    /** V8's TypeError for {@code new} with what is not a constructor. */
+    private static String notConstructor(StackFrame frame, JSValue callee) {
+        CallSites sites = frame.bytecode.getMetadata().getCallSites();
+        CallSites.Kind kind = sites.getKind(frame.pc);
+        return (kind == null || kind == CallSites.Kind.ARRAY_CALL
+                ? JSCall.describeValue(callee)
+                : sites.getName(frame.pc)) + " is not a constructor";
+    }
+
+    /** V8's TypeError for a call of what is not a function. */
+    private static String notFunction(StackFrame frame, JSValue callee) {
+        CallSites sites = frame.bytecode.getMetadata().getCallSites();
+        if (sites.getKind(frame.pc) == CallSites.Kind.ARRAY_CALL) {
+            return JSCall.describeNotApplicable(callee);
+        }
+        String message = sites.describeNotFunction(frame.pc);
+        return message != null ? message : JSCall.describeNonCallable(callee) + " is not a function";
     }
 
     /**

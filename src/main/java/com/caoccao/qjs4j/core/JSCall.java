@@ -17,10 +17,21 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
+import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
+import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 
 /** The ECMAScript Call operation, including callable proxies. */
 public final class JSCall {
+    /** How much of each end an error message shows of a symbol's description that is too long for it. */
+    private static final int DESCRIPTION_PART = 56;
+    /** How long the description of a symbol can be for an error message to show all of it. */
+    private static final int MAX_DESCRIPTION = 128;
+    /** How many characters of a string an error message shows that names the string as something not callable. */
+    private static final int MAX_STRING_IN_ERROR = 100;
+
     private JSCall() {
     }
 
@@ -61,10 +72,20 @@ public final class JSCall {
         if (callable instanceof JSProxy proxy) {
             return proxy.apply(context, thisArg, args);
         }
+        if (callable instanceof JSNativeFunction function) {
+            // It hides the script from what it calls as if the script had called it directly.
+            VirtualMachine virtualMachine = context.getVirtualMachine();
+            StackFrame caller = virtualMachine.enterNative(function);
+            try {
+                return function.call(context, thisArg, args);
+            } finally {
+                virtualMachine.nativeCallFrame = caller;
+            }
+        }
         if (callable instanceof JSFunction function) {
             return function.call(context, thisArg, args);
         }
-        return context.throwTypeError(describeNonCallable(callable) + " is not a function");
+        return throwNotFunction(context, callable);
     }
 
     public static JSValue callConstructor(JSContext context, JSContext constructorContext, JSFunction function,
@@ -102,6 +123,47 @@ public final class JSCall {
             }
         }
         return result;
+    }
+
+    /**
+     * [[Call]] of a proxy or a bound function. Both go on to their target, which can be one of them again, any number
+     * of times: this is a loop because a script can nest them deeper than the Java stack.
+     *
+     * @param context
+     *            the context of the running code; null to have a proxy find it
+     * @param callable
+     *            the proxy or the bound function
+     * @param thisArg
+     *            the {@code this} of the call
+     * @param args
+     *            the arguments
+     * @return the result; null, or any value, with an exception pending
+     */
+    static JSValue callThroughTargets(JSContext context, JSObject callable, JSValue thisArg, JSValue[] args) {
+        JSContext runningContext = context;
+        JSValue target = callable;
+        while (true) {
+            if (target instanceof JSBoundFunction boundFunction) {
+                args = boundFunction.prependBoundArgs(args);
+                thisArg = boundFunction.getBoundThis();
+                target = boundFunction.getTarget();
+            } else if (target instanceof JSProxy proxy) {
+                runningContext = proxy.resolveExecutionContext(runningContext);
+                if (!proxy.isCallable()) {
+                    return throwNotFunction(runningContext, proxy);
+                }
+                JSValue trap = proxy.getCallTrap(runningContext, "apply");
+                if (runningContext.hasPendingException()) {
+                    return null;
+                }
+                if (trap != null) {
+                    return proxy.callApplyTrap(runningContext, trap, thisArg, args);
+                }
+                target = proxy.getTarget();
+            } else {
+                return call(runningContext, target, thisArg, args);
+            }
+        }
     }
 
     /**
@@ -176,6 +238,51 @@ public final class JSCall {
     }
 
     /**
+     * [[Construct]] of a proxy or a bound function, which goes on to the target as
+     * {@link #callThroughTargets(JSContext, JSObject, JSValue, JSValue[])} does.
+     *
+     * @param context
+     *            the context of the running code
+     * @param constructor
+     *            the proxy or the bound function
+     * @param args
+     *            the arguments
+     * @param newTarget
+     *            the {@code new.target}
+     * @return the new object; null, or any value, with an exception pending
+     */
+    public static JSValue constructThroughTargets(JSContext context, JSObject constructor, JSValue[] args,
+            JSValue newTarget) {
+        JSValue target = constructor;
+        while (true) {
+            if (target instanceof JSBoundFunction boundFunction) {
+                if (!boundFunction.isConstructor()) {
+                    return throwNotConstructor(context, boundFunction);
+                }
+                args = boundFunction.prependBoundArgs(args);
+                if (newTarget == target) {
+                    newTarget = boundFunction.getTarget();
+                }
+                target = boundFunction.getTarget();
+            } else if (target instanceof JSProxy proxy) {
+                if (!proxy.isConstructor()) {
+                    return throwNotConstructor(context, proxy);
+                }
+                JSValue trap = proxy.getCallTrap(context, "construct");
+                if (context.hasPendingException()) {
+                    return null;
+                }
+                if (trap != null) {
+                    return proxy.callConstructTrap(context, trap, args, newTarget);
+                }
+                target = proxy.getTarget();
+            } else {
+                return JSReflectObject.constructWithNewTarget(context, target, args, newTarget);
+            }
+        }
+    }
+
+    /**
      * Name an error the way V8 does without running script: by the {@code name} and {@code message} data properties of
      * an error, or of an object whose {@code toString} is the intrinsic {@code Error.prototype.toString}. A function a
      * script assigned to {@code Error.prototype.toString} does not make an object an error here, as in V8.
@@ -216,7 +323,10 @@ public final class JSCall {
     public static String describeNonCallable(JSValue value) {
         String type = JSTypeChecking.typeof(value);
         if (value instanceof JSString string) {
-            return type + " \"" + string.value() + "\"";
+            String text = string.value();
+            return type + " \""
+                    + (text.length() > MAX_STRING_IN_ERROR ? text.substring(0, MAX_STRING_IN_ERROR) + "<...>" : text)
+                    + "\"";
         }
         if (value instanceof JSNull) {
             return type + " null";
@@ -227,9 +337,28 @@ public final class JSCall {
         return type;
     }
 
+    /** V8's TypeError for {@code Function.prototype.apply} of a value that is not callable. */
+    public static String describeNotApplicable(JSValue value) {
+        return "Function.prototype.apply was called on " + describeValue(value) + ", which is "
+                + (value.isNullOrUndefined()
+                        ? value
+                        : value instanceof JSObject ? "an object" : "a " + JSTypeChecking.typeof(value))
+                + " and not a function";
+    }
+
     /**
-     * Name a proxy the way V8 does without running script: by its target's error description or constructor, and
-     * otherwise as an object, whatever the target's tag; a revoked proxy, which has no target, as {@code null}.
+     * V8's TypeError for a value that should be called but is not callable; see
+     * {@link #throwNotFunction(JSContext, JSValue)}.
+     */
+    public static String describeNotFunction(JSContext context, JSValue value) {
+        String message = CallOpcodes.describeFailedCall(context.getVirtualMachine());
+        return message != null ? message : describeNonCallable(value) + " is not a function";
+    }
+
+    /**
+     * Name a proxy the way V8 does without running script: by its target's source text, error description or
+     * constructor, and otherwise as an object, whatever the target's tag; a revoked proxy, which has no target, as
+     * {@code null}.
      *
      * @param proxy
      *            the proxy
@@ -242,6 +371,9 @@ public final class JSCall {
                 return "null";
             }
             target = targetProxy.getTarget();
+        }
+        if (target instanceof JSFunction function) {
+            return function.getObjectDescriptionForError(true);
         }
         if (target instanceof JSObject object) {
             String description = describeError(object);
@@ -273,7 +405,11 @@ public final class JSCall {
             return error != null ? error : object.getObjectDescriptionForError(true);
         }
         if (value instanceof JSSymbol symbol) {
-            return symbol.toString();
+            String description = symbol.getDescription();
+            return description == null || description.length() <= MAX_DESCRIPTION
+                    ? symbol.toString()
+                    : "Symbol(" + description.substring(0, DESCRIPTION_PART) + "...<omitted>..."
+                            + description.substring(description.length() - DESCRIPTION_PART) + ")";
         }
         return JSTypeConversions.toJavaString(null, value);
     }
@@ -363,5 +499,55 @@ public final class JSCall {
             }
         }
         return false;
+    }
+
+    /** Leave V8's TypeError for a {@code Symbol.species} that is not a constructor. The result is null. */
+    public static JSValue rejectSpecies(JSContext context) {
+        return context.rejectTypeError("object.constructor[Symbol.species] is not a constructor");
+    }
+
+    /**
+     * SpeciesConstructor (ES2024 7.3.22).
+     *
+     * @param context
+     *            the context of the running code
+     * @param object
+     *            the object whose {@code constructor} decides
+     * @param defaultConstructor
+     *            what to return when it names no other constructor
+     * @return the constructor; null with an exception pending
+     */
+    public static JSValue speciesConstructor(JSContext context, JSObject object, JSValue defaultConstructor) {
+        JSValue constructor = object.get(JSPropertyKey.CONSTRUCTOR);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (constructor instanceof JSUndefined) {
+            return defaultConstructor;
+        }
+        if (!(constructor instanceof JSObject constructorObject)) {
+            return context.rejectTypeError("The .constructor property is not an object");
+        }
+        JSValue species = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (JSTypeChecking.isNullish(species)) {
+            return defaultConstructor;
+        }
+        return JSTypeChecking.isConstructor(species) ? species : rejectSpecies(context);
+    }
+
+    /** Throw V8's TypeError for a value that should be constructed but is not a constructor. */
+    public static JSValue throwNotConstructor(JSContext context, JSValue value) {
+        return context.throwTypeError(describeValue(value) + " is not a constructor");
+    }
+
+    /**
+     * Throw V8's TypeError for a value that should be called but is not callable. It names what the script calls or
+     * iterates, or the value when a native function calls it.
+     */
+    public static JSValue throwNotFunction(JSContext context, JSValue value) {
+        return context.throwTypeError(describeNotFunction(context, value));
     }
 }

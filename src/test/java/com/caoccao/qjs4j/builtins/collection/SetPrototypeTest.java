@@ -1139,6 +1139,31 @@ public class SetPrototypeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testSetMethodsReadSizeOfSets() {
+        assertStringWithJavet("""
+                const other = new Set([1]);
+                Object.defineProperty(other, 'size', { get() { return NaN; } });
+                let message;
+                try { new Set([1]).union(other); } catch (e) { message = e.message; }
+                message""");
+    }
+
+    @Test
+    public void testSetMethodsWithInvalidArguments() {
+        assertStringWithJavet(
+                """
+                        const methods = ['difference', 'intersection', 'isDisjointFrom', 'isSubsetOf', 'isSupersetOf', 'symmetricDifference', 'union'];
+                        const has = () => true, keys = () => [][Symbol.iterator]();
+                        const values = [
+                            undefined, null, 1, 'text', Symbol('s'), {}, [], { size: undefined, has, keys }, { size: 'text', has, keys }, { size: NaN, has, keys }, { size: -1, has, keys },
+                            { size: -1.5, has, keys }, { size: -0.5, has, keys }, { size: -Infinity, has, keys }, { size: Infinity, has, keys }, { size: '2', has, keys }, { size: 1n, has, keys },
+                            { size: 1, has: 1, keys }, { size: 1, has, keys: 1 }, { size: 1, has, keys: () => 1 }];
+                        values.flatMap(value => methods.map(method => {
+                            try { return String(new Set([1, 2])[method](value)); } catch (e) { return `${e.name}: ${e.message}`; }
+                        })).join('\\n')""");
+    }
+
+    @Test
     void testSetSymbolIteratorIsValues() {
         // Symbol.iterator must also be the same object
         assertBooleanWithJavet("Set.prototype[Symbol.iterator] === Set.prototype.values");
@@ -1216,5 +1241,4 @@ public class SetPrototypeTest extends BaseJavetTest {
                 "var s = new Set(); s.add(-0); s.add(1); s.size");
         assertBooleanWithJavet("var s = new Set([0, 1]); s.has(1)", "var s = new Set([-0, 1]); s.has(1)");
     }
-
 }

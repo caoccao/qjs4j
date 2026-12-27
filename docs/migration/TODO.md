@@ -70,21 +70,28 @@ deliberate limit.
   has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
 - A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
   array-like, as the specification has it. V8 calls the iterator or reads the length first.
-- A `for…in` loop over an object that inherits from a proxy includes the keys of the proxy's prototypes, as the
-  specification has it. V8 leaves out what is behind the first proxy unless the loop is over a proxy. Where that chain
-  is endless, qjs4j throws the `RangeError` that V8 throws for the proxy itself.
 - `Math` functions other than `sinh`, `cosh` and `tanh` can differ from V8's correctly rounded
   results in the last digit, which the specification leaves open.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
-- `JSON.parse` error messages and `console` string quoting/layout differ from V8's wording.
-- `super()` with a non-constructor parent and `Reflect.construct` with a non-constructor target
-  report QuickJS-style messages, not V8's `Super constructor … is not a constructor`.
+- `console` string quoting/layout differs from V8's.
+- V8 names what is not callable or iterable by the position in the source at which the script has failed. qjs4j follows
+  its rules, with two exceptions. For a `yield*` inside a larger expression, V8 also prints the rest of that expression:
+  `yield* (intermediate value).y is not iterable` for `(yield* x).y`. And where V8 leaves out a read of a variable
+  because it has just read it, as in `[a] = (o, o)`, it finds a name that qjs4j does not.
+- Many texts of errors for a receiver or an argument of the wrong type differ from V8's, such as `this is not a Date
+  object.` for `Date.prototype.getDate.call({})`. The error types are the same.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
   follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a
   `SuppressedError` of its error suppressing itself; its `AsyncDisposableStack` calls it once.
 
+---
+
+## Known Divergences from the Specification
+
+- A `for…in` loop over an object that inherits from a proxy leaves out the keys behind the first proxy of the prototype
+  chain, unless the object is a proxy itself. The specification includes them; V8 does the same as qjs4j.
 
 ---
 

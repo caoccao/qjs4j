@@ -28,8 +28,7 @@ public abstract class JSKeyedCollection extends JSObject {
 
     public final JSValue forEach(JSContext context, JSValue[] args) {
         if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            String name = this instanceof JSMap ? JSMap.NAME : JSSet.NAME;
-            return context.throwTypeError(name + ".prototype.forEach requires a function");
+            return JSCall.throwNotFunction(context, JSValue.argumentOrUndefined(args, 0));
         }
         JSValue callback = args[0];
         JSValue receiver = JSValue.argumentOrUndefined(args, 1);

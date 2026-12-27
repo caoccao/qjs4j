@@ -44,6 +44,8 @@ public class UnusedDeclarationTest {
             "throwAggregateError", "throwEvalError",
             // What a host reads from the objects a script hands it.
             "getWeakReference", "isCollected", "getErrors", "getSuppressed",
+            // JSTypeChecking, for the arguments of a host's native functions.
+            "requireFunction",
             // Float16 mirrors the constants of Float.
             "LOWEST_VALUE", "MAX_EXPONENT", "MIN_EXPONENT");
     private static final Pattern CONSTANT = Pattern.compile(

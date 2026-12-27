@@ -297,15 +297,15 @@ public final class DatePrototype {
     }
 
     public static JSValue setHours(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_HOURS, FIELD_TIMEZONE_OFFSET, true);
+        return setDateField(context, thisArg, args, FIELD_HOURS, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MILLISECONDS, FIELD_TIMEZONE_OFFSET, true);
+        return setDateField(context, thisArg, args, FIELD_MILLISECONDS, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setMinutes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MINUTES, FIELD_TIMEZONE_OFFSET, true);
+        return setDateField(context, thisArg, args, FIELD_MINUTES, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setMonth(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -313,7 +313,7 @@ public final class DatePrototype {
     }
 
     public static JSValue setSeconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_SECONDS, FIELD_TIMEZONE_OFFSET, true);
+        return setDateField(context, thisArg, args, FIELD_SECONDS, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setTime(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -351,15 +351,15 @@ public final class DatePrototype {
     }
 
     public static JSValue setUTCHours(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_HOURS, FIELD_TIMEZONE_OFFSET, false);
+        return setDateField(context, thisArg, args, FIELD_HOURS, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setUTCMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MILLISECONDS, FIELD_TIMEZONE_OFFSET, false);
+        return setDateField(context, thisArg, args, FIELD_MILLISECONDS, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setUTCMinutes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MINUTES, FIELD_TIMEZONE_OFFSET, false);
+        return setDateField(context, thisArg, args, FIELD_MINUTES, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setUTCMonth(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -367,7 +367,7 @@ public final class DatePrototype {
     }
 
     public static JSValue setUTCSeconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_SECONDS, FIELD_TIMEZONE_OFFSET, false);
+        return setDateField(context, thisArg, args, FIELD_SECONDS, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setYear(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -450,7 +450,7 @@ public final class DatePrototype {
         }
         return JSTypeChecking.isCallable(method)
                 ? JSCall.call(context, method, obj)
-                : context.throwTypeError("object needs toISOString method");
+                : context.throwTypeError("toISOString is not a function");
     }
 
     public static JSValue toLocaleDateString(JSContext context, JSValue thisArg, JSValue[] args) {

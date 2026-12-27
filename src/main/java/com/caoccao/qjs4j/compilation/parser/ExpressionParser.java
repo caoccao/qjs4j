@@ -86,10 +86,10 @@ final class ExpressionParser extends GrammarProduction {
     }
 
     private Expression parseConditionalExpression() {
+        SourceLocation location = tokens.getLocation();
         Expression test = parseLogicalOrExpression();
 
-        if (tokens.match(TokenType.QUESTION)) {
-            SourceLocation location = tokens.consumeLocation();
+        if (tokens.consumeIf(TokenType.QUESTION)) {
             boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
             parserContext.inOperatorAllowed = true;
             Expression consequent = parseAssignmentExpression();
@@ -97,7 +97,9 @@ final class ExpressionParser extends GrammarProduction {
             tokens.expect(TokenType.COLON);
             Expression alternate = parseAssignmentExpression();
 
-            return new ConditionalExpression(test, consequent, alternate, location);
+            return new ConditionalExpression(test, consequent, alternate,
+                    alternate instanceof ConditionalExpression && !parserContext.isParenthesizedExpression(alternate),
+                    location);
         }
 
         return test;
@@ -192,7 +194,9 @@ final class ExpressionParser extends GrammarProduction {
             // Parse CoalesceExpression: left ?? right ?? ...
             // Cannot mix with || or && (ES2020 spec)
             do {
-                SourceLocation location = tokens.consumeLocation();
+                tokens.advance();
+                // V8 locates this operator, unlike the others, at its right operand.
+                SourceLocation location = tokens.getLocation();
                 Expression right = parseBinaryExpression(BinaryOperator.Precedence.BIT_OR.level);
                 left = new BinaryExpression(BinaryOperator.NULLISH_COALESCING, left, right, location);
             } while (tokens.match(TokenType.NULLISH_COALESCING));

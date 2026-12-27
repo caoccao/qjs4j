@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.ArrayExpression;
 import com.caoccao.qjs4j.compilation.ast.Expression;
+import com.caoccao.qjs4j.compilation.ast.InvocationExpression;
 import com.caoccao.qjs4j.compilation.ast.SpreadElement;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
@@ -41,7 +42,7 @@ final class ArrayExpressionCompiler {
     }
 
     static void compile(CompilerContext context, ArrayExpression expression) {
-        emitArray(context, expression.getElements(), false);
+        emitArray(context, expression.getElements(), null);
     }
 
     /**
@@ -50,14 +51,14 @@ final class ArrayExpressionCompiler {
      * stack. The others are defined at an index. A spread that finds a value not iterable reports V8's message: the
      * expression in an array literal, a fixed text in an argument list.
      *
-     * @param arguments
-     *            whether the elements are a call's arguments
+     * @param call
+     *            the call that the elements are the arguments of, or null
      */
-    static void emitArray(CompilerContext context, List<Expression> elements, boolean arguments) {
+    static void emitArray(CompilerContext context, List<Expression> elements, InvocationExpression call) {
         BytecodeEmitter emitter = context.emitter;
         int size = elements.size();
         int created = 0;
-        while (created < size && staysOnStack(elements.get(created), created, arguments)) {
+        while (created < size && staysOnStack(elements.get(created), created, call != null)) {
             context.compileExpression(elements.get(created));
             created++;
         }
@@ -84,11 +85,18 @@ final class ArrayExpressionCompiler {
                     emitter.emitOpcode(Opcode.INC);
                     endsInHole = true;
                 } else if (element instanceof SpreadElement spread) {
-                    context.compileExpression(spread.getArgument());
-                    emitter.emitSourcePosition(spread.getArgument().getLocation());
-                    emitter.emitCallDescription(arguments
-                            ? "Spread syntax requires ...iterable[Symbol.iterator] to be a function"
-                            : CallPrinter.describeNotIterable(spread.getArgument()));
+                    Expression iterable = spread.getArgument();
+                    if (call != null) {
+                        boolean passed = !InvocationCompiler.passesArray(call);
+                        context.compileExpression(iterable);
+                        emitter.emitSourcePosition((passed ? call : iterable).getLocation());
+                        context.callSiteNames.nameSpreadArgument(iterable, passed);
+                    } else {
+                        context.callSiteNames.compileIterable(context, iterable, CallSiteNames.Role.ITERATION);
+                        emitter.emitSourcePosition(iterable.getLocation());
+                        emitter.emitCallSite(
+                                CallPrinter.printIterable(iterable, ExpressionPositions.of(iterable), false));
+                    }
                     emitter.emitOpcode(Opcode.APPEND);
                 } else {
                     context.compileExpression(element);

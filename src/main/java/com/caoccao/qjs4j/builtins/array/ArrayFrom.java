@@ -74,10 +74,9 @@ final class ArrayFrom {
     }
 
     private static JSValue finish(JSContext context, JSObject target, long length) {
-        if (!target.setWithResult(JSPropertyKey.LENGTH, JSNumber.of(length)) && !context.hasPendingException()) {
-            return context.throwTypeError("Cannot set property length of result object");
-        }
-        return context.hasPendingException() ? context.getPendingException() : target;
+        return ArrayMutation.setOrThrow(context, target, JSPropertyKey.LENGTH, JSNumber.of(length))
+                ? target
+                : context.getPendingException();
     }
 
     static JSValue from(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -91,6 +90,9 @@ final class ArrayFrom {
             mapFn = args[1];
         }
         JSValue mapThisArg = JSValue.argumentOrUndefined(args, 2);
+        if (items.isNullOrUndefined()) {
+            return JSIteratorHelper.throwNotIterable(context, items);
+        }
         JSObject itemsObject = ArrayPrototype.toObjectChecked(context, items);
         if (itemsObject == null || context.hasPendingException()) {
             return context.getPendingException();

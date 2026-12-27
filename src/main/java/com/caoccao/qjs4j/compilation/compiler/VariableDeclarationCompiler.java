@@ -72,6 +72,9 @@ final class VariableDeclarationCompiler {
                 continue;
             }
 
+            if (declarator.getInit() != null) {
+                compilerContext.callSiteNames.setStatementPosition(declarator.getInitLocation());
+            }
             if (varDecl.getKind() == VariableKind.VAR && declarator.getId() instanceof Identifier identifier) {
                 WithReference reference = WithReference.find(compilerContext, identifier.getName());
                 if (reference != null) {
@@ -84,16 +87,20 @@ final class VariableDeclarationCompiler {
             }
 
             // Compile the initializer. Of a let without one, which the parser allows for a name only, it is undefined.
-            if (declarator.getInit() != null) {
+            if (declarator.getInit() != null && declarator.getId() instanceof ArrayPattern) {
+                compilerContext.callSiteNames.compileIterable(compilerContext, declarator.getInit(),
+                        CallSiteNames.Role.ITERATION);
+            } else if (declarator.getInit() != null) {
                 ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
             // Assign to pattern (handles Identifier, ObjectPattern, ArrayPattern)
             if (declarator.getId() instanceof ArrayPattern) {
-                compilerContext.arrayPatternNotIterable = CallPrinter.describeNotIterable(declarator.getInit());
+                compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeDeclaredArray(declarator);
             } else if (declarator.getId() instanceof ObjectPattern) {
-                compilerContext.objectPatternSource = CallPrinter.describeSource(declarator.getInit());
+                compilerContext.objectPatternSource = new CallSiteNames.PatternSource(
+                        CallPrinter.print(declarator.getInit()), null, false);
             }
             if (varDecl.getKind() == VariableKind.VAR) {
                 PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());

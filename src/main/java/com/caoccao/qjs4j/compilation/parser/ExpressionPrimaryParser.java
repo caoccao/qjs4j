@@ -35,14 +35,35 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         super(parserContext);
     }
 
+    /**
+     * Where a call is, for stack traces and errors: at the name right before its arguments, as V8 has it, whether that
+     * is a variable or a property, or else at the parenthesis.
+     *
+     * @param callee
+     *            the callee
+     * @param parenthesis
+     *            the location of the opening parenthesis
+     */
+    private SourceLocation callLocation(Expression callee, SourceLocation parenthesis) {
+        if (parserContext.isParenthesizedExpression(callee)) {
+            return parenthesis;
+        }
+        if (callee instanceof Identifier) {
+            return callee.getLocation();
+        }
+        return callee instanceof MemberExpression member && !member.isComputed()
+                && member.getProperty() instanceof Identifier name
+                && !ParserContext.isAlwaysReservedIdentifierName(name.getName()) ? name.getLocation() : parenthesis;
+    }
+
     private boolean continuesOptionalChain(Expression base) {
         return base.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(base);
     }
 
     private CallExpression createCallExpression(Expression callee, List<Expression> arguments, boolean optional,
             SourceLocation location) {
-        boolean partOfOptionalChain = optional || continuesOptionalChain(callee);
-        CallExpression callExpression = new CallExpression(callee, arguments, optional, partOfOptionalChain, location);
+        CallExpression callExpression = new CallExpression(callee, arguments, optional, continuesOptionalChain(callee),
+                location);
         if (callExpression.isDirectEvalCall()) {
             parserContext.recordDirectEvalCall(location.offset());
         }
@@ -51,8 +72,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
 
     private MemberExpression createMemberExpression(Expression object, Expression property, boolean computed,
             boolean optional, SourceLocation location) {
-        boolean partOfOptionalChain = optional || continuesOptionalChain(object);
-        return new MemberExpression(object, property, computed, optional, partOfOptionalChain, location);
+        return new MemberExpression(object, property, computed, optional, continuesOptionalChain(object), location);
     }
 
     /**
@@ -76,7 +96,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         }
         parserContext.awaitIsIdentifier |= enclosingAwaitIsIdentifier;
         parserContext.rejectShorthandInitializer();
-        return createCallExpression(async, arguments, false, location);
+        return createCallExpression(async, arguments, false, async.getLocation());
     }
 
     private List<Expression> parseCallArguments() {
@@ -115,6 +135,8 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     private Expression parseCallChain(Expression expr) {
+        // V8 locates a property at its name before the first call or optional link of a chain, and at its dot after it.
+        boolean member = !(expr instanceof CallExpression) || parserContext.isParenthesizedExpression(expr);
         while (true) {
             switch (tokens.current().type()) {
                 case TEMPLATE_SPAN, TEMPLATE_TAIL -> {
@@ -128,13 +150,17 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                         throw new JSSyntaxErrorException("Unexpected token '('");
                     }
                     expr = parseCallSuffix(expr);
+                    member = false;
                 }
-                case OPTIONAL_CHAINING -> expr = parseOptionalLink(expr);
-                case DOT, LBRACKET -> {
-                    expr = tokens.match(TokenType.DOT)
-                            ? parseNamedMember(expr, tokens.consumeLocation())
-                            : parseComputedMember(expr, false, tokens.getLocation());
+                case OPTIONAL_CHAINING -> {
+                    expr = parseOptionalLink(expr);
+                    member = false;
                 }
+                case DOT -> {
+                    SourceLocation dot = tokens.consumeLocation();
+                    expr = parseNamedMember(expr, member ? tokens.getLocation() : dot);
+                }
+                case LBRACKET -> expr = parseComputedMember(expr, false, tokens.getLocation());
                 default -> {
                     return expr;
                 }
@@ -153,7 +179,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     private Expression parseCallSuffix(Expression callee) {
-        SourceLocation location = tokens.getLocation();
+        SourceLocation location = callLocation(callee, tokens.getLocation());
         return createCallExpression(callee, parseCallArguments(), false, location);
     }
 

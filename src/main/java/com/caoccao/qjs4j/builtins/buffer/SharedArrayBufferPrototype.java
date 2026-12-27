@@ -73,6 +73,10 @@ public final class SharedArrayBufferPrototype {
         if (!(thisArg instanceof JSSharedArrayBuffer buffer)) {
             return context.throwTypeError("SharedArrayBuffer.prototype.grow called on non-SharedArrayBuffer");
         }
+        if (!buffer.isGrowable()) {
+            return context.throwTypeError("Method SharedArrayBuffer.prototype.grow called on incompatible receiver "
+                    + JSCall.describeValue(buffer));
+        }
 
         long newByteLength;
         try {

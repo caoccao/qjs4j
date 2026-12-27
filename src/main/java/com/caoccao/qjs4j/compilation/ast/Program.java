@@ -96,8 +96,9 @@ public final class Program extends ASTNode {
 
     /**
      * The sorted source offsets of the program's direct eval calls — calls, not optional, whose callee is the
-     * identifier {@code eval} — as the parser found them, including those inside template substitutions; null when the
-     * program was not built by the parser and they are unknown.
+     * identifier {@code eval} — as the parser found them, each at its name, or at its opening parenthesis when the name
+     * is in parentheses, including those inside template substitutions; null when the program was not built by the
+     * parser and they are unknown.
      */
     public int[] getDirectEvalCallOffsets() {
         return directEvalCallOffsets;

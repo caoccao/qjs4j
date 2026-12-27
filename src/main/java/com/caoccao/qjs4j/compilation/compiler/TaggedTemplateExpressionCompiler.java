@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.List;
@@ -36,6 +37,7 @@ final class TaggedTemplateExpressionCompiler {
         // 1. A template object (array-like) with cooked strings and a 'raw' property
         // 2. The values of the substitutions as additional arguments
 
+        String callee = CallPrinter.print(taggedTemplate.getTag());
         TemplateLiteral template = taggedTemplate.getQuasi();
         List<Expression> expressions = template.getExpressions();
 
@@ -43,7 +45,7 @@ final class TaggedTemplateExpressionCompiler {
         if (taggedTemplate.getTag() instanceof MemberExpression memberExpr) {
             // For method calls: obj.method`template`
             // We need to preserve obj as the 'this' value: Stack: -> receiver function
-            InvocationCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false);
+            InvocationCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false, null, callee);
 
             // SWAP converts obj/func to func/obj for CallOpcodes.call and locks property chain
             emitter.emitOpcode(Opcode.SWAP);
@@ -72,7 +74,8 @@ final class TaggedTemplateExpressionCompiler {
         // Call the tag function
         // argCount = 1 (template array) + number of expressions
         int argCount = 1 + expressions.size();
-        emitter.emitCallDescription(CallPrinter.describeCallee(taggedTemplate.getTag()));
+        emitter.emitSourcePosition(taggedTemplate.getLocation());
+        compilerContext.callSiteNames.nameCall(taggedTemplate, callee, CallSites.Kind.CALL);
         boolean isMethodCall = taggedTemplate.getTag() instanceof MemberExpression;
         if (isMethodCall) {
             emitter.emitOpcodeU16(isTailCall ? Opcode.TAIL_CALL_METHOD : Opcode.CALL_METHOD, argCount);

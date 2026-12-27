@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.runtime;
 
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSArrayBuffer;
+import com.caoccao.qjs4j.core.JSCall;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSDate;
 import com.caoccao.qjs4j.core.JSError;
@@ -120,7 +121,7 @@ public final class JSValueFactory {
 
         // Step 8: If IsConstructor(C) is false, throw a TypeError exception
         if (!JSTypeChecking.isConstructor(ctor)) {
-            return context.throwTypeError("Species constructor is not a constructor");
+            return JSCall.rejectSpecies(context);
         }
 
         // Step 9: Return ? Construct(C, « length »)

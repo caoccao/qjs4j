@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of JavaScript Function.prototype methods. Based on ES2020 Function.prototype specification.
  */
 public final class FunctionPrototype {
+    private static final JSString BOUND = new JSString("bound ");
     public static final JSNativeCallback CALL = (JSNativeCallback.Forward) FunctionPrototype::call;
 
     /**
@@ -32,7 +33,7 @@ public final class FunctionPrototype {
         // Following QuickJS: proxies to functions should work with Function.prototype.apply
 
         if (!JSTypeChecking.isCallable(thisArg)) {
-            return context.throwTypeError("Function.prototype.apply called on non-function");
+            return throwNotFunction(context, "apply", thisArg);
         }
 
         // First argument is the 'this' value for the called function
@@ -97,16 +98,16 @@ public final class FunctionPrototype {
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
-        String targetName;
-        if (targetNameValue instanceof JSString nameStr) {
-            targetName = nameStr.value();
-        } else {
-            targetName = "";
+        JSString boundName = BOUND;
+        if (targetNameValue instanceof JSString targetName) {
+            if (targetName.length() > JSString.MAX_LENGTH - BOUND.length()) {
+                return context.throwRangeError("Invalid string length");
+            }
+            boundName = JSString.concat(BOUND, targetName);
         }
-        String boundName = "bound " + targetName;
 
         // Create bound function with computed length and name
-        JSBoundFunction boundFunc = new JSBoundFunction(target, boundThis, boundArgs, computedLength, boundName);
+        JSBoundFunction boundFunc = JSBoundFunction.create(target, boundThis, boundArgs, computedLength, boundName);
         boundFunc.setPrototype(targetPrototype);
         return boundFunc;
     }
@@ -123,7 +124,7 @@ public final class FunctionPrototype {
      */
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!JSTypeChecking.isCallable(thisArg)) {
-            return context.throwTypeError("Function.prototype.call called on non-function");
+            return throwNotFunction(context, "call", thisArg);
         }
         JSValue receiver = JSValue.argumentOrUndefined(args, 0);
         JSValue[] arguments = new JSValue[Math.max(0, args.length - 1)];
@@ -188,6 +189,27 @@ public final class FunctionPrototype {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         boolean result = JSCall.ordinaryHasInstance(context, thisArg, value);
         return context.hasPendingException() ? context.getPendingException() : JSBoolean.valueOf(result);
+    }
+
+    /**
+     * Throw V8's TypeError for a method that calls its receiver when the receiver is not callable. Reflect.apply
+     * reports it for Function.prototype.apply, too.
+     *
+     * @param context
+     *            the context of the running code
+     * @param method
+     *            the method's name
+     * @param value
+     *            the value that is not callable
+     * @return the error
+     */
+    public static JSValue throwNotFunction(JSContext context, String method, JSValue value) {
+        String type = JSTypeChecking.typeof(value);
+        String kind = value instanceof JSUndefined || value instanceof JSNull
+                ? value.toString()
+                : (value instanceof JSObject ? "an " : "a ") + type;
+        return context.throwTypeError("Function.prototype." + method + " was called on " + JSCall.describeValue(value)
+                + ", which is " + kind + " and not a function");
     }
 
     /**

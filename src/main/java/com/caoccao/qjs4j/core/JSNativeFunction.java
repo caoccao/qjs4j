@@ -183,9 +183,9 @@ public final class JSNativeFunction extends JSFunction {
 
     /**
      * Whether a function this one calls sees its caller through it, for the legacy {@code caller} accessor: true for
-     * the built-ins that only forward a call, {@code Function.prototype.call} and {@code apply}, {@code Reflect.apply}
-     * and an indirect {@code eval}, as in V8. Any other native function is the caller's boundary, and the function it
-     * calls has no caller.
+     * the built-ins that only forward a call, such as {@code Function.prototype.call} and an indirect {@code eval}, and
+     * for those that V8 has implemented in C++, such as {@code JSON.parse}. They leave no JavaScript frame there. Any
+     * other native function is the caller's boundary, and the function it calls has no caller.
      *
      * @return true when transparent
      */
@@ -217,6 +217,12 @@ public final class JSNativeFunction extends JSFunction {
 
     public boolean requiresNew() {
         return requiresNew;
+    }
+
+    @Override
+    public void setConstructorType(JSConstructorType type) {
+        super.setConstructorType(type);
+        callerTransparent |= type != null && !type.hidesCaller();
     }
 
     /**

@@ -26,11 +26,8 @@ final class ArraySpecies {
     }
 
     private static boolean appendConcat(JSContext context, JSObject target, long index, JSValue value) {
-        if (target instanceof JSArray array) {
-            array.set(index, value);
-            return !context.hasPendingException();
-        }
-        return define(context, target, index, value);
+        return target instanceof JSArray array && index <= Integer.MAX_VALUE
+                && array.setDenseElement((int) index, value) || define(context, target, index, value);
     }
 
     static JSValue concat(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -102,13 +99,10 @@ final class ArraySpecies {
         }
 
         // Step 5: Set length
-        if (resultArr != null) {
+        if (resultArr != null && resultArr.isLengthWritable()) {
             resultArr.setLength(resultIndex);
-        } else {
-            resultObj.set(JSPropertyKey.LENGTH, JSNumber.of(resultIndex));
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
+        } else if (!ArrayMutation.setOrThrow(context, resultObj, JSPropertyKey.LENGTH, JSNumber.of(resultIndex))) {
+            return context.getPendingException();
         }
         return resultObj;
     }
@@ -125,11 +119,12 @@ final class ArraySpecies {
     }
 
     static boolean define(JSContext context, JSObject target, long index, JSValue value) {
-        if (target.createDataProperty(JSPropertyKey.fromIndexString(index), value)) {
+        JSPropertyKey key = JSPropertyKey.fromIndexString(index);
+        if (target.createDataProperty(key, value)) {
             return true;
         }
         if (!context.hasPendingException()) {
-            context.throwTypeError("Cannot define property " + index);
+            target.throwDefinePropertyFailure(context, key);
         }
         return false;
     }
@@ -180,7 +175,7 @@ final class ArraySpecies {
         JSValue callbackThis = JSUndefined.INSTANCE;
         if (map) {
             if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-                return context.throwTypeError("Array.prototype.flatMap requires a callback function");
+                return JSCall.throwNotFunction(context, JSValue.argumentOrUndefined(args, 0));
             }
             mapper = args[0];
             callbackThis = JSValue.argumentOrUndefined(args, 1);

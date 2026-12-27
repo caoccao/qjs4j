@@ -372,20 +372,16 @@ public final class ObjectConstructor {
      * function.
      */
     public static JSValue groupBy(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 2) {
-            return context.throwTypeError("Object.groupBy requires 2 arguments");
+        JSValue items = JSValue.argumentOrUndefined(args, 0);
+        if (JSTypeChecking.isNullish(items)) {
+            return context.throwTypeError("Object.groupBy called on null or undefined");
         }
 
-        JSValue items = args[0];
-        if (items.isNullOrUndefined()) {
-            return context.throwTypeError("Cannot read properties of "
-                    + (items instanceof JSNull ? "null" : "undefined") + " (reading 'Symbol(Symbol.iterator)')");
+        JSValue callback = JSValue.argumentOrUndefined(args, 1);
+        if (!JSTypeChecking.isCallable(callback)) {
+            return context.throwTypeError(JSCall.describeValue(callback) + " is not a function");
         }
-
-        if (!JSTypeChecking.isCallable(args[1])) {
-            return context.throwTypeError("Second argument must be a function");
-        }
-        return ObjectEntries.collect(context, items, args[1]);
+        return ObjectEntries.collect(context, items, callback);
     }
 
     /**
@@ -396,12 +392,9 @@ public final class ObjectConstructor {
     }
 
     private static JSValue hasOwnKey(JSContext context, JSObject obj, JSValue[] args) {
-        if (args.length < 2) {
-            return JSBoolean.FALSE;
-        }
-
         // Step 2: Let P be ? ToPropertyKey(property) - supports symbols
-        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSTypeConversions.toPrimitiveNatively(context,
+                JSValue.argumentOrUndefined(args, 1), JSTypeConversions.PreferredType.STRING));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -572,20 +565,17 @@ public final class ObjectConstructor {
      * Object.setPrototypeOf(obj, prototype) ES2020 19.1.2.18 Sets the prototype of a specified object.
      */
     public static JSValue setPrototypeOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 2) {
-            return context.throwTypeError("Object.setPrototypeOf requires 2 arguments");
-        }
-
         // ES2024 step 1: RequireObjectCoercible(O) - throw for null/undefined
-        JSValue objValue = args[0];
+        JSValue objValue = JSValue.argumentOrUndefined(args, 0);
         if (objValue.isNullOrUndefined()) {
-            return context.throwTypeError("Object.setPrototypeOf called on non-object");
+            return context.throwTypeError("Object.setPrototypeOf called on null or undefined");
         }
 
-        JSValue protoValue = args[1];
+        JSValue protoValue = JSValue.argumentOrUndefined(args, 1);
         // Step 2: If proto is not Object and not null, throw TypeError
         if (!(protoValue instanceof JSObject) && !(protoValue instanceof JSNull)) {
-            return context.throwTypeError("Object prototype may only be an Object or null");
+            return context.throwTypeError(
+                    "Object prototype may only be an Object or null: " + JSCall.describeValue(protoValue));
         }
 
         // Step 3: If O is not Object, return O (primitives)
@@ -601,7 +591,7 @@ public final class ObjectConstructor {
      * JSPropertyDescriptor, using HasProperty + Get.
      */
     static JSPropertyDescriptor toPropertyDescriptor(JSContext context, JSObject descObj) {
-        return JSPropertyDescriptor.readDefinition(context, descObj, false);
+        return JSPropertyDescriptor.readDefinition(context, descObj);
     }
 
     /**

@@ -37,8 +37,8 @@ enum PromiseCombinator {
     }
 
     JSValue apply(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError(methodName + " called on non-constructor");
+        if (!(thisArg instanceof JSObject)) {
+            return context.throwTypeError(methodName + " called on non-object");
         }
 
         PromiseCapability promiseCapability = PromiseCapability.create(context, thisArg);
@@ -46,9 +46,11 @@ enum PromiseCombinator {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue promiseResolve = getCallableProperty(context, thisArg, JSPropertyKey.RESOLVE,
-                " resolve is not callable");
-        if (promiseResolve == null) {
+        JSValue promiseResolve = callGet(context, thisArg, JSPropertyKey.RESOLVE);
+        if (!context.hasPendingException() && !JSTypeChecking.isCallable(promiseResolve)) {
+            context.throwTypeError("resolve is not a function");
+        }
+        if (context.hasPendingException()) {
             return promiseCapability.rejectPending(context);
         }
 
@@ -89,8 +91,7 @@ enum PromiseCombinator {
                 return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
             }
 
-            JSValue thenMethod = getCallableProperty(context, nextPromise, JSPropertyKey.THEN,
-                    " resolve result then is not callable");
+            JSValue thenMethod = readThen(context, nextPromise);
             if (thenMethod == null) {
                 return closeIteratorAndRejectAbruptPromise(context, iterator, promiseCapability);
             }
@@ -153,17 +154,6 @@ enum PromiseCombinator {
         return promiseCapability.promise();
     }
 
-    private JSValue getCallableProperty(JSContext context, JSValue object, JSPropertyKey key, String error) {
-        JSValue value = callGet(context, object, key);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (!JSTypeChecking.isCallable(value)) {
-            return context.rejectTypeError(methodName + error);
-        }
-        return value;
-    }
-
     private JSNativeFunction keyedElementHandler(JSContext context, PromiseCapability capability, JSObject result,
             JSPropertyKey key, int[] remaining, boolean fulfilled) {
         return createBuiltinFunction(context, "", 1, (childContext, thisArg, args) -> {
@@ -185,6 +175,22 @@ enum PromiseCombinator {
         // IfAbruptRejectPromise after IteratorClose with the throw completion, which a failing return() cannot replace.
         iterator.closeAfterThrow(context);
         return promiseCapability.rejectPending(context);
+    }
+
+    /**
+     * Read the {@code then} of what the constructor's resolve has returned. The result is null with an exception
+     * pending.
+     */
+    private static JSValue readThen(JSContext context, JSValue promise) {
+        JSValue thenMethod = callGet(context, promise, JSPropertyKey.THEN);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (!JSTypeChecking.isCallable(thenMethod)) {
+            JSCall.throwNotFunction(context, thenMethod);
+            return null;
+        }
+        return thenMethod;
     }
 
     private static JSObject settledResult(JSContext context, JSValue value, boolean fulfilled) {

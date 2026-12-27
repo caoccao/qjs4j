@@ -25,7 +25,7 @@ import java.util.Map;
 public final class BytecodeMetadata {
     private static final int[] EMPTY_SOURCE_POSITIONS = new int[0];
     private DirectEvalScope allLocalsScope;
-    private final Map<Integer, String> callDescriptions;
+    private final CallSites callSites;
     private final Map<Integer, DirectEvalScope> directEvalScopes;
     private final int localCount;
     private final String[] localVarNames;
@@ -35,24 +35,18 @@ public final class BytecodeMetadata {
         this(localCount, localVarNames, EMPTY_SOURCE_POSITIONS, null, null);
     }
 
-    public BytecodeMetadata(int localCount, String[] localVarNames, int[] sourcePositions,
-            Map<Integer, String> callDescriptions, Map<Integer, DirectEvalScope> directEvalScopes) {
+    public BytecodeMetadata(int localCount, String[] localVarNames, int[] sourcePositions, CallSites callSites,
+            Map<Integer, DirectEvalScope> directEvalScopes) {
         this.localCount = localCount;
         this.localVarNames = localVarNames;
         this.sourcePositions = sourcePositions;
-        this.callDescriptions = callDescriptions == null ? Map.of() : Map.copyOf(callDescriptions);
+        this.callSites = callSites == null ? CallSites.NONE : callSites;
         this.directEvalScopes = directEvalScopes == null ? Map.of() : Map.copyOf(directEvalScopes);
     }
 
-    /**
-     * How the call instruction at a program counter names its callee, as V8 does in {@code x is not a function}.
-     *
-     * @param pc
-     *            the program counter of a call instruction
-     * @return the name, or null when the callee is to be described by its value
-     */
-    public String getCallDescription(int pc) {
-        return callDescriptions.get(pc);
+    /** How the errors of this code name what its instructions call or iterate. */
+    public CallSites getCallSites() {
+        return callSites;
     }
 
     /**

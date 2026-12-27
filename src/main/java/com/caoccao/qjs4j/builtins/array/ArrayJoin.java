@@ -90,7 +90,7 @@ final class ArrayJoin {
             return context.getPendingException();
         }
         // A separator can call join on the same receiver. Only register it after coercion.
-        ArrayJoinStack stack = context.getArrayJoinStack();
+        ArrayJoinStack stack = ArrayJoinStack.of(context);
         ArrayJoinStack.Entry entry = stack.enter(elements.object);
         if (entry == null) {
             return JSString.EMPTY;
@@ -135,7 +135,7 @@ final class ArrayJoin {
             return context.getPendingException();
         }
         if (!JSTypeChecking.isCallable(method)) {
-            return context.throwTypeError("toLocaleString is not a function");
+            return JSCall.throwNotFunction(context, method);
         }
         return JSCall.call(context, method, element, JSValue.argumentOrUndefined(args, 0),
                 JSValue.argumentOrUndefined(args, 1));

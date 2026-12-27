@@ -124,8 +124,8 @@ public final class PromiseConstructor {
      * Promise.reject(reason)
      */
     public static JSValue reject(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError("Promise.reject called on non-constructor");
+        if (!(thisArg instanceof JSObject)) {
+            return context.throwTypeError("PromiseReject called on non-object");
         }
         JSValue reason = JSValue.argumentOrUndefined(args, 0);
         PromiseCapability promiseCapability = PromiseCapability.create(context, thisArg);
@@ -139,8 +139,8 @@ public final class PromiseConstructor {
      * Promise.resolve(value)
      */
     public static JSValue resolve(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError("Promise.resolve called on non-constructor");
+        if (!(thisArg instanceof JSObject)) {
+            return context.throwTypeError("PromiseResolve called on non-object");
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
 
@@ -162,11 +162,8 @@ public final class PromiseConstructor {
      * Promise.try(callback, ...args)
      */
     public static JSValue tryMethod(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError("Promise.try called on non-constructor");
-        }
-        if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
-            return context.throwTypeError("Promise.try requires a function");
+        if (!(thisArg instanceof JSObject)) {
+            return context.throwTypeError("Promise.try called on non-object");
         }
 
         PromiseCapability promiseCapability = PromiseCapability.create(context, thisArg);
@@ -174,9 +171,12 @@ public final class PromiseConstructor {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue callback = args[0];
+        // A callback that is not callable fails when it is called, which rejects the promise.
+        JSValue callback = JSValue.argumentOrUndefined(args, 0);
         JSValue[] callbackArgs = args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : JSValue.NO_ARGS;
-        JSValue callbackResult = callCallable(context, callback, JSUndefined.INSTANCE, callbackArgs);
+        JSValue callbackResult = callbackArgs.length == 0 || JSTypeChecking.isCallable(callback)
+                ? callCallable(context, callback, JSUndefined.INSTANCE, callbackArgs)
+                : context.throwTypeError(JSCall.describeNotApplicable(callback));
         if (context.hasPendingException()) {
             return promiseCapability.rejectPending(context);
         }
@@ -188,8 +188,8 @@ public final class PromiseConstructor {
      * Promise.withResolvers()
      */
     public static JSValue withResolvers(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!JSTypeChecking.isConstructor(thisArg)) {
-            return context.throwTypeError("Promise.withResolvers called on non-constructor");
+        if (!(thisArg instanceof JSObject)) {
+            return context.throwTypeError("Promise.withResolvers called on non-object");
         }
 
         PromiseCapability promiseCapability = PromiseCapability.create(context, thisArg);

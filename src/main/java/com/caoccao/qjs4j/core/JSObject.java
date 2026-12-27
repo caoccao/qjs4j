@@ -68,6 +68,8 @@ public non-sealed class JSObject extends JSValue {
      * prototype chain.
      */
     private static final int MAX_PROTOTYPE_DEPTH = 1000;
+    /** The longest source text of a function that an error message has in full. */
+    private static final int MAX_SOURCE_LENGTH_IN_ERROR = 128;
     public static final String NAME = "Object";
     /** {@link #objectFlags} bit: [[Extensible]] is false. */
     static final byte NOT_EXTENSIBLE = 1 << 5;
@@ -259,7 +261,7 @@ public non-sealed class JSObject extends JSValue {
     private boolean callSetter(JSPropertyKey key, JSObject receiver, JSObject setter, JSValue value,
             boolean throwOnFailure) {
         if (setter == null) {
-            return failSetWithoutSetter(key, receiver, throwOnFailure);
+            return failSetWithoutSetter(key, throwOnFailure);
         }
         if (isIgnoredLegacyFunctionPropertyWrite(key, receiver, setter)) {
             return true;
@@ -734,21 +736,19 @@ public non-sealed class JSObject extends JSValue {
 
     /**
      * Fail an assignment to an accessor property that has no setter, with V8's wording, which names the missing setter
-     * rather than reporting a write to a read-only property.
+     * rather than reporting a write to a read-only property. It names this object, which has the property.
      *
      * @param key
      *            the property key
-     * @param receiver
-     *            the object assigned to, which the message names
      * @param throwOnFailure
      *            true to throw in strict mode
      * @return false
      */
-    private boolean failSetWithoutSetter(JSPropertyKey key, JSObject receiver, boolean throwOnFailure) {
+    private boolean failSetWithoutSetter(JSPropertyKey key, boolean throwOnFailure) {
         JSContext running = context.getRunningContext();
         if (throwOnFailure && running.isStrictMode()) {
             running.throwTypeError("Cannot set property " + key.toPropertyString() + " of "
-                    + receiver.getObjectDescriptionForError(true) + " which has only a getter");
+                    + getObjectDescriptionForError(true) + " which has only a getter");
         }
         return false;
     }
@@ -953,6 +953,31 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * The name of what has constructed this object, found without running script as V8 does (JSReceiver::
+     * GetConstructorName).
+     *
+     * @return the first {@code Symbol.toStringTag} or name of a {@code constructor} other than {@code Object} on the
+     *         prototype chain, or else the kind of the object; this object's own {@code constructor} does not count
+     */
+    public final String getConstructorNameForDiagnostics() {
+        JSObject current = this;
+        for (int depth = 0; current != null && depth < MAX_PROTOTYPE_DEPTH; depth++) {
+            if (current.getOwnDataPropertyForDiagnostics(JSPropertyKey.SYMBOL_TO_STRING_TAG) instanceof JSString tag) {
+                return tag.value();
+            }
+            if (current != this && current
+                    .getOwnDataPropertyForDiagnostics(JSPropertyKey.CONSTRUCTOR) instanceof JSFunction constructor) {
+                String name = constructor.getName();
+                if (name != null && !name.isEmpty() && !name.equals(JSObject.NAME)) {
+                    return name;
+                }
+            }
+            current = current.prototype;
+        }
+        return getBuiltinTagForDiagnostics();
+    }
+
+    /**
      * Get the constructor type internal slot.
      * <p>
      * For internal use only — not accessible from JavaScript.
@@ -996,8 +1021,12 @@ public non-sealed class JSObject extends JSValue {
     public final String getObjectDescriptionForError(boolean forDelete) {
         // A function is named by its source text: `function 'src'` in an assignment error, bare in a delete error
         // (V8's "Cannot delete property 'prototype' of function f(){}").
-        if (this instanceof JSFunction func) {
-            return forDelete ? func.toString() : "function '" + func + "'";
+        if (this instanceof JSFunction) {
+            String source = toString();
+            if (source.length() > MAX_SOURCE_LENGTH_IN_ERROR) {
+                source = source.substring(0, 111) + "...<omitted>..." + source.substring(source.length() - 2);
+            }
+            return forDelete ? source : "function '" + source + "'";
         }
 
         // The error type chooses the wrapping, the object chooses what goes inside it:
@@ -2026,7 +2055,7 @@ public non-sealed class JSObject extends JSValue {
         JSObject proto = prototype;
         while (proto != null) {
             if (proto instanceof JSProxy proxy) {
-                return proxy.setWithResult(key, value, receiver);
+                return proxy.set(key, value, receiver, throwOnFailure);
             }
             if (proto instanceof JSStringObject string && string.isCharacterIndex(key)) {
                 return failSet(key, throwOnFailure);
@@ -2046,7 +2075,7 @@ public non-sealed class JSObject extends JSValue {
             if (protoOffset >= 0) {
                 int protoFlags = proto.shape.getFlagsAt(protoOffset);
                 if ((protoFlags & JSShape.ACCESSOR) != 0) {
-                    return callSetter(key, receiver, proto.setterAt(protoOffset), value, throwOnFailure);
+                    return proto.callSetter(key, receiver, proto.setterAt(protoOffset), value, throwOnFailure);
                 }
                 if ((protoFlags & JSShape.WRITABLE) == 0) {
                     return failSet(key, throwOnFailure);

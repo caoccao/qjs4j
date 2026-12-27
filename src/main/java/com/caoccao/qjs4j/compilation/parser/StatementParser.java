@@ -639,8 +639,10 @@ final class StatementParser extends GrammarProduction {
                 throw new JSSyntaxErrorException("Invalid using declaration");
             }
             Expression init = null;
+            SourceLocation initLocation = null;
 
             if (tokens.consumeIf(TokenType.ASSIGN)) {
+                initLocation = tokens.getLocation();
                 init = parserContext.expressions.parseAssignmentExpression();
             } else if ((kind.isImmutable() || !(id instanceof Identifier))
                     && !(inForHead && (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)))) {
@@ -648,7 +650,7 @@ final class StatementParser extends GrammarProduction {
                         + (id instanceof Identifier ? kind : "destructuring") + " declaration");
             }
 
-            declarations.add(new VariableDeclarator(id, init));
+            declarations.add(new VariableDeclarator(id, init, initLocation));
         } while (tokens.consumeIf(TokenType.COMMA));
 
         VariableDeclaration declaration = new VariableDeclaration(declarations, kind, location);

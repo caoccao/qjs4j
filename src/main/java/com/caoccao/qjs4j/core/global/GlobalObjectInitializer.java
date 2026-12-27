@@ -67,6 +67,7 @@ public final class GlobalObjectInitializer {
         generator.defineProperty(JSPropertyKey.CONSTRUCTOR, prototype, JSPropertyDescriptor.DataState.Configurable);
         JSNativeFunction constructor = new JSNativeFunction(context, name, 1, call, true);
         constructor.markSelfConstructing();
+        constructor.markCallerTransparent();
         if (inheritFunctionConstructor
                 && globalObject.get(JSPropertyKey.fromString(JSFunction.NAME)) instanceof JSObject function) {
             constructor.setPrototype(function);
@@ -280,6 +281,7 @@ public final class GlobalObjectInitializer {
         defineMethod(atomics, "wait", 4, atomicsObject::wait);
         defineMethod(atomics, "waitAsync", 4, atomicsObject::waitAsync);
         defineMethod(atomics, "xor", 3, atomicsObject::xor);
+        markCallerTransparent(atomics, "isLockFree", "notify", "pause", "wait", "waitAsync");
         defineToStringTag(atomics, "Atomics");
 
         defineBuiltin(globalObject, "Atomics", atomics);
@@ -302,6 +304,7 @@ public final class GlobalObjectInitializer {
         // BigInt static methods
         defineMethod(bigIntConstructor, "asIntN", 2, BigIntConstructor::asIntN);
         defineMethod(bigIntConstructor, "asUintN", 2, BigIntConstructor::asUintN);
+        markCallerTransparent(bigIntConstructor, "asIntN", "asUintN");
 
         defineBuiltin(globalObject, JSBigInt.NAME, bigIntConstructor);
     }
@@ -423,8 +426,6 @@ public final class GlobalObjectInitializer {
         functionPrototype.delete(JSPropertyKey.LENGTH);
 
         IntrinsicFunctions.FUNCTION_PROTOTYPE.install(functionPrototype);
-        markCallerTransparent(functionPrototype, "apply");
-        markCallerTransparent(functionPrototype, "call");
 
         String restrictedFunctionPropertyMessage = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
@@ -464,6 +465,7 @@ public final class GlobalObjectInitializer {
         JSNativeFunction functionConstructor = new JSNativeFunction(context, JSFunction.NAME, 1,
                 FunctionConstructor::call, true);
         functionConstructor.markSelfConstructing();
+        functionConstructor.markCallerTransparent();
         linkConstructor(functionConstructor, functionPrototype);
 
         defineBuiltin(globalObject, JSFunction.NAME, functionConstructor);
@@ -590,6 +592,7 @@ public final class GlobalObjectInitializer {
         defineToStringTag(intlObject, "Intl");
         defineMethod(intlObject, "getCanonicalLocales", 1, JSIntlObject::getCanonicalLocales);
         defineMethod(intlObject, "supportedValuesOf", 1, JSIntlObject::supportedValuesOf_Intl);
+        markCallerTransparent(intlObject, "getCanonicalLocales", "supportedValuesOf");
 
         installIntlConstructor(intlObject, "DateTimeFormat", 0, false, IntrinsicFunctions.DATE_TIME_FORMAT_PROTOTYPE,
                 JSIntlObject::createDateTimeFormat);
@@ -729,6 +732,7 @@ public final class GlobalObjectInitializer {
         defineMethod(json, "stringify", 3, (ctx, thisArg, args) -> jsonObject.stringify(thisArg, args));
         defineMethod(json, "rawJSON", 1, (ctx, thisArg, args) -> jsonObject.rawJSON(thisArg, args));
         defineMethod(json, "isRawJSON", 1, (ctx, thisArg, args) -> jsonObject.isRawJSON(thisArg, args));
+        markCallerTransparent(json, "parse", "stringify", "rawJSON", "isRawJSON");
         defineToStringTag(json, "JSON");
 
         defineBuiltin(globalObject, "JSON", json);
@@ -806,9 +810,13 @@ public final class GlobalObjectInitializer {
         IntrinsicFunctions.OBJECT_PROTOTYPE.install(objectPrototype);
 
         // Define __proto__ as an accessor property
-        JSPropertyDescriptor protoDesc = JSPropertyDescriptor.accessorDescriptor(
-                new JSNativeFunction(context, "get __proto__", 0, ObjectPrototype::__proto__Getter),
-                new JSNativeFunction(context, "set __proto__", 1, ObjectPrototype::__proto__Setter),
+        JSNativeFunction protoGetter = new JSNativeFunction(context, "get __proto__", 0,
+                ObjectPrototype::__proto__Getter);
+        JSNativeFunction protoSetter = new JSNativeFunction(context, "set __proto__", 1,
+                ObjectPrototype::__proto__Setter);
+        protoGetter.markCallerTransparent();
+        protoSetter.markCallerTransparent();
+        JSPropertyDescriptor protoDesc = JSPropertyDescriptor.accessorDescriptor(protoGetter, protoSetter,
                 JSPropertyDescriptor.AccessorState.Configurable);
         objectPrototype.defineProperty(JSPropertyKey.PROTO, protoDesc);
 
@@ -875,7 +883,6 @@ public final class GlobalObjectInitializer {
     private void initializeReflectObject() {
         JSObject reflect = context.createJSObject();
         IntrinsicFunctions.REFLECT.install(reflect);
-        markCallerTransparent(reflect, "apply");
         defineToStringTag(reflect, "Reflect");
 
         defineBuiltin(globalObject, "Reflect", reflect);
@@ -893,6 +900,7 @@ public final class GlobalObjectInitializer {
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
         defineMethod(regexpPrototype, "compile", 2, RegExpPrototype::compile);
         defineMethod(regexpPrototype, "toString", 0, RegExpPrototype::toStringMethod);
+        markCallerTransparent(regexpPrototype, "toString");
         regexpPrototype.defineProperty(JSPropertyKey.SYMBOL_SPLIT,
                 new JSNativeFunction(context, "[Symbol.split]", 2, RegExpPrototype::symbolSplit),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
@@ -1065,6 +1073,7 @@ public final class GlobalObjectInitializer {
         // Symbol static methods
         defineMethod(symbolConstructor, "for", 1, SymbolConstructor::symbolFor);
         defineMethod(symbolConstructor, "keyFor", 1, SymbolConstructor::keyFor);
+        markCallerTransparent(symbolConstructor, "for", "keyFor");
 
         // Well-known symbols (ES2015+)
         IntrinsicConstant.install(symbolConstructor, IntrinsicConstant.SYMBOL);
@@ -1082,6 +1091,7 @@ public final class GlobalObjectInitializer {
         defineMethod(nowObject, "plainDateISO", 0, TemporalNow::plainDateISO);
         defineMethod(nowObject, "plainTimeISO", 0, TemporalNow::plainTimeISO);
         defineMethod(nowObject, "zonedDateTimeISO", 0, TemporalNow::zonedDateTimeISO);
+        markCallerTransparent(nowObject, "plainDateISO", "plainDateTimeISO", "plainTimeISO", "zonedDateTimeISO");
 
         defineBuiltin(temporalObject, "Now", nowObject);
     }
@@ -1178,6 +1188,7 @@ public final class GlobalObjectInitializer {
                 // Static methods on constructor
                 defineMethod(constructor, "fromBase64", 1, Uint8ArrayBase64Hex::fromBase64);
                 defineMethod(constructor, "fromHex", 1, Uint8ArrayBase64Hex::fromHex);
+                markCallerTransparent(constructor, "fromBase64", "fromHex");
 
                 // Prototype methods
                 IntrinsicFunctions.UINT8_ARRAY_PROTOTYPE.install(prototype);
@@ -1199,9 +1210,11 @@ public final class GlobalObjectInitializer {
         JSNativeFunction constructor = new JSNativeFunction(context, name, length,
                 (ctx, receiver, args) -> factory.create(ctx, prototype, args), true, requiresNew);
         constructor.markSelfConstructing();
+        constructor.markCallerTransparent();
         linkConstructor(constructor, prototype);
         if (methods != IntrinsicFunctions.LOCALE_PROTOTYPE) {
             defineMethod(constructor, "supportedLocalesOf", 1, JSIntlObject::supportedLocalesOf);
+            markCallerTransparent(constructor, "supportedLocalesOf");
         }
         defineBuiltin(intl, name, constructor);
     }
@@ -1250,11 +1263,13 @@ public final class GlobalObjectInitializer {
     }
 
     /**
-     * Mark a built-in that only forwards a call — Function.prototype.call and apply, Reflect.apply — so that the
-     * function it calls reports the script that called it as its legacy {@code caller}, as in V8.
+     * Mark built-ins so that a function they call reports the script that called them as its legacy {@code caller}; see
+     * {@link JSNativeFunction#isCallerTransparent()}.
      */
-    private static void markCallerTransparent(JSObject holder, String name) {
-        ((JSNativeFunction) holder.get(JSPropertyKey.fromString(name))).markCallerTransparent();
+    static void markCallerTransparent(JSObject holder, String... names) {
+        for (String name : names) {
+            ((JSNativeFunction) holder.get(JSPropertyKey.fromString(name))).markCallerTransparent();
+        }
     }
 
     @FunctionalInterface

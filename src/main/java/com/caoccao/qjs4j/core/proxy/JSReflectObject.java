@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.proxy;
 
+import com.caoccao.qjs4j.builtins.object.FunctionPrototype;
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSBoundFunction;
@@ -30,12 +31,15 @@ import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSTypeChecking;
+import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.VirtualMachine;
 
 /**
  * Implementation of Reflect object static methods. Based on ES2020 Reflect specification. The Reflect object provides
@@ -48,8 +52,9 @@ public final class JSReflectObject {
      * arguments.
      */
     public static JSValue apply(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0 || !JSTypeChecking.isFunction(args[0])) {
-            return context.throwTypeError("Reflect.apply called on non-function");
+        JSValue target = JSValue.argumentOrUndefined(args, 0);
+        if (!JSTypeChecking.isCallable(target)) {
+            return FunctionPrototype.throwNotFunction(context, "apply", target);
         }
 
         JSValue funcThisArg = JSValue.argumentOrUndefined(args, 1);
@@ -59,10 +64,7 @@ public final class JSReflectObject {
             return context.getPendingException();
         }
 
-        if (args[0] instanceof JSProxy callableProxy) {
-            return callableProxy.apply(context, funcThisArg, funcArgs);
-        }
-        return ((JSFunction) args[0]).call(context, funcThisArg, funcArgs);
+        return JSCall.call(context, target, funcThisArg, funcArgs);
     }
 
     private static void applyConstructorPrototype(JSContext context, JSObject object, JSFunction constructor,
@@ -79,9 +81,13 @@ public final class JSReflectObject {
      * function.
      */
     public static JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0 || !JSTypeChecking.isConstructor(args[0])) {
-            return context.throwTypeError(
-                    JSCall.describeValue(JSValue.argumentOrUndefined(args, 0)) + " is not a constructor");
+        JSValue target = JSValue.argumentOrUndefined(args, 0);
+        if (!JSTypeChecking.isConstructor(target)) {
+            return JSCall.throwNotConstructor(context, target);
+        }
+        JSValue newTarget = args.length > 2 ? args[2] : target;
+        if (!JSTypeChecking.isConstructor(newTarget)) {
+            return JSCall.throwNotConstructor(context, newTarget);
         }
 
         JSValue arrayArg = JSValue.argumentOrUndefined(args, 1);
@@ -90,40 +96,11 @@ public final class JSReflectObject {
             return context.getPendingException();
         }
 
-        JSValue newTarget = args.length > 2 ? args[2] : args[0];
-        return constructWithNewTarget(context, args[0], constructorArgs, newTarget);
+        return constructFunction(context, target, constructorArgs, newTarget);
     }
 
-    private static JSValue constructFunction(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
-        if (target instanceof JSProxy proxy) {
-            return proxy.construct(context, args, newTarget);
-        }
-        if (!(target instanceof JSFunction function)) {
-            return context.throwTypeError("Reflect.construct called on non-constructor");
-        }
-
-        if (function instanceof JSBoundFunction boundFunction) {
-            JSObject targetFunction = boundFunction.getTarget();
-            if (!JSTypeChecking.isConstructor(targetFunction)) {
-                return context.throwTypeError(boundFunction.getName() + " is not a constructor");
-            }
-            JSValue adjustedNewTarget = newTarget == target ? targetFunction : newTarget;
-            return constructFunction(context, targetFunction, boundFunction.prependBoundArgs(args), adjustedNewTarget);
-        }
-
-        JSConstructorType constructorType = function.getConstructorType();
-        if (constructorType == null) {
-            return JSCall.constructOrdinary(context, function, args, newTarget);
-        }
-
-        // A built-in constructor runs in its own realm, which its errors belong to.
-        JSContext realm = function.getRealmContext();
-        if (realm != null && realm != context) {
-            return JSNativeFunction.callInRealm(context, realm, (realmContext, receiver,
-                    arguments) -> constructFunction(realmContext, target, arguments, newTarget), JSUndefined.INSTANCE,
-                    args);
-        }
-
+    private static JSValue constructBuiltIn(JSContext context, JSFunction function, JSConstructorType constructorType,
+            JSValue[] args, JSValue newTarget) {
         // RegExp: ES2024 22.2.3.1 ordering:
         // Step 4-5: Extract raw pattern/flags (reads internal slots)
         // Step 6: RegExpAlloc(newTarget) → prototype lookup
@@ -192,6 +169,39 @@ public final class JSReflectObject {
         return result;
     }
 
+    private static JSValue constructFunction(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
+        if (target instanceof JSProxy || target instanceof JSBoundFunction) {
+            return JSCall.constructThroughTargets(context, (JSObject) target, args, newTarget);
+        }
+        if (!(target instanceof JSFunction function)) {
+            return JSCall.throwNotConstructor(context, target);
+        }
+
+        JSConstructorType constructorType = function.getConstructorType();
+        if (constructorType == null) {
+            return JSCall.constructOrdinary(context, function, args, newTarget);
+        }
+
+        // A built-in constructor runs in its own realm, which its errors belong to.
+        JSContext realm = function.getRealmContext();
+        if (realm != null && realm != context) {
+            return JSNativeFunction.callInRealm(context, realm, (realmContext, receiver,
+                    arguments) -> constructFunction(realmContext, target, arguments, newTarget), JSUndefined.INSTANCE,
+                    args);
+        }
+
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        StackFrame caller = virtualMachine.nativeCallFrame;
+        if (constructorType.hidesCaller()) {
+            virtualMachine.nativeCallFrame = virtualMachine.getCurrentFrame();
+        }
+        try {
+            return constructBuiltIn(context, function, constructorType, args, newTarget);
+        } finally {
+            virtualMachine.nativeCallFrame = caller;
+        }
+    }
+
     /**
      * Construct a value using the given target as both constructor and newTarget. Equivalent to `new target(...args)`.
      */
@@ -201,7 +211,7 @@ public final class JSReflectObject {
 
     public static JSValue constructWithNewTarget(JSContext context, JSValue target, JSValue[] args, JSValue newTarget) {
         if (!JSTypeChecking.isConstructor(newTarget)) {
-            return context.throwTypeError("Reflect.construct newTarget is not a constructor");
+            return JSCall.throwNotConstructor(context, newTarget);
         }
         return constructFunction(context, target, args, newTarget);
     }
@@ -215,11 +225,13 @@ public final class JSReflectObject {
 
     private static JSValue definePropertyOnTarget(JSContext context, JSObject target, JSPropertyKey key,
             JSValue[] args) {
-        if (args.length < 3 || !(args[2] instanceof JSObject attributes)) {
-            return context.throwTypeError("Property description must be an object");
+        JSValue description = JSValue.argumentOrUndefined(args, 2);
+        if (!(description instanceof JSObject attributes)) {
+            return context
+                    .throwTypeError("Property description must be an object: " + JSCall.describeValue(description));
         }
 
-        JSPropertyDescriptor descriptor = JSPropertyDescriptor.readDefinition(context, attributes, true);
+        JSPropertyDescriptor descriptor = JSPropertyDescriptor.readDefinition(context, attributes);
         if (descriptor == null) {
             return context.getPendingException();
         }
@@ -239,11 +251,8 @@ public final class JSReflectObject {
     }
 
     private static JSValue deletePropertyOnTarget(JSContext context, JSObject target, JSValue[] args) {
-        if (args.length < 2) {
-            return JSBoolean.TRUE;
-        }
-
-        JSPropertyKey key = JSPropertyKey.fromValue(context, args[1]);
+        JSPropertyKey key = JSPropertyKey.fromValue(context, JSTypeConversions.toPrimitiveNatively(context,
+                JSValue.argumentOrUndefined(args, 1), JSTypeConversions.PreferredType.STRING));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -314,8 +323,11 @@ public final class JSReflectObject {
      * Reflect.has(target, propertyKey) ES2020 26.1.9 Checks if an object has a property (like the 'in' operator).
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ReflectTarget.property(context, "has", args,
-                (ctx, target, key, arguments) -> JSBoolean.valueOf(target.has(key)));
+        return ReflectTarget.apply(context, "has", args, (ctx, target, arguments) -> {
+            JSPropertyKey key = JSPropertyKey.fromValue(ctx, JSTypeConversions.toPrimitiveNatively(ctx,
+                    JSValue.argumentOrUndefined(arguments, 1), JSTypeConversions.PreferredType.STRING));
+            return ctx.hasPendingException() ? ctx.getPendingException() : JSBoolean.valueOf(target.has(key));
+        });
     }
 
     /**
@@ -394,7 +406,8 @@ public final class JSReflectObject {
         } else if (prototypeArg instanceof JSObject p) {
             proto = p;
         } else {
-            return context.throwTypeError("Object prototype may only be an Object or null");
+            return context.throwTypeError(
+                    "Object prototype may only be an Object or null: " + JSCall.describeValue(prototypeArg));
         }
 
         if (target instanceof JSProxy proxy) {

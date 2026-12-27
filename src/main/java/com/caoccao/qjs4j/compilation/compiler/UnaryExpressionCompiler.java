@@ -133,6 +133,7 @@ final class UnaryExpressionCompiler {
             default -> throw new JSCompilerException("Unknown unary operator: " + unaryExpr.getOperator(), unaryExpr);
         };
 
+        compilerContext.callSiteNames.nameOperation(unaryExpr);
         emitter.emitOpcode(op);
     }
 
