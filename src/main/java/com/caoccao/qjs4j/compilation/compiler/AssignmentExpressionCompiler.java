@@ -61,7 +61,8 @@ final class AssignmentExpressionCompiler {
             compilerContext.callSiteNames.compileIterable(compilerContext, assignExpr.getRight(),
                     CallSiteNames.Role.ITERATION);
             emitter.emitOpcode(Opcode.DUP);
-            compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeAssignedArray(assignExpr);
+            compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeAssignedArray(compilerContext,
+                    assignExpr);
             ArrayDestructuringCompiler.compile(compilerContext, arrayExpr);
         } else if (left instanceof ObjectExpression objExpr) {
             compilerContext.compileExpression(assignExpr.getRight());

@@ -557,7 +557,7 @@ public non-sealed class JSObject extends JSValue {
         if ((shape.getFlagsAt(offset) & JSShape.CONFIGURABLE) == 0) {
             // In strict mode, throw TypeError when trying to delete non-configurable property
             if (strictMode) {
-                context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
+                context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
                         + getObjectDescriptionForError(true));
             }
             return false;
@@ -725,6 +725,24 @@ public non-sealed class JSObject extends JSValue {
         return false;
     }
 
+    /**
+     * Fail an assignment whose receiver, this object, refuses to define the property.
+     *
+     * @return false
+     */
+    private boolean failDefine(JSPropertyKey key, boolean throwOnFailure) {
+        JSContext running = context.getRunningContext();
+        if (!throwOnFailure || !running.isStrictMode() || running.hasPendingException()) {
+            return false;
+        }
+        if (this instanceof JSArray && key.toArrayIndex() >= 0) {
+            // An extensible array only refuses an element that would change a read-only length.
+            return failSet(JSPropertyKey.LENGTH, true);
+        }
+        throwDefinePropertyFailure(running, key);
+        return false;
+    }
+
     private boolean failSet(JSPropertyKey key, boolean throwOnFailure) {
         JSContext running = context.getRunningContext();
         if (throwOnFailure && running.isStrictMode()) {
@@ -862,8 +880,9 @@ public non-sealed class JSObject extends JSValue {
         if (this instanceof JSTypedArray typedArray) {
             // A typed array's Symbol.toStringTag lives on %TypedArray%.prototype as an accessor,
             // so the data-property read above cannot see it and the tag fell through to "Object".
-            // getTypedArrayName() is the same name without running script.
-            return typedArray.getTypedArrayName();
+            // getTypedArrayName() is the same name without running script. V8 has no class name for the views that can
+            // change with a resizable buffer.
+            return typedArray.canChangeLength() ? NAME : typedArray.getTypedArrayName();
         }
         if (this instanceof JSDataView) {
             return JSDataView.NAME;
@@ -942,10 +961,16 @@ public non-sealed class JSObject extends JSValue {
         if (usesOrdinaryObjectToString()) {
             // Get constructor name if available, without invoking accessors.
             JSValue constructor = findDataPropertyForDiagnostics(JSPropertyKey.CONSTRUCTOR);
-            if (constructor instanceof JSObject constructorFunc && constructor instanceof JSFunction) {
-                JSValue name = constructorFunc.findDataPropertyForDiagnostics(JSPropertyKey.NAME);
-                if (name instanceof JSString nameStr && !nameStr.value().isEmpty()) {
-                    return "#<" + nameStr.value() + ">";
+            if (constructor instanceof JSFunction function) {
+                // The name that the function was compiled with, whatever its name property is now. A function that got
+                // its name from what it was assigned to has it in the property only.
+                String name = function.getName();
+                if ((name == null || name.isEmpty())
+                        && function.findDataPropertyForDiagnostics(JSPropertyKey.NAME) instanceof JSString string) {
+                    name = string.value();
+                }
+                if (name != null && !name.isEmpty()) {
+                    return "#<" + name + ">";
                 }
             }
         }
@@ -2131,7 +2156,7 @@ public non-sealed class JSObject extends JSValue {
             // Return ? Receiver.[[DefineOwnProperty]](P, valueDesc).
             JSPropertyDescriptor valueDescriptor = new JSPropertyDescriptor();
             valueDescriptor.setValue(value);
-            return receiver.defineProperty(key, valueDescriptor);
+            return receiver.defineProperty(key, valueDescriptor) || receiver.failDefine(key, throwOnFailure);
         }
 
         // Step 2e: CreateDataProperty(Receiver, P, V).
@@ -2141,7 +2166,7 @@ public non-sealed class JSObject extends JSValue {
         if ((receiver.objectFlags & NOT_EXTENSIBLE) != 0) {
             return failAddProperty(key, throwOnFailure);
         }
-        return receiver.createDataProperty(key, value);
+        return receiver.createDataProperty(key, value) || receiver.failDefine(key, throwOnFailure);
     }
 
     /**

@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 
@@ -25,13 +24,11 @@ import java.time.format.FormatStyle;
 /** The date component widths of an Intl.DateTimeFormat. */
 public record IntlDateFields(String weekday, String era, String year, String month, String day) {
 
-    static IntlDateFields read(JSContext context, JSObject options) {
-        return new IntlDateFields(IntlFormatOptions.readTextWidth(context, options, JSPropertyKey.WEEKDAY),
-                IntlFormatOptions.readTextWidth(context, options, JSPropertyKey.ERA),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.YEAR),
-                IntlFormatOptions.readValidatedOption(context, options, JSPropertyKey.MONTH, "numeric", "2-digit",
-                        "long", "short", "narrow"),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.DAY));
+    static IntlDateFields read(IntlOptions options) {
+        return new IntlDateFields(options.textWidth(JSPropertyKey.WEEKDAY), options.textWidth(JSPropertyKey.ERA),
+                options.numericWidth(JSPropertyKey.YEAR),
+                options.choice(JSPropertyKey.MONTH, null, "numeric", "2-digit", "long", "short", "narrow"),
+                options.numericWidth(JSPropertyKey.DAY));
     }
 
     boolean specified() {

@@ -16,9 +16,7 @@
 
 package com.caoccao.qjs4j.core.temporal;
 
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeFormat;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeParser;
 
 /**
  * Represents an ISO 8601 time with hour, minute, second, millisecond, microsecond, and nanosecond components.
@@ -44,29 +42,6 @@ public record IsoTime(int hour, int minute, int second, int millisecond, int mic
         int microsecondValue = (int) (totalNanoseconds / TemporalConstants.MICROSECOND_NANOSECONDS);
         int nanosecondValue = (int) (totalNanoseconds % TemporalConstants.MICROSECOND_NANOSECONDS);
         return new IsoTime(hourValue, minuteValue, secondValue, millisecondValue, microsecondValue, nanosecondValue);
-    }
-
-    public static IsoTime createNormalized(int hour, int minute, int second, int millisecond, int microsecond,
-            int nanosecond) {
-        hour = Math.max(0, Math.min(23, hour));
-        minute = Math.max(0, Math.min(59, minute));
-        second = Math.max(0, Math.min(59, second));
-        millisecond = Math.max(0, Math.min(999, millisecond));
-        microsecond = Math.max(0, Math.min(999, microsecond));
-        nanosecond = Math.max(0, Math.min(999, nanosecond));
-        return new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond);
-    }
-
-    public static IsoTime parseTimeString(JSContext context, String input) {
-        return IsoDateTimeParser.parseTimeString(context, input);
-    }
-
-    public IsoTime clampSecondToValidRange() {
-        if (second == 60) {
-            return new IsoTime(hour, minute, 59, millisecond, microsecond, nanosecond);
-        } else {
-            return this;
-        }
     }
 
     @Override
@@ -149,15 +124,4 @@ public record IsoTime(int hour, int minute, int second, int millisecond, int mic
         return millisecond * 1_000_000 + microsecond * 1_000 + nanosecond;
     }
 
-    public static IsoTime regulate(JSContext context, String overflow, String invalidTimeMessage, int hour, int minute,
-            int second, int millisecond, int microsecond, int nanosecond) {
-        if (!"reject".equals(overflow)) {
-            return createNormalized(hour, minute, second, millisecond, microsecond, nanosecond);
-        }
-        IsoTime time = new IsoTime(hour, minute, second, millisecond, microsecond, nanosecond);
-        if (!time.isValid()) {
-            return context.rejectRangeError(invalidTimeMessage);
-        }
-        return time;
-    }
 }

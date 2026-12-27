@@ -92,7 +92,7 @@ final class AssignmentPatterns {
             return new AssignmentPattern(leftPattern, assignmentExpression.getRight(),
                     assignmentExpression.getLocation());
         }
-        throw invalidTarget();
+        throw invalidBinding(expression);
     }
 
     private static ObjectPattern convertArrowObjectExpressionToPattern(ParserContext parserContext,
@@ -138,6 +138,9 @@ final class AssignmentPatterns {
                 restParameter = new RestParameter(argument, rest.getLocation());
                 continue;
             }
+            if (extractAssignmentTarget(expression) instanceof MemberExpression) {
+                throw invalidTarget();
+            }
             Pattern pattern = convertArrowExpressionToPattern(parserContext, expression);
             if (pattern instanceof AssignmentPattern withDefault) {
                 params.add(withDefault.getLeft());
@@ -156,6 +159,13 @@ final class AssignmentPatterns {
             return assignmentExpression.getLeft();
         }
         return expression;
+    }
+
+    /** The syntax error of an expression in a pattern that declares variables. */
+    static JSSyntaxErrorException invalidBinding(Expression expression) {
+        return expression instanceof MemberExpression && !expression.isPartOfOptionalChain()
+                ? new JSSyntaxErrorException("Illegal property in declaration context")
+                : invalidTarget();
     }
 
     private static JSSyntaxErrorException invalidTarget() {
@@ -194,7 +204,7 @@ final class AssignmentPatterns {
             return;
         }
         if (expression instanceof MemberExpression memberExpression) {
-            if (memberExpression.isOptional()) {
+            if (memberExpression.isPartOfOptionalChain()) {
                 throw invalidTarget();
             }
             return;

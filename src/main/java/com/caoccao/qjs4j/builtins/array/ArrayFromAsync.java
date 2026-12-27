@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
+import com.caoccao.qjs4j.core.property.PropertyOperations;
+
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -149,14 +151,9 @@ final class ArrayFromAsync {
 
     /** Set(A, "length", k, true), then resolve the promise with A, which adopts A when it is a thenable. */
     private void finish(long finalLength) {
-        boolean success = target.setWithResult(JSPropertyKey.LENGTH, JSNumber.of(finalLength));
-        if (!context.hasPendingException()) {
-            if (success) {
-                promise.resolve(context, target);
-                return;
-            }
-            context.throwTypeError(
-                    "Cannot assign to read only property 'length' of " + target.getObjectDescriptionForError(false));
+        if (PropertyOperations.setOrThrow(context, target, JSPropertyKey.LENGTH, JSNumber.of(finalLength))) {
+            promise.resolve(context, target);
+            return;
         }
         fail(context.takeExecutionException());
     }

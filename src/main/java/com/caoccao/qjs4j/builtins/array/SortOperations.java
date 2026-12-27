@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 
@@ -225,7 +226,7 @@ final class SortOperations {
         for (JSValue value : sorted) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
-            if (!ArrayMutation.setOrThrow(context, obj, key, value)) {
+            if (!PropertyOperations.setOrThrow(context, obj, key, value)) {
                 return context.getPendingException();
             }
             writeIndex++;
@@ -235,7 +236,7 @@ final class SortOperations {
         for (int i = 0; i < undefinedCount; i++) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
-            if (!ArrayMutation.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
+            if (!PropertyOperations.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
                 return context.getPendingException();
             }
             writeIndex++;
@@ -245,7 +246,7 @@ final class SortOperations {
         for (long i = writeIndex; i < length; i++) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(i);
-            if (!ArrayMutation.deleteOrThrow(context, obj, key)) {
+            if (!PropertyOperations.deleteOrThrow(context, obj, key)) {
                 return context.getPendingException();
             }
         }

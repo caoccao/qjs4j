@@ -179,7 +179,7 @@ final class ClassOpcodes {
             JSPropertyDescriptor descriptor;
             if (methodKind == 0) {
                 if (isPrivateSymbolKey && object.hasOwnPrivatePropertyDirect(key)) {
-                    frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
+                    frame.raiseTypeError(ClassPropertyOpcodes.describeSecondInitialization(key.asSymbol()));
                     return;
                 }
                 JSPropertyDescriptor.DataState state;
@@ -200,7 +200,7 @@ final class ClassOpcodes {
                         : object.getOwnPropertyDescriptor(key);
                 if (isPrivateSymbolKey && previous != null && (previous.isDataDescriptor()
                         || (isGetter ? previous.getGetter() : previous.getSetter()) != null)) {
-                    frame.raiseTypeError("Cannot initialize the same private elements twice on an object");
+                    frame.raiseTypeError(ClassPropertyOpcodes.describeSecondInitialization(key.asSymbol()));
                     return;
                 }
                 JSFunction method = methodValue instanceof JSFunction function ? function : null;

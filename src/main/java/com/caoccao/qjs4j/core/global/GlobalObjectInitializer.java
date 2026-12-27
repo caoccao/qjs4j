@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.builtins.date.DatePrototype;
 import com.caoccao.qjs4j.builtins.iterator.AsyncGeneratorPrototype;
 import com.caoccao.qjs4j.builtins.iterator.AsyncIteratorPrototype;
 import com.caoccao.qjs4j.builtins.iterator.IteratorConstructor;
+import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype.IteratorObjectKind;
 import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.builtins.number.BigIntConstructor;
 import com.caoccao.qjs4j.builtins.number.NumberConstructor;
@@ -644,50 +645,30 @@ public final class GlobalObjectInitializer {
                 JSPropertyDescriptor.DataState.None);
         IntrinsicFunctions.ITERATOR_CONSTRUCTOR.install(iteratorConstructor);
 
-        JSNativeFunction constructorAccessor = new JSNativeFunction(context, "constructor", 0,
-                (childContext, thisArg, args) -> {
-                    if (args.length > 0) {
-                        if (!(args[0] instanceof JSObject valueObject)) {
-                            return childContext.throwTypeError("not an object");
-                        }
-                        if (!(thisArg instanceof JSObject thisObject)) {
-                            return childContext.throwTypeError("not an object");
-                        }
-                        thisObject.defineProperty(JSPropertyKey.CONSTRUCTOR, valueObject,
-                                JSPropertyDescriptor.DataState.ConfigurableWritable);
-                        return JSUndefined.INSTANCE;
-                    }
-                    return iteratorConstructor;
-                });
+        JSNativeFunction constructorGetter = new JSNativeFunction(context, "get constructor", 0,
+                (childContext, thisArg, args) -> iteratorConstructor, false);
+        JSNativeFunction constructorSetter = new JSNativeFunction(context, "set constructor", 1,
+                (childContext, thisArg, args) -> IteratorPrototype.setIgnoringPrototype(childContext, thisArg,
+                        iteratorPrototype, JSPropertyKey.CONSTRUCTOR, JSValue.argumentOrUndefined(args, 0),
+                        "set Iterator.prototype.constructor"),
+                false);
         iteratorPrototype.defineProperty(JSPropertyKey.CONSTRUCTOR, JSPropertyDescriptor.accessorDescriptor(
-                constructorAccessor, constructorAccessor, JSPropertyDescriptor.AccessorState.Configurable));
+                constructorGetter, constructorSetter, JSPropertyDescriptor.AccessorState.Configurable));
 
         JSNativeFunction toStringTagGetter = new JSNativeFunction(context, "get [Symbol.toStringTag]", 0,
                 (childContext, thisArg, args) -> new JSString(JSIterator.NAME), false);
         JSNativeFunction toStringTagSetter = new JSNativeFunction(context, "set [Symbol.toStringTag]", 1,
-                (childContext, thisArg, args) -> {
-                    if (!(thisArg instanceof JSObject thisObject)) {
-                        return childContext.throwTypeError("not an object");
-                    }
-                    if (thisObject == iteratorPrototype) {
-                        return childContext.throwTypeError("Cannot assign to read only property");
-                    }
-                    JSValue value = JSValue.argumentOrUndefined(args, 0);
-                    JSPropertyKey toStringTagKey = JSPropertyKey.SYMBOL_TO_STRING_TAG;
-                    JSPropertyDescriptor descriptor = thisObject.getOwnPropertyDescriptor(toStringTagKey);
-                    if (descriptor != null) {
-                        thisObject.set(toStringTagKey, value);
-                    } else {
-                        thisObject.defineProperty(toStringTagKey, value, JSPropertyDescriptor.DataState.All);
-                    }
-                    return JSUndefined.INSTANCE;
-                }, false);
+                (childContext, thisArg, args) -> IteratorPrototype.setIgnoringPrototype(childContext, thisArg,
+                        iteratorPrototype, JSPropertyKey.SYMBOL_TO_STRING_TAG, JSValue.argumentOrUndefined(args, 0),
+                        "set Iterator.prototype[Symbol.toStringTag]"),
+                false);
         iteratorPrototype.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, JSPropertyDescriptor.accessorDescriptor(
                 toStringTagGetter, toStringTagSetter, JSPropertyDescriptor.AccessorState.Configurable));
 
         // Create shared iterator-type-specific prototypes inheriting from Iterator.prototype
         // Each has its own 'next' (writable, configurable) and Symbol.toStringTag per ES2024 spec
-        for (String tag : new String[]{JSIterator.ARRAY_ITERATOR, "Map Iterator", "Set Iterator", "String Iterator"}) {
+        for (String tag : new String[]{JSIterator.ARRAY_ITERATOR, "Map Iterator", "Set Iterator", "String Iterator",
+                JSIterator.SEGMENT_ITERATOR}) {
             JSObject proto = new JSObject(context);
             proto.setPrototype(iteratorPrototype);
             defineMethod(proto, "next", 0, IteratorPrototype.nextOfKind(tag));
@@ -699,11 +680,11 @@ public final class GlobalObjectInitializer {
 
         JSObject iteratorHelperPrototype = new JSObject(context);
         iteratorHelperPrototype.setPrototype(iteratorPrototype);
-        defineMethod(iteratorHelperPrototype, "next", 0, IteratorPrototype::wrapOrHelperNext);
-        defineMethod(iteratorHelperPrototype, "return", 0, IteratorPrototype::wrapOrHelperReturn);
+        defineMethod(iteratorHelperPrototype, "next", 0, IteratorPrototype.stepOf(IteratorObjectKind.HELPER));
+        defineMethod(iteratorHelperPrototype, "return", 0, IteratorPrototype.returnOf(IteratorObjectKind.HELPER));
         iteratorHelperPrototype.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString("Iterator Helper"),
                 JSPropertyDescriptor.DataState.Configurable);
-        context.registerIteratorPrototype("Iterator Helper", iteratorHelperPrototype);
+        context.registerIteratorPrototype(IteratorObjectKind.HELPER.tag, iteratorHelperPrototype);
 
         JSObject regExpStringIteratorPrototype = new JSObject(context);
         regExpStringIteratorPrototype.setPrototype(iteratorPrototype);
@@ -716,9 +697,10 @@ public final class GlobalObjectInitializer {
         // This prototype inherits from Iterator.prototype and provides next/return methods
         JSObject wrapForValidIteratorPrototype = new JSObject(context);
         wrapForValidIteratorPrototype.setPrototype(iteratorPrototype);
-        defineMethod(wrapForValidIteratorPrototype, "next", 0, IteratorPrototype::wrapOrHelperNext);
-        defineMethod(wrapForValidIteratorPrototype, "return", 0, IteratorPrototype::wrapOrHelperReturn);
-        context.registerIteratorPrototype("Iterator Wrap", wrapForValidIteratorPrototype);
+        defineMethod(wrapForValidIteratorPrototype, "next", 0, IteratorPrototype.stepOf(IteratorObjectKind.WRAPPER));
+        defineMethod(wrapForValidIteratorPrototype, "return", 0,
+                IteratorPrototype.returnOf(IteratorObjectKind.WRAPPER));
+        context.registerIteratorPrototype(IteratorObjectKind.WRAPPER.tag, wrapForValidIteratorPrototype);
 
         defineBuiltin(globalObject, JSIterator.NAME, iteratorConstructor);
     }
@@ -1156,7 +1138,7 @@ public final class GlobalObjectInitializer {
         // Per spec: %TypedArray% is not exposed as a global but is the [[Prototype]] of all typed array constructors
         JSNativeFunction typedArrayConstructor = new JSNativeFunction(context, "TypedArray", 0,
                 (ctx, thisArg, args) -> ctx.throwTypeError("Abstract class TypedArray not directly constructable"),
-                true, true);
+                true);
         context.transferPrototype(typedArrayConstructor, JSFunction.NAME);
         linkConstructor(typedArrayConstructor, typedArrayPrototype);
 
@@ -1208,12 +1190,16 @@ public final class GlobalObjectInitializer {
         methods.install(prototype);
         defineToStringTag(prototype, "Intl." + name);
         JSNativeFunction constructor = new JSNativeFunction(context, name, length,
-                (ctx, receiver, args) -> factory.create(ctx, prototype, args), true, requiresNew);
+                (ctx, receiver, args) -> requiresNew && ctx.getNativeConstructorNewTarget() == null
+                        ? ctx.throwTypeError("Constructor Intl." + name + " requires 'new'")
+                        : factory.create(ctx, prototype, args),
+                true);
         constructor.markSelfConstructing();
         constructor.markCallerTransparent();
         linkConstructor(constructor, prototype);
         if (methods != IntrinsicFunctions.LOCALE_PROTOTYPE) {
-            defineMethod(constructor, "supportedLocalesOf", 1, JSIntlObject::supportedLocalesOf);
+            defineMethod(constructor, "supportedLocalesOf", 1, (ctx, receiver, args) -> JSIntlObject
+                    .supportedLocalesOf(ctx, args, "Intl." + name + ".supportedLocalesOf"));
             markCallerTransparent(constructor, "supportedLocalesOf");
         }
         defineBuiltin(intl, name, constructor);

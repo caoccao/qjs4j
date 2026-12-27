@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of WeakMap.prototype methods. Based on ES2020 WeakMap specification.
@@ -29,8 +30,7 @@ public final class WeakMapPrototype {
      */
     public static JSValue delete(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakMap jsWeakMap)) {
-            return context
-                    .throwTypeError("Method WeakMap.prototype.delete called on incompatible receiver not weakmap");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakMap.prototype.delete", thisArg);
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakMap.isWeakMapKey(key)) {
@@ -45,7 +45,7 @@ public final class WeakMapPrototype {
      */
     public static JSValue get(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakMap jsWeakMap)) {
-            return context.throwTypeError("Method WeakMap.prototype.get called on incompatible receiver not weakmap");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakMap.prototype.get", thisArg);
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakMap.isWeakMapKey(key)) {
@@ -64,7 +64,7 @@ public final class WeakMapPrototype {
     private static JSValue getOrInsert(JSContext context, JSValue receiver, JSValue[] args, boolean computed) {
         if (!(receiver instanceof JSWeakMap map)) {
             String method = computed ? "getOrInsertComputed" : "getOrInsert";
-            return context.throwTypeError("WeakMap.prototype." + method + " called on non-WeakMap");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakMap.prototype." + method, receiver);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 1);
         if (computed && !JSTypeChecking.isCallable(value)) {
@@ -101,7 +101,7 @@ public final class WeakMapPrototype {
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakMap jsWeakMap)) {
-            return context.throwTypeError("Method WeakMap.prototype.has called on incompatible receiver not weakmap");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakMap.prototype.has", thisArg);
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakMap.isWeakMapKey(key)) {
@@ -116,7 +116,7 @@ public final class WeakMapPrototype {
      */
     public static JSValue set(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakMap jsWeakMap)) {
-            return context.throwTypeError("Method WeakMap.prototype.set called on incompatible receiver not weakmap");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakMap.prototype.set", thisArg);
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakMap.isWeakMapKey(key)) {

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of Map.prototype methods. Based on ES2020 Map specification.
@@ -38,7 +39,7 @@ public final class MapPrototype {
      */
     public static JSValue clear(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.clear called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.clear", thisArg);
         }
 
         map.mapClear();
@@ -51,7 +52,7 @@ public final class MapPrototype {
      */
     public static JSValue delete(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.delete called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.delete", thisArg);
         }
 
         JSValue key = JSValue.argumentOrUndefined(args, 0);
@@ -63,7 +64,7 @@ public final class MapPrototype {
      */
     public static JSValue entries(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.entries called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.entries", thisArg);
         }
 
         return JSIterator.mapEntriesIterator(context, map);
@@ -76,7 +77,7 @@ public final class MapPrototype {
      */
     public static JSValue forEach(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.forEach called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.forEach", thisArg);
         }
 
         return map.forEach(context, args);
@@ -87,7 +88,7 @@ public final class MapPrototype {
      */
     public static JSValue get(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.get called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.get", thisArg);
         }
 
         JSValue key = JSValue.argumentOrUndefined(args, 0);
@@ -99,7 +100,7 @@ public final class MapPrototype {
      */
     public static JSValue getOrInsert(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.getOrInsert called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.getOrInsert", thisArg);
         }
         JSValue key = JSValue.argumentOrUndefined(args, 0);
         if (map.mapHas(key)) {
@@ -115,7 +116,7 @@ public final class MapPrototype {
      */
     public static JSValue getOrInsertComputed(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.getOrInsertComputed called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.getOrInsertComputed", thisArg);
         }
         if (args.length < 2 || !JSTypeChecking.isCallable(args[1])) {
             return context.throwTypeError("Map.prototype.getOrInsertComputed is not a function");
@@ -144,7 +145,7 @@ public final class MapPrototype {
      */
     public static JSValue getSize(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("get Map.prototype.size called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "get Map.prototype.size", thisArg);
         }
 
         return JSNumber.of(map.size());
@@ -152,7 +153,7 @@ public final class MapPrototype {
 
     public static JSValue getToStringTag(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap)) {
-            return context.throwTypeError("get Map.prototype[Symbol.toStringTag] called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "get Map.prototype[Symbol.toStringTag]", thisArg);
         }
         return new JSString(JSMap.NAME);
     }
@@ -163,7 +164,7 @@ public final class MapPrototype {
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.has called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.has", thisArg);
         }
 
         JSValue key = JSValue.argumentOrUndefined(args, 0);
@@ -175,7 +176,7 @@ public final class MapPrototype {
      */
     public static JSValue keys(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.keys called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.keys", thisArg);
         }
 
         return JSIterator.mapKeysIterator(context, map);
@@ -187,7 +188,7 @@ public final class MapPrototype {
      */
     public static JSValue set(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.set called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.set", thisArg);
         }
 
         JSValue key = JSValue.argumentOrUndefined(args, 0);
@@ -202,7 +203,7 @@ public final class MapPrototype {
      */
     public static JSValue values(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSMap map)) {
-            return context.throwTypeError("Map.prototype.values called on non-Map");
+            return BuiltinErrors.incompatibleReceiver(context, "Map.prototype.values", thisArg);
         }
 
         return JSIterator.mapValuesIterator(context, map);

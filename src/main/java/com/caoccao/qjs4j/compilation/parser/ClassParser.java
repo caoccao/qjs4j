@@ -145,7 +145,7 @@ final class ClassParser extends GrammarProduction {
                 boolean computed = tokens.match(TokenType.LBRACKET);
                 boolean isPrivate = tokens.match(TokenType.PRIVATE_NAME);
                 Expression key = parseClassElementName();
-                validateClassFieldName(key, computed, isPrivate);
+                validateClassFieldName(key, isStatic, computed, isPrivate);
                 Expression value = parseClassFieldInitializer();
                 parserContext.consumeSemicolon();
                 return new PropertyDefinition(key, value, computed, isStatic, isPrivate, true);
@@ -300,7 +300,7 @@ final class ClassParser extends GrammarProduction {
             SourceLocation location) {
         // If next token is LPAREN, it's a method; otherwise it's a field
         if (!tokens.match(TokenType.LPAREN)) {
-            validateClassFieldName(key, computed, isPrivate);
+            validateClassFieldName(key, isStatic, computed, isPrivate);
             Expression value = parseClassFieldInitializer();
             parserContext.consumeSemicolon();
             return new PropertyDefinition(key, value, computed, isStatic, isPrivate);
@@ -335,6 +335,30 @@ final class ClassParser extends GrammarProduction {
             parserContext.exitFunctionLabelScope(enclosingLabels);
             parserContext.exitFunctionContext();
             parserContext.superPropertyAllowed = savedSuperPropertyAllowed;
+        }
+    }
+
+    /**
+     * Declare a private name.
+     *
+     * @param names
+     *            the names so far, each with the declaration that can follow
+     * @param name
+     *            the name
+     * @param declaration
+     *            what is declared, when it is an accessor, or null
+     * @param counterpart
+     *            the other accessor, which can have the same name, or null
+     */
+    private static void declarePrivateName(Map<String, String> names, PrivateIdentifier name, String declaration,
+            String counterpart) {
+        if (names.containsKey(name.getName())) {
+            String expected = names.put(name.getName(), null);
+            if (expected == null || !expected.equals(declaration)) {
+                throw DeclarationEarlyErrors.duplicate("#" + name.getName());
+            }
+        } else {
+            names.put(name.getName(), counterpart);
         }
     }
 
@@ -376,29 +400,26 @@ final class ClassParser extends GrammarProduction {
     }
 
     private static void validateClassElements(List<ClassElement> classElements) {
-        int constructorMethodCount = 0;
-        Map<String, Boolean> privateGetterStaticByName = new HashMap<>();
-        Map<String, Boolean> privateSetterStaticByName = new HashMap<>();
+        boolean hasConstructor = false;
+        // The private names, each with the only declaration that can follow with the same name, or null.
+        Map<String, String> privateNames = new HashMap<>();
         for (ClassElement classElement : classElements) {
             if (classElement instanceof PropertyDefinition field) {
-                validateClassFieldName(field.getKey(), field.isComputed(), field.isPrivate());
+                if (field.getKey() instanceof PrivateIdentifier name && field.isPrivate()) {
+                    declarePrivateName(privateNames, name, null, null);
+                }
                 continue;
             }
             if (classElement instanceof MethodDefinition method) {
-                if (method.isPrivate() && method.getKey() instanceof PrivateIdentifier privateIdentifier
-                        && (JSKeyword.GET.equals(method.getKind()) || JSKeyword.SET.equals(method.getKind()))) {
-                    String privateName = privateIdentifier.getName();
-                    boolean isStatic = method.isStatic();
-                    boolean getter = JSKeyword.GET.equals(method.getKind());
-                    Map<String, Boolean> opposite = getter ? privateSetterStaticByName : privateGetterStaticByName;
-                    Boolean otherStatic = opposite.get(privateName);
-                    if (otherStatic != null && otherStatic != isStatic) {
-                        throw new JSSyntaxErrorException("Invalid private accessor pairing");
-                    }
-                    (getter ? privateGetterStaticByName : privateSetterStaticByName).putIfAbsent(privateName, isStatic);
-                }
                 if (isPrivateConstructorName(method.getKey(), method.isPrivate())) {
-                    throw new JSSyntaxErrorException("invalid method name");
+                    throw new JSSyntaxErrorException("Class constructor may not be a private method");
+                }
+                if (method.getKey() instanceof PrivateIdentifier name && method.isPrivate()) {
+                    boolean getter = JSKeyword.GET.equals(method.getKind());
+                    boolean accessor = getter || JSKeyword.SET.equals(method.getKind());
+                    String suffix = method.isStatic() ? " static" : "";
+                    declarePrivateName(privateNames, name, accessor ? method.getKind() + suffix : null,
+                            accessor ? (getter ? JSKeyword.SET : JSKeyword.GET) + suffix : null);
                 }
                 if (method.isComputed() || method.isPrivate()) {
                     continue;
@@ -408,33 +429,32 @@ final class ClassParser extends GrammarProduction {
                     continue;
                 }
                 if (method.isStatic() && JSKeyword.PROTOTYPE.equals(methodName)) {
-                    throw new JSSyntaxErrorException("invalid method name");
+                    throw new JSSyntaxErrorException("Classes may not have a static property named 'prototype'");
                 }
                 if (!method.isStatic() && JSKeyword.CONSTRUCTOR.equals(methodName)) {
-                    boolean isSpecialMethod = !"method".equals(method.getKind()) || method.getValue().isAsync()
-                            || method.getValue().isGenerator();
-                    if (isSpecialMethod) {
-                        throw new JSSyntaxErrorException("invalid method name");
+                    if (method.getValue().isGenerator()) {
+                        throw new JSSyntaxErrorException("Class constructor may not be a generator");
+                    } else if (method.getValue().isAsync()) {
+                        throw new JSSyntaxErrorException("Class constructor may not be an async method");
+                    } else if (!"method".equals(method.getKind())) {
+                        throw new JSSyntaxErrorException("Class constructor may not be an accessor");
                     }
-                    constructorMethodCount++;
+                    if (hasConstructor) {
+                        throw new JSSyntaxErrorException("A class may only have one constructor");
+                    }
+                    hasConstructor = true;
                 }
             }
         }
-        if (constructorMethodCount > 1) {
-            throw new JSSyntaxErrorException("A class may only have one constructor");
-        }
     }
 
-    private static void validateClassFieldName(Expression key, boolean computed, boolean isPrivate) {
-        if (isPrivateConstructorName(key, isPrivate)) {
-            throw new JSSyntaxErrorException("invalid method name");
+    private static void validateClassFieldName(Expression key, boolean isStatic, boolean computed, boolean isPrivate) {
+        String name = computed || isPrivate ? null : getSimpleClassElementName(key);
+        if (isStatic && JSKeyword.PROTOTYPE.equals(name)) {
+            throw new JSSyntaxErrorException("Classes may not have a static property named 'prototype'");
         }
-        if (computed || isPrivate) {
-            return;
-        }
-        String fieldName = getSimpleClassElementName(key);
-        if (JSKeyword.CONSTRUCTOR.equals(fieldName) || JSKeyword.PROTOTYPE.equals(fieldName)) {
-            throw new JSSyntaxErrorException("invalid field name");
+        if (JSKeyword.CONSTRUCTOR.equals(name) || isPrivateConstructorName(key, isPrivate)) {
+            throw new JSSyntaxErrorException("Classes may not have a field named 'constructor'");
         }
     }
 

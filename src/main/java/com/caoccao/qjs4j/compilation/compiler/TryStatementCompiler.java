@@ -334,6 +334,7 @@ final class TryStatementCompiler {
         if (catchParam instanceof Identifier id) {
             int localIndex = compilerContext.scopeManager.currentScope().declareLocal(id.getName());
             compilerContext.scopeManager.currentScope().markSimpleCatchParam(id.getName());
+            compilerContext.captureResolver.shareLocal(localIndex, id.getName());
             // A new binding on every entry, so a closure from an earlier pass through this catch, in a loop,
             // keeps its own exception.
             emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);

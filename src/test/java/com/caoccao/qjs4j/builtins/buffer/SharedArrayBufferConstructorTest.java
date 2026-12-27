@@ -18,9 +18,11 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Unit tests for SharedArrayBuffer constructor methods.
@@ -37,7 +39,8 @@ public class SharedArrayBufferConstructorTest extends BaseJavetTest {
                 JSSharedArrayBuffer.class, jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(0));
 
         // Edge case: negative length
-        assertRangeError(JSSharedArrayBuffer.create(context, new JSNumber(-1)));
+        assertThatThrownBy(() -> JSSharedArrayBuffer.create(context, new JSNumber(-1))).isInstanceOf(JSException.class)
+                .hasMessage("RangeError: Invalid array buffer length");
         context.clearPendingException();
 
         // Edge case: non-numeric length

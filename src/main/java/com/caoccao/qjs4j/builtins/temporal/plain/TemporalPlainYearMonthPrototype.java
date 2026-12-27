@@ -17,18 +17,18 @@
 package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
-import com.caoccao.qjs4j.builtins.temporal.TemporalPropertyBag;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalFields;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
-import com.caoccao.qjs4j.core.temporal.calendar.IsoMonth;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalPartialDate;
 
 /**
  * Implementation of Temporal.PlainYearMonth prototype methods.
@@ -81,24 +81,21 @@ public final class TemporalPlainYearMonthPrototype {
         if (plainYearMonth == null) {
             return JSUndefined.INSTANCE;
         }
-        if (args.length == 0 || !(args[0] instanceof JSObject fields)) {
-            return TemporalError.INVALID_YEAR_ARGUMENT.undefined(context);
+        if (args.length == 0 || !(args[0] instanceof JSObject source)) {
+            return TemporalError.YEAR_ARGUMENT.undefined(context);
         }
-        int dayOfMonth = TemporalUtils.getIntegerField(context, fields, "day", Integer.MIN_VALUE);
-        if (context.hasPendingException()) {
+        TemporalCalendarId calendar = plainYearMonth.getCalendarId();
+        TemporalFields fields = TemporalFields.read(context, source, calendar, TemporalFields.DAY, false);
+        if (fields == null) {
             return JSUndefined.INSTANCE;
         }
-        if (dayOfMonth == Integer.MIN_VALUE) {
-            return TemporalError.INVALID_YEAR_ARGUMENT.undefined(context);
+        TemporalPartialDate partial = fields.date("constrain");
+        if (partial.day() == null) {
+            return TemporalError.YEAR_MONTH_DAY_FIELD_MISSING.undefined(context);
         }
-        IsoCalendarDate calendarDateFields = plainYearMonth.getIsoDate()
-                .toIsoCalendarDate(plainYearMonth.getCalendarId());
-        JSObject mergedFields = context.createJSObject();
-        mergedFields.set(JSPropertyKey.CALENDAR, new JSString(plainYearMonth.getCalendarId().identifier()));
-        mergedFields.set(JSPropertyKey.YEAR, JSNumber.of(calendarDateFields.year()));
-        mergedFields.set(JSPropertyKey.MONTH_CODE, new JSString(calendarDateFields.monthCode()));
-        mergedFields.set(JSPropertyKey.DAY, JSNumber.of(dayOfMonth));
-        return TemporalCalendarFields.dateFromFields(context, mergedFields, JSUndefined.INSTANCE);
+        IsoDate date = partial.orElse(plainYearMonth.getIsoDate(), calendar, false).toDate(context, calendar,
+                "constrain");
+        return date == null ? JSUndefined.INSTANCE : JSTemporalPlainDate.create(context, date, calendar);
     }
 
     public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -114,94 +111,22 @@ public final class TemporalPlainYearMonthPrototype {
     }
 
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RECEIVER.withFields(context, thisArg, args, TemporalError.MISSING_PARTIAL_FIELDS.message(),
-                TemporalPlainYearMonthPrototype::withFields);
+        return RECEIVER.withFields(context, thisArg, args, TemporalPlainYearMonthPrototype::withFields);
     }
 
-    private static JSValue withFields(JSContext context, JSTemporalPlainYearMonth plainYearMonth, JSObject fields,
+    private static JSValue withFields(JSContext context, JSTemporalPlainYearMonth plainYearMonth, JSObject source,
             JSValue[] args) {
-        TemporalPropertyBag bag = new TemporalPropertyBag(context, fields);
-        Integer month = bag.integerByKey(JSPropertyKey.MONTH);
-        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
-        Integer year = bag.integerByKey(JSPropertyKey.YEAR);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        TemporalCalendarId calendarId = plainYearMonth.getCalendarId();
-        boolean calendarSupportsEras = calendarId.hasEra();
-        boolean hasEra = false;
-        boolean hasEraYear = false;
-        String era = null;
-        Integer eraYear = null;
-        if (calendarSupportsEras) {
-            era = TemporalUtils.getStringOption(context, fields, "era", null);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            hasEra = era != null;
-
-            eraYear = TemporalUtils.getOptionalIntegerField(context, fields, "eraYear");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            hasEraYear = eraYear != null;
-        } else if (calendarId != TemporalCalendarId.ISO8601) {
-            JSValue eraValue = bag.valueByKey(JSPropertyKey.ERA);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            hasEra = !(eraValue instanceof JSUndefined) && eraValue != null;
-            JSValue eraYearValue = bag.valueByKey(JSPropertyKey.ERA_YEAR);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            hasEraYear = !(eraYearValue instanceof JSUndefined) && eraYearValue != null;
-        }
-
-        if (month == null && monthCode == null && year == null && !hasEra && !hasEraYear) {
-            return TemporalError.MISSING_PARTIAL_FIELDS.undefined(context);
-        }
-        if (!calendarSupportsEras && (hasEra || hasEraYear)) {
-            return TemporalError.INVALID_YEAR_ARGUMENT.undefined(context);
-        }
-        if (calendarSupportsEras && hasEra != hasEraYear) {
-            return TemporalError.INVALID_YEAR_ARGUMENT.undefined(context);
-        }
-        JSValue optionsValue = JSValue.argumentOrUndefined(args, 1);
-        String overflow = null;
-        boolean shouldReadOptionsFirst = optionsValue instanceof JSObject;
-        if (shouldReadOptionsFirst) {
-            overflow = TemporalUtils.getOverflowOption(context, optionsValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        if (month != null && month < 1) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-        IsoMonth monthCodeInfo = null;
-        if (monthCode != null) {
-            monthCodeInfo = IsoMonth.parseByMonthCode(context, monthCode,
-                    TemporalError.MONTH_CODE_OUT_OF_RANGE.message());
-            if (context.hasPendingException() || monthCodeInfo == null) {
-                return JSUndefined.INSTANCE;
-            }
-            if (calendarId == TemporalCalendarId.ISO8601 && monthCodeInfo.leapMonth()) {
-                return TemporalError.INVALID_ISO_DATE.undefined(context);
-            }
-            if (month != null && month != monthCodeInfo.month()) {
-                return TemporalError.INVALID_ISO_DATE.undefined(context);
-            }
-        }
-        if (!shouldReadOptionsFirst) {
-            overflow = TemporalUtils.getOverflowOption(context, optionsValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        TemporalPartialDate partialDate = new TemporalPartialDate(null, month,
-                monthCodeInfo == null ? null : monthCodeInfo.monthCode(), year, era, eraYear);
-        return partialDate.mergeYearMonth(context, plainYearMonth, overflow);
+        TemporalCalendarId calendar = plainYearMonth.getCalendarId();
+        TemporalFields fields = TemporalCalendarFields.partial(context, source, calendar,
+                TemporalFields.MONTH | TemporalFields.YEAR);
+        String overflow = fields == null
+                ? null
+                : TemporalOptions.overflow(context, JSValue.argumentOrUndefined(args, 1),
+                        "Temporal.PlainYearMonth.prototype.with");
+        TemporalPartialDate partial = overflow == null ? null : fields.date(overflow);
+        return partial == null
+                ? JSUndefined.INSTANCE
+                : TemporalCalendarFields.yearMonth(context, calendar,
+                        partial.orElse(plainYearMonth.getIsoDate(), calendar, false), overflow);
     }
 }

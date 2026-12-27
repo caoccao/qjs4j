@@ -40,12 +40,13 @@ public final class TemporalCalendarDifference {
             JSValue options, boolean since, TemporalUnit smallest) {
         TemporalCalendarId calendar = first.getCalendarId();
         if (calendar != second.getCalendarId()) {
-            return TemporalError.MISMATCHED_CALENDARS.undefined(context);
+            context.throwRangeError("Mismatched calendars.");
+            return JSUndefined.INSTANCE;
         }
         boolean monthDifference = smallest == TemporalUnit.MONTH;
-        TemporalDifferenceSettings settings = TemporalDifferenceSettings.parse(context, since, options,
-                TemporalUnit.YEAR, smallest, smallest, monthDifference ? TemporalUnit.YEAR : TemporalUnit.DAY, true,
-                false);
+        TemporalDifferenceSettings settings = TemporalDifferenceSettings.read(context, since, options,
+                method(monthDifference ? "PlainYearMonth" : "PlainDate", since), TemporalUnit.YEAR, smallest,
+                monthDifference ? TemporalUnit.YEAR : TemporalUnit.DAY);
         if (context.hasPendingException() || settings == null) {
             return JSUndefined.INSTANCE;
         }
@@ -61,11 +62,12 @@ public final class TemporalCalendarDifference {
     public static JSValue between(JSContext context, JSTemporalPlainDateTime plainDateTime,
             JSTemporalPlainDateTime other, JSValue optionsArg, boolean since) {
         if (!plainDateTime.getCalendarId().equals(other.getCalendarId())) {
-            return TemporalError.MISMATCHED_CALENDARS.undefined(context);
+            context.throwRangeError("Mismatched calendars.");
+            return JSUndefined.INSTANCE;
         }
 
-        TemporalDifferenceSettings settings = TemporalDifferenceSettings.parse(context, since, optionsArg,
-                TemporalUnit.YEAR, TemporalUnit.NANOSECOND, TemporalUnit.NANOSECOND, TemporalUnit.DAY, true, true);
+        TemporalDifferenceSettings settings = TemporalDifferenceSettings.read(context, since, optionsArg,
+                method("PlainDateTime", since), TemporalUnit.YEAR, TemporalUnit.NANOSECOND, TemporalUnit.DAY);
         if (context.hasPendingException() || settings == null) {
             return JSUndefined.INSTANCE;
         }
@@ -78,7 +80,8 @@ public final class TemporalCalendarDifference {
     public static JSValue between(JSContext context, JSTemporalZonedDateTime zonedDateTime,
             JSTemporalZonedDateTime other, JSValue optionsArg, boolean since) {
         if (!zonedDateTime.getCalendarId().equals(other.getCalendarId())) {
-            return TemporalError.MISMATCHED_CALENDARS.undefined(context);
+            context.throwRangeError("Mismatched calendars.");
+            return JSUndefined.INSTANCE;
         }
 
         TemporalDifferenceSettings settings = zonedSettings(context, since, optionsArg);
@@ -127,8 +130,13 @@ public final class TemporalCalendarDifference {
             String startTimeZoneId = TemporalTimeZone.primaryTimeZoneIdentifier(startZonedDateTime.getTimeZoneId());
             String endTimeZoneId = TemporalTimeZone.primaryTimeZoneIdentifier(endZonedDateTime.getTimeZoneId());
             if (!startTimeZoneId.equals(endTimeZoneId)) {
-                return context.rejectRangeError("Temporal error: Mismatched time zones.");
+                return TemporalError.TIME_ZONE_MISMATCH.reject(context);
             }
+        }
+        if (settings.smallestUnit() == TemporalUnit.DAY
+                && settings.roundingIncrement() > IsoDate.MAX_SUPPORTED_EPOCH_DAY) {
+            // No date has a neighbor that many days away.
+            return TemporalError.EPOCH_DAYS_OUT_OF_RANGE.reject(context);
         }
         return TemporalRelativeDuration.from(context, startZonedDateTime.getEpochNanoseconds(),
                 startZonedDateTime.getTimeZoneId(), startZonedDateTime.getCalendarId())
@@ -144,7 +152,7 @@ public final class TemporalCalendarDifference {
         TemporalDuration resultRecord = (since ? durationRecord.negated() : durationRecord)
                 .normalizeFloat64RepresentableFields();
         if (!resultRecord.isValid() || !TemporalDuration.isDurationRecordTimeRangeValid(resultRecord)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
         return JSTemporalDuration.create(context, resultRecord);
     }
@@ -155,6 +163,10 @@ public final class TemporalCalendarDifference {
         int month = (int) Math.floorMod(monthIndex, 12L) + 1;
         return year >= Integer.MIN_VALUE && year <= Integer.MAX_VALUE
                 && new IsoDate((int) year, month, 1).isWithinSupportedRange();
+    }
+
+    private static String method(String type, boolean since) {
+        return "Temporal." + type + ".prototype." + (since ? "since" : "until");
     }
 
     private static TemporalDurationDateWeek nudgeToCalendarUnit(JSContext context, int sign,
@@ -218,7 +230,7 @@ public final class TemporalCalendarDifference {
         long numerator = destinationEpochDay - startEpochDay;
         long denominator = endEpochDay - startEpochDay;
         if (denominator == 0) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
         boolean didExpandCalendarUnit = roundsToEnd(settings, sign, roundingStartValue, roundingEndValue, numerator,
@@ -303,7 +315,7 @@ public final class TemporalCalendarDifference {
 
         if (!isRoundedYearMonthInRange(originDifferenceDate, startYears, startMonths)
                 || !isRoundedYearMonthInRange(originDifferenceDate, endYears, endMonths)) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
         long startTotalMonths = startYears * 12L + startMonths;
@@ -311,7 +323,7 @@ public final class TemporalCalendarDifference {
         long numerator = destinationMonthsDifference - startTotalMonths;
         long denominator = endTotalMonths - startTotalMonths;
         if (denominator == 0L) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
         boolean didExpandCalendarUnit = roundsToEnd(differenceSettings, sign, roundingStartValue, roundingEndValue,
@@ -351,7 +363,7 @@ public final class TemporalCalendarDifference {
         }
 
         if (!thisIsoDate.isWithinSupportedRange() || !otherIsoDate.isWithinSupportedRange()) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
         TemporalDurationYearMonth durationFields;
         long totalMonthsDifference;
@@ -386,16 +398,9 @@ public final class TemporalCalendarDifference {
         return new TemporalDuration(durationFields.years(), durationFields.months(), 0, 0, 0, 0, 0, 0, 0, 0);
     }
 
-    private static TemporalDifferenceSettings zonedSettings(JSContext context, boolean sinceOperation,
-            JSValue optionsArg) {
-        TemporalDifferenceSettings settings = TemporalDifferenceSettings.parse(context, sinceOperation, optionsArg,
-                TemporalUnit.YEAR, TemporalUnit.NANOSECOND, TemporalUnit.NANOSECOND, TemporalUnit.HOUR, true, true);
-        if (settings == null) {
-            return null;
-        }
-        if (settings.smallestUnit() == TemporalUnit.DAY && Math.abs(settings.roundingIncrement()) > 100_000_000L) {
-            return TemporalError.INVALID_ROUNDING_INCREMENT.reject(context);
-        }
-        return settings;
+    /** V8 has the name of {@code since} in the errors of both methods. */
+    private static TemporalDifferenceSettings zonedSettings(JSContext context, boolean since, JSValue options) {
+        return TemporalDifferenceSettings.read(context, since, options, method("ZonedDateTime", true),
+                TemporalUnit.YEAR, TemporalUnit.NANOSECOND, TemporalUnit.HOUR);
     }
 }

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDisplayCalendar;
@@ -28,11 +29,7 @@ final class TemporalDateFormat {
     private TemporalDateFormat() {
     }
 
-    static JSValue format(JSContext context, JSTemporalCalendarDate date, JSValue options) {
-        String calendarName = TemporalUtils.getCalendarNameOption(context, options);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
+    static JSValue format(JSContext context, JSTemporalCalendarDate date, String calendarName) {
         TemporalCalendarId calendar = date.getCalendarId();
         TemporalDisplayCalendar display = TemporalDisplayCalendar.fromString(calendarName);
         boolean includeReferenceDate = calendar != TemporalCalendarId.ISO8601 || display.requiresAnnotation();
@@ -51,6 +48,11 @@ final class TemporalDateFormat {
     static <T extends JSTemporalCalendarDate> JSValue formatDate(JSContext context, JSValue receiver, JSValue[] args,
             TemporalReceiver<T> type) {
         T date = type.require(context, receiver, "toString");
-        return date == null ? JSUndefined.INSTANCE : format(context, date, JSValue.argumentOrUndefined(args, 0));
+        TemporalOptions options = date == null
+                ? null
+                : TemporalOptions.require(context, JSValue.argumentOrUndefined(args, 0),
+                        type.typeName() + ".prototype.toString");
+        String calendarName = options == null ? null : options.calendarName();
+        return calendarName == null ? JSUndefined.INSTANCE : format(context, date, calendarName);
     }
 }

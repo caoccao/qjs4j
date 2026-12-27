@@ -23,7 +23,6 @@ import com.caoccao.qjs4j.core.disposable.JSDisposableStackBase;
  */
 public final class JSAsyncDisposableStack extends JSDisposableStackBase {
     public static final String NAME = "AsyncDisposableStack";
-    private boolean movedFrom;
 
     public JSAsyncDisposableStack(JSContext context) {
         super(context);
@@ -90,13 +89,8 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
 
     @Override
     protected JSValue disposedError(JSContext context, String operation) {
-        if (movedFrom) {
-            return context.throwTypeError("Cannot call AsyncDisposableStack.prototype." + operation
-                    + " on an already-disposed AsyncDisposableStack");
-        }
-        return context.throwReferenceError("move".equals(operation)
-                ? "Cannot move elements from a disposed stack!"
-                : "Cannot add values to a disposed stack!");
+        return context.throwReferenceError(
+                "Cannot call AsyncDisposableStack.prototype." + operation + " on an already-disposed DisposableStack");
     }
 
     @Override
@@ -107,7 +101,6 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
         JSAsyncDisposableStack newStack = new JSAsyncDisposableStack(context);
         context.transferPrototype(newStack, NAME);
         moveResourcesTo(newStack);
-        movedFrom = true;
         return newStack;
     }
 

@@ -872,6 +872,9 @@ public final class JSProxy extends JSObject {
         if (property != null && property.isAccessorDescriptor()) {
             runningContext.throwTypeError("Cannot set property " + keyName + " of " + JSCall.describeValue(holder)
                     + " which has only a getter");
+        } else if (property != null && property.isWritable() && receiver instanceof JSProxy) {
+            runningContext
+                    .throwTypeError("'defineProperty' on proxy: trap returned falsish for property '" + keyName + "'");
         } else if (holder != null) {
             runningContext.throwTypeError("Cannot assign to read only property '" + keyName + "' of "
                     + JSTypeChecking.typeof(receiver) + " '" + JSCall.describeValue(receiver) + "'");

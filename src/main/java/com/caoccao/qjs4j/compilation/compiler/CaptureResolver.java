@@ -35,6 +35,9 @@ final class CaptureResolver {
     private final LinkedHashMap<String, CaptureBinding> capturedBindings;
     private final CaptureResolver parentResolver;
 
+    /** The variables of this function that the functions in it use. */
+    private final Set<SharedLocal> sharedLocals = new HashSet<>();
+
     CaptureResolver(CaptureResolver parentResolver, BindingLookup bindingLookup) {
         this.parentResolver = parentResolver;
         this.bindingLookup = bindingLookup;
@@ -150,6 +153,11 @@ final class CaptureResolver {
         templateFunction.setCapturedVarNames(getCapturedBindingNamesBySlot());
     }
 
+    /** Whether a function in this one uses a variable, among those that have been compiled. */
+    boolean isLocalShared(int index, String name) {
+        return sharedLocals.contains(new SharedLocal(index, name));
+    }
+
     private CaptureBinding resolveBinding(String name) {
         CaptureBinding binding = capturedBindings.get(name);
         if (binding != null || parentResolver == null) {
@@ -158,6 +166,9 @@ final class CaptureResolver {
         CaptureSource captureSource = parentResolver.resolveSlot(name);
         if (captureSource == null) {
             return null;
+        }
+        if (captureSource.isLocal()) {
+            parentResolver.shareLocal(captureSource.index(), name);
         }
         return addBinding(name, captureSource);
     }
@@ -178,6 +189,11 @@ final class CaptureResolver {
                 ? null
                 : new CaptureSource(CaptureSourceType.VAR_REF, binding.slot(), binding.source().immutable(),
                         binding.source().functionName(), binding.source().imported());
+    }
+
+    /** Record that a variable is one that V8 keeps in a context instead of a register. */
+    void shareLocal(int index, String name) {
+        sharedLocals.add(new SharedLocal(index, name));
     }
 
     /** The bindings of one function. */
@@ -252,5 +268,9 @@ final class CaptureResolver {
     enum CaptureSourceType {
         LOCAL,
         VAR_REF
+    }
+
+    /** A variable of a function. Variables of separate scopes can have the same slot. */
+    private record SharedLocal(int index, String name) {
     }
 }

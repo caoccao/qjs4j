@@ -50,7 +50,7 @@ public final class TypedArrayConstructor {
         long itemsLength;
         JSObject itemsObject = JSTypeConversions.toObject(context, items);
         if (itemsObject == null) {
-            return context.throwTypeError("Cannot convert undefined or null to object");
+            return JSIteratorHelper.throwNotIterable(context, items);
         }
 
         JSValue iteratorFunction = ArrayFrom.iteratorMethod(context, itemsObject, JSPropertyKey.SYMBOL_ITERATOR, items,
@@ -115,9 +115,6 @@ public final class TypedArrayConstructor {
 
     private static JSTypedArray typedArrayCreate(JSContext context, JSValue constructor, long length,
             String methodName) {
-        if (length > Integer.MAX_VALUE) {
-            return context.rejectRangeError("invalid array length");
-        }
         return TypedArrayPrototype.constructTypedArray(context, constructor, new JSValue[]{JSNumber.of(length)}, length,
                 methodName);
     }

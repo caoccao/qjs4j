@@ -30,6 +30,7 @@ import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.io.ByteArrayOutputStream;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
 /**
  * Emits bytecode instructions. Handles encoding of opcodes, operands, and manages constant/atom pools.
@@ -39,6 +40,8 @@ public final class BytecodeEmitter {
     private static final int INITIAL_CODE_CAPACITY = 256;
     private final Map<String, Integer> atomIndexCache;
     private final List<String> atomPool;
+    /** The conditions of the call sites that have one, by the index of the site. */
+    private TreeMap<Integer, BooleanSupplier> callSiteConditions;
     private int callSiteCount;
     private CallSites.Kind[] callSiteKinds;
     private String[] callSiteNames;
@@ -105,6 +108,7 @@ public final class BytecodeEmitter {
      * Build the final Bytecode object with local variable name information.
      */
     public Bytecode build(int localCount, String[] localVarNames) {
+        removeUnusedCallSites();
         byte[] instructions = Arrays.copyOf(code, codeSize);
         JSValue[] constants = constantPool.toArray(JSValue.NO_ARGS);
         String[] atoms = atomPool.toArray(new String[0]);
@@ -221,9 +225,16 @@ public final class BytecodeEmitter {
      *            the name, or null to describe the value instead
      */
     void emitCallSite(CallSite site) {
-        if (site != null) {
-            emitCallSite(site.name(), site.kind());
+        if (site == null) {
+            return;
         }
+        if (site.condition() != null) {
+            if (callSiteConditions == null) {
+                callSiteConditions = new TreeMap<>();
+            }
+            callSiteConditions.put(callSiteCount, site.condition());
+        }
+        emitCallSite(site.name(), site.kind());
     }
 
     /**
@@ -572,6 +583,23 @@ public final class BytecodeEmitter {
 
     void patchJumpToHere(int operandOffset) {
         patchJump(operandOffset, currentOffset());
+    }
+
+    /** Remove the call sites whose condition is not met now that the function has been compiled. */
+    private void removeUnusedCallSites() {
+        if (callSiteConditions == null) {
+            return;
+        }
+        for (Map.Entry<Integer, BooleanSupplier> entry : callSiteConditions.descendingMap().entrySet()) {
+            if (!entry.getValue().getAsBoolean()) {
+                int index = entry.getKey();
+                int following = --callSiteCount - index;
+                System.arraycopy(callSiteOffsets, index + 1, callSiteOffsets, index, following);
+                System.arraycopy(callSiteNames, index + 1, callSiteNames, index, following);
+                System.arraycopy(callSiteKinds, index + 1, callSiteKinds, index, following);
+            }
+        }
+        callSiteConditions = null;
     }
 
     /**

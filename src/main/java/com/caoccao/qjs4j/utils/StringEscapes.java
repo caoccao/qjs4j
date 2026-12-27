@@ -18,6 +18,9 @@ package com.caoccao.qjs4j.utils;
 
 /** Escape grammar shared by JavaScript string literals and template segments. */
 public final class StringEscapes {
+    /** V8's message for {@code \\x} without two hexadecimal digits. */
+    public static final String INVALID_HEXADECIMAL_ESCAPE = "Invalid hexadecimal escape sequence";
+
     private StringEscapes() {
     }
 
@@ -32,6 +35,54 @@ public final class StringEscapes {
             case 'v' -> '\u000b';
             default -> ch;
         };
+    }
+
+    /**
+     * The syntax error of an escape that {@link #template(String)} cannot cook.
+     *
+     * @param text
+     *            a template segment with an invalid escape
+     * @return V8's message about the first one
+     */
+    public static String describeInvalidEscape(String text) {
+        int next = 0;
+        while (true) {
+            next = text.indexOf('\\', next) + 1;
+            char ch = next < text.length() ? text.charAt(next) : '0';
+            next++;
+            if (ch == 'x' && AsciiHex.read(text, next, 2) < 0) {
+                return INVALID_HEXADECIMAL_ESCAPE;
+            } else if (ch == 'u' && unicode(text, next) == null) {
+                return describeInvalidUnicode(text, next);
+            } else if (ch == '8' || ch == '9') {
+                return "\\8 and \\9 are not allowed in template strings.";
+            } else if (ch >= '1' && ch <= '7'
+                    || ch == '0' && (next >= text.length() || Ascii.isDigit(text.charAt(next)))) {
+                return "Octal escape sequences are not allowed in template strings.";
+            }
+        }
+    }
+
+    /**
+     * The syntax error of an escape that {@link #unicode(String, int)} cannot read.
+     *
+     * @param text
+     *            the text
+     * @param start
+     *            the position after the letter u
+     * @return V8's message
+     */
+    public static String describeInvalidUnicode(String text, int start) {
+        if (start < text.length() && text.charAt(start) == '{') {
+            int value = 0;
+            for (int i = start + 1; i < text.length() && AsciiHex.value(text.charAt(i)) >= 0; i++) {
+                value = value << 4 | AsciiHex.value(text.charAt(i));
+                if (value > Character.MAX_CODE_POINT) {
+                    return "Undefined Unicode code-point";
+                }
+            }
+        }
+        return "Invalid Unicode escape sequence";
     }
 
     /** Cook a template segment. An invalid escape gives a tagged template an undefined cooked value. */

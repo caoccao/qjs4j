@@ -304,15 +304,13 @@ public final class AtomicsObject implements AutoCloseable {
      * given index. Returns the number of agents that were awoken.
      */
     public JSValue notify(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSTypedArray typedArray)) {
-            return context.throwTypeError("Atomics.notify requires a TypedArray");
-        }
-
-        if (!typedArray.isAtomicsWriteable()) {
-            return context.throwTypeError(typedArray.getObjectTag() + " is not an int32 or BigInt64 typed array.");
+        JSTypedArray typedArray = AtomicOperation.requireWaitableArray(context, args, "Atomics.notify");
+        if (typedArray == null) {
+            return context.getPendingException();
         }
         try {
-            long index = AtomicOperation.getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1));
+            long index = AtomicOperation.getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1),
+                    true);
             double countNumber = args.length >= 3 && !(args[2] instanceof JSUndefined)
                     ? JSTypeConversions.toInteger(context, args[2])
                     : Double.POSITIVE_INFINITY;
@@ -357,10 +355,10 @@ public final class AtomicsObject implements AutoCloseable {
                 if (iterationNumber instanceof JSNumber jsNumber) {
                     double value = jsNumber.value();
                     if (!Double.isFinite(value) || value != Math.rint(value)) {
-                        return context.throwTypeError("not an integral number");
+                        return context.throwTypeError("Atomics.pause argument must be undefined or an integer");
                     }
                 } else {
-                    return context.throwTypeError("not an integral number");
+                    return context.throwTypeError("Atomics.pause argument must be undefined or an integer");
                 }
             }
         }
@@ -457,20 +455,19 @@ public final class AtomicsObject implements AutoCloseable {
     }
 
     private JSValue waitForValue(JSContext context, JSValue[] args, boolean async) {
-        String method = async ? "Atomics.waitAsync" : "Atomics.wait";
-        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSTypedArray typedArray)) {
-            return context.throwTypeError(method + " requires a TypedArray");
+        // V8 has one name for both methods.
+        JSTypedArray typedArray = AtomicOperation.requireWaitableArray(context, args, "Atomics.wait");
+        if (typedArray == null) {
+            return context.getPendingException();
         }
 
         try {
-            if (!(typedArray instanceof JSInt32Array) && !(typedArray instanceof JSBigInt64Array)) {
-                return context.throwTypeError(method + " only works on Int32Array or BigInt64Array");
-            }
             if (!typedArray.getBuffer().isShared()) {
-                return context.throwTypeError(method + " requires a SharedArrayBuffer");
+                return context.throwTypeError(JSCall.describeValue(typedArray) + " is not a shared typed array.");
             }
 
-            long index = AtomicOperation.getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1));
+            long index = AtomicOperation.getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1),
+                    true);
             boolean int32 = typedArray instanceof JSInt32Array;
             long expected = AtomicOperation.toAtomicOperand(context, typedArray.getBytesPerElement(),
                     JSValue.argumentOrUndefined(args, 2));

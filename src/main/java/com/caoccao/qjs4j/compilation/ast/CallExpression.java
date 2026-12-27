@@ -26,7 +26,6 @@ import java.util.List;
 public final class CallExpression extends InvocationExpression {
     private final boolean continuesOptionalChain;
     private final boolean optional;
-    private final boolean optionalChainInside;
 
     /**
      * @param continuesOptionalChain
@@ -37,17 +36,10 @@ public final class CallExpression extends InvocationExpression {
         super(callee, arguments, location);
         this.optional = optional;
         this.continuesOptionalChain = continuesOptionalChain;
-        // See MemberExpression: cached so the parser's per-link question costs O(1).
-        this.optionalChainInside = optional || callee.containsOptionalChain();
     }
 
     public CallExpression(Expression callee, List<Expression> arguments, boolean optional, SourceLocation location) {
         this(callee, arguments, optional, callee != null && callee.isPartOfOptionalChain(), location);
-    }
-
-    @Override
-    public boolean containsOptionalChain() {
-        return optionalChainInside;
     }
 
     @Override

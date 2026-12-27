@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 /** Constructing and populating arrays from iterables and array-like objects. */
@@ -74,7 +75,7 @@ final class ArrayFrom {
     }
 
     private static JSValue finish(JSContext context, JSObject target, long length) {
-        return ArrayMutation.setOrThrow(context, target, JSPropertyKey.LENGTH, JSNumber.of(length))
+        return PropertyOperations.setOrThrow(context, target, JSPropertyKey.LENGTH, JSNumber.of(length))
                 ? target
                 : context.getPendingException();
     }

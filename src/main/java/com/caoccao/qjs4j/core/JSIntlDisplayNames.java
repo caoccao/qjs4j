@@ -94,7 +94,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
      */
     public JSValue of(JSContext context, String code) {
         if (code == null || code.isEmpty()) {
-            return context.rejectRangeError("invalid code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         return switch (type) {
             case "language" -> ofLanguage(context, code);
@@ -112,11 +112,11 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
 
     private JSValue ofCalendar(JSContext context, String code) {
         if (!CALENDAR_KEY.matcher(code).matches()) {
-            return context.rejectRangeError("invalid calendar code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         // Reject underscore separator
         if (code.contains("_")) {
-            return context.rejectRangeError("invalid calendar code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         String lowerCode = code.toLowerCase(Locale.ROOT);
         if (KNOWN_CALENDARS.contains(lowerCode)) {
@@ -128,7 +128,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
 
     private JSValue ofCurrency(JSContext context, String code) {
         if (!CURRENCY_CODE.matcher(code).matches()) {
-            return context.rejectRangeError("invalid currency code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         try {
             Currency currency = Currency.getInstance(code.toUpperCase(Locale.ROOT));
@@ -145,7 +145,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
 
     private JSValue ofDateTimeField(JSContext context, String code) {
         if (!VALID_DATE_TIME_FIELDS.contains(code)) {
-            return context.rejectRangeError("invalid dateTimeField code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         // dateTimeField display names not available via standard Java APIs, use fallback
         return fallbackName(code);
@@ -156,7 +156,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         // unicode_language_id = unicode_language_subtag ("-" unicode_script_subtag)? ("-" unicode_region_subtag)? ("-"
         // unicode_variant_subtag)*
         if (!isStructurallyValidLanguageTag(code)) {
-            return context.rejectRangeError("invalid language code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         Locale codeLocale = Locale.forLanguageTag(code);
         String displayName = codeLocale.getDisplayName(locale);
@@ -165,7 +165,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
 
     private JSValue ofRegion(JSContext context, String code) {
         if (!REGION_SUBTAG.matcher(code).matches()) {
-            return context.rejectRangeError("invalid region code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         String upperCode = code.toUpperCase(Locale.ROOT);
         Locale regionLocale = new Locale.Builder().setRegion(upperCode).build();
@@ -175,7 +175,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
 
     private JSValue ofScript(JSContext context, String code) {
         if (!SCRIPT_SUBTAG.matcher(code).matches()) {
-            return context.rejectRangeError("invalid script code for DisplayNames: " + code);
+            return context.rejectRangeError("invalid_argument");
         }
         String titleCode = code.substring(0, 1).toUpperCase(Locale.ROOT) + code.substring(1).toLowerCase(Locale.ROOT);
         Locale scriptLocale = new Locale.Builder().setScript(titleCode).build();

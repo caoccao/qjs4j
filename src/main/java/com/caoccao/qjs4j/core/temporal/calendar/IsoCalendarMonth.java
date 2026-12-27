@@ -22,56 +22,47 @@ import com.caoccao.qjs4j.core.temporal.TemporalOverflow;
 
 public record IsoCalendarMonth(int monthNumber, boolean leapMonth, String monthCode, int daysInMonth) {
 
-    public static IsoCalendarMonth resolveMonthSlotForInput(JSContext context, TemporalCalendarId calendarId,
-            int calendarYear, Integer monthFromProperty, String monthCodeFromProperty, String overflow) {
-        TemporalMonths monthSlots = TemporalMonths.get(calendarId, calendarYear);
-        IsoCalendarMonth monthSlotFromNumber = null;
-        if (monthFromProperty != null) {
-            int monthNumber = monthFromProperty;
-            if (monthNumber < 1) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
+    /**
+     * The month that the fields of a date say.
+     *
+     * @param context
+     *            the context
+     * @param calendarId
+     *            the calendar
+     * @param calendarYear
+     *            the year
+     * @param month
+     *            the month's position in the year, or null
+     * @param monthCode
+     *            the month's code, or null when there is a position
+     * @param overflow
+     *            whether a month that the year does not have is an error
+     * @return the month, or null after an error
+     */
+    public static IsoCalendarMonth resolve(JSContext context, TemporalCalendarId calendarId, int calendarYear,
+            Integer month, String monthCode, String overflow) {
+        TemporalMonths months = TemporalMonths.get(calendarId, calendarYear);
+        boolean reject = TemporalOverflow.REJECT.matches(overflow);
+        if (monthCode == null) {
+            if (month > months.size() && reject) {
+                return TemporalError.MONTH_OUT_OF_RANGE.reject(context);
             }
-            if (monthNumber > monthSlots.size()) {
-                if (!TemporalOverflow.REJECT.matches(overflow) && monthCodeFromProperty == null) {
-                    monthNumber = monthSlots.size();
-                } else {
-                    return TemporalError.INVALID_ISO_DATE.reject(context);
-                }
-            }
-            monthSlotFromNumber = monthSlots.getByMonthNumber(monthNumber);
+            IsoCalendarMonth result = months.getByMonthNumber(Math.min(month, months.size()));
+            return result == null ? TemporalError.DATE_ERROR.reject(context) : result;
         }
-
-        IsoCalendarMonth monthSlotFromCode = null;
-        if (monthCodeFromProperty != null) {
-            IsoMonth monthCodeData = IsoMonth.parseByMonthCode(monthCodeFromProperty);
-            if (monthCodeData == null) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
-            }
-            monthSlotFromCode = monthSlots.getByMonthCode(monthCodeFromProperty);
-            if (monthSlotFromCode == null) {
-                if (!TemporalOverflow.REJECT.matches(overflow) && monthCodeData.leapMonth()) {
-                    String fallbackMonthCode = calendarId
-                            .resolveFallbackMonthCodeForMissingLeapMonth(monthCodeFromProperty);
-                    monthSlotFromCode = monthSlots.getByMonthCode(fallbackMonthCode);
-                }
-            }
-            if (monthSlotFromCode == null) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
-            }
+        IsoMonth code = IsoMonth.parseByMonthCode(monthCode);
+        if (code == null || !calendarId.hasMonthCode(code)) {
+            return TemporalError.MONTH_CODE_NOT_IN_CALENDAR.reject(context);
         }
-
-        if (monthSlotFromNumber != null && monthSlotFromCode != null) {
-            if (!monthSlotFromNumber.monthCode().equals(monthSlotFromCode.monthCode())) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
-            }
-            return monthSlotFromCode;
+        IsoCalendarMonth result = months.getByMonthCode(monthCode);
+        if (result == null && !reject && code.leapMonth()) {
+            result = months.getByMonthCode(calendarId.resolveFallbackMonthCodeForMissingLeapMonth(monthCode));
         }
-        if (monthSlotFromNumber != null) {
-            return monthSlotFromNumber;
+        if (result == null) {
+            return TemporalError.MONTH_CODE_NOT_IN_YEAR.reject(context);
         }
-        if (monthSlotFromCode != null) {
-            return monthSlotFromCode;
-        }
-        return TemporalError.INVALID_ISO_DATE.reject(context);
+        return month != null && month != result.monthNumber()
+                ? TemporalError.INCONSISTENT_MONTH.reject(context)
+                : result;
     }
 }

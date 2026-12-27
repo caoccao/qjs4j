@@ -16,12 +16,21 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
+
 import com.caoccao.qjs4j.core.*;
 
 import java.util.Set;
 
 /** Digit ranges and rounding options shared by Intl.NumberFormat and Intl.PluralRules. */
 public final class IntlNumberOptions {
+    private static final JSPropertyKey MAXIMUM_FRACTION_DIGITS = JSPropertyKey.fromString("maximumFractionDigits");
+    private static final JSPropertyKey MAXIMUM_SIGNIFICANT_DIGITS = JSPropertyKey
+            .fromString("maximumSignificantDigits");
+    private static final JSPropertyKey MINIMUM_FRACTION_DIGITS = JSPropertyKey.fromString("minimumFractionDigits");
+    private static final JSPropertyKey MINIMUM_SIGNIFICANT_DIGITS = JSPropertyKey
+            .fromString("minimumSignificantDigits");
     private static final String[] NOTATION_VALUES = {"standard", "scientific", "engineering", "compact"};
 
     private static final String[] ROUNDING_MODE_VALUES = {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor",
@@ -46,90 +55,96 @@ public final class IntlNumberOptions {
                 JSNumber.of(maximum));
     }
 
-    private static int readMinimumIntegerDigits(JSContext context, JSObject options) {
-        Integer digits = IntlFormatOptions.getOptionIntegerOrUndefined(context, options,
-                JSPropertyKey.MINIMUM_INTEGER_DIGITS, 1, 21);
-        return digits == null ? 1 : digits;
-    }
-
-    static RoundingOptions readRoundingOptions(JSContext context, JSObject optionsObject, boolean validateIncrement) {
-        Integer increment = IntlFormatOptions.getOptionIntegerOrUndefined(context, optionsObject,
-                JSPropertyKey.ROUNDING_INCREMENT, 1, 5000);
+    /**
+     * SetNumberFormatDigitOptions (ECMA-402 16.1.3): how a number is rounded and which digits are shown. The digit
+     * options are read together, and converted only when they are used.
+     *
+     * @param options
+     *            the options
+     * @param minimumFractionDefault
+     *            the fraction digits to show at least when nothing is said of them
+     * @param maximumFractionDefault
+     *            the fraction digits to show at most when nothing is said of them
+     * @param compact
+     *            whether the notation is compact
+     * @return the settings; null with an exception pending
+     */
+    static NumberDigits readDigits(IntlOptions options, int minimumFractionDefault, int maximumFractionDefault,
+            boolean compact) {
+        JSContext context = options.context();
+        Integer integerDigits = options.integer(JSPropertyKey.MINIMUM_INTEGER_DIGITS, 1, 21);
+        JSValue minimumFraction = options.read(MINIMUM_FRACTION_DIGITS);
+        JSValue maximumFraction = options.read(MAXIMUM_FRACTION_DIGITS);
+        JSValue minimumSignificant = options.read(MINIMUM_SIGNIFICANT_DIGITS);
+        JSValue maximumSignificant = options.read(MAXIMUM_SIGNIFICANT_DIGITS);
+        Integer increment = options.integer(JSPropertyKey.ROUNDING_INCREMENT, 1, 5000);
+        int roundingIncrement = increment == null ? 1 : increment;
+        if (!context.hasPendingException() && !VALID_ROUNDING_INCREMENTS.contains(roundingIncrement)) {
+            return options.rejectNumber(JSPropertyKey.ROUNDING_INCREMENT);
+        }
+        String mode = options.choice(JSPropertyKey.ROUNDING_MODE, "halfExpand", ROUNDING_MODE_VALUES);
+        String priority = options.choice(JSPropertyKey.ROUNDING_PRIORITY, "auto", ROUNDING_PRIORITY_VALUES);
+        String trailingZero = options.choice(JSPropertyKey.TRAILING_ZERO_DISPLAY, "auto", TRAILING_ZERO_DISPLAY_VALUES);
         if (context.hasPendingException()) {
             return null;
         }
-        int roundingIncrement = increment == null ? 1 : increment;
-        if (validateIncrement && !VALID_ROUNDING_INCREMENTS.contains(roundingIncrement)) {
-            return context.rejectRangeError("Invalid roundingIncrement value: " + roundingIncrement);
+
+        boolean automatic = "auto".equals(priority);
+        boolean hasSignificant = !(minimumSignificant instanceof JSUndefined)
+                || !(maximumSignificant instanceof JSUndefined);
+        boolean hasFraction = !(minimumFraction instanceof JSUndefined) || !(maximumFraction instanceof JSUndefined);
+        boolean usesSignificant = !automatic || hasSignificant;
+        boolean usesFraction = !automatic || !hasSignificant && (hasFraction || !compact);
+        DigitRange significant = new DigitRange(null, null);
+        if (usesSignificant) {
+            Integer minimum = options.integer(MINIMUM_SIGNIFICANT_DIGITS, minimumSignificant, 1, 21);
+            int low = minimum == null ? 1 : minimum;
+            Integer maximum = options.integer(MAXIMUM_SIGNIFICANT_DIGITS, maximumSignificant, low, 21);
+            significant = new DigitRange(low, maximum == null ? 21 : maximum);
         }
-        String mode = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.ROUNDING_MODE,
-                "halfExpand", ROUNDING_MODE_VALUES);
-        String priority = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                JSPropertyKey.ROUNDING_PRIORITY, "auto", ROUNDING_PRIORITY_VALUES);
-        String trailingZero = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                JSPropertyKey.TRAILING_ZERO_DISPLAY, "auto", TRAILING_ZERO_DISPLAY_VALUES);
-        return context.hasPendingException()
-                ? null
-                : new RoundingOptions(roundingIncrement, mode, priority, trailingZero);
+        DigitRange fraction = new DigitRange(0, 0);
+        if (usesFraction) {
+            Integer minimum = options.integer(MINIMUM_FRACTION_DIGITS, minimumFraction, 0, 100);
+            Integer maximum = options.integer(MAXIMUM_FRACTION_DIGITS, maximumFraction, 0, 100);
+            if (minimum != null && maximum != null && minimum > maximum) {
+                return options.rejectNumber(MAXIMUM_FRACTION_DIGITS);
+            }
+            int low = minimum != null
+                    ? minimum
+                    : maximum != null ? Math.min(minimumFractionDefault, maximum) : minimumFractionDefault;
+            fraction = new DigitRange(low, maximum != null ? maximum : Math.max(maximumFractionDefault, low));
+        }
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (!usesSignificant && !usesFraction) {
+            // Compact notation shows integers, but at least two digits.
+            usesSignificant = true;
+            significant = new DigitRange(1, 2);
+            priority = "morePrecision";
+        }
+        if (roundingIncrement != 1) {
+            // An increment is of the last fraction digit.
+            if (usesSignificant) {
+                return context.rejectTypeError("RoundingType is not fractionDigits");
+            }
+            if (!fraction.minimum().equals(fraction.maximum())) {
+                return options.rejectNumber(MAXIMUM_FRACTION_DIGITS);
+            }
+        }
+        return new NumberDigits(integerDigits == null ? 1 : integerDigits, fraction, usesSignificant, significant,
+                new RoundingOptions(roundingIncrement, mode, priority, trailingZero));
     }
 
-    record DigitOptions(String notation, int minimumIntegerDigits, DigitRange fractionDigits) {
-        static DigitOptions read(JSContext context, JSObject optionsObject) {
-            String notation = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.NOTATION,
-                    "standard", NOTATION_VALUES);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            int minimum = readMinimumIntegerDigits(context, optionsObject);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            DigitRange fraction = DigitRange.readFraction(context, optionsObject);
-            return fraction == null ? null : new DigitOptions(notation, minimum, fraction);
-        }
+    static String readNotation(IntlOptions options) {
+        return options.choice(JSPropertyKey.NOTATION, "standard", NOTATION_VALUES);
     }
 
     record DigitRange(Integer minimum, Integer maximum) {
-        static DigitRange readFraction(JSContext context, JSObject options) {
-            return read(context, options, "minimumFractionDigits", "maximumFractionDigits", 0, 100);
-        }
+    }
 
-        static DigitRange readSignificant(JSContext context, JSObject options) {
-            return read(context, options, "minimumSignificantDigits", "maximumSignificantDigits", 1, 21);
-        }
-
-        static DigitRange read(JSContext context, JSObject options, String minKey, String maxKey, int low, int high) {
-            Integer min = IntlFormatOptions.getOptionIntegerOrUndefined(context, options,
-                    JSPropertyKey.fromString(minKey), low, high);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            Integer max = IntlFormatOptions.getOptionIntegerOrUndefined(context, options,
-                    JSPropertyKey.fromString(maxKey), low, high);
-            return context.hasPendingException() ? null : new DigitRange(min, max);
-        }
-
-        boolean specified() {
-            return minimum != null || maximum != null;
-        }
-
-        DigitRange resolveFraction(int defaultMin, int defaultMax) {
-            int min = minimum != null ? minimum : maximum == null ? defaultMin : Math.min(defaultMin, maximum);
-            int max = maximum != null ? maximum : Math.max(min, defaultMax);
-            if (min > max) {
-                throw new IllegalArgumentException("minimumFractionDigits value is out of range");
-            }
-            return new DigitRange(min, max);
-        }
-
-        DigitRange resolveSignificant() {
-            int min = minimum == null ? 1 : minimum;
-            int max = maximum == null ? 21 : maximum;
-            if (min > max) {
-                throw new IllegalArgumentException("minimumSignificantDigits value is out of range");
-            }
-            return new DigitRange(min, max);
-        }
+    record NumberDigits(int minimumIntegerDigits, DigitRange fraction, boolean usesSignificant, DigitRange significant,
+            RoundingOptions rounding) {
     }
 
     record RoundingOptions(int roundingIncrement, String roundingMode, String roundingPriority,

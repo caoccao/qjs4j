@@ -145,6 +145,35 @@ public class BuiltinArgumentEdgeCaseTest extends BaseJavetTest {
     }
 
     @Test
+    public void testObservableSteps() {
+        assertStringWithJavet(
+                """
+                        const log = [], note = (name, value) => (log.push(name), value);
+                        const watch = (target, name) => new Proxy(target, {
+                          get: (o, key) => note(`${name}.${String(key)}`, Reflect.get(o, key)),
+                          deleteProperty: (o, key) => note(`delete ${name}.${String(key)}`, Reflect.deleteProperty(o, key)),
+                          set: (o, key, value) => note(`set ${name}.${String(key)}`, Reflect.set(o, key, value)),
+                        });
+                        const attempts = [
+                          () => Array.prototype.splice.call(watch({ length: 5, 0: 0, 1: 1, 4: 4 }, 'o'), 0, 3).length,
+                          () => { const o = {}; try { Object.defineProperties(o, { a: { value: 1 }, b: 1 }); } catch (error) { return `${error} ${Object.getOwnPropertyNames(o)}`; } },
+                          () => String.raw({ raw: 1 }), () => String.raw({ raw: watch({ length: 2, 0: 'a', 1: 'b' }, 'raw') }, 1),
+                          () => 'a'.match(watch({ [Symbol.match]: 1 }, 'matcher')), () => String(RegExp(watch({ [Symbol.match]: true, source: 'x', flags: 'g', constructor: RegExp }, 'pattern'))),
+                          () => new Int8Array('-1').length, () => { class T extends Uint8Array { toString() { return 'mine'; } join() { return 'joined'; } } return `${new T(2)} ${String(new T(1))}`; },
+                          () => { const a = new Uint8Array(2); a.buffer.transfer(); return String(a); }, () => [].toSpliced.call({ length: 2 ** 53 - 1 }, 0, 0),
+                          () => Math.hypot({ valueOf: () => note('first', 1) }, { valueOf() { throw 'second'; } }, { valueOf: () => note('third', 1) }), () => Math.imul({ valueOf() { throw 'x'; } }, { valueOf: () => note('y', 1) }),
+                          () => Date.UTC({ valueOf() { throw 'year'; } }, { valueOf: () => note('month', 1) }), () => 'a'.localeCompare({ toString() { throw 'that'; } }, 'invalid_tag'), () => new Intl.Collator('en', null), () => new Intl.NumberFormat('en', { minimumFractionDigits: 1.5 }).resolvedOptions().minimumFractionDigits,
+                          () => typeof Iterator.prototype.next, () => [][Symbol.iterator]().next.call({}), () => { const o = {}; Object.setPrototypeOf(o, Iterator.prototype); o.constructor = 1; return Object.getOwnPropertyNames(o); },
+                        ];
+                        attempts.map((attempt) => {
+                          log.length = 0;
+                          let result;
+                          try { result = String(attempt()); } catch (error) { result = `threw ${error}`; }
+                          return `${result} [${log}]`;
+                        }).join('\\n')""");
+    }
+
+    @Test
     public void testOrderOfConversions() {
         assertStringWithJavet(
                 """

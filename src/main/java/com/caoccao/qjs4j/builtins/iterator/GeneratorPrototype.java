@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.iterator;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSGenerator;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Generator.prototype methods. Based on QuickJS js_generator_next (js_generator_proto_funcs).
@@ -32,7 +33,7 @@ public final class GeneratorPrototype {
      */
     public static JSValue next(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSGenerator generator)) {
-            return context.throwTypeError("not a generator");
+            return BuiltinErrors.incompatibleReceiver(context, "[Generator].prototype.next", thisArg);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         return generator.next(value);
@@ -43,7 +44,7 @@ public final class GeneratorPrototype {
      */
     public static JSValue returnMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSGenerator generator)) {
-            return context.throwTypeError("not a generator");
+            return BuiltinErrors.incompatibleReceiver(context, "[Generator].prototype.return", thisArg);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         return generator.returnMethod(value);
@@ -54,7 +55,7 @@ public final class GeneratorPrototype {
      */
     public static JSValue throwMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSGenerator generator)) {
-            return context.throwTypeError("not a generator");
+            return BuiltinErrors.incompatibleReceiver(context, "[Generator].prototype.throw", thisArg);
         }
         JSValue exception = JSValue.argumentOrUndefined(args, 0);
         return generator.throwMethod(exception);

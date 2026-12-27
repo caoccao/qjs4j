@@ -16,35 +16,34 @@
 
 package com.caoccao.qjs4j.core.buffer;
 
-import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
-import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 /** Constructor lengths captured before the observable newTarget prototype lookup. */
 public record ArrayBufferLengths(long length, long maxLength) {
 
-    public static ArrayBufferLengths forArrayBuffer(JSContext context, JSValue[] args) {
-        long length = JSTypeConversions.toIndex(context, JSValue.argumentOrUndefined(args, 0));
-        JSValue maximum = maxLengthOption(context, args);
-        if (maximum instanceof JSUndefined) {
-            return new ArrayBufferLengths(length, -1);
-        }
-        long maxLength = (long) JSTypeConversions.toInteger(context, maximum);
+    /**
+     * Convert the arguments of {@code ArrayBuffer} or {@code SharedArrayBuffer}.
+     *
+     * @param context
+     *            the context of the running code
+     * @param args
+     *            the length and the options
+     * @return the lengths
+     * @throws JSException
+     *             if a conversion fails, or a length is out of range
+     */
+    public static ArrayBufferLengths of(JSContext context, JSValue[] args) {
+        long length = JSTypeConversions.toIndexOrNegative(context, JSValue.argumentOrUndefined(args, 0));
         throwPending(context);
-        if (maxLength < length || maxLength > NumberPrototype.MAX_SAFE_INTEGER) {
-            throw new JSException(context.throwRangeError("invalid array buffer max length"));
+        if (length < 0) {
+            throw new JSException(context.throwRangeError("Invalid array buffer length"));
         }
-        return new ArrayBufferLengths(length, maxLength);
-    }
-
-    public static ArrayBufferLengths forSharedArrayBuffer(JSContext context, JSValue[] args) {
-        long length = sharedIndex(context, JSValue.argumentOrUndefined(args, 0), "Invalid array buffer length");
         JSValue maximum = maxLengthOption(context, args);
         if (maximum instanceof JSUndefined) {
             return new ArrayBufferLengths(length, -1);
         }
-        long maxLength = sharedIndex(context, maximum, "Invalid array buffer max length");
+        long maxLength = JSTypeConversions.toIndexOrNegative(context, maximum);
         throwPending(context);
         if (maxLength < length) {
             throw new JSException(context.throwRangeError("Invalid array buffer max length"));
@@ -69,29 +68,24 @@ public record ArrayBufferLengths(long length, long maxLength) {
         }
     }
 
-    private static long sharedIndex(JSContext context, JSValue value, String message) {
-        try {
-            return JSTypeConversions.toIndex(context, value);
-        } catch (IllegalArgumentException | JSRangeErrorException e) {
-            throw new JSException(context.throwRangeError(message));
-        }
-    }
-
     public JSArrayBuffer allocate(JSContext context) {
-        checkLimit(context, "invalid array buffer length");
+        checkLimit(context);
         return new JSArrayBuffer(context, length, maxLength);
     }
 
     public JSSharedArrayBuffer allocateShared(JSContext context) {
-        checkLimit(context, "Invalid array buffer length");
+        checkLimit(context);
         return maxLength < 0
                 ? new JSSharedArrayBuffer(context, length)
                 : new JSSharedArrayBuffer(context, length, maxLength);
     }
 
-    private void checkLimit(JSContext context, String message) {
-        if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH || maxLength > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
-            throw new JSException(context.throwRangeError(message));
+    private void checkLimit(JSContext context) {
+        if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
+            throw new JSException(context.throwRangeError("Invalid array buffer length"));
+        }
+        if (maxLength > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
+            throw new JSException(context.throwRangeError("Invalid array buffer max length"));
         }
     }
 }

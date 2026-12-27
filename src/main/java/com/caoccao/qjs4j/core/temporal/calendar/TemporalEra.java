@@ -16,9 +16,6 @@
 
 package com.caoccao.qjs4j.core.temporal.calendar;
 
-import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.temporal.TemporalError;
-
 public enum TemporalEra {
     AA("aa"),
     AH("ah"),
@@ -57,16 +54,5 @@ public enum TemporalEra {
 
     public String identifier() {
         return identifier;
-    }
-
-    public static TemporalEra createByCalendarId(JSContext context, TemporalCalendarId calendarId, String era) {
-        if (era == null) {
-            return TemporalError.INVALID_ERA.reject(context);
-        }
-        TemporalEra temporalEra = calendarId.toTemporalEra(era);
-        if (temporalEra == null) {
-            return TemporalError.INVALID_ERA.reject(context);
-        }
-        return temporalEra;
     }
 }

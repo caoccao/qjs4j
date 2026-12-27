@@ -27,7 +27,6 @@ import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDateWeek;
-import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundComputationResult;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalSign;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalUnsignedRoundingMode;
@@ -190,7 +189,9 @@ final class TemporalRelativeDuration {
             days += later.date().toEpochDay() - start.date().toEpochDay();
         }
         BigInteger length = DAY_NANOSECONDS.multiply(BigInteger.valueOf(days)).add(duration.timeNanoseconds());
-        return length.abs().compareTo(TemporalConstants.MAX_ABSOLUTE_TIME_NANOSECONDS) > 0 ? outOfRange() : length;
+        return length.abs().compareTo(TemporalConstants.MAX_ABSOLUTE_TIME_NANOSECONDS) > 0
+                ? TemporalError.INVALID_DURATION.reject(context)
+                : length;
     }
 
     private BigInteger nanosecondsAfter(TemporalDurationDateWeek duration) {
@@ -260,7 +261,7 @@ final class TemporalRelativeDuration {
     }
 
     private <T> T outOfRange() {
-        return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
+        return TemporalError.INSTANT_OUT_OF_RANGE.reject(context);
     }
 
     /**
@@ -278,7 +279,7 @@ final class TemporalRelativeDuration {
      *            the rounding mode
      * @return the result
      */
-    TemporalRoundComputationResult round(TemporalDuration duration, TemporalUnit largestUnit, TemporalUnit smallestUnit,
+    TemporalDuration round(TemporalDuration duration, TemporalUnit largestUnit, TemporalUnit smallestUnit,
             long increment, TemporalRoundingMode mode) {
         BigInteger end = end(duration);
         return end == null ? null : until(end, largestUnit, smallestUnit, increment, mode);
@@ -291,16 +292,15 @@ final class TemporalRelativeDuration {
     }
 
     /** TemporalDurationFromInternal: write the time in units up to the largest one. */
-    private TemporalRoundComputationResult toDuration(TemporalDurationDateWeek date, BigInteger time,
-            TemporalUnit largestUnit) {
+    private TemporalDuration toDuration(TemporalDurationDateWeek date, BigInteger time, TemporalUnit largestUnit) {
         if (!largestUnit.isDateUnit()) {
-            return TemporalDurationArithmetic.balanceTime(context, time, largestUnit);
+            return TemporalDuration.createBalance(time, largestUnit);
         }
         TemporalDuration balanced = TemporalDuration.createBalance(time,
                 timeZoneId == null ? TemporalUnit.DAY : TemporalUnit.HOUR);
-        return new TemporalRoundComputationResult(new TemporalDuration(date.years(), date.months(), date.weeks(),
-                date.days() + balanced.days(), balanced.hours(), balanced.minutes(), balanced.seconds(),
-                balanced.milliseconds(), balanced.microseconds(), balanced.nanoseconds()), null);
+        return new TemporalDuration(date.years(), date.months(), date.weeks(), date.days() + balanced.days(),
+                balanced.hours(), balanced.minutes(), balanced.seconds(), balanced.milliseconds(),
+                balanced.microseconds(), balanced.nanoseconds());
     }
 
     /** GetEpochNanosecondsFor, or GetUTCEpochNanoseconds without a time zone. */
@@ -336,7 +336,7 @@ final class TemporalRelativeDuration {
                 return 0D;
             }
             if (isOutOfRange(startNanoseconds) || isOutOfRange(end)) {
-                return outOfRange();
+                return TemporalError.DATE_TIME_LIMITS.reject(context);
             }
         } else if (!unit.isDateUnit()) {
             return TemporalDurationArithmetic.divide(end.subtract(startNanoseconds), unit.fixedNanoseconds());
@@ -383,17 +383,17 @@ final class TemporalRelativeDuration {
      *            the rounding mode
      * @return the duration
      */
-    private TemporalRoundComputationResult until(BigInteger end, TemporalUnit largestUnit, TemporalUnit smallestUnit,
-            long increment, TemporalRoundingMode mode) {
+    private TemporalDuration until(BigInteger end, TemporalUnit largestUnit, TemporalUnit smallestUnit, long increment,
+            TemporalRoundingMode mode) {
         if (timeZoneId == null) {
             if (end.equals(startNanoseconds)) {
-                return new TemporalRoundComputationResult(TemporalDuration.ZERO, null);
+                return TemporalDuration.ZERO;
             }
             if (isOutOfRange(startNanoseconds) || isOutOfRange(end)) {
-                return outOfRange();
+                return TemporalError.DATE_TIME_OUT_OF_RANGE.reject(context);
             }
         } else if (!largestUnit.isDateUnit()) {
-            return TemporalDurationArithmetic.balanceTime(context,
+            return TemporalDuration.createBalance(
                     roundTime(end.subtract(startNanoseconds), smallestUnit, increment, mode), largestUnit);
         }
         Difference difference = difference(end, largestUnit);
@@ -458,8 +458,7 @@ final class TemporalRelativeDuration {
         if (end.equals(startNanoseconds)) {
             return TemporalDuration.ZERO;
         }
-        TemporalRoundComputationResult result = until(end, largestUnit, smallestUnit, increment, mode);
-        return result == null ? null : result.durationRecord();
+        return until(end, largestUnit, smallestUnit, increment, mode);
     }
 
     /** ComputeNudgeWindow: the two durations that a duration is between, of which rounding picks one. */

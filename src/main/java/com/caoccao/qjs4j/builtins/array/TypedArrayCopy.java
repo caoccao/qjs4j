@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 /** Typed array copying and mutation, including resize and overlapping-buffer handling. */
@@ -61,7 +63,7 @@ final class TypedArrayCopy {
 
     static JSValue copyWithin(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
-                "TypedArray.prototype.copyWithin");
+                "%TypedArray%.prototype.copyWithin");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -79,8 +81,7 @@ final class TypedArrayCopy {
 
         // Step 15: Check for OOB after all argument coercion
         if (typedArray.isOutOfBounds()) {
-            return context.throwTypeError(
-                    "Cannot perform TypedArray.prototype.copyWithin on a typed array backed by a detached or out-of-bounds buffer");
+            return BuiltinErrors.viewBecameInvalid(context, typedArray, "%TypedArray%.prototype.copyWithin");
         }
 
         // Steps 15d-i: Re-read length, clamp to/from/count
@@ -118,7 +119,8 @@ final class TypedArrayCopy {
     }
 
     static JSValue fill(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg, "TypedArray.prototype.fill");
+        JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
+                "%TypedArray%.prototype.fill");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -142,8 +144,7 @@ final class TypedArrayCopy {
 
         // Step 14: Check if buffer is now detached (after value/start/end coercion)
         if (typedArray.isOutOfBounds()) {
-            return context.throwTypeError(
-                    "Cannot perform TypedArray.prototype.fill on a typed array backed by a detached or out-of-bounds buffer");
+            return BuiltinErrors.viewBecameInvalid(context, typedArray, "%TypedArray%.prototype.fill");
         }
 
         // Step 15-17: Re-read length, clamp endIndex and startIndex
@@ -171,7 +172,7 @@ final class TypedArrayCopy {
 
     static JSValue reverse(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
-                "TypedArray.prototype.reverse");
+                "%TypedArray%.prototype.reverse");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -189,7 +190,7 @@ final class TypedArrayCopy {
     }
 
     static JSValue set(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray target = TypedArrayPrototype.toTypedArray(context, thisArg, "TypedArray.prototype.set");
+        JSTypedArray target = TypedArrayPrototype.toTypedArray(context, thisArg, "%TypedArray%.prototype.set");
         if (target == null) {
             return context.getPendingException();
         }
@@ -207,7 +208,7 @@ final class TypedArrayCopy {
 
         // Step 5: Check if target is detached/OOB (after offset coercion)
         if (target.isOutOfBounds()) {
-            return context.throwTypeError("TypedArray is detached or out of bounds");
+            return BuiltinErrors.invalidView(context, "%TypedArray%.prototype.set");
         }
         long targetLength = target.getLength();
 
@@ -225,7 +226,7 @@ final class TypedArrayCopy {
         if (src == null || context.hasPendingException()) {
             return context.hasPendingException()
                     ? context.getPendingException()
-                    : context.throwTypeError("Cannot convert source to object");
+                    : context.throwTypeError("Cannot convert undefined or null to object");
         }
 
         // Step 8: Get source length
@@ -236,7 +237,7 @@ final class TypedArrayCopy {
 
         // Step 9: Range check
         if (targetOffset > targetLength || srcLength > targetLength - targetOffset) {
-            return context.throwRangeError("Source is too large");
+            return context.throwRangeError("offset is out of bounds");
         }
 
         boolean isBigInt = target.hasBigIntElements();
@@ -270,26 +271,21 @@ final class TypedArrayCopy {
 
     private static JSValue setFromTypedArray(JSContext context, JSTypedArray target, JSTypedArray source,
             long targetOffset, long targetLength) {
-        // Step 9: Check source buffer detached
-        if (source.getBuffer().isDetached()) {
-            return context.throwTypeError("Source TypedArray buffer is detached");
-        }
-        // Step 11: Check source OOB
         if (source.isOutOfBounds()) {
-            return context.throwTypeError("Source TypedArray is out of bounds");
+            return BuiltinErrors.invalidView(context, "%TypedArray%.prototype.set");
         }
         long srcLength = source.getLength();
 
         // Step 13: Range check
         if (targetOffset > targetLength || srcLength > targetLength - targetOffset) {
-            return context.throwRangeError("Source is too large");
+            return context.throwRangeError("offset is out of bounds");
         }
 
         // Step 14: Check content type compatibility
         boolean targetIsBigInt = target.hasBigIntElements();
         boolean sourceIsBigInt = source.hasBigIntElements();
         if (targetIsBigInt != sourceIsBigInt) {
-            return context.throwTypeError("Cannot mix BigInt and non-BigInt typed arrays");
+            return context.throwTypeError("Cannot mix BigInt and other types, use explicit conversions");
         }
 
         return copyElements(context, source, 0, target, targetOffset, srcLength, true)
@@ -299,7 +295,7 @@ final class TypedArrayCopy {
 
     static JSValue slice(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
-                "TypedArray.prototype.slice");
+                "%TypedArray%.prototype.slice");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -320,8 +316,10 @@ final class TypedArrayCopy {
 
         if (count > 0) {
             if (typedArray.isOutOfBounds()) {
-                return context.throwTypeError(
-                        "Cannot perform TypedArray.prototype.slice on a typed array backed by a detached or out-of-bounds buffer");
+                return BuiltinErrors.invalidView(context, "%TypedArray%.prototype.slice");
+            }
+            if (typedArray.hasBigIntElements() != resultArray.hasBigIntElements()) {
+                return context.throwTypeError("Cannot mix BigInt and other types, use explicit conversions");
             }
             // Re-read length after species constructor may have resized (step 14c)
             long currentLength = typedArray.getLength();
@@ -337,7 +335,7 @@ final class TypedArrayCopy {
     }
 
     static JSValue subarray(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = TypedArrayPrototype.toTypedArray(context, thisArg, "TypedArray.prototype.subarray");
+        JSTypedArray typedArray = TypedArrayPrototype.toTypedArray(context, thisArg, "%TypedArray%.prototype.subarray");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -383,7 +381,7 @@ final class TypedArrayCopy {
 
     static JSValue toReversed(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
-                "TypedArray.prototype.toReversed");
+                "%TypedArray%.prototype.toReversed");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -394,7 +392,8 @@ final class TypedArrayCopy {
     }
 
     static JSValue withMethod(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg, "TypedArray.prototype.with");
+        JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
+                "%TypedArray%.prototype.with");
         if (typedArray == null) {
             return context.getPendingException();
         }

@@ -46,7 +46,7 @@ public class IteratorConstructorTest extends BaseJavetTest {
     void testIteratorConcat() {
         assertEvalJavaValue("typeof Iterator.concat", "function");
         assertEvalJavaValue("Iterator.concat([1, 2], new Set([3, 4])).toArray().join(',')", "1,2,3,4");
-        assertEvalJavaValue("Object.prototype.toString.call(Iterator.concat([1]))", "[object Iterator Concat]");
+        assertStringWithJavet("Object.prototype.toString.call(Iterator.concat([1]))");
     }
 
     @Test
@@ -142,7 +142,7 @@ public class IteratorConstructorTest extends BaseJavetTest {
                         out.join('\\n')""",
                 """
                         {"value":[1,3],"done":false}
-                        TypeError: iterators have different lengths
+                        TypeError: Iterators passed to Iterator.zip in 'strict' mode must have the same length
                         a.next,b.next,a.next,b.next,b.return
                         {"value":[1,3],"done":false}
                         {"done":true}
@@ -166,9 +166,9 @@ public class IteratorConstructorTest extends BaseJavetTest {
                         pad.next,a.return
                         EvalError: pad.return
                         pad.next,pad.return,a.return
-                        TypeError: padding is not iterable
-                        TypeError: padding iterator is not an object
-                        TypeError: iterator result is not an object""");
+                        TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+                        TypeError: Result of the Symbol.iterator method is not an object
+                        TypeError: Result of the Symbol.iterator method is not an object""");
     }
 
     @Test

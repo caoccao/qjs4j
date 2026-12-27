@@ -84,6 +84,8 @@ final class ParserContext {
     boolean needsArguments;
     int newTargetNesting;
     final ObjectAndArrayParser objectAndArray;
+    /** Where the parameters of the next function end, or -1 when only its own text tells. */
+    int parametersEnd = -1;
     private Set<Expression> parenthesizedExpressions;
     boolean parsingClassWithSuper;
     final ExpressionPrimaryParser primary;
@@ -149,7 +151,10 @@ final class ParserContext {
         if (tokens.hasNewlineBefore() || tokens.match(TokenType.RBRACE) || tokens.match(TokenType.EOF)) {
             return;
         }
-        throw new JSSyntaxErrorException(describeUnexpectedToken());
+        // Outside async code `await` is an identifier, which an operand cannot follow.
+        throw new JSSyntaxErrorException(tokens.previousIs(TokenType.AWAIT) && !isAwaitExpressionAllowed()
+                ? "await is only valid in async functions and the top level bodies of modules"
+                : describeUnexpectedToken());
     }
 
     /**
@@ -189,6 +194,7 @@ final class ParserContext {
             case STRING -> "Unexpected string";
             case TEMPLATE_SPAN, TEMPLATE_TAIL -> "Unexpected template string";
             case AWAIT -> "Unexpected reserved word";
+            case AT -> "Invalid or unexpected token";
             // `as` and `from` carry their own token types here only because module declarations
             // need to spot them; everywhere else they are ordinary identifiers, and this is
             // everywhere else. `let` and `yield` are routed through the same check so that whether
@@ -208,6 +214,10 @@ final class ParserContext {
     private String describeUnexpectedWord(String name) {
         if (JSKeyword.ENUM.equals(name)) {
             return "Unexpected reserved word";
+        }
+        if (isAlwaysReservedIdentifierName(name)) {
+            // The lexer has no types of their own for some reserved words.
+            return "Unexpected token '" + name + "'";
         }
         if (strictMode && isStrictReservedIdentifierName(name)) {
             return "Unexpected strict mode reserved word";
@@ -387,7 +397,7 @@ final class ParserContext {
             }
             case AWAIT -> {
                 if (!isAwaitIdentifierAllowed()) {
-                    throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
                 awaitIsIdentifier = true;
             }
@@ -494,7 +504,7 @@ final class ParserContext {
 
     void validateBindingIdentifier(String name, boolean isAsyncContext) {
         if (inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
-            throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+            throw new JSSyntaxErrorException("Unexpected reserved word");
         }
         if (isAsyncContext && JSKeyword.AWAIT.equals(name)) {
             throw new JSSyntaxErrorException("'await' is not a valid identifier name in an async function");
@@ -527,7 +537,7 @@ final class ParserContext {
         if (JSKeyword.AWAIT.equals(name)) {
             if (!isAwaitIdentifierAllowed()) {
                 tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             awaitIsIdentifier = true;
         }

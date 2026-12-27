@@ -54,12 +54,9 @@ enum RegExpFlag {
             return JSBoolean.valueOf(slot.test(regexp));
         }
         if (accessor) {
-            return context.throwTypeError("RegExp.prototype." + name
-                    + (receiver instanceof JSObject ? " called on non-RegExp" : " called on non-object"));
+            return RegExpPrototype.throwNotRegExp(context, name);
         }
-        return this == DOT_ALL
-                ? context.throwTypeError("RegExp.prototype.dotAll called on non-RegExp")
-                : JSUndefined.INSTANCE;
+        return this == DOT_ALL ? RegExpPrototype.throwNotRegExp(context, name) : JSUndefined.INSTANCE;
     }
 
     static JSValue readFlags(JSContext context, JSObject regexp) {

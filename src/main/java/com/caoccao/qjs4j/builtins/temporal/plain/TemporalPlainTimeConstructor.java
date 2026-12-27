@@ -17,17 +17,21 @@
 package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
-import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalFields;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.iso.IsoStringParser;
 
 /**
  * Implementation of Temporal.PlainTime constructor and static methods.
  */
 public final class TemporalPlainTimeConstructor {
+    private static final String METHOD = "Temporal.PlainTime.from";
 
     private TemporalPlainTimeConstructor() {
     }
@@ -98,40 +102,35 @@ public final class TemporalPlainTimeConstructor {
         return new IsoTime(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
     }
 
-    static JSValue timeFromFields(JSContext context, JSObject fields, JSValue options) {
-        return timeFromFields(context, fields, options, IsoTime.MIDNIGHT,
-                "Temporal error: Time-like argument must be object or string");
-    }
-
-    static JSValue timeFromFields(JSContext context, JSObject fields, JSValue options, IsoTime original,
-            String missingFieldsError) {
-        TemporalTimeFields bag = new TemporalTimeFields(context, fields);
-        bag.readThroughMinute();
-        bag.readNanosecond();
-        bag.readSecond();
-        if (context.hasPendingException()) {
+    /**
+     * Read the fields of a time, at least one of which has to be there.
+     *
+     * @param defaults
+     *            the values of the other ones
+     * @param method
+     *            the name of the method for the errors
+     * @return the time, or undefined after an error
+     */
+    static JSValue timeFromFields(JSContext context, JSObject source, JSValue options, IsoTime defaults,
+            String method) {
+        TemporalFields fields = TemporalFields.read(context, source, TemporalCalendarId.ISO8601, TemporalFields.TIME,
+                false);
+        if (fields == null) {
             return JSUndefined.INSTANCE;
         }
-        if (!bag.hasTimeField()) {
-            context.throwTypeError(missingFieldsError);
-            return JSUndefined.INSTANCE;
+        if (!fields.hasAny()) {
+            return TemporalError.TIME_FIELD_MISSING.undefined(context);
         }
-
-        String overflow = TemporalUtils.getOverflowOption(context, options);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-
-        IsoTime time = bag.regulate(original, overflow, TemporalError.INVALID_TIME.message());
+        String overflow = TemporalOptions.overflow(context, options, method);
+        IsoTime time = overflow == null ? null : fields.time(overflow, defaults);
         return time == null ? JSUndefined.INSTANCE : JSTemporalPlainTime.create(context, time);
     }
 
-    static JSValue timeFromString(JSContext context, String input) {
-        IsoTime time = IsoTime.parseTimeString(context, input);
-        if (time == null) {
-            return JSUndefined.INSTANCE;
-        }
-        return JSTemporalPlainTime.create(context, time);
+    private static JSValue timeFromString(JSContext context, String input, JSValue options) {
+        IsoTime time = IsoStringParser.parseTime(context, input);
+        return time == null || TemporalOptions.overflow(context, options, METHOD) == null
+                ? JSUndefined.INSTANCE
+                : JSTemporalPlainTime.create(context, time);
     }
 
     /**
@@ -139,19 +138,19 @@ public final class TemporalPlainTimeConstructor {
      */
     public static JSValue toTemporalTime(JSContext context, JSValue item, JSValue options) {
         if (item instanceof JSTemporalPlainTime plainTime) {
-            if (!TemporalUtils.validateOverflow(context, options)) {
+            if (TemporalOptions.overflow(context, options, METHOD) == null) {
                 return JSUndefined.INSTANCE;
             }
             return JSTemporalPlainTime.create(context, plainTime.getIsoTime());
         }
         if (item instanceof JSTemporalPlainDateTime plainDateTime) {
-            if (!TemporalUtils.validateOverflow(context, options)) {
+            if (TemporalOptions.overflow(context, options, METHOD) == null) {
                 return JSUndefined.INSTANCE;
             }
             return JSTemporalPlainTime.create(context, plainDateTime.getIsoDateTime().time());
         }
         if (item instanceof JSTemporalZonedDateTime zonedDateTime) {
-            if (!TemporalUtils.validateOverflow(context, options)) {
+            if (TemporalOptions.overflow(context, options, METHOD) == null) {
                 return JSUndefined.INSTANCE;
             }
             return JSTemporalPlainTime.create(context, IsoDateTime
@@ -159,13 +158,12 @@ public final class TemporalPlainTimeConstructor {
                     .time());
         }
         if (item instanceof JSObject itemObj) {
-            return timeFromFields(context, itemObj, options);
+            return timeFromFields(context, itemObj, options, IsoTime.MIDNIGHT, METHOD);
         }
         if (item instanceof JSString itemStr) {
-            return TemporalUtils.finishStringConversion(context, timeFromString(context, itemStr.value()), options);
+            return timeFromString(context, itemStr.value(), options);
         }
-        context.throwTypeError("Temporal error: Time-like argument must be object or string");
-        return JSUndefined.INSTANCE;
+        return TemporalError.TIME_ARGUMENT.undefined(context);
     }
 
     public static JSTemporalPlainTime toTemporalTimeObject(JSContext context, JSValue item) {

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.buffer;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.buffer.*;
 import com.caoccao.qjs4j.exceptions.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 
 import java.math.BigInteger;
@@ -34,7 +35,6 @@ enum AtomicOperation {
     SUB("sub"),
     XOR("xor");
 
-    private static final String INTEGER_ARRAY_REQUIREMENT = " only works on Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, BigInt64Array, or BigUint64Array";
     private final int arity;
     private final String methodName;
 
@@ -55,7 +55,7 @@ enum AtomicOperation {
         args = withMissingArguments(args, arity);
 
         try {
-            long index = getAtomicIndex(context, typedArray, args[1]);
+            long index = getAtomicIndex(context, typedArray, args[1], false);
             int width = typedArray.getBytesPerElement();
             long operand = toAtomicOperand(context, width, args[2]);
             if (context.hasPendingException()) {
@@ -69,7 +69,7 @@ enum AtomicOperation {
                 }
             }
             // User code can detach or resize the buffer during either coercion.
-            JSByteBuffer buffer = requireBuffer(typedArray, index);
+            JSByteBuffer buffer = requireBuffer(typedArray, index, methodName);
             long address = address(typedArray, index);
             byte[] array = buffer.arrayAt(address);
             int offset = buffer.arrayOffsetAt(address);
@@ -181,10 +181,14 @@ enum AtomicOperation {
         return new JSRangeErrorException("Invalid atomic access index: " + JSCall.describeValue(index));
     }
 
-    static long getAtomicIndex(JSContext context, JSTypedArray typedArray, JSValue indexValue) {
-        if (typedArray.isOutOfBounds()) {
-            throw new JSTypeErrorException("TypedArray buffer is detached or out of bounds");
-        }
+    /**
+     * ValidateAtomicAccess (ES2024 25.4.3.2).
+     *
+     * @param namesConverted
+     *            whether the error names the converted index, as V8 does for waiting and notifying, and not the
+     *            argument
+     */
+    static long getAtomicIndex(JSContext context, JSTypedArray typedArray, JSValue indexValue, boolean namesConverted) {
         long typedArrayLength = typedArray.getLength();
         if (indexValue instanceof JSNumber number && number.value() >= 0 && number.value() < typedArrayLength
                 && !context.hasPendingException()) {
@@ -195,7 +199,7 @@ enum AtomicOperation {
             throw new JSException(context.getPendingException());
         }
         if (index < 0 || index >= typedArrayLength) {
-            throw createIndexException(indexValue);
+            throw createIndexException(namesConverted ? JSNumber.of(index) : indexValue);
         }
         return (long) index;
     }
@@ -207,8 +211,8 @@ enum AtomicOperation {
         }
 
         try {
-            long index = getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1));
-            JSByteBuffer buffer = requireBuffer(typedArray, index);
+            long index = getAtomicIndex(context, typedArray, JSValue.argumentOrUndefined(args, 1), false);
+            JSByteBuffer buffer = requireBuffer(typedArray, index, "Atomics.load");
             long address = address(typedArray, index);
             byte[] array = buffer.arrayAt(address);
             int offset = buffer.arrayOffsetAt(address);
@@ -226,35 +230,51 @@ enum AtomicOperation {
     }
 
     static byte[] requireAtomicArray(JSTypedArray typedArray, long index) {
-        return requireBuffer(typedArray, index).arrayAt(address(typedArray, index));
+        return requireBuffer(typedArray, index, "Atomics.wait").arrayAt(address(typedArray, index));
     }
 
-    private static JSByteBuffer requireBuffer(JSTypedArray typedArray, long index) {
+    private static JSByteBuffer requireBuffer(JSTypedArray typedArray, long index, String method) {
         // RevalidateAtomicAccess: conversion of the index or value can resize or detach an ordinary ArrayBuffer. A view
         // that is detached or out of bounds is a TypeError. One that follows the length of the buffer stays valid when
         // the buffer shrinks, and an element beyond its new end is a RangeError.
         if (typedArray.isOutOfBounds()) {
-            throw new JSTypeErrorException("TypedArray buffer is detached or out of bounds");
+            throw new JSTypeErrorException(BuiltinErrors.describeInvalidView(method));
         }
         if (index >= typedArray.getLength()) {
             throw createIndexException(JSNumber.of(index));
         }
         JSByteBuffer byteBuffer = typedArray.getBuffer().getBuffer();
         if (byteBuffer == null) {
-            throw new JSTypeErrorException("TypedArray buffer is detached");
+            throw new JSTypeErrorException(BuiltinErrors.describeInvalidView(method));
         }
         return byteBuffer;
     }
 
     private static JSTypedArray requireIntegerArray(JSContext context, JSValue[] args, String methodName) {
-        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSTypedArray typedArray)) {
-            context.throwTypeError(methodName + " requires a TypedArray");
-        } else if (!typedArray.isAtomicsReadableAndWriteable()) {
-            context.throwTypeError(methodName + INTEGER_ARRAY_REQUIREMENT);
-        } else {
-            return typedArray;
+        JSValue value = JSValue.argumentOrUndefined(args, 0);
+        if (value instanceof JSTypedArray typedArray) {
+            if (typedArray.isOutOfBounds()) {
+                return context.rejectTypeError(BuiltinErrors.describeInvalidView(methodName));
+            }
+            if (typedArray.isAtomicsReadableAndWriteable()) {
+                return typedArray;
+            }
         }
-        return null;
+        return context.rejectTypeError(JSCall.describeValue(value) + " is not an integer typed array.");
+    }
+
+    /** ValidateIntegerTypedArray for the operations that wait: only Int32Array and BigInt64Array have waiters. */
+    static JSTypedArray requireWaitableArray(JSContext context, JSValue[] args, String methodName) {
+        JSValue value = JSValue.argumentOrUndefined(args, 0);
+        if (value instanceof JSTypedArray typedArray) {
+            if (typedArray.isOutOfBounds()) {
+                return context.rejectTypeError(BuiltinErrors.describeInvalidView(methodName));
+            }
+            if (typedArray.isAtomicsWriteable()) {
+                return typedArray;
+            }
+        }
+        return context.rejectTypeError(JSCall.describeValue(value) + " is not an int32 or BigInt64 typed array.");
     }
 
     static JSValue store(JSContext context, JSValue[] args) {
@@ -265,14 +285,14 @@ enum AtomicOperation {
         args = withMissingArguments(args, 3);
 
         try {
-            long index = getAtomicIndex(context, typedArray, args[1]);
+            long index = getAtomicIndex(context, typedArray, args[1], false);
             if (typedArray.hasBigIntElements()) {
                 JSBigInt returnValue = JSTypeConversions.toBigInt(context, args[2]);
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
                 long storedValue = returnValue.value().longValue();
-                JSByteBuffer buffer = requireBuffer(typedArray, index);
+                JSByteBuffer buffer = requireBuffer(typedArray, index, "Atomics.store");
                 long address = address(typedArray, index);
                 byte[] arr = buffer.arrayAt(address);
                 int byteOffset = buffer.arrayOffsetAt(address);
@@ -287,7 +307,7 @@ enum AtomicOperation {
                 returnValue = 0.0;
             }
             int int32Value = JSTypeConversions.toInt32(context, JSNumber.of(returnValue));
-            JSByteBuffer buffer = requireBuffer(typedArray, index);
+            JSByteBuffer buffer = requireBuffer(typedArray, index, "Atomics.store");
             long address = address(typedArray, index);
             byte[] array = buffer.arrayAt(address);
             int offset = buffer.arrayOffsetAt(address);

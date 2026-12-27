@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 import java.util.*;
@@ -30,53 +32,27 @@ final class IntlDurationFormatBuiltins {
     /**
      * Intl.DurationFormat constructor.
      */
-    static JSValue createDurationFormat(JSContext context, JSObject prototype, JSValue[] args) {
+    static JSValue createDurationFormat(JSContext context, JSObject prototype, JSValue[] args, String service) {
         IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,
                 prototype, args, "DurationFormat");
         if (constructor == null) {
             return JSUndefined.INSTANCE;
         }
-
-        // Get options object (optional, defaults to undefined)
-        JSValue optionsArg = JSValue.argumentOrUndefined(args, 1);
-        JSObject options = null;
-        if (optionsArg instanceof JSObject opt) {
-            options = opt;
-        } else if (!(optionsArg instanceof JSUndefined)) {
-            return context.throwTypeError("Options is not an object");
+        JSValue optionsArgument = JSValue.argumentOrUndefined(args, 1);
+        IntlOptions options = IntlOptions.require(context, optionsArgument, service);
+        if (options == null) {
+            return JSUndefined.INSTANCE;
         }
-
-        // Read localeMatcher (not in resolvedOptions, but read from options)
-        JSValue matcherError = IntlFormatOptions.localeMatcherError(context, options);
-        if (matcherError != null) {
-            return matcherError;
-        }
-
-        // Read numberingSystem from options
-        String numberingSystemOption = IntlFormatOptions.readStringOption(context, options,
-                JSPropertyKey.NUMBERING_SYSTEM);
+        options.localeMatcher();
+        String numberingSystemOption = options.numberingSystem();
+        String style = options.choice(JSPropertyKey.STYLE, "short", "long", "short", "narrow", "digital");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        if (!IntlFormatOptions.validateUnicodeType(context, "numberingSystem", numberingSystemOption)) {
-            return context.getPendingException();
-        }
-
         IntlFormatOptions.NumberingLocale numbering = IntlFormatOptions.NumberingLocale.resolve(constructor.locale(),
                 numberingSystemOption);
-
-        // Read style (default "short")
-        String style = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.STYLE);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (style == null) {
-            style = "short";
-        } else if (!"long".equals(style) && !"short".equals(style) && !"narrow".equals(style)
-                && !"digital".equals(style)) {
-            return context
-                    .throwRangeError("Value " + style + " out of range for Intl.DurationFormat options property style");
-        }
+        // V8 names the constructor in the errors of these options, whatever the caller is.
+        options = new IntlOptions(context, options.object(), "Intl.DurationFormat");
 
         // Process unit options
         String prevStyle = null;
@@ -86,17 +62,11 @@ final class IntlDurationFormatBuiltins {
         for (int i = 0; i < JSIntlDurationFormat.UNIT_NAMES.size(); i++) {
             String unitName = JSIntlDurationFormat.UNIT_NAMES.get(i);
 
-            // Read unit style from options
-            String unitStyle = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.fromString(unitName));
+            // GetDurationUnitOptions: the style is validated before the display is read.
+            String unitStyle = options.choice(JSPropertyKey.fromString(unitName), null,
+                    JSIntlDurationFormat.getValidStylesForUnit(i));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
-            }
-
-            // GetDurationUnitOptions: the style is validated before the display is read.
-            String[] validStyles = JSIntlDurationFormat.getValidStylesForUnit(i);
-            if (unitStyle != null && !Arrays.asList(validStyles).contains(unitStyle)) {
-                return context.throwRangeError(
-                        "Value " + unitStyle + " out of range for Intl.DurationFormat options property " + unitName);
             }
             boolean subsecondUnit = i >= 7;
             boolean prevNumeric = JSIntlDurationFormat.isNumericStyle(prevStyle);
@@ -122,25 +92,15 @@ final class IntlDurationFormatBuiltins {
             if (fractional) {
                 displayDefault = "auto";
             }
-            String display = IntlFormatOptions.readStringOption(context, options,
-                    JSPropertyKey.fromString(unitName + "Display"));
+            String display = options.choice(JSPropertyKey.fromString(unitName + "Display"), displayDefault, "auto",
+                    "always");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            if (display == null) {
-                display = displayDefault;
-            } else if (!"auto".equals(display) && !"always".equals(display)) {
-                return context.throwRangeError("Value " + display
-                        + " out of range for Intl.DurationFormat options property " + unitName + "Display");
-            }
             // ValidateDurationUnitStyle
-            if (fractional && "always".equals(display)) {
-                return context
-                        .throwRangeError("Cannot use display \"always\" for " + unitName + " with \"numeric\" style");
-            }
-            if (prevNumeric && !JSIntlDurationFormat.isNumericStyle(unitStyle)) {
-                return context.throwRangeError("Cannot use style \"" + unitStyle + "\" for " + unitName
-                        + " when previous unit uses \"" + prevStyle + "\" style");
+            if (fractional && "always".equals(display)
+                    || prevNumeric && !JSIntlDurationFormat.isNumericStyle(unitStyle)) {
+                return context.throwRangeError("Invalid object : " + JSCall.describeValue(options.object()));
             }
             if (prevNumeric && ("minutes".equals(unitName) || "seconds".equals(unitName))) {
                 unitStyle = "2-digit";
@@ -153,7 +113,7 @@ final class IntlDurationFormatBuiltins {
             }
         }
 
-        Integer fractionalDigits = getFractionalDigits(context, options);
+        Integer fractionalDigits = options.integer(JSPropertyKey.FRACTIONAL_DIGITS, 0, 9);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -180,14 +140,11 @@ final class IntlDurationFormatBuiltins {
     private static JSValue formatDuration(JSContext context, JSValue thisArg, JSValue[] args, boolean partsRequested) {
         if (!(thisArg instanceof JSIntlDurationFormat durationFormat)) {
             String method = partsRequested ? "formatToParts" : "format";
-            return context
-                    .throwTypeError("Intl.DurationFormat.prototype." + method + " called on incompatible receiver");
-        }
-        if (args.length == 0) {
-            return context.throwTypeError("Invalid duration value");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.DurationFormat.prototype." + method, thisArg);
         }
 
-        Map<String, Double> durationRecord = JSIntlDurationFormat.toDurationRecord(context, args[0]);
+        Map<String, Double> durationRecord = JSIntlDurationFormat.toDurationRecord(context,
+                JSValue.argumentOrUndefined(args, 0));
         if (durationRecord == null) {
             return JSUndefined.INSTANCE;
         }
@@ -206,12 +163,5 @@ final class IntlDurationFormatBuiltins {
             result.set(i, partObj);
         }
         return result;
-    }
-
-    private static Integer getFractionalDigits(JSContext context, JSObject options) {
-        return options == null
-                ? null
-                : IntlFormatOptions.getOptionIntegerOrUndefined(context, options, JSPropertyKey.FRACTIONAL_DIGITS, 0, 9,
-                        "fractionalDigits value is out of range");
     }
 }

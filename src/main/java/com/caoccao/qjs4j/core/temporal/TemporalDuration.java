@@ -16,26 +16,35 @@
 
 package com.caoccao.qjs4j.core.temporal;
 
-import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalTimeAddResult;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDurationToStringOptions;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeFormat;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDurationParser;
 
 import java.math.BigInteger;
 
 /**
- * Internal data type representing a Temporal.Duration's component fields.
+ * Internal data type representing a Temporal.Duration's component fields. All are integers. A duration can have more
+ * microseconds and nanoseconds than fit into 64 bits, but like all fields only as many as a number can represent.
  */
 public record TemporalDuration(long years, long months, long weeks, long days, long hours, long minutes, long seconds,
-        long milliseconds, long microseconds, long nanoseconds) {
+        long milliseconds, double microseconds, double nanoseconds) {
     public static final TemporalDuration ZERO = new TemporalDuration(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     private static final long FLOAT64_SAFE_INTEGER_MAX = 9_007_199_254_740_991L;
+
+    /** A duration has no negative zeros. */
+    public TemporalDuration {
+        microseconds += 0.0;
+        nanoseconds += 0.0;
+    }
 
     public static TemporalDuration createBalance(BigInteger totalNanoseconds, TemporalUnit largestUnit) {
         long factor = largestUnit.getNanosecondFactor();
         if (factor <= 1) {
-            return new TemporalDuration(0, 0, 0, 0, 0, 0, 0, 0, 0, totalNanoseconds.longValue());
+            return new TemporalDuration(0, 0, 0, 0, 0, 0, 0, 0, 0, totalNanoseconds.doubleValue());
+        }
+        if (largestUnit == TemporalUnit.MICROSECOND) {
+            BigInteger[] parts = totalNanoseconds.divideAndRemainder(TemporalConstants.BI_MICROSECOND_NANOSECONDS);
+            return new TemporalDuration(0, 0, 0, 0, 0, 0, 0, 0, parts[0].doubleValue(), parts[1].doubleValue());
         }
         long whole;
         long remainder;
@@ -61,11 +70,13 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         long milliseconds = largestUnit == TemporalUnit.MILLISECOND
                 ? whole
                 : remainder / TemporalConstants.MILLISECOND_NANOSECONDS % 1000;
-        long microseconds = largestUnit == TemporalUnit.MICROSECOND
-                ? whole
-                : remainder / TemporalConstants.MICROSECOND_NANOSECONDS % 1000;
+        long microseconds = remainder / TemporalConstants.MICROSECOND_NANOSECONDS % 1000;
         long nanoseconds = remainder % 1000;
         return new TemporalDuration(0, 0, 0, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds);
+    }
+
+    private static boolean isCalendarUnitInRange(long value) {
+        return value >= -TemporalConstants.CALENDAR_UNIT_MAX && value <= TemporalConstants.CALENDAR_UNIT_MAX;
     }
 
     public static boolean isDurationRecordTimeRangeValid(TemporalDuration durationRecord) {
@@ -79,13 +90,6 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         } else {
             return (long) ((double) value) == value;
         }
-    }
-
-    public static TemporalDuration parseDurationString(JSContext context, String input) {
-        if (input == null || input.isEmpty()) {
-            return context.rejectRangeError("Temporal error: Invalid duration string.");
-        }
-        return IsoDurationParser.parse(context, input);
     }
 
     public TemporalDuration abs() {
@@ -167,6 +171,12 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
                 && milliseconds == 0 && microseconds == 0 && nanoseconds == 0;
     }
 
+    /** Whether a duration can have this many years, months and weeks, and this much time (IsValidDuration). */
+    public boolean isInRange() {
+        return isCalendarUnitInRange(years) && isCalendarUnitInRange(months) && isCalendarUnitInRange(weeks)
+                && isDurationRecordTimeRangeValid(this);
+    }
+
     public boolean isValid() {
         // All non-zero fields must have the same sign
         boolean hasPositive = years > 0 || months > 0 || weeks > 0 || days > 0 || hours > 0 || minutes > 0
@@ -200,15 +210,14 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         boolean allFieldsAlreadyRepresentable = isFloat64RepresentableLong(years) && isFloat64RepresentableLong(months)
                 && isFloat64RepresentableLong(weeks) && isFloat64RepresentableLong(days)
                 && isFloat64RepresentableLong(hours) && isFloat64RepresentableLong(minutes)
-                && isFloat64RepresentableLong(seconds) && isFloat64RepresentableLong(milliseconds)
-                && isFloat64RepresentableLong(microseconds) && isFloat64RepresentableLong(nanoseconds);
+                && isFloat64RepresentableLong(seconds) && isFloat64RepresentableLong(milliseconds);
         if (allFieldsAlreadyRepresentable) {
             return this;
         }
 
         return new TemporalDuration((long) ((double) years), (long) ((double) months), (long) ((double) weeks),
                 (long) ((double) days), (long) ((double) hours), (long) ((double) minutes), (long) ((double) seconds),
-                (long) ((double) milliseconds), (long) ((double) microseconds), (long) ((double) nanoseconds));
+                (long) ((double) milliseconds), microseconds, nanoseconds);
     }
 
     public int sign() {
@@ -244,8 +253,9 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         total = Math.addExact(total, Math.multiplyExact(minutes, TemporalConstants.MINUTE_NANOSECONDS));
         total = Math.addExact(total, Math.multiplyExact(seconds, TemporalConstants.SECOND_NANOSECONDS));
         total = Math.addExact(total, Math.multiplyExact(milliseconds, TemporalConstants.MILLISECOND_NANOSECONDS));
-        total = Math.addExact(total, Math.multiplyExact(microseconds, TemporalConstants.MICROSECOND_NANOSECONDS));
-        total = Math.addExact(total, nanoseconds);
+        total = Math.addExact(total,
+                Math.multiplyExact(toLongExact(microseconds), TemporalConstants.MICROSECOND_NANOSECONDS));
+        total = Math.addExact(total, toLongExact(nanoseconds));
         return total;
     }
 
@@ -257,8 +267,9 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
                 .add(BigInteger.valueOf(minutes).multiply(TemporalConstants.BI_MINUTE_NANOSECONDS))
                 .add(BigInteger.valueOf(seconds).multiply(TemporalConstants.BI_SECOND_NANOSECONDS))
                 .add(BigInteger.valueOf(milliseconds).multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS))
-                .add(BigInteger.valueOf(microseconds).multiply(TemporalConstants.BI_MICROSECOND_NANOSECONDS))
-                .add(BigInteger.valueOf(nanoseconds));
+                .add(TemporalUtils.toBigIntegerFromIntegralDouble(microseconds)
+                        .multiply(TemporalConstants.BI_MICROSECOND_NANOSECONDS))
+                .add(TemporalUtils.toBigIntegerFromIntegralDouble(nanoseconds));
     }
 
     @Override
@@ -268,13 +279,18 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
     }
 
     /** Components in constructor argument order, from years through nanoseconds. */
-    public long[] toComponents() {
-        return new long[]{years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds};
+    public double[] toComponents() {
+        return new double[]{years, months, weeks, days, hours, minutes, seconds, milliseconds, microseconds,
+                nanoseconds};
     }
 
-    public static TemporalDuration fromComponents(long[] components) {
-        return new TemporalDuration(components[0], components[1], components[2], components[3], components[4],
-                components[5], components[6], components[7], components[8], components[9]);
+    /**
+     * The duration with these components in constructor argument order. All but the last two have to fit into 64 bits.
+     */
+    public static TemporalDuration fromComponents(double[] components) {
+        return new TemporalDuration((long) components[0], (long) components[1], (long) components[2],
+                (long) components[3], (long) components[4], (long) components[5], (long) components[6],
+                (long) components[7], components[8], components[9]);
     }
 
     private String formatDuration(int fractionalDigits, boolean negative) {
@@ -290,8 +306,8 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
 
         BigInteger secondsValue = BigInteger.valueOf(seconds).abs();
         BigInteger millisecondsValue = BigInteger.valueOf(milliseconds).abs();
-        BigInteger microsecondsValue = BigInteger.valueOf(microseconds).abs();
-        BigInteger nanosecondsValue = BigInteger.valueOf(nanoseconds).abs();
+        BigInteger microsecondsValue = TemporalUtils.toBigIntegerFromIntegralDouble(microseconds).abs();
+        BigInteger nanosecondsValue = TemporalUtils.toBigIntegerFromIntegralDouble(nanoseconds).abs();
 
         BigInteger totalSubsecondNanoseconds = millisecondsValue.multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS)
                 .add(microsecondsValue.multiply(TemporalConstants.BI_MICROSECOND_NANOSECONDS)).add(nanosecondsValue);
@@ -317,6 +333,13 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         return result.toString();
     }
 
+    private static long toLongExact(double value) {
+        if (Math.abs(value) >= Long.MAX_VALUE) {
+            throw new ArithmeticException();
+        }
+        return (long) value;
+    }
+
     private static void appendMagnitude(StringBuilder result, long value, char unit) {
         if (value == Long.MIN_VALUE) {
             result.append(BigInteger.valueOf(value).abs()).append(unit);
@@ -336,9 +359,9 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
             return TemporalUnit.SECOND;
         } else if (milliseconds != 0L) {
             return TemporalUnit.MILLISECOND;
-        } else if (microseconds != 0L) {
+        } else if (microseconds != 0) {
             return TemporalUnit.MICROSECOND;
-        } else if (nanoseconds != 0L) {
+        } else if (nanoseconds != 0) {
             return TemporalUnit.NANOSECOND;
         } else {
             return fallback;

@@ -16,14 +16,16 @@
 
 package com.caoccao.qjs4j.core.temporal.rounding;
 
-import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 
 /**
  * Parsed and validated settings for Temporal round() operations.
@@ -34,78 +36,58 @@ import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 public record TemporalRoundSettings(TemporalUnit smallestUnit, long roundingIncrement,
         TemporalRoundingMode roundingMode) {
 
-    private static String getRequiredStringOption(JSContext context, JSObject optionsObject, String optionName,
-            String missingMessage) {
-        JSValue optionValue = optionsObject.get(JSPropertyKey.fromString(optionName));
-        if (context.hasPendingException()) {
+    /**
+     * Read the argument of a method {@code round}.
+     *
+     * @param context
+     *            the context
+     * @param args
+     *            the arguments: the smallest unit as a string, or an object with options
+     * @param method
+     *            the name of the method that V8 has in its errors
+     * @param dayAllowed
+     *            whether the smallest unit can be a day
+     * @return the settings, or null after an error
+     */
+    public static TemporalRoundSettings read(JSContext context, JSValue[] args, String method, boolean dayAllowed) {
+        TemporalOptions options = TemporalOptions.roundTo(context, JSValue.argumentOrUndefined(args, 0), method,
+                TemporalError.ROUND_TO_NOT_OBJECT);
+        TemporalRoundSettings settings = read(context, options, dayAllowed);
+        if (settings == null) {
             return null;
         }
-        if (JSTypeChecking.isUndefinedOrMissing(optionValue)) {
-            return context.rejectRangeError(missingMessage);
-        }
-        JSString optionText = JSTypeConversions.toString(context, optionValue);
-        if (context.hasPendingException() || optionText == null) {
-            return null;
-        }
-        return optionText.value();
+        boolean day = settings.smallestUnit == TemporalUnit.DAY;
+        return TemporalOptions.validateIncrement(context, settings.roundingIncrement,
+                day ? 1 : settings.smallestUnit.getMaximumSubDayIncrement(), day) ? settings : null;
     }
 
     /**
-     * Parses round options from a JS value (either a unit string or an options object).
+     * Read the argument of {@code Temporal.Instant.prototype.round}, whose increment can be up to a day.
      *
      * @param context
-     *            the JS context
-     * @param roundTo
-     *            the raw JS argument (string or options object)
-     * @param allowedMin
-     *            the largest allowed unit (e.g. HOUR for PlainTime, DAY for others)
-     * @param allowedMax
-     *            the smallest allowed unit (typically NANOSECOND)
-     * @return parsed settings, or null if a JS error was thrown
+     *            the context
+     * @param args
+     *            the arguments
+     * @return the settings, or null after an error
      */
-    public static TemporalRoundSettings parse(JSContext context, JSValue roundTo, TemporalUnit allowedMin,
-            TemporalUnit allowedMax) {
-        long roundingIncrement = 1L;
-        TemporalRoundingMode roundingMode = TemporalRoundingMode.HALF_EXPAND;
-        String smallestUnitText;
+    public static TemporalRoundSettings readForInstant(JSContext context, JSValue[] args) {
+        TemporalOptions options = TemporalOptions.roundTo(context, JSValue.argumentOrUndefined(args, 0),
+                "Temporal.Instant.prototype.round", null);
+        TemporalRoundSettings settings = read(context, options, false);
+        return settings != null && TemporalOptions.validateIncrement(context, settings.roundingIncrement,
+                settings.smallestUnit.getSolarDayDivisor(), true) ? settings : null;
+    }
 
-        if (roundTo instanceof JSString unitString) {
-            smallestUnitText = unitString.value();
-        } else if (roundTo instanceof JSObject optionsObject) {
-            roundingIncrement = TemporalUtils.getRoundingIncrementOption(context, optionsObject,
-                    "Temporal error: Invalid roundingIncrement option.");
-            if (context.hasPendingException()) {
-                return null;
-            }
-            roundingMode = TemporalRoundingMode.readRoundOption(context, optionsObject, true);
-            if (roundingMode == null) {
-                return null;
-            }
-            smallestUnitText = getRequiredStringOption(context, optionsObject, "smallestUnit",
-                    "Temporal error: smallestUnit is required.");
-            if (context.hasPendingException() || smallestUnitText == null) {
-                return null;
-            }
-        } else {
-            return TemporalError.INVALID_ROUND_TO.reject(context);
+    private static TemporalRoundSettings read(JSContext context, TemporalOptions options, boolean dayAllowed) {
+        if (options == null) {
+            return null;
         }
-
-        TemporalUnit smallestUnit = TemporalUnit.fromString(smallestUnitText).orElse(null);
-        if (smallestUnit == null || smallestUnit.rank() < allowedMin.rank()
-                || smallestUnit.rank() > allowedMax.rank()) {
-            return context.rejectRangeError("Temporal error: Invalid unit for rounding: " + smallestUnitText);
-        }
-
-        // Validate rounding increment: DAY requires increment=1, time units have per-unit maximum
-        if (smallestUnit == TemporalUnit.DAY) {
-            if (roundingIncrement != 1L) {
-                return context.rejectRangeError("Temporal error: Invalid roundingIncrement option.");
-            }
-        } else if (!smallestUnit.isValidIncrement(roundingIncrement)) {
-            return context.rejectRangeError("Temporal error: Invalid roundingIncrement option.");
-        }
-
-        return new TemporalRoundSettings(smallestUnit, roundingIncrement, roundingMode);
+        long roundingIncrement = options.roundingIncrement();
+        TemporalRoundingMode roundingMode = options.roundingMode(TemporalRoundingMode.HALF_EXPAND);
+        TemporalUnitOption smallestUnit = options.smallestUnit(true);
+        return smallestUnit != null && smallestUnit.requireTimeUnit(context, dayAllowed)
+                ? new TemporalRoundSettings(smallestUnit.unit(), roundingIncrement, roundingMode)
+                : null;
     }
 
     public long roundedNanoseconds(IsoTime time) {
@@ -117,12 +99,5 @@ public record TemporalRoundSettings(TemporalUnit smallestUnit, long roundingIncr
         long nanos = roundedNanoseconds(value.time());
         IsoDate date = nanos == TemporalConstants.DAY_NANOSECONDS ? value.date().addDays(1) : value.date();
         return date.atTime(IsoTime.createFromNanoseconds(nanos));
-    }
-
-    public static TemporalRoundSettings parseRoundTo(JSContext context, JSValue[] args, TemporalUnit largestUnit) {
-        if (args.length == 0 || args[0] instanceof JSUndefined) {
-            return TemporalError.MISSING_ROUND_TO.reject(context);
-        }
-        return parse(context, args[0], largestUnit, TemporalUnit.NANOSECOND);
     }
 }

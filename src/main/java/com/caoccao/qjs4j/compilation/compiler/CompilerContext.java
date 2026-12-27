@@ -129,6 +129,8 @@ final class CompilerContext {
     final ScopeManager scopeManager;
     /** The objects that names are resolved on before the bindings farther out. */
     final ScopeObjectManager scopeObjectManager;
+    /** The constants that the script's top level declares, which are global for the functions in it. */
+    Set<String> scriptConstants = Set.of();
     String sourceCode;
     private final Deque<CompilerStateFrame> stateStack;
     boolean strictMode;
@@ -438,6 +440,7 @@ final class CompilerContext {
     CompilerContext newNestedContext(boolean strict, Map<String, JSSymbol> symbols) {
         CompilerContext child = new CompilerContext(strict, captureResolver, context);
         child.sourceCode = sourceCode;
+        child.scriptConstants = scriptConstants;
         child.directEvalCallOffsets = directEvalCallOffsets;
         child.mayContainDirectEval = mayContainDirectEval;
         child.privateSymbols = symbols;

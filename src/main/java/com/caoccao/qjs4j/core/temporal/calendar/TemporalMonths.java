@@ -157,15 +157,11 @@ public final class TemporalMonths extends ArrayList<IsoCalendarMonth> {
 
     private static TemporalMonths createLunisolar(TemporalCalendarId calendar, int year) {
         TemporalMonths months = new TemporalMonths();
-        if (year < 1900 || year > calendar.getLunisolarMaxYear()) {
-            months.addRegularMonths(12, 30);
-        } else {
-            int leap = calendar.getLunisolarLeapMonth(year);
-            for (int month = 1; month <= 12; month++) {
-                months.addMonth(month, false, calendar.getLunisolarMonthDays(year, month));
-                if (month == leap) {
-                    months.addMonth(month, true, calendar.lunisolarLeapMonthDays(year));
-                }
+        int lengths = LunisolarYear.months(calendar, year);
+        for (int month = 1; month <= 12; month++) {
+            months.addMonth(month, false, (lengths & 0x10000 >> month) != 0 ? 30 : 29);
+            if (month == (lengths & 0xF)) {
+                months.addMonth(month, true, (lengths & 0x10000) != 0 ? 30 : 29);
             }
         }
         return months;

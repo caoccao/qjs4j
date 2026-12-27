@@ -14,14 +14,16 @@
  * limitations under the License.
  */
 
-package com.caoccao.qjs4j.core.temporal.iso;
+package com.caoccao.qjs4j.core.value;
 
-import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.temporal.IsoDate;
-import com.caoccao.qjs4j.core.temporal.IsoTime;
-
-public record IsoDateTimeOffset(IsoDate date, IsoTime time, IsoOffset offset) {
-    public static IsoDateTimeOffset parseInstantString(JSContext context, String input) {
-        return IsoDateTimeParser.parseInstantString(context, input);
-    }
+/**
+ * The class that a private method or accessor belongs to. V8 checks once for an object whether it has all of them, so
+ * its errors name the class instead of the method.
+ *
+ * @param className
+ *            the name of the class for the errors
+ * @param isStatic
+ *            whether the constructor has it instead of the instances
+ */
+public record PrivateMethodOwner(String className, boolean isStatic) {
 }

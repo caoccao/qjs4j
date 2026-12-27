@@ -20,86 +20,71 @@ import com.caoccao.qjs4j.core.*;
 
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.StringJoiner;
-
-import static com.caoccao.qjs4j.core.intl.IntlFormatOptions.readStringOption;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
 
 /** Intl.Locale option overrides, read before applying them to the input tag. */
 record IntlLocaleOptions(String language, String script, String region, String variants, String calendar,
         String collation, String firstDayOfWeek, String hourCycle, String caseFirst, Boolean numeric,
         String numberingSystem) {
 
-    private static final Set<String> HOUR_CYCLES = Set.of("h11", "h12", "h23", "h24");
+    /** What V8 calls the caller in the errors of the options that are one of a few words. */
+    private static final String SERVICE = "locale";
+    private static final Pattern LEGACY_TYPE_PATTERN = Pattern.compile("[A-Za-z0-9]+([-_/][A-Za-z0-9]+)*");
 
-    static IntlLocaleOptions read(JSContext context, JSValue options) {
-        String language = readStringOption(context, options, JSPropertyKey.LANGUAGE);
-        String script = readStringOption(context, options, JSPropertyKey.SCRIPT);
-        String region = readStringOption(context, options, JSPropertyKey.REGION);
-        String variants = readStringOption(context, options, JSPropertyKey.VARIANTS);
-        if (context.hasPendingException()) {
+    /**
+     * Read the options of Intl.Locale in the order of ApplyOptionsToTag and MakeLocaleRecord. Each is checked before
+     * the next is read.
+     *
+     * @param options
+     *            the options
+     * @return the options; null with an exception pending
+     * @throws IllegalArgumentException
+     *             if an option cannot be part of a locale. An extension only ends the reading when ICU has no such
+     *             value in any of its formats; the other ones are an error once all options have been read.
+     */
+    static IntlLocaleOptions read(IntlOptions options) {
+        options = new IntlOptions(options.context(), options.object(), SERVICE);
+        String language = subtag(options, JSPropertyKey.LANGUAGE, IntlLocaleTag::isValidLanguageSubtag);
+        String script = subtag(options, JSPropertyKey.SCRIPT, IntlLocaleTag::isValidScriptSubtag);
+        String region = subtag(options, JSPropertyKey.REGION, IntlLocaleTag::isValidRegionSubtag);
+        String variants = subtag(options, JSPropertyKey.VARIANTS, IntlLocaleTag::isValidVariantsSubtag);
+        String calendar = subtag(options, JSPropertyKey.CALENDAR, IntlLocaleOptions::isLegacyType);
+        String collation = subtag(options, JSPropertyKey.COLLATION, IntlLocaleOptions::isLegacyType);
+        String firstDayOfWeek = subtag(options, JSPropertyKey.FIRST_DAY_OF_WEEK, IntlLocaleOptions::isLegacyType);
+        String hourCycle = options.choice(JSPropertyKey.HOUR_CYCLE, null, "h11", "h12", "h23", "h24");
+        String caseFirst = options.choice(JSPropertyKey.CASE_FIRST, null, "upper", "lower", "false");
+        Boolean numeric = options.logical(JSPropertyKey.NUMERIC);
+        String numberingSystem = subtag(options, JSPropertyKey.NUMBERING_SYSTEM, IntlLocaleOptions::isLegacyType);
+        if (options.context().hasPendingException()) {
             return null;
         }
-        if (language != null && !IntlLocaleTag.isValidLanguageSubtag(language)) {
-            throw invalid("language", language);
-        }
-        if (script != null && !IntlLocaleTag.isValidScriptSubtag(script)) {
-            throw invalid("script", script);
-        }
-        if (region != null && !IntlLocaleTag.isValidRegionSubtag(region)) {
-            throw invalid("region", region);
-        }
-        if (variants != null && !IntlLocaleTag.isValidVariantsSubtag(variants)) {
-            throw invalid("variants", variants);
-        }
-        String calendar = readStringOption(context, options, JSPropertyKey.CALENDAR);
-        String collation = readStringOption(context, options, JSPropertyKey.COLLATION);
-        String hourCycle = readStringOption(context, options, JSPropertyKey.HOUR_CYCLE);
-        String caseFirst = readStringOption(context, options, JSPropertyKey.CASE_FIRST);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        Boolean numeric = null;
-        if (options instanceof JSObject object) {
-            JSValue value = object.get(JSPropertyKey.NUMERIC);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (value != null && !(value instanceof JSUndefined)) {
-                numeric = JSTypeConversions.toBoolean(value) == JSBoolean.TRUE;
+        for (String type : new String[]{calendar, collation,
+                firstDayOfWeek == null ? null : weekdayToString(firstDayOfWeek), numberingSystem}) {
+            if (type != null && !isUnicodeType(type)) {
+                throw new IllegalArgumentException("Invalid " + type);
             }
         }
-        String numberingSystem = readStringOption(context, options, JSPropertyKey.NUMBERING_SYSTEM);
-        String firstDay = readStringOption(context, options, JSPropertyKey.FIRST_DAY_OF_WEEK);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        String weekday = firstDay == null ? null : weekdayToString(firstDay);
-        if (weekday != null && !IntlFormatOptions.UNICODE_TYPE_PATTERN.matcher(weekday).matches()) {
-            throw invalid("firstDayOfWeek", firstDay);
-        }
-        validateUnicodeType("calendar", calendar);
-        validateUnicodeType("collation", collation);
-        if (hourCycle != null && !HOUR_CYCLES.contains(hourCycle)) {
-            throw invalid("hourCycle", hourCycle);
-        }
-        if (caseFirst != null && !caseFirst.equals("lower") && !caseFirst.equals("upper")
-                && !caseFirst.equals("false")) {
-            throw invalid("caseFirst", caseFirst);
-        }
-        validateUnicodeType("numberingSystem", numberingSystem);
-        return new IntlLocaleOptions(language, script, region, variants, calendar, collation, weekday, hourCycle,
-                caseFirst, numeric, numberingSystem);
+        return new IntlLocaleOptions(language, script, region, variants, calendar, collation,
+                firstDayOfWeek == null ? null : weekdayToString(firstDayOfWeek), hourCycle, caseFirst, numeric,
+                numberingSystem);
     }
 
-    private static IllegalArgumentException invalid(String name, String value) {
-        return new IllegalArgumentException("invalid " + name + ": " + value);
+    private static boolean isLegacyType(String value) {
+        return LEGACY_TYPE_PATTERN.matcher(value).matches();
     }
 
-    private static void validateUnicodeType(String name, String value) {
-        if (value != null && !IntlFormatOptions.UNICODE_TYPE_PATTERN.matcher(value).matches()) {
-            throw invalid(name, value);
+    private static boolean isUnicodeType(String value) {
+        return IntlFormatOptions.UNICODE_TYPE_PATTERN.matcher(value).matches();
+    }
+
+    private static String subtag(IntlOptions options, JSPropertyKey key, Predicate<String> valid) {
+        String value = options.string(key);
+        if (value != null && !valid.test(value)) {
+            throw new IllegalArgumentException("Invalid " + key.toPropertyString());
         }
+        return value;
     }
 
     void applyLanguageId(Locale.Builder builder) {

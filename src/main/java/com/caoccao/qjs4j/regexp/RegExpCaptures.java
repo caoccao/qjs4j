@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.regexp;
 
+import com.caoccao.qjs4j.unicode.UnicodeData;
 import java.util.*;
 import static com.caoccao.qjs4j.regexp.RegExpCompiler.*;
 import static com.caoccao.qjs4j.regexp.RegExpEscapes.*;
@@ -30,7 +31,7 @@ final class RegExpCaptures {
      * {@code SyntaxError}. A large capture count does not set an unbounded cost: each saved backtrack state grows by
      * two ints per capture, and the backtrack store is capped at 64 MB, past which a match is a {@code RangeError}.
      */
-    private static final int CAPTURE_COUNT_MAX = 32_768;
+    static final int CAPTURE_COUNT_MAX = 32_768;
     private int count = 1; // Capture zero is the entire match.
     private final Map<String, Integer> indices;
     private List<String> names;
@@ -81,15 +82,6 @@ final class RegExpCaptures {
         return totalCount;
     }
 
-    private static boolean isJsIdentifierPart(int codePoint) {
-        return codePoint == '$' || codePoint == '_' || codePoint == 0x200C || codePoint == 0x200D
-                || Character.isUnicodeIdentifierPart(codePoint);
-    }
-
-    private static boolean isJsIdentifierStart(int codePoint) {
-        return codePoint == '$' || codePoint == '_' || Character.isUnicodeIdentifierStart(codePoint);
-    }
-
     private static GroupNameParseResult parseGroupName(int[] codePoints, int startPos) {
         StringBuilder name = new StringBuilder();
         int pos = startPos;
@@ -132,10 +124,10 @@ final class RegExpCaptures {
             }
 
             if (name.isEmpty()) {
-                if (!isJsIdentifierStart(codePoint)) {
+                if (!UnicodeData.isIdentifierStart(codePoint)) {
                     return null;
                 }
-            } else if (!isJsIdentifierPart(codePoint)) {
+            } else if (!UnicodeData.isIdentifierPart(codePoint)) {
                 return null;
             }
             name.appendCodePoint(codePoint);
@@ -145,17 +137,12 @@ final class RegExpCaptures {
     }
 
     static String readName(RegExpCompilation context) {
-        GroupNameParseResult result = requireName(context.codePoints, context.pos);
-        context.pos = result.nextPos();
-        return result.name();
-    }
-
-    private static GroupNameParseResult requireName(int[] source, int start) {
-        GroupNameParseResult result = parseGroupName(source, start);
+        GroupNameParseResult result = parseGroupName(context.codePoints, context.pos);
         if (result == null) {
             throw new RegExpSyntaxException("Invalid capture group name");
         }
-        return result;
+        context.pos = result.nextPos();
+        return result.name();
     }
 
     static RegExpCaptures scan(int[] source, boolean mayHaveNames) {
@@ -184,12 +171,16 @@ final class RegExpCaptures {
                     next++;
                 } else if (i + 2 < source.length && source[i + 2] == '<'
                         && (i + 3 == source.length || source[i + 3] != '=' && source[i + 3] != '!')) {
-                    GroupNameParseResult named = requireName(source, i + 3);
-                    if (!groups.peek().current.add(named.name())) {
-                        throw new RegExpSyntaxException("Duplicate capture group name");
+                    GroupNameParseResult named = parseGroupName(source, i + 3);
+                    // An invalid name is reported when the pattern is compiled, after the errors before it.
+                    if (named != null) {
+                        if (!groups.peek().current.add(named.name())) {
+                            throw new RegExpSyntaxException("Duplicate capture group name");
+                        }
+                        indices.putIfAbsent(named.name(), next);
+                        i = named.nextPos() - 1;
                     }
-                    indices.putIfAbsent(named.name(), next++);
-                    i = named.nextPos() - 1;
+                    next++;
                 }
                 if (groups != null) {
                     groups.push(new Alternatives());

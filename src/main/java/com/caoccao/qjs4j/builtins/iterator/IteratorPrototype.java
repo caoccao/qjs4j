@@ -19,8 +19,10 @@ package com.caoccao.qjs4j.builtins.iterator;
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
 
 /**
@@ -88,42 +90,14 @@ public final class IteratorPrototype {
     }
 
     static JSObject createIteratorObject(JSContext context, JSNativeFunction nextFunction,
-            JSNativeFunction returnFunction, String toStringTag) {
+            JSNativeFunction returnFunction, IteratorObjectKind kind) {
         nextFunction.initializePrototypeChain(context);
         if (returnFunction != null) {
             returnFunction.initializePrototypeChain(context);
         }
-        JSObject iteratorObject;
-        if ("Iterator Helper".equals(toStringTag) || "Iterator Wrap".equals(toStringTag)) {
-            iteratorObject = new JSWrapOrHelperIteratorObject(context);
-        } else {
-            iteratorObject = context.createJSObject();
-        }
-        if (iteratorObject instanceof JSWrapOrHelperIteratorObject wrapOrHelperIteratorObject) {
-            wrapOrHelperIteratorObject.setInternalNext(nextFunction);
-            wrapOrHelperIteratorObject.setInternalReturn(returnFunction);
-        }
-        // Use shared iterator-type-specific prototype if available
-        JSObject iterProto = (toStringTag != null) ? context.getIteratorPrototype(toStringTag) : null;
-        if (iterProto != null) {
-            iteratorObject.setPrototype(iterProto);
-        } else {
-            context.transferPrototype(iteratorObject, JSIterator.NAME);
-        }
-        if (!(iteratorObject instanceof JSWrapOrHelperIteratorObject)) {
-            iteratorObject.defineProperty(JSPropertyKey.NEXT, nextFunction,
-                    JSPropertyDescriptor.DataState.ConfigurableWritable);
-            if (returnFunction != null) {
-                iteratorObject.defineProperty(JSPropertyKey.RETURN, returnFunction,
-                        JSPropertyDescriptor.DataState.ConfigurableWritable);
-            }
-        }
-        // Only set own toStringTag if no shared prototype provides it
-        if (toStringTag != null && iterProto == null) {
-            iteratorObject.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString(toStringTag),
-                    JSPropertyDescriptor.DataState.Configurable);
-        }
-        return iteratorObject;
+        JSObject iterator = new JSWrapOrHelperIteratorObject(context, kind, nextFunction, returnFunction);
+        iterator.setPrototype(context.getIteratorPrototype(kind.tag));
+        return iterator;
     }
 
     /**
@@ -144,18 +118,7 @@ public final class IteratorPrototype {
                             ? iteratorResult(childContext, JSUndefined.INSTANCE, true)
                             : callSafe(childContext, returnMethod, wrappedIterator);
                 });
-        return createIteratorObject(context, nextFunction, returnFunction, "Iterator Wrap");
-    }
-
-    /** A receiver as V8 names it in an incompatible-receiver error, without running script. */
-    private static String describeReceiver(JSContext context, JSValue receiver) {
-        if (receiver instanceof JSObject object) {
-            return object.getObjectDescriptionForError(true);
-        }
-        if (receiver instanceof JSSymbol symbol) {
-            return "Symbol(" + (symbol.getDescription() == null ? "" : symbol.getDescription()) + ")";
-        }
-        return JSTypeConversions.toString(context, receiver).value();
+        return createIteratorObject(context, nextFunction, returnFunction, IteratorObjectKind.WRAPPER);
     }
 
     /**
@@ -289,13 +252,14 @@ public final class IteratorPrototype {
      * {@code Symbol.iterator} method, or the object itself when it has none, with {@code next} read once.
      *
      * @param nonObjectMessage
-     *            the TypeError message when the value is not an object
+     *            the TypeError message when the value is not an object, or null to say that the value is not iterable
      * @return the iterator record; null with an exception pending
      */
     static JSIteratorHelper.IteratorRecord getIteratorFlattenable(JSContext context, JSValue value,
             String nonObjectMessage) {
         if (!(value instanceof JSObject object)) {
-            return context.rejectTypeError(nonObjectMessage);
+            return context.rejectTypeError(
+                    nonObjectMessage != null ? nonObjectMessage : JSCall.describeValue(value) + " is not iterable");
         }
         JSValue method = getMethod(context, object, JSPropertyKey.SYMBOL_ITERATOR);
         if (context.hasPendingException()) {
@@ -379,32 +343,23 @@ public final class IteratorPrototype {
     }
 
     /**
-     * Iterator.prototype.next() Returns the next value in the iteration.
-     */
-    public static JSValue next(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIterator iterator)) {
-            return context.throwTypeError("Iterator.prototype.next called on non-iterator");
-        }
-
-        return iterator.next();
-    }
-
-    /**
-     * The {@code next} of %ArrayIteratorPrototype%, %MapIteratorPrototype%, %SetIteratorPrototype% or
-     * %StringIteratorPrototype%: it steps only an iterator of its own kind, since each reads the internal slots of its
-     * kind, and otherwise throws V8's TypeError.
+     * The {@code next} of %ArrayIteratorPrototype%, %MapIteratorPrototype%, %SetIteratorPrototype%,
+     * %StringIteratorPrototype% or %SegmentIteratorPrototype%: it steps only an iterator of its own kind, since each
+     * reads the internal slots of its kind, and otherwise throws V8's TypeError.
      *
      * @param toStringTag
      *            the kind, such as "Set Iterator"
      * @return the native callback
      */
     public static JSNativeCallback nextOfKind(String toStringTag) {
+        String method = JSIterator.SEGMENT_ITERATOR.equals(toStringTag)
+                ? "%SegmentIterator.prototype%.next"
+                : toStringTag + ".prototype.next";
         return (context, thisArg, args) -> {
             if (thisArg instanceof JSIterator iterator && toStringTag.equals(iterator.getToStringTag())) {
                 return iterator.next();
             }
-            return context.throwTypeError("Method " + toStringTag + ".prototype.next called on incompatible receiver "
-                    + describeReceiver(context, thisArg));
+            return BuiltinErrors.incompatibleReceiver(context, method, thisArg);
         };
     }
 
@@ -457,11 +412,53 @@ public final class IteratorPrototype {
         return context.rejectTypeError(methodName + " called on non-object");
     }
 
+    /** The {@code return} of %IteratorHelperPrototype% or %WrapForValidIteratorPrototype%. */
+    public static JSNativeCallback returnOf(IteratorObjectKind kind) {
+        return (context, thisArg, args) -> {
+            if (!(thisArg instanceof JSWrapOrHelperIteratorObject iterator) || iterator.kind != kind) {
+                return BuiltinErrors.incompatibleReceiver(context, kind.methodPrefix + "return", thisArg);
+            }
+            return iterator.internalReturn == null
+                    ? completed(context)
+                    : iterator.internalReturn.call(context, iterator);
+        };
+    }
+
     /**
      * Set.prototype.entries() - returns iterator Returns an iterator of [value, value] pairs.
      */
     public static JSValue setEntriesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
         return SetPrototype.entries(context, thisArg, args);
+    }
+
+    /**
+     * SetterThatIgnoresPrototypeProperties (ES2025 27.1.4.1): define an own property on any object but the home object,
+     * whose property looks read-only, or assign the receiver's own.
+     *
+     * @param method
+     *            the setter as V8 names it
+     */
+    public static JSValue setIgnoringPrototype(JSContext context, JSValue receiver, JSObject home, JSPropertyKey key,
+            JSValue value, String method) {
+        if (!(receiver instanceof JSObject object)) {
+            return context.throwTypeError(method + " called on non-object");
+        }
+        if (object == home) {
+            return context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString()
+                    + "' of object '" + JSCall.describeValue(home) + "'");
+        }
+        JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        if (descriptor == null) {
+            if (!object.createDataProperty(key, value) && !context.hasPendingException()) {
+                object.throwDefinePropertyFailure(context, key);
+            }
+        } else {
+            PropertyOperations.setOrThrow(context, object, key, value);
+        }
+        return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
     }
 
     /**
@@ -483,6 +480,14 @@ public final class IteratorPrototype {
      */
     public static JSValue some(JSContext context, JSValue thisArg, JSValue[] args) {
         return IteratorConsumer.SOME.consume(context, thisArg, args);
+    }
+
+    /** The {@code next} of %IteratorHelperPrototype% or %WrapForValidIteratorPrototype%. */
+    public static JSNativeCallback stepOf(IteratorObjectKind kind) {
+        return (context, thisArg,
+                args) -> thisArg instanceof JSWrapOrHelperIteratorObject iterator && iterator.kind == kind
+                        ? iterator.internalNext.call(context, iterator)
+                        : BuiltinErrors.incompatibleReceiver(context, kind.methodPrefix + "next", thisArg);
     }
 
     /**
@@ -511,8 +516,10 @@ public final class IteratorPrototype {
             }
             return JSIterator.stringIterator(context, str);
         }
-        // Raw non-string primitive (number, boolean, symbol, bigint)
-        return context.throwTypeError("String.prototype[Symbol.iterator] requires that 'this' be a String");
+        JSString string = JSTypeConversions.toString(context, thisArg);
+        return context.hasPendingException()
+                ? context.getPendingException()
+                : JSIterator.stringIterator(context, string);
     }
 
     /**
@@ -527,28 +534,6 @@ public final class IteratorPrototype {
      */
     public static JSValue toArray(JSContext context, JSValue thisArg, JSValue[] args) {
         return IteratorConsumer.TO_ARRAY.consume(context, thisArg, args);
-    }
-
-    public static JSValue wrapOrHelperNext(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSWrapOrHelperIteratorObject wrapOrHelperIteratorObject)) {
-            return context.throwTypeError("Iterator.prototype.next called on non-iterator");
-        }
-        JSFunction internalNext = wrapOrHelperIteratorObject.getInternalNext();
-        if (internalNext == null) {
-            return context.throwTypeError("Iterator.prototype.next called on non-iterator");
-        }
-        return internalNext.call(context, wrapOrHelperIteratorObject);
-    }
-
-    public static JSValue wrapOrHelperReturn(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSWrapOrHelperIteratorObject wrapOrHelperIteratorObject)) {
-            return context.throwTypeError("Iterator.prototype.next called on non-iterator");
-        }
-        JSFunction internalReturn = wrapOrHelperIteratorObject.getInternalReturn();
-        if (internalReturn == null) {
-            return completed(context);
-        }
-        return internalReturn.call(context, wrapOrHelperIteratorObject);
     }
 
     /**
@@ -566,27 +551,33 @@ public final class IteratorPrototype {
         return IteratorZip.zipIterables(context, args, true);
     }
 
+    /** The two kinds of iterator objects whose methods the prototype has and whose steps the object has. */
+    public enum IteratorObjectKind {
+        /** An object of an iterator helper, {@code Iterator.concat} or {@code Iterator.zip}. */
+        HELPER("Iterator Helper", "Iterator Helper.prototype."),
+        /** What {@code Iterator.from} wraps an iterator in that does not inherit from %Iterator.prototype%. */
+        WRAPPER("Iterator Wrap", "%WrapForValidIteratorPrototype%.");
+
+        private final String methodPrefix;
+        /** What the realm registers the prototype as. */
+        public final String tag;
+
+        IteratorObjectKind(String tag, String methodPrefix) {
+            this.tag = tag;
+            this.methodPrefix = methodPrefix;
+        }
+    }
+
     private static final class JSWrapOrHelperIteratorObject extends JSObject {
-        private JSFunction internalNext;
-        private JSFunction internalReturn;
+        private final JSFunction internalNext;
+        private final JSFunction internalReturn;
+        private final IteratorObjectKind kind;
 
-        private JSWrapOrHelperIteratorObject(JSContext context) {
+        private JSWrapOrHelperIteratorObject(JSContext context, IteratorObjectKind kind, JSFunction internalNext,
+                JSFunction internalReturn) {
             super(context);
-        }
-
-        private JSFunction getInternalNext() {
-            return internalNext;
-        }
-
-        private JSFunction getInternalReturn() {
-            return internalReturn;
-        }
-
-        private void setInternalNext(JSFunction internalNext) {
+            this.kind = kind;
             this.internalNext = internalNext;
-        }
-
-        private void setInternalReturn(JSFunction internalReturn) {
             this.internalReturn = internalReturn;
         }
     }

@@ -16,10 +16,10 @@
 
 package com.caoccao.qjs4j.builtins.buffer;
 
-import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTypeErrorException;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * SharedArrayBuffer.prototype methods implementation. Based on ES2024 SharedArrayBuffer specification.
@@ -31,7 +31,7 @@ public final class SharedArrayBufferPrototype {
      */
     public static JSValue getByteLength(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSharedArrayBuffer buffer)) {
-            return context.throwTypeError("SharedArrayBuffer.prototype.byteLength called on non-SharedArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get SharedArrayBuffer.prototype.byteLength", thisArg);
         }
 
         return JSNumber.of(buffer.getByteLength());
@@ -42,7 +42,7 @@ public final class SharedArrayBufferPrototype {
      */
     public static JSValue getGrowable(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSharedArrayBuffer buffer)) {
-            return context.throwTypeError("SharedArrayBuffer.prototype.growable called on non-SharedArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get SharedArrayBuffer.prototype.growable", thisArg);
         }
 
         return JSBoolean.valueOf(buffer.isGrowable());
@@ -53,7 +53,8 @@ public final class SharedArrayBufferPrototype {
      */
     public static JSValue getMaxByteLength(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSharedArrayBuffer buffer)) {
-            return context.throwTypeError("SharedArrayBuffer.prototype.maxByteLength called on non-SharedArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get SharedArrayBuffer.prototype.maxByteLength",
+                    thisArg);
         }
 
         return JSNumber.of(buffer.getMaxByteLength());
@@ -71,23 +72,18 @@ public final class SharedArrayBufferPrototype {
      */
     public static JSValue grow(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSharedArrayBuffer buffer)) {
-            return context.throwTypeError("SharedArrayBuffer.prototype.grow called on non-SharedArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "SharedArrayBuffer.prototype.grow", thisArg);
         }
         if (!buffer.isGrowable()) {
-            return context.throwTypeError("Method SharedArrayBuffer.prototype.grow called on incompatible receiver "
-                    + JSCall.describeValue(buffer));
+            return BuiltinErrors.incompatibleReceiver(context, "SharedArrayBuffer.prototype.grow", thisArg);
         }
 
-        long newByteLength;
-        try {
-            JSValue lengthArg = JSValue.argumentOrUndefined(args, 0);
-            long length = JSTypeConversions.toIndex(context, lengthArg);
-            if (length > NumberPrototype.MAX_SAFE_INTEGER) {
-                return context.throwRangeError("Invalid array buffer length");
-            }
-            newByteLength = length;
-        } catch (IllegalArgumentException | JSRangeErrorException e) {
-            return context.throwRangeError("Invalid array buffer length");
+        long newByteLength = JSTypeConversions.toIndexOrNegative(context, JSValue.argumentOrUndefined(args, 0));
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        if (newByteLength < buffer.getByteLength() || newByteLength > buffer.getMaxByteLength()) {
+            return context.throwRangeError("SharedArrayBuffer.prototype.grow: Invalid length parameter");
         }
 
         try {
@@ -106,7 +102,7 @@ public final class SharedArrayBufferPrototype {
      */
     public static JSValue slice(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSharedArrayBuffer buffer)) {
-            return context.throwTypeError("SharedArrayBuffer.prototype.slice called on non-SharedArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "SharedArrayBuffer.prototype.slice", thisArg);
         }
 
         return ArrayBufferPrototype.sliceBuffer(context, buffer, args);

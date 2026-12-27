@@ -20,10 +20,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.calendar.*;
 import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDateWeek;
 import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeFormat;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeParser;
 import com.caoccao.qjs4j.core.temporal.iso.IsoYearMonth;
-
-import java.time.DateTimeException;
 
 /**
  * Represents an ISO 8601 date with year, month, and day components.
@@ -49,6 +46,10 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
     public static final long MIN_SUPPORTED_EPOCH_DAY;
     /** The date of the earliest instant, 10^8 days before the epoch. */
     public static final IsoDate MIN_SUPPORTED_INSTANT_DATE = new IsoDate(MIN_SUPPORTED_YEAR, 4, 20);
+    /** Years from this one on are more than ICU4X can convert, not only more than Temporal has. */
+    private static final int CALENDAR_YEAR_LIMIT = 999_999;
+    /** Twice the years between the first and the last date, the most that can be added to a date of a calendar. */
+    private static final long MAXIMUM_YEARS_TO_ADD = 2L * (MAX_SUPPORTED_YEAR - MIN_SUPPORTED_YEAR);
     private static final int[] DAYS_IN_MONTH = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     private static final long MIN_SUPPORTED_INSTANT_EPOCH_DAY;
 
@@ -62,8 +63,8 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
 
     public static IsoDate calendarDateToIsoDate(JSContext context, TemporalCalendarId calendarId, int calendarYear,
             Integer monthFromProperty, String monthCodeFromProperty, int dayFromProperty, String overflow) {
-        IsoCalendarMonth monthSlot = IsoCalendarMonth.resolveMonthSlotForInput(context, calendarId, calendarYear,
-                monthFromProperty, monthCodeFromProperty, overflow);
+        IsoCalendarMonth monthSlot = IsoCalendarMonth.resolve(context, calendarId, calendarYear, monthFromProperty,
+                monthCodeFromProperty, overflow);
         if (context.hasPendingException() || monthSlot == null) {
             return null;
         }
@@ -73,10 +74,11 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
             return null;
         }
 
-        IsoDate resultIsoDate = TemporalCalendarConversion.toIso(calendarId, calendarYear, monthSlot, regulatedDay,
-                overflow);
-        if (resultIsoDate == null || !resultIsoDate.isValid()) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+        IsoDate resultIsoDate = TemporalCalendarConversion.toIso(calendarId, calendarYear, monthSlot, regulatedDay);
+        if (resultIsoDate == null || !resultIsoDate.isWithinSupportedRange()) {
+            return (Math.abs(calendarYear) >= CALENDAR_YEAR_LIMIT
+                    ? TemporalError.DATE_ERROR
+                    : TemporalError.DATE_OUT_OF_RANGE).reject(context);
         }
         return resultIsoDate;
     }
@@ -115,25 +117,13 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         return TemporalUtils.isLeapYear(year) ? 366 : 365;
     }
 
-    public static IsoDate parseDateString(JSContext context, String input) {
-        return IsoDateTimeParser.parseDateString(context, input);
-    }
-
-    public static IsoDate parseMonthDayString(JSContext context, String input) {
-        return IsoDateTimeParser.parseMonthDayString(context, input);
-    }
-
-    public static IsoDate parseYearMonthString(JSContext context, String input) {
-        return IsoDateTimeParser.parseYearMonthString(context, input);
-    }
-
     public static int regulateDay(JSContext context, int dayOfMonth, int daysInMonth, String overflow) {
         if (dayOfMonth < 1) {
-            TemporalError.INVALID_ISO_DATE.raise(context);
+            TemporalError.DAY_OUT_OF_RANGE.raise(context);
             return 0;
         }
         if (TemporalOverflow.REJECT.matches(overflow) && dayOfMonth > daysInMonth) {
-            TemporalError.INVALID_ISO_DATE.raise(context);
+            TemporalError.DAY_OUT_OF_RANGE.raise(context);
             return 0;
         }
         return Math.min(dayOfMonth, daysInMonth);
@@ -141,12 +131,9 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
 
     public static IsoDate resolveReferenceIsoDateForMonthDay(JSContext context, TemporalCalendarId calendarId,
             String monthCode, int dayOfMonth, String overflow) {
-        if (dayOfMonth < 1) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
         IsoMonth monthCodeData = IsoMonth.parseByMonthCode(monthCode);
         if (monthCodeData == null) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.MONTH_CODE_NOT_IN_CALENDAR.reject(context);
         }
 
         String normalizedMonthCode = IsoMonth.toMonthCode(monthCodeData.month());
@@ -160,7 +147,7 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
                 IsoDate exactLeapReferenceIsoDate = calendarId.findReferenceIsoDateExact(normalizedMonthCode,
                         searchDay);
                 if (exactLeapReferenceIsoDate == null) {
-                    return TemporalError.INVALID_ISO_DATE.reject(context);
+                    return TemporalError.MONTH_CODE_NOT_IN_YEAR.reject(context);
                 } else {
                     return exactLeapReferenceIsoDate;
                 }
@@ -180,7 +167,7 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         if (TemporalOverflow.REJECT.matches(overflow)) {
             IsoDate exactReferenceIsoDate = calendarId.findReferenceIsoDateExact(normalizedMonthCode, searchDay);
             if (exactReferenceIsoDate == null) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
+                return TemporalError.DAY_OUT_OF_RANGE.reject(context);
             } else {
                 return exactReferenceIsoDate;
             }
@@ -192,41 +179,40 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         if (constrainedReferenceIsoDate != null) {
             return constrainedReferenceIsoDate;
         }
-        return TemporalError.INVALID_ISO_DATE.reject(context);
+        return TemporalError.DAY_OUT_OF_RANGE.reject(context);
     }
 
     public IsoDate addCalendarDate(JSContext context, TemporalCalendarId calendarId, long yearsToAdd, long monthsToAdd,
             long weeksToAdd, long daysToAdd, String overflow) {
         IsoCalendarDate baseCalendarDate = toIsoCalendarDate(calendarId);
         if (baseCalendarDate == null) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
         if (calendarId == TemporalCalendarId.ISO8601) {
             return null;
         }
+        if (Math.abs(daysToAdd) > TemporalConstants.CALENDAR_UNIT_MAX) {
+            return TemporalError.INVALID_DURATION.reject(context);
+        }
+        if (Math.abs(yearsToAdd) > MAXIMUM_YEARS_TO_ADD || Math.abs(monthsToAdd) > MAXIMUM_YEARS_TO_ADD * 13
+                || Math.abs(weeksToAdd) > MAXIMUM_YEARS_TO_ADD * 390 / 7
+                || Math.abs(daysToAdd) > MAXIMUM_YEARS_TO_ADD * 390) {
+            return TemporalError.INTERMEDIATE_OUT_OF_RANGE.reject(context);
+        }
 
-        long targetYearLong;
-        try {
-            targetYearLong = Math.addExact(baseCalendarDate.year(), yearsToAdd);
-        } catch (ArithmeticException arithmeticException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        if (targetYearLong < Integer.MIN_VALUE || targetYearLong > Integer.MAX_VALUE) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        int targetYear = (int) targetYearLong;
+        int targetYear = (int) (baseCalendarDate.year() + yearsToAdd);
 
         IsoCalendarMonth baseMonthSlot = calendarId.findMonthSlotByCode(baseCalendarDate.year(),
                 baseCalendarDate.monthCode());
         if (baseMonthSlot == null) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
         IsoCalendarMonth yearAdjustedMonthSlot = calendarId.findMonthSlotByCode(targetYear, baseMonthSlot.monthCode());
         if (yearAdjustedMonthSlot == null && baseMonthSlot.leapMonth()) {
             if (TemporalOverflow.REJECT.matches(overflow)) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
+                return TemporalError.MONTH_CODE_NOT_IN_YEAR.reject(context);
             }
             String fallbackMonthCode = calendarId
                     .resolveFallbackMonthCodeForMissingLeapMonth(baseMonthSlot.monthCode());
@@ -235,24 +221,18 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
             }
         }
         if (yearAdjustedMonthSlot == null) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
-        IsoYearMonth yearMonthIndex = new IsoYearMonth(targetYear, yearAdjustedMonthSlot.monthNumber());
-        long remainingMonthsToMove = monthsToAdd;
-        while (remainingMonthsToMove != 0L) {
-            if (remainingMonthsToMove > 0L) {
-                yearMonthIndex = IsoYearMonth.getNextMonth(calendarId, yearMonthIndex);
-                remainingMonthsToMove--;
-            } else {
-                yearMonthIndex = IsoYearMonth.getPreviousMonth(calendarId, yearMonthIndex);
-                remainingMonthsToMove++;
-            }
+        IsoYearMonth yearMonthIndex = new IsoYearMonth(targetYear, yearAdjustedMonthSlot.monthNumber())
+                .plusMonths(calendarId, monthsToAdd);
+        if (yearMonthIndex == null) {
+            return TemporalError.OVERFLOW_IN_ADDITION.reject(context);
         }
         IsoCalendarMonth targetMonthSlot = calendarId.findMonthSlotByNumber(yearMonthIndex.year(),
                 yearMonthIndex.monthNumber());
         if (targetMonthSlot == null) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
 
         int monthAdjustedDay = regulateDay(context, baseCalendarDate.day(), targetMonthSlot.daysInMonth(), overflow);
@@ -266,24 +246,10 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
             return null;
         }
 
-        long daysFromWeeks;
-        long totalDayDelta;
-        try {
-            daysFromWeeks = Math.multiplyExact(weeksToAdd, 7L);
-            totalDayDelta = Math.addExact(daysFromWeeks, daysToAdd);
-        } catch (ArithmeticException arithmeticException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        long resultEpochDay;
-        try {
-            resultEpochDay = Math.addExact(intermediateIsoDate.toEpochDay(), totalDayDelta);
-        } catch (ArithmeticException arithmeticException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        if (resultEpochDay < MIN_SUPPORTED_EPOCH_DAY || resultEpochDay > MAX_SUPPORTED_EPOCH_DAY) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        return createFromEpochDay(resultEpochDay);
+        long epochDay = intermediateIsoDate.toEpochDay() + weeksToAdd * 7 + daysToAdd;
+        return epochDay < MIN_SUPPORTED_EPOCH_DAY || epochDay > MAX_SUPPORTED_EPOCH_DAY
+                ? TemporalError.DATE_OUT_OF_RANGE.reject(context)
+                : createFromEpochDay(epochDay);
     }
 
     public IsoDate addDays(int days) {
@@ -291,60 +257,25 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         return createFromEpochDay(epochDay);
     }
 
+    /**
+     * Add a duration in the ISO calendar.
+     *
+     * @return the date, or null after an error
+     */
     public IsoDate addDurationToIsoDate(JSContext context, long years, long months, long weeks, long days,
             String overflow) {
-        long totalDays;
-        try {
-            totalDays = Math.addExact(days, Math.multiplyExact(weeks, 7L));
-        } catch (ArithmeticException arithmeticException) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-
         IsoDate intermediateDate = addYearsAndMonths(context, years, months, overflow);
         if (intermediateDate == null) {
             return null;
         }
-        long resultEpochDay;
-        try {
-            resultEpochDay = Math.addExact(intermediateDate.toEpochDay(), totalDays);
-        } catch (ArithmeticException arithmeticException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+        // A duration has less than 2^32 weeks and less than 2^53 seconds, which 64 bits can hold as days.
+        long epochDay = intermediateDate.toEpochDay() + weeks * 7 + days;
+        if (Math.abs(epochDay) > MAX_SUPPORTED_EPOCH_DAY + 1) {
+            return TemporalError.EPOCH_DAYS_OUT_OF_RANGE.reject(context);
         }
-        if (resultEpochDay < MIN_SUPPORTED_EPOCH_DAY || resultEpochDay > MAX_SUPPORTED_EPOCH_DAY) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        IsoDate isoDate = createFromEpochDay(resultEpochDay);
-        if (!isoDate.isValid()) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        return isoDate;
-    }
-
-    public IsoDate addIsoDateWithOverflow(JSContext context, long years, long months, long weeks, long days,
-            String overflow) {
-        IsoDate intermediateDate;
-        try {
-            intermediateDate = addYearsAndMonths(context, years, months, overflow);
-        } catch (ArithmeticException e) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        if (intermediateDate == null) {
-            return null;
-        }
-        long resultEpochDay;
-        try {
-            long daysFromWeeks = Math.multiplyExact(weeks, 7L);
-            long totalDays = Math.addExact(days, daysFromWeeks);
-            resultEpochDay = Math.addExact(intermediateDate.toEpochDay(), totalDays);
-        } catch (ArithmeticException arithmeticException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-
-        try {
-            return createFromEpochDay(resultEpochDay);
-        } catch (DateTimeException dateTimeException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
+        return epochDay < MIN_SUPPORTED_EPOCH_DAY || epochDay > MAX_SUPPORTED_EPOCH_DAY
+                ? TemporalError.DATE_OUT_OF_RANGE.reject(context)
+                : createFromEpochDay(epochDay);
     }
 
     public IsoDateTime atMidnight() {
@@ -449,13 +380,10 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
         return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month) && isWithinSupportedRange();
     }
 
-    public boolean isWithinInstantDateTimeRange(IsoTime isoTime) {
-        long epochDay = toEpochDay();
-        if (epochDay < MIN_SUPPORTED_INSTANT_EPOCH_DAY || epochDay > MAX_SUPPORTED_EPOCH_DAY) {
-            return false;
-        }
-        IsoTime clampedIsoTime = isoTime.clampSecondToValidRange();
-        return clampedIsoTime.isValid();
+    /** Whether the year has this day, wherever the range of Temporal ends. */
+    public boolean isReal() {
+        return year != Integer.MAX_VALUE && year != Integer.MIN_VALUE && month >= 1 && month <= 12 && day >= 1
+                && day <= daysInMonth(year, month);
     }
 
     public boolean isWithinPlainDateTimeRange(IsoTime isoTime) {
@@ -537,38 +465,24 @@ public record IsoDate(int year, int month, int day) implements Comparable<IsoDat
                 : null;
     }
 
-    public static IsoDate fromSupportedEpochDay(long epochDay) {
-        return epochDay < MIN_SUPPORTED_EPOCH_DAY || epochDay > MAX_SUPPORTED_EPOCH_DAY
-                ? null
-                : createFromEpochDay(epochDay);
-    }
-
     private static long firstIsoWeekStart(int year) {
         IsoDate januaryFourth = new IsoDate(year, 1, 4);
         return januaryFourth.toEpochDay() - (januaryFourth.dayOfWeek() - 1);
     }
 
     private IsoDate addYearsAndMonths(JSContext context, long years, long months, String overflow) {
-        long monthIndex = Math.addExact(month - 1L, months);
-        long yearDelta = Math.floorDiv(monthIndex, 12L);
-        int balancedMonth = (int) (Math.floorMod(monthIndex, 12L) + 1L);
-        long balancedYear = Math.addExact(year, years);
-        balancedYear = Math.addExact(balancedYear, yearDelta);
-        if (balancedYear < Integer.MIN_VALUE || balancedYear > Integer.MAX_VALUE) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+        long monthIndex = month - 1L + months;
+        long balancedYear = year + years + Math.floorDiv(monthIndex, 12L);
+        int balancedMonth = (int) Math.floorMod(monthIndex, 12L) + 1;
+        if (Math.abs(balancedYear) > MAXIMUM_YEARS_TO_ADD) {
+            return TemporalError.DATE_OUT_OF_RANGE.reject(context);
         }
-        int balancedYearInt = (int) balancedYear;
-        int maxDay = daysInMonth(balancedYearInt, balancedMonth);
-        int regulatedDay = day;
-        if ("reject".equals(overflow)) {
-            if (regulatedDay > maxDay) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
-            }
-        } else {
-            regulatedDay = Math.min(regulatedDay, maxDay);
+        int lastDay = daysInMonth((int) balancedYear, balancedMonth);
+        if (day > lastDay && TemporalOverflow.REJECT.matches(overflow)) {
+            return TemporalError.NOT_AN_ISO_DATE.reject(context);
         }
-
-        return new IsoDate(balancedYearInt, balancedMonth, regulatedDay);
+        IsoDate date = new IsoDate((int) balancedYear, balancedMonth, Math.min(day, lastDay));
+        return date.isWithinSupportedRange() ? date : TemporalError.DATE_OUT_OF_RANGE.reject(context);
     }
 
     public static boolean isValidYearMonth(int year, int month) {

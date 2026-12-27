@@ -75,7 +75,7 @@ public final class ObjectPrototype {
     public static JSValue __proto__Setter(JSContext context, JSValue thisArg, JSValue[] args) {
         // ES B.2.2.1.2: Step 1: Let O be ? RequireObjectCoercible(this value)
         if (thisArg.isNullOrUndefined()) {
-            return context.throwTypeError("Cannot convert undefined or null to object");
+            return context.throwTypeError("set Object.prototype.__proto__ called on null or undefined");
         }
 
         if (args.length < 1) {
@@ -139,20 +139,14 @@ public final class ObjectPrototype {
     }
 
     private static JSValue defineAccessor(JSContext context, JSValue thisArg, JSValue[] args, boolean getter) {
-        String method = getter ? "__defineGetter__" : "__defineSetter__";
-        if (args.length < 2) {
-            return context.throwTypeError(method + " requires 2 arguments");
-        }
-
-        if (thisArg.isNullOrUndefined()) {
-            return context.throwTypeError(method + " called on null or undefined");
-        }
         JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
         if (obj == null) {
-            return JSUndefined.INSTANCE;
+            return context.hasPendingException()
+                    ? JSUndefined.INSTANCE
+                    : context.throwTypeError("Cannot convert undefined or null to object");
         }
 
-        JSValue accessor = args[1];
+        JSValue accessor = JSValue.argumentOrUndefined(args, 1);
 
         if (!(accessor instanceof JSObject function) || !JSTypeChecking.isCallable(function)) {
             return context.throwTypeError(getter
@@ -177,7 +171,7 @@ public final class ObjectPrototype {
 
         if (!obj.defineProperty(key, desc)) {
             if (!context.hasPendingException()) {
-                context.throwTypeError("Cannot define property: " + key.toPropertyString());
+                obj.throwDefinePropertyFailure(context, key);
             }
             return JSUndefined.INSTANCE;
         }
@@ -335,13 +329,11 @@ public final class ObjectPrototype {
     }
 
     private static JSValue lookupAccessor(JSContext context, JSValue thisArg, JSValue[] args, boolean getter) {
-        String method = getter ? "__lookupGetter__" : "__lookupSetter__";
-        if (thisArg.isNullOrUndefined()) {
-            return context.throwTypeError(method + " called on null or undefined");
-        }
         JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
         if (obj == null) {
-            return JSUndefined.INSTANCE;
+            return context.hasPendingException()
+                    ? JSUndefined.INSTANCE
+                    : context.throwTypeError("Cannot convert undefined or null to object");
         }
 
         JSPropertyKey key = JSPropertyKey.fromValue(context, JSValue.argumentOrUndefined(args, 0));

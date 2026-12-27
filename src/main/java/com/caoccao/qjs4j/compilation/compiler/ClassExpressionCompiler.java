@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.core.value.PrivateMethodOwner;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
@@ -166,6 +167,11 @@ final class ClassExpressionCompiler {
             for (String privateName : privateNameKinds.keySet()) {
                 ownPrivateSymbols.put(privateName, JSSymbol.privateName("#" + privateName));
             }
+            // V8 calls a class without a name by the one of its own binding where it compares the object with it.
+            putMethodSymbols(ownPrivateSymbols, privateInstanceMethods,
+                    new PrivateMethodOwner(hasClassNameScope ? className : "anonymous", false));
+            putMethodSymbols(ownPrivateSymbols, privateStaticMethods,
+                    new PrivateMethodOwner(hasClassNameScope ? className : ".", true));
             Map<String, JSSymbol> privateSymbols = new LinkedHashMap<>(compilerContext.privateSymbols);
             privateSymbols.putAll(ownPrivateSymbols);
             IdentityHashMap<PropertyDefinition, JSSymbol> autoAccessorBackingSymbols = new IdentityHashMap<>();
@@ -324,5 +330,13 @@ final class ClassExpressionCompiler {
     private static boolean evaluatesExpressions(ClassExpression classExpr) {
         return classExpr.getSuperClass() != null || classExpr.getBody().stream().anyMatch(
                 element -> element instanceof ClassMember<?> member && member.isComputed() && !member.isPrivate());
+    }
+
+    /** Create the names of private methods and accessors, which know their class for the errors about them. */
+    private static void putMethodSymbols(Map<String, JSSymbol> symbols, List<MethodDefinition> methods,
+            PrivateMethodOwner owner) {
+        for (MethodDefinition method : methods) {
+            symbols.put(method.getSimpleName(), JSSymbol.privateName("#" + method.getSimpleName(), owner));
+        }
     }
 }

@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.collection;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -38,20 +40,21 @@ public final class FinalizationRegistryPrototype {
      */
     public static JSValue register(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSFinalizationRegistry registry)) {
-            return context.throwTypeError("FinalizationRegistry value expected");
+            return BuiltinErrors.incompatibleReceiver(context, "FinalizationRegistry.prototype.register", thisArg);
         }
         JSValue target = JSValue.argumentOrUndefined(args, 0);
         JSValue heldValue = JSValue.argumentOrUndefined(args, 1);
         JSValue token = JSValue.argumentOrUndefined(args, 2);
 
         if (!canBeHeldWeakly(target)) {
-            return context.throwTypeError("invalid target");
+            return context.throwTypeError("FinalizationRegistry.prototype.register: invalid target");
         }
         if (target == heldValue) {
-            return context.throwTypeError("held value cannot be the target");
+            return context
+                    .throwTypeError("FinalizationRegistry.prototype.register: target and holdings must not be same");
         }
         if (!(token instanceof JSUndefined) && !canBeHeldWeakly(token)) {
-            return context.throwTypeError("invalid unregister token");
+            return context.throwTypeError("Invalid unregisterToken ('" + JSCall.describeValue(token) + "')");
         }
 
         JSValue tokenToStore = token instanceof JSUndefined ? null : token;
@@ -64,11 +67,11 @@ public final class FinalizationRegistryPrototype {
      */
     public static JSValue unregister(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSFinalizationRegistry registry)) {
-            return context.throwTypeError("FinalizationRegistry value expected");
+            return BuiltinErrors.incompatibleReceiver(context, "FinalizationRegistry.prototype.unregister", thisArg);
         }
         JSValue token = JSValue.argumentOrUndefined(args, 0);
         if (!canBeHeldWeakly(token)) {
-            return context.throwTypeError("invalid unregister token");
+            return context.throwTypeError("Invalid unregisterToken ('" + JSCall.describeValue(token) + "')");
         }
         return JSBoolean.valueOf(registry.unregister(token));
     }

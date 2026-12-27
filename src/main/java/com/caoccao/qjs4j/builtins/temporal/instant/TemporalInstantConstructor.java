@@ -22,7 +22,8 @@ import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeOffset;
+import com.caoccao.qjs4j.core.temporal.iso.IsoString;
+import com.caoccao.qjs4j.core.temporal.iso.IsoStringParser;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 
 import java.math.BigInteger;
@@ -78,13 +79,14 @@ public final class TemporalInstantConstructor {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        if (!Double.isFinite(epochMilliseconds) || epochMilliseconds != Math.floor(epochMilliseconds)) {
+        if (!Double.isFinite(epochMilliseconds) || epochMilliseconds != Math.rint(epochMilliseconds)
+                || epochMilliseconds < Long.MIN_VALUE || epochMilliseconds >= -(double) Long.MIN_VALUE) {
             return TemporalError.EXPECTED_FINITE_INTEGER.undefined(context);
         }
         BigInteger epochNs = BigInteger.valueOf((long) epochMilliseconds)
                 .multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS);
         if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
         return JSTemporalInstant.create(context, epochNs);
     }
@@ -128,32 +130,23 @@ public final class TemporalInstantConstructor {
 
         JSValue primitiveItem = item;
         if (item instanceof JSObject objectItem) {
-            JSObject instantPrototype = TemporalUtils.getTemporalPrototype(context, "Instant");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (objectItem == instantPrototype) {
-                context.throwTypeError("Method invoked on an incompatible receiver.");
-                return JSUndefined.INSTANCE;
-            }
             primitiveItem = JSTypeConversions.toPrimitive(context, objectItem, JSTypeConversions.PreferredType.STRING);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
         }
         if (!(primitiveItem instanceof JSString instantString)) {
-            context.throwTypeError("Temporal error: Instant argument must be Instant or string.");
-            return JSUndefined.INSTANCE;
+            return TemporalError.INSTANT_ARGUMENT.undefined(context);
         }
 
-        IsoDateTimeOffset parsed = IsoDateTimeOffset.parseInstantString(context, instantString.value());
-        if (context.hasPendingException()) {
+        IsoString parsed = IsoStringParser.parseInstant(context, instantString.value());
+        if (parsed == null) {
             return JSUndefined.INSTANCE;
         }
         BigInteger epochNs = TemporalTimeZone.utcDateTimeToEpochNs(parsed.date(), parsed.time(),
-                parsed.offset().totalNanoseconds());
+                BigInteger.valueOf(parsed.offset().nanoseconds()));
         if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
         return JSTemporalInstant.create(context, epochNs);
     }

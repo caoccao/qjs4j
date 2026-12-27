@@ -32,22 +32,19 @@ public final class AsyncIteratorPrototype {
     public static JSValue asyncDispose(JSContext context, JSValue thisArg, JSValue[] args) {
         JSPromise resultPromise = context.createJSPromise();
 
-        JSObject iteratorObject;
-        if (thisArg instanceof JSObject objectValue) {
-            iteratorObject = objectValue;
-        } else {
-            iteratorObject = JSTypeConversions.toObject(context, thisArg);
-            if (context.hasPendingException() || iteratorObject == null) {
-                JSValue exception = context.hasPendingException()
-                        ? context.getPendingException()
-                        : context.throwTypeError("Cannot convert undefined or null to object");
-                context.clearAllPendingExceptions();
-                resultPromise.reject(exception);
-                return resultPromise;
-            }
+        if (thisArg.isNullOrUndefined()) {
+            context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'return')");
+            resultPromise.rejectPendingException(context);
+            return resultPromise;
         }
-
-        JSValue returnMethodValue = iteratorObject.get(JSPropertyKey.RETURN);
+        JSObject iteratorObject = JSTypeConversions.toObject(context, thisArg);
+        JSValue returnMethodValue;
+        try {
+            returnMethodValue = iteratorObject.get(JSPropertyKey.RETURN, thisArg);
+        } catch (RuntimeException e) {
+            resultPromise.reject(context.takeRejectionReason(e));
+            return resultPromise;
+        }
         if (resultPromise.rejectPendingException(context)) {
             return resultPromise;
         }

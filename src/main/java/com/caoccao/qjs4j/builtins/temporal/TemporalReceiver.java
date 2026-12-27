@@ -139,13 +139,12 @@ public record TemporalReceiver<T extends JSObject>(Class<T> type, String typeNam
         return context.hasPendingException() ? null : type.cast(value);
     }
 
-    public JSValue withFields(JSContext context, JSValue receiver, JSValue[] args, String missingFields,
-            FieldReplacement<T> replacement) {
+    public JSValue withFields(JSContext context, JSValue receiver, JSValue[] args, FieldReplacement<T> replacement) {
         T value = require(context, receiver, "with");
         if (value == null) {
             return JSUndefined.INSTANCE;
         }
-        JSObject fields = TemporalUtils.requirePartialTemporalObject(context, args, missingFields);
+        JSObject fields = TemporalUtils.requirePartialTemporalObject(context, args);
         return fields == null ? JSUndefined.INSTANCE : replacement.apply(context, value, fields, args);
     }
 
@@ -160,8 +159,8 @@ public record TemporalReceiver<T extends JSObject>(Class<T> type, String typeNam
         if (value == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalCalendarId calendar = TemporalUtils.requireCalendarArgument(context, args);
-        return context.hasPendingException() ? JSUndefined.INSTANCE : replacement.create(context, value, calendar);
+        TemporalCalendarId calendar = TemporalCalendarId.fromArgument(context, JSValue.argumentOrUndefined(args, 0));
+        return calendar == null ? JSUndefined.INSTANCE : replacement.create(context, value, calendar);
     }
 
     @FunctionalInterface

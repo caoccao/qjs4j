@@ -459,7 +459,6 @@ public final class JSArray extends JSObject {
         long index = key.toArrayIndex();
         if (index >= 0 && index >= this.length) {
             if (!isLengthWritable()) {
-                this.context.throwTypeError("Cannot add property " + index + ", array length is not writable");
                 return false;
             }
             boolean result = super.defineProperty(key, descriptor);

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.date;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 
@@ -86,23 +87,16 @@ public final class DatePrototype {
         if (Double.isNaN(timeValue)) {
             return new JSString("Invalid Date");
         }
-        JSValue locales = JSValue.argumentOrUndefined(args, 0);
-        JSValue options = JSValue.argumentOrUndefined(args, 1);
-        JSValue[] dtfArgs = {locales, options};
-        JSValue dtf = JSIntlObject.createDateTimeFormat(context, null, dtfArgs, required, defaults);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (dtf instanceof JSIntlDateTimeFormat dateTimeFormat) {
-            return new JSString(dateTimeFormat.format(timeValue));
-        }
-        // Fallback if DateTimeFormat creation fails unexpectedly
-        return getDateString(context, thisArg, FORMAT_LOCALE, PART_ALL);
+        JSValue formatter = JSIntlObject.createDateTimeFormat(context, null, args, required, defaults, null,
+                "Date.prototype." + methodName);
+        return context.hasPendingException()
+                ? JSUndefined.INSTANCE
+                : new JSString(((JSIntlDateTimeFormat) formatter).format(timeValue));
     }
 
     private static JSValue getDateField(JSContext context, JSValue thisArg, int fieldIndex, boolean isLocal,
             boolean getYearLegacy) {
-        JSDate date = requireDate(context, thisArg, "get");
+        JSDate date = requireDate(context, thisArg, getYearLegacy ? "getYear" : null);
         if (date == null) {
             return context.getPendingException();
         }
@@ -114,8 +108,8 @@ public final class DatePrototype {
         return JSNumber.of(value);
     }
 
-    private static JSValue getDateString(JSContext context, JSValue thisArg, int format, int part) {
-        JSDate date = requireDate(context, thisArg, "toString");
+    private static JSValue getDateString(JSContext context, JSValue thisArg, String method, int format, int part) {
+        JSDate date = requireDate(context, thisArg, method);
         if (date == null) {
             return context.getPendingException();
         }
@@ -212,7 +206,7 @@ public final class DatePrototype {
     }
 
     public static JSValue getTime(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDate date = requireDate(context, thisArg, "getTime");
+        JSDate date = requireDate(context, thisArg, null);
         if (date == null) {
             return context.getPendingException();
         }
@@ -220,7 +214,7 @@ public final class DatePrototype {
     }
 
     public static JSValue getTimezoneOffset(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDate date = requireDate(context, thisArg, "getTimezoneOffset");
+        JSDate date = requireDate(context, thisArg, null);
         if (date == null) {
             return context.getPendingException();
         }
@@ -241,15 +235,24 @@ public final class DatePrototype {
         return MONTH_NAMES.substring(offset, offset + 3);
     }
 
+    /**
+     * The receiver of a Date method.
+     *
+     * @param method
+     *            the method for the error to name, or null for the getters, which have one text in V8
+     * @return the date; null with an exception pending
+     */
     private static JSDate requireDate(JSContext context, JSValue thisArg, String method) {
         if (thisArg instanceof JSDate date) {
             return date;
         }
-        return context.rejectTypeError("Date.prototype." + method + " called on non-Date");
+        return method == null
+                ? context.rejectTypeError("this is not a Date object.")
+                : BuiltinErrors.rejectReceiver(context, "Date.prototype." + method, thisArg);
     }
 
     public static JSValue setDate(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_DATE, FIELD_HOURS, true);
+        return setDateField(context, thisArg, "setDate", args, FIELD_DATE, FIELD_HOURS, true);
     }
 
     private static JSValue setDateField(JSContext context, JSDate date, JSValue[] args, int firstField, int endField,
@@ -283,9 +286,9 @@ public final class DatePrototype {
         return JSNumber.of(newTime);
     }
 
-    private static JSValue setDateField(JSContext context, JSValue thisArg, JSValue[] args, int firstField,
-            int endField, boolean isLocal) {
-        JSDate date = requireDate(context, thisArg, "set");
+    private static JSValue setDateField(JSContext context, JSValue thisArg, String method, JSValue[] args,
+            int firstField, int endField, boolean isLocal) {
+        JSDate date = requireDate(context, thisArg, method);
         if (date == null) {
             return context.getPendingException();
         }
@@ -293,27 +296,28 @@ public final class DatePrototype {
     }
 
     public static JSValue setFullYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_YEAR, FIELD_HOURS, true);
+        return setDateField(context, thisArg, "setFullYear", args, FIELD_YEAR, FIELD_HOURS, true);
     }
 
     public static JSValue setHours(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_HOURS, FIELD_MILLISECONDS + 1, true);
+        return setDateField(context, thisArg, "setHours", args, FIELD_HOURS, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MILLISECONDS, FIELD_MILLISECONDS + 1, true);
+        return setDateField(context, thisArg, "setMilliseconds", args, FIELD_MILLISECONDS, FIELD_MILLISECONDS + 1,
+                true);
     }
 
     public static JSValue setMinutes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MINUTES, FIELD_MILLISECONDS + 1, true);
+        return setDateField(context, thisArg, "setMinutes", args, FIELD_MINUTES, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MONTH, FIELD_HOURS, true);
+        return setDateField(context, thisArg, "setMonth", args, FIELD_MONTH, FIELD_HOURS, true);
     }
 
     public static JSValue setSeconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_SECONDS, FIELD_MILLISECONDS + 1, true);
+        return setDateField(context, thisArg, "setSeconds", args, FIELD_SECONDS, FIELD_MILLISECONDS + 1, true);
     }
 
     public static JSValue setTime(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -343,31 +347,32 @@ public final class DatePrototype {
     }
 
     public static JSValue setUTCDate(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_DATE, FIELD_HOURS, false);
+        return setDateField(context, thisArg, "setUTCDate", args, FIELD_DATE, FIELD_HOURS, false);
     }
 
     public static JSValue setUTCFullYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_YEAR, FIELD_HOURS, false);
+        return setDateField(context, thisArg, "setUTCFullYear", args, FIELD_YEAR, FIELD_HOURS, false);
     }
 
     public static JSValue setUTCHours(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_HOURS, FIELD_MILLISECONDS + 1, false);
+        return setDateField(context, thisArg, "setUTCHours", args, FIELD_HOURS, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setUTCMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MILLISECONDS, FIELD_MILLISECONDS + 1, false);
+        return setDateField(context, thisArg, "setUTCMilliseconds", args, FIELD_MILLISECONDS, FIELD_MILLISECONDS + 1,
+                false);
     }
 
     public static JSValue setUTCMinutes(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MINUTES, FIELD_MILLISECONDS + 1, false);
+        return setDateField(context, thisArg, "setUTCMinutes", args, FIELD_MINUTES, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setUTCMonth(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_MONTH, FIELD_HOURS, false);
+        return setDateField(context, thisArg, "setUTCMonth", args, FIELD_MONTH, FIELD_HOURS, false);
     }
 
     public static JSValue setUTCSeconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        return setDateField(context, thisArg, args, FIELD_SECONDS, FIELD_MILLISECONDS + 1, false);
+        return setDateField(context, thisArg, "setUTCSeconds", args, FIELD_SECONDS, FIELD_MILLISECONDS + 1, false);
     }
 
     public static JSValue setYear(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -392,19 +397,19 @@ public final class DatePrototype {
 
     public static JSValue symbolToPrimitive(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject obj)) {
-            return context.throwTypeError("not an object");
+            return BuiltinErrors.incompatibleReceiver(context, "Date.prototype [ @@toPrimitive ]", thisArg);
         }
 
         // Per ES2024 20.4.4.45 and QuickJS: hint must be a string primitive.
         // If hint is not a string (undefined, null, object, etc.), throw TypeError.
         JSValue hintArg = JSValue.argumentOrUndefined(args, 0);
         if (!(hintArg instanceof JSString hintString)) {
-            return context.throwTypeError("invalid hint");
+            return context.throwTypeError("Invalid hint: " + JSCall.describeValue(hintArg));
         }
         return switch (hintString.value()) {
             case "number" -> JSTypeConversions.ordinaryToPrimitive(context, obj, false);
             case "string", "default" -> JSTypeConversions.ordinaryToPrimitive(context, obj, true);
-            default -> context.throwTypeError("invalid hint");
+            default -> context.throwTypeError("Invalid hint: " + hintString.value());
         };
     }
 
@@ -413,7 +418,7 @@ public final class DatePrototype {
     }
 
     public static JSValue toDateString(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateString(context, thisArg, FORMAT_TO_STRING, PART_DATE);
+        return getDateString(context, thisArg, "toDateString", FORMAT_TO_STRING, PART_DATE);
     }
 
     public static JSValue toGMTString(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -421,7 +426,7 @@ public final class DatePrototype {
     }
 
     public static JSValue toISOString(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateString(context, thisArg, FORMAT_ISO, PART_ALL);
+        return getDateString(context, thisArg, "toISOString", FORMAT_ISO, PART_ALL);
     }
 
     public static JSValue toJSON(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -466,7 +471,7 @@ public final class DatePrototype {
     }
 
     public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateString(context, thisArg, FORMAT_TO_STRING, PART_ALL);
+        return getDateString(context, thisArg, "toString", FORMAT_TO_STRING, PART_ALL);
     }
 
     public static JSValue toTemporalInstant(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -488,11 +493,11 @@ public final class DatePrototype {
     }
 
     public static JSValue toTimeString(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateString(context, thisArg, FORMAT_TO_STRING, PART_TIME);
+        return getDateString(context, thisArg, "toTimeString", FORMAT_TO_STRING, PART_TIME);
     }
 
     public static JSValue toUTCString(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateString(context, thisArg, FORMAT_UTC, PART_ALL);
+        return getDateString(context, thisArg, "toUTCString", FORMAT_UTC, PART_ALL);
     }
 
     public static JSValue valueOf(JSContext context, JSValue thisArg, JSValue[] args) {

@@ -18,12 +18,11 @@ package com.caoccao.qjs4j.builtins.temporal.zoned;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
-import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
+import com.caoccao.qjs4j.builtins.temporal.plain.TemporalCalendarFields;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalDateProperty;
-import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPartialDate;
 import com.caoccao.qjs4j.builtins.temporal.plain.TemporalPlainTimeConstructor;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
@@ -31,16 +30,19 @@ import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalFields;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalPartialDate;
 import com.caoccao.qjs4j.core.temporal.format.TemporalZonedDateTimeToStringSettings;
+import com.caoccao.qjs4j.core.temporal.iso.IsoOffset;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
 
 import java.math.BigInteger;
-import java.time.DateTimeException;
 
 /**
  * Implementation of Temporal.ZonedDateTime prototype methods.
@@ -115,49 +117,16 @@ public final class TemporalZonedDateTimePrototype {
         return localDateTime + offset + "[" + zonedDateTime.getTimeZoneId() + "]";
     }
 
-    private static String getDirectionOption(JSContext context, JSValue directionParam) {
-        if (directionParam instanceof JSString directionString) {
-            String direction = directionString.value();
-            if ("next".equals(direction) || "previous".equals(direction)) {
-                return direction;
-            }
-            return context.rejectRangeError("Temporal error: Invalid direction: " + direction);
-        }
-
-        if (directionParam instanceof JSObject directionObject) {
-            JSValue directionValue = directionObject.get(JSPropertyKey.DIRECTION);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (JSTypeChecking.isUndefinedOrMissing(directionValue)) {
-                return context.rejectRangeError("Temporal error: Invalid direction: undefined");
-            }
-            JSString directionString = JSTypeConversions.toString(context, directionValue);
-            if (context.hasPendingException() || directionString == null) {
-                return null;
-            }
-            String direction = directionString.value();
-            if ("next".equals(direction) || "previous".equals(direction)) {
-                return direction;
-            }
-            return context.rejectRangeError("Temporal error: Invalid direction: " + direction);
-        }
-
-        if (JSTypeChecking.isUndefinedOrMissing(directionParam)) {
-            return context.rejectTypeError("Temporal error: direction is required.");
-        }
-
-        return context.rejectTypeError("Temporal error: direction must be a string or an object.");
-    }
-
     public static JSValue getTimeZoneTransition(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalZonedDateTime zonedDateTime = RECEIVER.require(context, thisArg, "getTimeZoneTransition");
         if (zonedDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        JSValue directionArg = JSValue.argumentOrUndefined(args, 0);
-        String direction = getDirectionOption(context, directionArg);
-        if (context.hasPendingException() || direction == null) {
+        TemporalOptions options = TemporalOptions.requireOrString(context, JSValue.argumentOrUndefined(args, 0),
+                JSPropertyKey.DIRECTION, "Temporal.ZonedDateTime.prototype.getTimeZoneTransition",
+                TemporalError.DIRECTION_REQUIRED, TemporalError.DIRECTION_ARGUMENT);
+        String direction = options == null ? null : options.direction();
+        if (direction == null) {
             return JSUndefined.INSTANCE;
         }
 
@@ -165,12 +134,9 @@ public final class TemporalZonedDateTimePrototype {
         if ("next".equals(direction)) {
             transitionEpochNs = TemporalTimeZone.getNextTransition(zonedDateTime.getEpochNanoseconds(),
                     zonedDateTime.getTimeZoneId());
-        } else if ("previous".equals(direction)) {
+        } else {
             transitionEpochNs = TemporalTimeZone.getPreviousTransition(zonedDateTime.getEpochNanoseconds(),
                     zonedDateTime.getTimeZoneId());
-        } else {
-            context.throwRangeError("Temporal error: Invalid direction: " + direction);
-            return JSUndefined.INSTANCE;
         }
 
         if (transitionEpochNs == null) {
@@ -224,12 +190,20 @@ public final class TemporalZonedDateTimePrototype {
         return JSNumber.of((long) offsetSeconds * 1_000_000_000L);
     }
 
+    private static IsoOffset offsetOf(JSTemporalZonedDateTime zonedDateTime) {
+        return new IsoOffset(
+                TemporalTimeZone.getOffsetSecondsFor(zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId())
+                        * TemporalConstants.SECOND_NANOSECONDS,
+                false);
+    }
+
     public static JSValue round(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalZonedDateTime zonedDateTime = RECEIVER.require(context, thisArg, "round");
         if (zonedDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalRoundSettings roundSettings = TemporalRoundSettings.parseRoundTo(context, args, TemporalUnit.DAY);
+        TemporalRoundSettings roundSettings = TemporalRoundSettings.read(context, args,
+                "Temporal.PlainDateTime.prototype.round", true);
         if (context.hasPendingException() || roundSettings == null) {
             return JSUndefined.INSTANCE;
         }
@@ -242,16 +216,18 @@ public final class TemporalZonedDateTimePrototype {
             }
             roundedEpochNanoseconds = day.round(zonedDateTime.getEpochNanoseconds(), roundSettings.roundingMode());
         } else {
-            try {
-                IsoDateTime rounded = roundSettings.roundDateTime(zonedDateTime.toLocalDateTime());
-                roundedEpochNanoseconds = rounded.toEpochNs(zonedDateTime.getTimeZoneId());
-            } catch (DateTimeException dateTimeException) {
-                return TemporalError.INVALID_ISO_DATE.undefined(context);
+            IsoDateTime rounded = roundSettings.roundDateTime(zonedDateTime.toLocalDateTime());
+            if (!rounded.requireInRange(context)) {
+                return JSUndefined.INSTANCE;
             }
+            roundedEpochNanoseconds = TemporalOffsetInterpretation.interpret(context, rounded.date(), rounded.time(),
+                    offsetOf(zonedDateTime), false, zonedDateTime.getTimeZoneId(),
+                    TemporalZonedDateTimeOptions.KEEP_OFFSET);
         }
 
-        if (!TemporalUtils.isValidEpochNanoseconds(roundedEpochNanoseconds)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+        if (roundedEpochNanoseconds == null || !TemporalOffsetInterpretation.requireInstant(context,
+                roundedEpochNanoseconds, zonedDateTime.getTimeZoneId())) {
+            return JSUndefined.INSTANCE;
         }
 
         return JSTemporalZonedDateTime.create(context, roundedEpochNanoseconds, zonedDateTime.getTimeZoneId(),
@@ -267,20 +243,10 @@ public final class TemporalZonedDateTimePrototype {
         if (zonedDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        IsoDateTime localDateTime;
-        try {
-            localDateTime = zonedDateTime.toLocalDateTime();
-        } catch (DateTimeException dateTimeException) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-        BigInteger epochNs;
-        try {
-            epochNs = TemporalTimeZone.startOfDayToEpochNs(localDateTime.date(), zonedDateTime.getTimeZoneId());
-        } catch (DateTimeException dateTimeException) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+        BigInteger epochNs = TemporalTimeZone.startOfDayToEpochNs(zonedDateTime.toLocalDateTime().date(),
+                zonedDateTime.getTimeZoneId());
+        if (!TemporalOffsetInterpretation.requireInstant(context, epochNs, zonedDateTime.getTimeZoneId())) {
+            return JSUndefined.INSTANCE;
         }
         return JSTemporalZonedDateTime.create(context, epochNs, zonedDateTime.getTimeZoneId(),
                 zonedDateTime.getCalendarId());
@@ -387,75 +353,37 @@ public final class TemporalZonedDateTimePrototype {
     }
 
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTemporalZonedDateTime zonedDateTime = RECEIVER.require(context, thisArg, "with");
-        if (zonedDateTime == null) {
-            return JSUndefined.INSTANCE;
-        }
-        JSObject fieldsObject = TemporalUtils.requirePartialZonedDateTime(context, args);
-        if (fieldsObject == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        TemporalCalendarId calendarId = zonedDateTime.getCalendarId();
-        TemporalTimeFields bag = new TemporalTimeFields(context, fieldsObject);
-        Integer dayField = bag.integerByKey(JSPropertyKey.DAY);
-        bag.readThroughMinute();
-        Integer monthField = bag.integerByKey(JSPropertyKey.MONTH);
-        String monthCodeField = bag.stringByKey(JSPropertyKey.MONTH_CODE);
-        bag.readNanosecond();
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        String offsetField = bag.offset();
-        bag.readSecond();
-        TemporalPartialDate dateFields = bag.readYearAndEra(calendarId, dayField, monthField, monthCodeField);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (dateFields.isEmpty() && !bag.hasTimeField() && offsetField == null) {
-            return TemporalError.MISSING_PARTIAL_FIELDS.undefined(context);
-        }
-
-        if ((dayField != null && dayField < 1) || (monthField != null && monthField < 1)) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-
-        JSValue optionsValue = JSValue.argumentOrUndefined(args, 1);
-        TemporalZonedDateTimeOptions withOptions = TemporalZonedDateTimeOptions.parse(context, optionsValue, "prefer");
-        if (context.hasPendingException() || withOptions == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        IsoDateTime localDateTime = zonedDateTime.toLocalDateTime();
-        IsoDate mergedDate = dateFields.mergeDate(context, localDateTime.date(), calendarId, withOptions.overflow());
-        if (mergedDate == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        IsoTime mergedIsoTime = bag.regulate(localDateTime.time(), withOptions.overflow(),
-                TemporalError.INVALID_ISO_DATE.message());
-        if (mergedIsoTime == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        String zone = zonedDateTime.getTimeZoneId();
-        Integer offsetSeconds;
-        if (offsetField == null) {
-            offsetSeconds = TemporalUtils.roundOffsetSecondsToMinute(
-                    TemporalTimeZone.getOffsetSecondsFor(zonedDateTime.getEpochNanoseconds(), zone));
-        } else {
-            offsetSeconds = TemporalZonedDateTimeConstructor.parsePropertyOffset(context, offsetField);
-            if (offsetSeconds == null) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-        return TemporalZonedDateTimeConstructor.fromLocalDateTime(context, mergedDate, mergedIsoTime, zone, calendarId,
-                offsetSeconds, withOptions);
+        return RECEIVER.withFields(context, thisArg, args, TemporalZonedDateTimePrototype::withFields);
     }
 
     public static JSValue withCalendar(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.withCalendar(context, thisArg, args, (ctx, zonedDateTime, calendarId) -> JSTemporalZonedDateTime
                 .create(ctx, zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId(), calendarId));
+    }
+
+    private static JSValue withFields(JSContext context, JSTemporalZonedDateTime zonedDateTime, JSObject source,
+            JSValue[] args) {
+        TemporalCalendarId calendar = zonedDateTime.getCalendarId();
+        TemporalFields fields = TemporalCalendarFields.partial(context, source, calendar,
+                TemporalFields.DATE | TemporalFields.TIME | TemporalFields.OFFSET);
+        TemporalZonedDateTimeOptions options = fields == null
+                ? null
+                : TemporalZonedDateTimeOptions.read(context, JSValue.argumentOrUndefined(args, 1), "prefer",
+                        "Temporal.ZonedDateTime.prototype.with");
+        TemporalPartialDate partial = options == null ? null : fields.date(options.overflow());
+        IsoDateTime original = zonedDateTime.toLocalDateTime();
+        IsoTime time = partial == null ? null : fields.time(options.overflow(), original.time());
+        IsoDate date = time == null ? null : partial.replaceIn(context, original.date(), calendar, options.overflow());
+        if (date == null) {
+            return JSUndefined.INSTANCE;
+        }
+        String timeZoneId = zonedDateTime.getTimeZoneId();
+        IsoOffset offset = fields.offset() != null ? fields.offset() : offsetOf(zonedDateTime);
+        BigInteger instant = TemporalOffsetInterpretation.interpret(context, date, time, offset, false, timeZoneId,
+                options);
+        return instant == null
+                ? JSUndefined.INSTANCE
+                : JSTemporalZonedDateTime.create(context, instant, timeZoneId, calendar);
     }
 
     public static JSValue withPlainTime(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -472,13 +400,16 @@ public final class TemporalZonedDateTimePrototype {
                 return JSUndefined.INSTANCE;
             }
             IsoDateTime resultLocalDateTime = localDateTime.withTime(plainTime.getIsoTime());
+            if (!resultLocalDateTime.requireInRange(context)) {
+                return JSUndefined.INSTANCE;
+            }
             epochNanoseconds = resultLocalDateTime.toEpochNs(zonedDateTime.getTimeZoneId());
         } else {
             epochNanoseconds = TemporalTimeZone.startOfDayToEpochNs(localDateTime.date(),
                     zonedDateTime.getTimeZoneId());
         }
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+        if (!TemporalOffsetInterpretation.requireInstant(context, epochNanoseconds, zonedDateTime.getTimeZoneId())) {
+            return JSUndefined.INSTANCE;
         }
         return JSTemporalZonedDateTime.create(context, epochNanoseconds, zonedDateTime.getTimeZoneId(),
                 zonedDateTime.getCalendarId());
@@ -496,5 +427,4 @@ public final class TemporalZonedDateTimePrototype {
         return JSTemporalZonedDateTime.create(context, zonedDateTime.getEpochNanoseconds(), timeZoneId,
                 zonedDateTime.getCalendarId());
     }
-
 }

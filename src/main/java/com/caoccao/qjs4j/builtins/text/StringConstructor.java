@@ -89,18 +89,10 @@ public final class StringConstructor {
                 return JSUndefined.INSTANCE;
             }
 
-            // Check if it's an integer
-            if (!Double.isFinite(value) || value != Math.floor(value)) {
-                return context.throwRangeError("Invalid code point " + value);
+            if (!(value >= 0 && value <= Character.MAX_CODE_POINT) || value != Math.floor(value)) {
+                return context.throwRangeError("Invalid code point " + JSCall.describeValue(JSNumber.of(value)));
             }
-
-            // Convert to integer
             int codePoint = (int) value;
-
-            // Check if code point is in valid range [0, 0x10FFFF]
-            if (codePoint < 0 || codePoint > 0x10FFFF) {
-                return context.throwRangeError("Invalid code point " + codePoint);
-            }
 
             // Append the code point (Java handles surrogate pairs automatically)
             result.appendCodePoint(codePoint);
@@ -114,40 +106,17 @@ public final class StringConstructor {
      * is used as a tag function for template literals.
      */
     public static JSValue raw(JSContext context, JSValue thisArg, JSValue[] args) {
-        // If called without arguments or with undefined/null, throw TypeError
-        if (args.length == 0) {
+        JSObject cooked = JSTypeConversions.toObject(context, JSValue.argumentOrUndefined(args, 0));
+        if (cooked == null) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
-
-        JSValue template = args[0];
-
-        // Coerce template to object
-        JSObject cooked;
-        if (template instanceof JSObject) {
-            cooked = (JSObject) template;
-        } else if (JSTypeChecking.isNullish(template)) {
-            return context.throwTypeError("Cannot convert undefined or null to object");
-        } else {
-            // For primitives, we need to convert to object
-            // This is a simplified handling - in practice this would use ToObject
-            return context.throwTypeError("String.raw called on non-object");
-        }
-
-        // Get the raw array
         JSValue rawValue = cooked.get(JSPropertyKey.fromString("raw"));
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
-        if (JSTypeChecking.isNullish(rawValue)) {
+        JSObject raw = JSTypeConversions.toObject(context, rawValue);
+        if (raw == null) {
             return context.throwTypeError("Cannot convert undefined or null to object");
-        }
-
-        // Coerce raw to object
-        JSObject raw;
-        if (rawValue instanceof JSObject) {
-            raw = (JSObject) rawValue;
-        } else {
-            return context.throwTypeError("String.raw requires template.raw to be an object");
         }
 
         // Get length of raw array
@@ -156,6 +125,9 @@ public final class StringConstructor {
             return context.getPendingException();
         }
         long literalSegments = JSTypeConversions.toLength(context, lengthValue);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
 
         // If length is 0, return empty string
         if (literalSegments <= 0) {
@@ -172,6 +144,9 @@ public final class StringConstructor {
                 return context.getPendingException();
             }
             String nextSeg = JSTypeConversions.toJavaString(context, nextVal);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
             result.append(nextSeg);
 
             // Add substitution if available (substitutions start from args[1])
@@ -180,6 +155,9 @@ public final class StringConstructor {
                 if (subIndex < args.length) {
                     JSValue sub = args[subIndex];
                     String subStr = JSTypeConversions.toJavaString(context, sub);
+                    if (context.hasPendingException()) {
+                        return context.getPendingException();
+                    }
                     result.append(subStr);
                 }
             }

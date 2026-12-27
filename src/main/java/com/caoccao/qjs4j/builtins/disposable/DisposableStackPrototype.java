@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.disposable;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -35,7 +37,7 @@ public final class DisposableStackPrototype {
 
     public static JSValue dispose(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSDisposableStack stack)) {
-            return context.throwTypeError("DisposableStack.prototype.dispose called on non-DisposableStack");
+            return BuiltinErrors.incompatibleReceiver(context, "DisposableStack.prototype.dispose", thisArg);
         }
         return stack.dispose(context);
     }

@@ -475,7 +475,7 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
      * lengths, reads the prototype of new.target and then checks the limits and allocates, in this order.
      */
     public static JSArrayBuffer create(JSContext context, JSValue... args) {
-        ArrayBufferLengths lengths = ArrayBufferLengths.forArrayBuffer(context, args);
+        ArrayBufferLengths lengths = ArrayBufferLengths.of(context, args);
         JSObject prototype = JSCall.newTargetPrototype(context, NAME);
         if (context.hasPendingException()) {
             throw new JSException(context.getPendingException());

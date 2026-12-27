@@ -524,7 +524,7 @@ public final class JSTypeConversions {
             return JSString.EMPTY;
         }
         if (!(value instanceof JSObject) || value.isNullOrUndefined() || value.isBigInt() || value.isBoolean()
-                || value.isNumber() || value.isTypedArray()) {
+                || value.isNumber()) {
             return value;
         }
         JSValue primitive = toPrimitive(context, value, PreferredType.STRING);
@@ -625,7 +625,22 @@ public final class JSTypeConversions {
      * ToBigInt(value) ES2020 7.1.13 Converts a value to a BigInt.
      */
     public static JSBigInt toBigInt(JSContext context, JSValue value) {
-        JSValue primitive = toBigIntPrimitive(context, value);
+        return toBigInt(context, value, false);
+    }
+
+    /**
+     * ToBigInt.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the value
+     * @param nativeCode
+     *            whether V8 converts the value in C++ here, which has an error text of its own
+     * @return the big integer, or zero with an exception pending
+     */
+    public static JSBigInt toBigInt(JSContext context, JSValue value, boolean nativeCode) {
+        JSValue primitive = toBigIntPrimitive(context, value, nativeCode);
         if (primitive == null && context != null && context.hasPendingException()) {
             return new JSBigInt(BigInteger.ZERO);
         }
@@ -653,11 +668,15 @@ public final class JSTypeConversions {
 
     /** Resolve object and boolean inputs before applying the caller's BigInt syntax and type error policy. */
     public static JSValue toBigIntPrimitive(JSContext context, JSValue value) {
+        return toBigIntPrimitive(context, value, false);
+    }
+
+    private static JSValue toBigIntPrimitive(JSContext context, JSValue value, boolean nativeCode) {
         if (value instanceof JSBigIntObject boxed) {
             return boxed.getValue();
         }
         if (value instanceof JSObject object) {
-            value = toPrimitive(context, object, PreferredType.NUMBER);
+            value = toPrimitive(context, object, PreferredType.NUMBER, nativeCode);
             if (context != null && context.hasPendingException()) {
                 return null;
             }
@@ -681,6 +700,23 @@ public final class JSTypeConversions {
      * ToIndex(argument) ES2020 7.1.23 Used for typed array indices
      */
     public static long toIndex(JSContext context, JSValue value) {
+        long index = toIndexOrNegative(context, value);
+        if (index < 0) {
+            throw new JSRangeErrorException("invalid array index");
+        }
+        return index;
+    }
+
+    /**
+     * ToIndex for a caller that has its own error for a value out of range.
+     *
+     * @param context
+     *            the context of the running code
+     * @param value
+     *            the value to convert
+     * @return the index; -1 when it is negative or too large; 0 with an exception pending when the conversion failed
+     */
+    public static long toIndexOrNegative(JSContext context, JSValue value) {
         if (value instanceof JSUndefined) {
             return 0;
         }
@@ -697,11 +733,7 @@ public final class JSTypeConversions {
         } else {
             v = (long) integerIndex;
         }
-        if (v < 0 || v > NumberPrototype.MAX_SAFE_INTEGER) {
-            throw new JSRangeErrorException("invalid array index");
-        }
-
-        return v;
+        return v < 0 || v > NumberPrototype.MAX_SAFE_INTEGER ? -1 : v;
     }
 
     /**
@@ -821,7 +853,7 @@ public final class JSTypeConversions {
             return context.rejectTypeError("Cannot convert a Symbol value to a number");
         }
         if (value.isBigInt() || value.isBigIntObject()) {
-            return context.rejectTypeError("cannot convert bigint to number");
+            return context.rejectTypeError("Cannot convert a BigInt value to a number");
         }
         JSNumber number = JSTypeConversions.toNumber(context, value);
         if (context.hasPendingException()) {

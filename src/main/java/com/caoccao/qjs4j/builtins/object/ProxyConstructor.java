@@ -44,18 +44,9 @@ public final class ProxyConstructor {
      * and a revoke function.
      */
     public static JSValue revocable(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 2) {
-            return context.throwTypeError("Proxy.revocable requires target and handler arguments");
-        }
-
-        // Target must be an object (since JSFunction extends JSObject, this covers both)
-        JSValue target = args[0];
-        if (!(target instanceof JSObject)) {
-            return context.throwTypeError("Proxy.revocable target must be an object");
-        }
-
-        if (!(args[1] instanceof JSObject handler)) {
-            return context.throwTypeError("Proxy.revocable handler must be an object");
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject target)
+                || !(JSValue.argumentOrUndefined(args, 1) instanceof JSObject handler)) {
+            return context.throwTypeError("Cannot create proxy with a non-object as target or handler");
         }
 
         // Create the proxy

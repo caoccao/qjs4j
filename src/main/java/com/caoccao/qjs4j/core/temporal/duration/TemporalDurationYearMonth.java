@@ -102,7 +102,7 @@ public record TemporalDurationYearMonth(long years, long months) {
             try {
                 return Math.multiplyExact(yearDelta, 13L);
             } catch (ArithmeticException arithmeticException) {
-                TemporalError.DURATION_FIELD_OUT_OF_RANGE.raise(context);
+                TemporalError.DATE_OUT_OF_RANGE.raise(context);
                 return 0L;
             }
         }
@@ -114,7 +114,7 @@ public record TemporalDurationYearMonth(long years, long months) {
             try {
                 return Math.multiplyExact(yearDelta, 12L);
             } catch (ArithmeticException arithmeticException) {
-                TemporalError.DURATION_FIELD_OUT_OF_RANGE.raise(context);
+                TemporalError.DATE_OUT_OF_RANGE.raise(context);
                 return 0L;
             }
         }
@@ -128,7 +128,7 @@ public record TemporalDurationYearMonth(long years, long months) {
             try {
                 totalMonths = Math.addExact(totalMonths, (long) yearSign * monthsInYear);
             } catch (ArithmeticException arithmeticException) {
-                TemporalError.DURATION_FIELD_OUT_OF_RANGE.raise(context);
+                TemporalError.DATE_OUT_OF_RANGE.raise(context);
                 return 0L;
             }
             TemporalDurationDateWeek oneYearDuration = new TemporalDurationDateWeek(yearSign, 0, 0, 0);
@@ -203,7 +203,7 @@ public record TemporalDurationYearMonth(long years, long months) {
             try {
                 totalMonths = Math.addExact(months, monthsFromYears);
             } catch (ArithmeticException arithmeticException) {
-                return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
+                return TemporalError.DATE_OUT_OF_RANGE.reject(context);
             }
 
             while (true) {

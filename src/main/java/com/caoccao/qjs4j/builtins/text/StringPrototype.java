@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.unicode.UnicodeCaseMapping;
 import com.caoccao.qjs4j.unicode.UnicodeNormalization;
@@ -33,7 +34,7 @@ public final class StringPrototype {
      * String.prototype.anchor(name) Creates an HTML anchor element with a name attribute.
      */
     public static JSValue anchor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "a", "name");
+        return createHTML(context, thisArg, args, "anchor", "a", "name");
     }
 
     /**
@@ -48,21 +49,21 @@ public final class StringPrototype {
      * String.prototype.big() Wraps string in <big> element.
      */
     public static JSValue big(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "big", null);
+        return createHTML(context, thisArg, args, "big", "big", null);
     }
 
     /**
      * String.prototype.blink() Wraps string in <blink> element.
      */
     public static JSValue blink(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "blink", null);
+        return createHTML(context, thisArg, args, "blink", "blink", null);
     }
 
     /**
      * String.prototype.bold() Wraps string in <b> element.
      */
     public static JSValue bold(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "b", null);
+        return createHTML(context, thisArg, args, "bold", "b", null);
     }
 
     private static JSValue callRegExpMethod(JSContext context, JSValue method, JSObject object, JSValue input) {
@@ -97,7 +98,7 @@ public final class StringPrototype {
      * String.prototype.concat(...strings) ES2020 21.1.3.4
      */
     public static JSValue concat(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString result = toStringCheckObject(context, thisArg);
+        JSString result = toStringCheckObject(context, thisArg, "concat");
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -128,8 +129,9 @@ public final class StringPrototype {
     /**
      * Helper method to create HTML wrapper strings. Used by anchor(), big(), blink(), bold(), etc.
      */
-    private static JSValue createHTML(JSContext context, JSValue thisArg, JSValue[] args, String tag, String attr) {
-        JSString str = toStringCheckObject(context, thisArg);
+    private static JSValue createHTML(JSContext context, JSValue thisArg, JSValue[] args, String method, String tag,
+            String attr) {
+        JSString str = toStringCheckObject(context, thisArg, method);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -202,21 +204,21 @@ public final class StringPrototype {
      * String.prototype.fixed() Wraps string in <tt> element.
      */
     public static JSValue fixed(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "tt", null);
+        return createHTML(context, thisArg, args, "fixed", "tt", null);
     }
 
     /**
      * String.prototype.fontcolor(color) Wraps string in <font> element with color attribute.
      */
     public static JSValue fontcolor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "font", "color");
+        return createHTML(context, thisArg, args, "fontcolor", "font", "color");
     }
 
     /**
      * String.prototype.fontsize(size) Wraps string in <font> element with size attribute.
      */
     public static JSValue fontsize(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "font", "size");
+        return createHTML(context, thisArg, args, "fontsize", "font", "size");
     }
 
     /**
@@ -249,10 +251,16 @@ public final class StringPrototype {
      * String.prototype.indexOf(searchString[, position]) ES2020 21.1.3.8
      */
     public static JSValue indexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg).value();
+        String s = toStringCheckObject(context, thisArg, "indexOf").value();
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
 
         // A missing search string is undefined, which converts to "undefined": "undefined".indexOf() is 0, not -1.
         String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         long position = args.length > 1 ? (long) JSTypeConversions.toInteger(context, args[1]) : 0;
         position = Math.max(0, Math.min(position, s.length()));
 
@@ -268,8 +276,11 @@ public final class StringPrototype {
 
     private static JSValue invokeRegExpMethod(JSContext context, JSValue thisArg, JSValue[] args,
             JSPropertyKey methodKey) {
-        if (thisArg == null || thisArg.isNullOrUndefined()) {
-            return context.throwTypeError("cannot convert to object");
+        String methodName = methodKey == JSPropertyKey.SYMBOL_MATCH
+                ? "match"
+                : methodKey == JSPropertyKey.SYMBOL_MATCH_ALL ? "matchAll" : "search";
+        if (thisArg.isNullOrUndefined()) {
+            return throwNullReceiver(context, methodName);
         }
         boolean all = methodKey == JSPropertyKey.SYMBOL_MATCH_ALL;
         JSValue argument = JSValue.argumentOrUndefined(args, 0);
@@ -282,10 +293,13 @@ public final class StringPrototype {
                 return JSUndefined.INSTANCE;
             }
             if (!method.isNullOrUndefined()) {
+                if (!all && !JSTypeChecking.isCallable(method)) {
+                    return context.throwTypeError(IteratorPrototype.notCallableProperty(method, methodKey, object));
+                }
                 return callRegExpMethod(context, method, object, thisArg);
             }
         }
-        JSString input = toStringCheckObject(context, thisArg);
+        JSString input = toStringCheckObject(context, thisArg, methodName);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -302,7 +316,7 @@ public final class StringPrototype {
      * String.prototype.isWellFormed() Returns true if the string contains no unpaired surrogates.
      */
     public static JSValue isWellFormed(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "isWellFormed");
         boolean wellFormed = findInvalidCodePoint(str.value()) < 0;
         return JSBoolean.valueOf(wellFormed);
     }
@@ -311,17 +325,23 @@ public final class StringPrototype {
      * String.prototype.italics() Wraps string in <i> element.
      */
     public static JSValue italics(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "i", null);
+        return createHTML(context, thisArg, args, "italics", "i", null);
     }
 
     /**
      * String.prototype.lastIndexOf(searchString[, position]) ES2020 21.1.3.9
      */
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg).value();
+        String s = toStringCheckObject(context, thisArg, "lastIndexOf").value();
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
 
         // A missing search string is undefined, which converts to "undefined": "undefined".lastIndexOf() is 0, not -1.
         String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         // ES2024 22.1.3.9: If numPos is NaN, let pos be +∞; otherwise let pos be ToIntegerOrInfinity(numPos)
         long position;
         if (args.length > 1 && !args[1].isUndefined()) {
@@ -346,11 +366,14 @@ public final class StringPrototype {
      * String.prototype.link(url) Creates an HTML anchor element with an href attribute.
      */
     public static JSValue link(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "a", "href");
+        return createHTML(context, thisArg, args, "link", "a", "href");
     }
 
     private static JSValue localeCase(JSContext context, JSValue receiver, JSValue[] args, boolean upper) {
-        JSString value = toStringCheckObject(context, receiver);
+        JSString value = toStringCheckObject(context, receiver, upper ? "toLocaleUpperCase" : "toLocaleLowerCase");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         Locale locale = JSIntlObject.resolveLocale(context, args, 0);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -365,11 +388,14 @@ public final class StringPrototype {
      * locale.
      */
     public static JSValue localeCompare(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
-        String thisStr = str.value();
-
-        JSString thatStr = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
-        String that = thatStr.value();
+        String thisStr = toStringCheckObject(context, thisArg, "localeCompare").value();
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        String that = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0)).value();
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
 
         JSValue localeValue = JSValue.argumentOrUndefined(args, 1);
         JSValue optionsValue = JSValue.argumentOrUndefined(args, 2);
@@ -378,8 +404,8 @@ public final class StringPrototype {
         Locale defaultLocale = defaults ? Locale.getDefault() : null;
         JSValue collatorValue = defaults ? context.getDefaultLocaleCompareCollator(defaultLocale) : null;
         if (collatorValue == null) {
-            collatorValue = JSIntlObject.createCollator(context, context.createJSObject(),
-                    new JSValue[]{localeValue, optionsValue});
+            collatorValue = JSIntlObject.createCollator(context, null, new JSValue[]{localeValue, optionsValue},
+                    "String.prototype.localeCompare");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -387,11 +413,7 @@ public final class StringPrototype {
                 context.setDefaultLocaleCompareCollator(defaultLocale, collatorValue);
             }
         }
-        if (!(collatorValue instanceof JSIntlCollator collator)) {
-            return context.throwTypeError("Intl.Collator constructor returned invalid object");
-        }
-        int result = collator.compare(thisStr, that);
-        return JSNumber.of(result);
+        return JSNumber.of(((JSIntlCollator) collatorValue).compare(thisStr, that));
     }
 
     /**
@@ -415,7 +437,7 @@ public final class StringPrototype {
      * (default), "NFD", "NFKC", "NFKD"
      */
     public static JSValue normalize(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "normalize");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -454,7 +476,10 @@ public final class StringPrototype {
     }
 
     private static JSValue pad(JSContext context, JSValue thisArg, JSValue[] args, boolean atStart) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, atStart ? "padStart" : "padEnd");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         String s = str.value();
 
         long maxLength = args.length > 0 ? (long) JSTypeConversions.toInteger(context, args[0]) : 0;
@@ -465,6 +490,9 @@ public final class StringPrototype {
         String fillStr = args.length > 1 && !args[1].isUndefined()
                 ? JSTypeConversions.toJavaString(context, args[1])
                 : " ";
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         if (fillStr.isEmpty()) {
             return str;
         }
@@ -510,10 +538,16 @@ public final class StringPrototype {
      * String.prototype.repeat(count) ES2020 21.1.3.13
      */
     public static JSValue repeat(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "repeat");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         String s = str.value();
 
         double countDouble = args.length > 0 ? JSTypeConversions.toInteger(context, args[0]) : 0;
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
 
         if (countDouble < 0 || Double.isInfinite(countDouble)) {
             return context.throwRangeError(
@@ -561,8 +595,9 @@ public final class StringPrototype {
     }
 
     private static JSValue replace(JSContext context, JSValue thisArg, JSValue[] args, boolean all) {
-        if (thisArg == null || thisArg.isNullOrUndefined()) {
-            return context.throwTypeError("cannot convert to object");
+        String methodName = all ? "replaceAll" : "replace";
+        if (thisArg.isNullOrUndefined()) {
+            return throwNullReceiver(context, methodName);
         }
 
         JSValue searchValue = JSValue.argumentOrUndefined(args, 0);
@@ -583,7 +618,7 @@ public final class StringPrototype {
             }
         }
 
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, methodName);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -667,7 +702,9 @@ public final class StringPrototype {
             return false;
         }
         if (flags.isNullOrUndefined()) {
-            context.throwTypeError("flags is null or undefined");
+            context.throwTypeError("replaceAll".equals(operation)
+                    ? "String.prototype.replaceAll called on null or undefined"
+                    : "The .flags property of the argument to String.prototype.matchAll cannot be null or undefined");
             return false;
         }
         JSString text = JSTypeConversions.toString(context, flags);
@@ -690,17 +727,24 @@ public final class StringPrototype {
     }
 
     private static JSValue searchString(JSContext context, JSValue thisArg, JSValue[] args, SearchMode mode) {
-        String value = toStringCheckObject(context, thisArg).value();
+        String value = toStringCheckObject(context, thisArg, mode.methodName).value();
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         JSValue needle = JSValue.argumentOrUndefined(args, 0);
         int regexp = JSTypeChecking.isRegExp(context, needle);
         if (regexp < 0) {
             return JSUndefined.INSTANCE;
         }
         if (regexp > 0) {
-            return context.throwTypeError("regexp not supported");
+            return context.throwTypeError(
+                    "First argument to String.prototype." + mode.methodName + " must not be a regular expression");
         }
 
         String search = JSTypeConversions.toJavaString(context, needle);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         long position = args.length > 1 && !args[1].isUndefined()
                 ? (long) JSTypeConversions.toInteger(context, args[1])
                 : (mode == SearchMode.SUFFIX ? value.length() : 0);
@@ -723,15 +767,15 @@ public final class StringPrototype {
      * String.prototype.small() Wraps string in <small> element.
      */
     public static JSValue small(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "small", null);
+        return createHTML(context, thisArg, args, "small", "small", null);
     }
 
     /**
      * String.prototype.split(separator[, limit]) ES2020 21.1.3.17
      */
     public static JSValue split(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (thisArg == null || thisArg.isNullOrUndefined()) {
-            return context.throwTypeError("cannot convert to object");
+        if (thisArg.isNullOrUndefined()) {
+            return throwNullReceiver(context, "split");
         }
 
         JSValue separatorArg = JSValue.argumentOrUndefined(args, 0);
@@ -748,7 +792,7 @@ public final class StringPrototype {
             }
         }
 
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "split");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -815,7 +859,7 @@ public final class StringPrototype {
      * String.prototype.strike() Wraps string in <strike> element.
      */
     public static JSValue strike(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "strike", null);
+        return createHTML(context, thisArg, args, "strike", "strike", null);
     }
 
     private static int stringIndex(long value, int length, boolean relative) {
@@ -829,7 +873,7 @@ public final class StringPrototype {
      * String.prototype.sub() Wraps string in <sub> element.
      */
     public static JSValue sub(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "sub", null);
+        return createHTML(context, thisArg, args, "sub", "sub", null);
     }
 
     /**
@@ -850,7 +894,11 @@ public final class StringPrototype {
      * String.prototype.sup() Wraps string in <sup> element.
      */
     public static JSValue sup(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createHTML(context, thisArg, args, "sup", null);
+        return createHTML(context, thisArg, args, "sup", "sup", null);
+    }
+
+    private static JSValue throwNullReceiver(JSContext context, String method) {
+        return context.throwTypeError("String.prototype." + method + " called on null or undefined");
     }
 
     /**
@@ -873,7 +921,7 @@ public final class StringPrototype {
      * String.prototype.toLowerCase() ES2020 21.1.3.22 Handles Greek final sigma per Unicode SpecialCasing.
      */
     public static JSValue toLowerCase(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "toLowerCase");
         return new JSString(UnicodeCaseMapping.lower(context.getUnicodePropertyResolver(), str.value(), Locale.ROOT));
     }
 
@@ -885,12 +933,9 @@ public final class StringPrototype {
                 .orElseGet(() -> context.throwTypeError("String.prototype.toString requires that 'this' be a String"));
     }
 
-    /**
-     * ES2024 7.2.8 IsRegExp(argument).
-     */
-    private static JSString toStringCheckObject(JSContext context, JSValue value) {
-        if (value == null || value.isNullOrUndefined()) {
-            context.throwTypeError("null or undefined are forbidden");
+    private static JSString toStringCheckObject(JSContext context, JSValue value, String method) {
+        if (value.isNullOrUndefined()) {
+            throwNullReceiver(context, method);
             return JSString.EMPTY;
         }
         return JSTypeConversions.toString(context, value);
@@ -900,7 +945,7 @@ public final class StringPrototype {
      * String.prototype.toUpperCase() ES2020 21.1.3.24
      */
     public static JSValue toUpperCase(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "toUpperCase");
         return new JSString(UnicodeCaseMapping.upper(context.getUnicodePropertyResolver(), str.value(), Locale.ROOT));
     }
 
@@ -909,7 +954,7 @@ public final class StringPrototype {
      * (replacement character).
      */
     public static JSValue toWellFormed(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, "toWellFormed");
         String s = str.value();
 
         // Check if string is already well-formed
@@ -965,7 +1010,7 @@ public final class StringPrototype {
     }
 
     private static JSValue trimString(JSContext context, JSValue thisArg, boolean leading, boolean trailing) {
-        JSString str = toStringCheckObject(context, thisArg);
+        JSString str = toStringCheckObject(context, thisArg, leading ? trailing ? "trim" : "trimLeft" : "trimRight");
         String s = str.value();
         int start = 0;
         int end = s.length();
@@ -990,10 +1035,16 @@ public final class StringPrototype {
 
     /** The string indexing methods share receiver and index conversion, but differ in their result. */
     public enum CharacterAt implements JSNativeCallback.Pure {
-        AT,
-        CHARACTER,
-        CODE_POINT,
-        CODE_UNIT;
+        AT("at"),
+        CHARACTER("charAt"),
+        CODE_POINT("codePointAt"),
+        CODE_UNIT("charCodeAt");
+
+        private final String methodName;
+
+        CharacterAt(String methodName) {
+            this.methodName = methodName;
+        }
 
         public JSValue apply(String value, long position) {
             if (this == AT && position < 0) {
@@ -1036,7 +1087,7 @@ public final class StringPrototype {
 
         @Override
         public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-            JSString value = toStringCheckObject(context, receiver);
+            JSString value = toStringCheckObject(context, receiver, methodName);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -1071,9 +1122,15 @@ public final class StringPrototype {
      * select the range.
      */
     public enum Range implements JSNativeCallback.Pure {
-        SLICE,
-        SUBSTR,
-        SUBSTRING;
+        SLICE("slice"),
+        SUBSTR("substr"),
+        SUBSTRING("substring");
+
+        private final String methodName;
+
+        Range(String methodName) {
+            this.methodName = methodName;
+        }
 
         /** The operands are the results of ToIntegerOrInfinity. A missing second operand is the length. */
         private JSString apply(JSString value, long first, long second) {
@@ -1088,7 +1145,7 @@ public final class StringPrototype {
 
         @Override
         public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-            JSString value = toStringCheckObject(context, receiver);
+            JSString value = toStringCheckObject(context, receiver, methodName);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -1120,8 +1177,14 @@ public final class StringPrototype {
     }
 
     private enum SearchMode {
-        INCLUDES,
-        PREFIX,
-        SUFFIX
+        INCLUDES("includes"),
+        PREFIX("startsWith"),
+        SUFFIX("endsWith");
+
+        private final String methodName;
+
+        SearchMode(String methodName) {
+            this.methodName = methodName;
+        }
     }
 }

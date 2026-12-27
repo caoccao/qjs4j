@@ -99,31 +99,23 @@ public final class RegExpConstructor {
         JSValue patternArg = JSValue.argumentOrUndefined(args, 0);
         JSValue flagsArg = JSValue.argumentOrUndefined(args, 1);
 
-        // ES2024 22.2.3.1 step 3: If new.target is undefined (called as function)
-        // Check if patternIsRegExp and flags is undefined
-        if (flagsArg instanceof JSUndefined) {
-            boolean patternIsRegExp = JSTypeChecking.isRegExp(context, patternArg) == 1;
+        boolean patternIsRegExp = JSTypeChecking.isRegExp(context, patternArg) == 1;
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        // Step 3: a regular expression of this constructor is returned as it is when no flags are given.
+        if (patternIsRegExp && flagsArg instanceof JSUndefined && patternArg instanceof JSObject patternObject) {
+            JSValue patternConstructor = patternObject.get(JSPropertyKey.CONSTRUCTOR);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (patternIsRegExp) {
-                // Step 3b: Get pattern.constructor
-                if (patternArg instanceof JSObject patternObj) {
-                    JSValue patternConstructor = patternObj.get(JSPropertyKey.CONSTRUCTOR);
-                    if (context.hasPendingException()) {
-                        return context.getPendingException();
-                    }
-                    // Step 3b-iii: If SameValue(newTarget, patternConstructor), return pattern
-                    JSValue regexpConstructor = context.getCachedRegExpConstructor();
-                    if (patternConstructor == regexpConstructor) {
-                        return patternArg;
-                    }
-                }
+            if (patternConstructor == context.getCachedRegExpConstructor()) {
+                return patternArg;
             }
         }
 
         // Fall through to normal constructor behavior
-        return JSRegExp.create(context, args);
+        return JSRegExp.create(context, args, patternIsRegExp);
     }
 
     /**

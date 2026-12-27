@@ -30,6 +30,8 @@ public final class JSIterator extends JSObject {
     /** The kind of every iterator over an array or a typed array. */
     public static final String ARRAY_ITERATOR = "Array Iterator";
     public static final String NAME = "Iterator";
+    /** The tag of the iterators over {@code Intl.Segmenter.prototype.segment()}. */
+    public static final String SEGMENT_ITERATOR = "Segmenter String Iterator";
     private final JSContext context;
     private boolean exhausted;
     private final IteratorFunction iteratorFunction;
@@ -82,6 +84,7 @@ public final class JSIterator extends JSObject {
                 }
                 return this.next();
             });
+            nextMethod.initializePrototypeChain(context);
             this.set(JSPropertyKey.NEXT, nextMethod);
         }
 

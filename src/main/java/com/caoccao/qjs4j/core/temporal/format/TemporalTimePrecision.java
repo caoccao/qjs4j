@@ -46,7 +46,7 @@ interface TemporalTimePrecision {
                 ? nanos
                 : roundingMode().roundBigIntegerToIncrementAsIfPositive(nanos, BigInteger.valueOf(increment));
         if (!TemporalUtils.isValidEpochNanoseconds(rounded)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.reject(context);
+            return TemporalError.INSTANT_OUT_OF_RANGE.reject(context);
         }
         return rounded;
     }

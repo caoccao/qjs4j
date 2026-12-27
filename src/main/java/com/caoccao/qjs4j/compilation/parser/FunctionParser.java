@@ -133,6 +133,9 @@ final class FunctionParser extends GrammarProduction {
         // is bound in the enclosing scope, so contextual keyword checks (await/yield)
         // must use the enclosing scope's rules. This allows `async function await() {}`
         // at global scope while rejecting `function await() {}` inside async functions.
+        if (tokens.match(TokenType.LPAREN)) {
+            throw new JSSyntaxErrorException("Function statements require a function name", tokens.getLocation());
+        }
         Identifier id = parserContext.parseIdentifier();
 
         return parseFunctionDefinition(id, location, isAsync, isGenerator, null, FunctionDeclaration::new);
@@ -140,6 +143,8 @@ final class FunctionParser extends GrammarProduction {
 
     private <T extends ASTNode> T parseFunctionDefinition(Identifier id, SourceLocation location, boolean isAsync,
             boolean isGenerator, String methodKind, FunctionFactory<T> factory) {
+        int parametersEnd = parserContext.parametersEnd;
+        parserContext.parametersEnd = -1;
         parserContext.enterFunctionContext(isAsync, isGenerator);
         boolean savedInFunctionBody = parserContext.inFunctionBody;
         try {
@@ -154,7 +159,7 @@ final class FunctionParser extends GrammarProduction {
             }
 
             tokens.expect(TokenType.LPAREN);
-            FunctionParams funcParams = parseFunctionParameters();
+            FunctionParams funcParams = parseFunctionParameters(parametersEnd);
             if (methodKind != null) {
                 validateMethodParameters(methodKind, funcParams);
             }
@@ -195,9 +200,11 @@ final class FunctionParser extends GrammarProduction {
      * Parse function parameters, including optional rest parameter. Expects '(' to already be consumed. Consumes up to
      * and including ')'.
      *
+     * @param end
+     *            the offset the ')' must have, or -1 for any
      * @return FunctionParams containing regular params and optional rest parameter
      */
-    FunctionParams parseFunctionParameters() {
+    FunctionParams parseFunctionParameters(int end) {
         List<Pattern> params = new ArrayList<>();
         List<Expression> defaults = new ArrayList<>();
         RestParameter restParameter = null;
@@ -239,6 +246,11 @@ final class FunctionParser extends GrammarProduction {
         }
 
         parserContext.inOperatorAllowed = savedIn;
+        if (end >= 0 && tokens.getLocation().offset() != end) {
+            throw new JSSyntaxErrorException(tokens.getLocation().offset() < end
+                    ? "Arg string terminates parameters early"
+                    : "Unexpected end of arg string");
+        }
         tokens.expect(TokenType.RPAREN);
         return new FunctionParams(params, defaults, restParameter);
     }
@@ -253,7 +265,10 @@ final class FunctionParser extends GrammarProduction {
         if (JSKeyword.GET.equals(kind) && count != 0) {
             throw new JSSyntaxErrorException("Getter must not have any formal parameters.");
         }
-        if (JSKeyword.SET.equals(kind) && (rest || count != 1)) {
+        if (JSKeyword.SET.equals(kind) && rest && count == 1) {
+            throw new JSSyntaxErrorException("Setter function argument must not be a rest parameter");
+        }
+        if (JSKeyword.SET.equals(kind) && count != 1) {
             throw new JSSyntaxErrorException("Setter must have exactly one formal parameter.");
         }
         ParameterEarlyErrors.rejectDuplicates(params);

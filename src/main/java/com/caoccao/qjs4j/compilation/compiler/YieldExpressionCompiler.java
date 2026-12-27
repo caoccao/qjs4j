@@ -30,8 +30,7 @@ final class YieldExpressionCompiler {
             CallSiteNames.Role role = compilerContext.isInAsyncFunction
                     ? CallSiteNames.Role.ASYNC_DELEGATION
                     : CallSiteNames.Role.DELEGATION;
-            names.compileIterable(compilerContext, yieldExpr.getArgument(), role);
-            CallSite site = names.describeDelegation(yieldExpr, role);
+            CallSite site = names.compileDelegation(compilerContext, yieldExpr, role);
             if (compilerContext.isInAsyncFunction) {
                 compileAsyncDelegation(compilerContext, site);
             } else {

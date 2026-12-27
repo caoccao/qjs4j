@@ -42,7 +42,7 @@ final class CallPrinter {
     /** How many levels of the expression a name has. Those below, at the start of a very long chain, have no name. */
     private static final int MAX_DEPTH = 200;
     /** How long a name can be, for literals and functions of any size. V8 has no limit. */
-    private static final int MAX_LENGTH = 1_000;
+    static final int MAX_LENGTH = 1_000;
     /** How many parts without a name of their own a name can list. */
     static final int MAX_PARTS = MAX_LENGTH / INTERMEDIATE_VALUE.length();
     private static final String NEW_TARGET = "new.target";
@@ -106,12 +106,7 @@ final class CallPrinter {
             appendConstant(operands.get(0));
             return;
         }
-        BinaryOperator printed = switch (operator) {
-            case NE -> BinaryOperator.EQ;
-            case STRICT_NE -> BinaryOperator.STRICT_EQ;
-            default -> operator;
-        };
-        String separator = " " + printed.displayText() + " ";
+        String separator = " " + printedOperator(operator).displayText() + " ";
         text.append(negated ? "(!(" : "(");
         for (int i = 0; i < operands.size() && text.length() <= MAX_LENGTH; i++) {
             if (i > 0) {
@@ -142,12 +137,8 @@ final class CallPrinter {
         text.append(INTERMEDIATE_VALUE.repeat(Math.min(count, MAX_PARTS)));
     }
 
-    private void appendMember(MemberExpression member) {
-        if (member.getObject().isSuperIdentifier()) {
-            text.append(INTERMEDIATE_VALUE);
-        } else {
-            append(member.getObject(), member.continuesOptionalChain());
-        }
+    /** Print the property of a member expression as it is read from its object. */
+    private void appendLink(MemberExpression member) {
         Expression property = member.getProperty();
         // A key that V8 puts together from several strings stays a computed one.
         String name = property instanceof PrivateIdentifier
@@ -164,6 +155,15 @@ final class CallPrinter {
             append(property, false);
             text.append(']');
         }
+    }
+
+    private void appendMember(MemberExpression member) {
+        if (member.getObject().isSuperIdentifier()) {
+            text.append(INTERMEDIATE_VALUE);
+        } else {
+            append(member.getObject(), member.continuesOptionalChain());
+        }
+        appendLink(member);
     }
 
     private void appendUnary(UnaryExpression unary) {
@@ -275,8 +275,7 @@ final class CallPrinter {
         } else if (expression instanceof FunctionNode function) {
             appendIntermediateValues(countStatements(function));
         } else if (expression instanceof ClassExpression type) {
-            appendIntermediateValues((type.getSuperClass() == null ? 0 : 1) + (int) type.getBody().stream()
-                    .filter(element -> element instanceof MethodDefinition method && !method.isConstructor()).count());
+            appendIntermediateValues((type.getSuperClass() == null ? 0 : 1) + countMembers(type.getBody()));
         }
     }
 
@@ -342,6 +341,12 @@ final class CallPrinter {
             case BIT_NOT -> (double) ~JSTypeConversions.toInt32(number);
             default -> number;
         };
+    }
+
+    /** How many members of a class V8 prints. */
+    static int countMembers(List<ClassElement> members) {
+        return (int) members.stream()
+                .filter(element -> element instanceof MethodDefinition method && !method.isConstructor()).count();
     }
 
     private static int countStatements(BlockStatement body) {
@@ -479,6 +484,30 @@ final class CallPrinter {
         return printer.finish();
     }
 
+    /** The operator that V8 prints: it has an inequality as the negation of an equality. */
+    static BinaryOperator printedOperator(BinaryOperator operator) {
+        return switch (operator) {
+            case NE -> BinaryOperator.EQ;
+            case STRICT_NE -> BinaryOperator.STRICT_EQ;
+            default -> operator;
+        };
+    }
+
+    /**
+     * Print an expression that follows one that is not iterable.
+     *
+     * @param expression
+     *            the expression
+     * @param async
+     *            whether the iteration awaits the elements
+     * @return what V8 prints
+     */
+    static String printFollowing(Expression expression, boolean async) {
+        CallPrinter printer = new CallPrinter(!async, ExpressionPositions.NONE);
+        printer.append(expression, false);
+        return printer.finish();
+    }
+
     /**
      * Name an expression that is iterated.
      *
@@ -497,6 +526,13 @@ final class CallPrinter {
                 printer.calls
                         ? async ? CallSites.Kind.ASYNC_CALL_ITERATION : CallSites.Kind.CALL_ITERATION
                         : async ? CallSites.Kind.ASYNC_ITERATION : CallSites.Kind.ITERATION);
+    }
+
+    /** Print how a property is read from an object that is not iterable, as in {@code .y} or {@code [k]}. */
+    static String printLink(MemberExpression member, boolean async) {
+        CallPrinter printer = new CallPrinter(!async, ExpressionPositions.NONE);
+        printer.appendLink(member);
+        return printer.finish();
     }
 
     private static String quote(String value) {

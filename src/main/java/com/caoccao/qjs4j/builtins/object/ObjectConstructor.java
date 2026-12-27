@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.object;
 
+import com.caoccao.qjs4j.core.property.PropertyOperations;
+
 import com.caoccao.qjs4j.core.*;
 
 import java.util.ArrayList;
@@ -76,13 +78,8 @@ public final class ObjectConstructor {
                 }
 
                 // Step 4c.iii.3: Perform ? Set(to, nextKey, propValue, true)
-                boolean setSuccess = target.setWithResult(key, propValue);
-                if (context.hasPendingException()) {
+                if (!PropertyOperations.setOrThrow(context, target, key, propValue)) {
                     return JSUndefined.INSTANCE;
-                }
-                if (!setSuccess) {
-                    return context.throwTypeError("Cannot assign to read only property '" + key.toPropertyString()
-                            + "' of object '#<Object>'");
                 }
             }
         }
@@ -166,8 +163,8 @@ public final class ObjectConstructor {
             if (firstArg instanceof JSObject jsObject) {
                 proto = jsObject;
             } else {
-                return context.throwTypeError("Object prototype may only be an Object or null: "
-                        + JSTypeConversions.toJavaString(context, firstArg));
+                return context.throwTypeError(
+                        "Object prototype may only be an Object or null: " + JSCall.describeValue(firstArg));
             }
         }
         // Create new object
@@ -183,16 +180,28 @@ public final class ObjectConstructor {
                 return context.throwTypeError("Cannot convert undefined or null to object");
             }
 
-            return defineProperties(context, newObj, propsObj, true);
+            return defineProperties(context, newObj, propsObj);
         }
 
         return newObj;
     }
 
-    private static JSValue defineProperties(JSContext context, JSObject target, JSObject properties,
-            boolean freshObject) {
-        for (JSPropertyKey key : properties.getOwnPropertyKeys()) {
+    /**
+     * ObjectDefineProperties (ES2024 20.1.2.3.1): every descriptor is read before the first property is defined, so an
+     * invalid one leaves the object as it was.
+     */
+    private static JSValue defineProperties(JSContext context, JSObject target, JSObject properties) {
+        List<JSPropertyKey> ownKeys = properties.getOwnPropertyKeys();
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        List<JSPropertyKey> keys = new ArrayList<>(ownKeys.size());
+        List<JSPropertyDescriptor> descriptors = new ArrayList<>(ownKeys.size());
+        for (JSPropertyKey key : ownKeys) {
             JSPropertyDescriptor own = properties.getOwnPropertyDescriptor(key);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
             if (own == null || !own.isEnumerable()) {
                 continue;
             }
@@ -201,15 +210,19 @@ public final class ObjectConstructor {
                 return JSUndefined.INSTANCE;
             }
             if (!(value instanceof JSObject descriptorObject)) {
-                return context.throwTypeError("Property descriptor must be an object");
+                return context.throwTypeError("Property description must be an object: " + JSCall.describeValue(value));
             }
             JSPropertyDescriptor descriptor = toPropertyDescriptor(context, descriptorObject);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            if (!target.defineProperty(key, descriptor) && !freshObject) {
+            keys.add(key);
+            descriptors.add(descriptor);
+        }
+        for (int i = 0; i < keys.size(); i++) {
+            if (!target.defineProperty(keys.get(i), descriptors.get(i))) {
                 if (!context.hasPendingException()) {
-                    target.throwDefinePropertyFailure(context, key);
+                    target.throwDefinePropertyFailure(context, keys.get(i));
                 }
                 return JSUndefined.INSTANCE;
             }
@@ -222,16 +235,12 @@ public final class ObjectConstructor {
      * object, returning the object.
      */
     public static JSValue defineProperties(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 2) {
-            return context.throwTypeError("Object.defineProperties requires 2 arguments");
-        }
-
-        if (!(args[0] instanceof JSObject obj)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject obj)) {
             return context.throwTypeError("Object.defineProperties called on non-object");
         }
 
         // Step 2: Let props be ? ToObject(Properties)
-        JSValue propsArg = args[1];
+        JSValue propsArg = JSValue.argumentOrUndefined(args, 1);
         if (propsArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
@@ -245,7 +254,7 @@ public final class ObjectConstructor {
             }
         }
 
-        return defineProperties(context, obj, props, false);
+        return defineProperties(context, obj, props);
     }
 
     /**
@@ -318,13 +327,9 @@ public final class ObjectConstructor {
      * of key-value pairs.
      */
     public static JSValue fromEntries(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0) {
-            return context.throwTypeError("Object.fromEntries requires an iterable argument");
-        }
-
-        JSValue iterable = args[0];
+        JSValue iterable = JSValue.argumentOrUndefined(args, 0);
         if (iterable.isNullOrUndefined()) {
-            return context.throwTypeError("Object.fromEntries requires an iterable argument");
+            return context.throwTypeError(iterable + " is not iterable");
         }
 
         return ObjectEntries.collect(context, iterable, null);
@@ -552,10 +557,11 @@ public final class ObjectConstructor {
         // Following QuickJS: Object.setPrototypeOf uses throw_flag=TRUE
         JSObject.SetPrototypeResult result = obj.setPrototypeChecked(proto);
         if (result != JSObject.SetPrototypeResult.SUCCESS) {
-            String msg = result == JSObject.SetPrototypeResult.NOT_EXTENSIBLE
-                    ? JSCall.describeValue(obj) + " is not extensible"
-                    : "circular prototype chain";
-            return context.throwTypeError(msg);
+            return context.throwTypeError(obj == context.getObjectPrototype()
+                    ? "Immutable prototype object 'Object.prototype' cannot have their prototype set"
+                    : result == JSObject.SetPrototypeResult.NOT_EXTENSIBLE
+                            ? JSCall.describeValue(obj) + " is not extensible"
+                            : "Cyclic __proto__ value");
         }
 
         return successValue;

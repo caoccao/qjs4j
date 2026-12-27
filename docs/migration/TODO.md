@@ -64,8 +64,18 @@ deliberate limit.
   currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
   of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than
   999,999 digits before or after the decimal point.
-- Strings that are calendars or time zones of `Temporal` follow the grammar of the specification. V8
-  accepts `T03:04Z` and rejects `0304+01:00`.
+- The strings of `Temporal` follow the grammar of the specification. V8 accepts `T03:04Z` as a time zone, `P1D1D`,
+  the calendar `islamic` and annotations such as `[foo=a-]`, and rejects `0304+01:00` and `[foo=b]`. Its durations of
+  more than 2^63 days or seconds turn negative.
+- The fields of a `Temporal.Duration` are rounded to the nearest number, as the specification has it, where V8 keeps
+  digits that a number does not have.
+- `Intl.DurationFormat` formats all durations exactly, where V8 stops at 2^63 nanoseconds.
+- Without `new`, `Intl.NumberFormat` and `Intl.DateTimeFormat` never return the object they are called on, and
+  `resolvedOptions` and `format` do not look for a formatter in it (the normative optional parts of ECMA-402).
+- The names of eras in dates are English, except in the formats that the JDK has.
+- `new ArrayBuffer(length, options)` converts the length before it reads the options, as the specification has it.
+- `Atomics` rejects a `Float16Array`, and `Intl` rejects an invalid language tag wherever it is in a list. V8 looks at
+  no more than it needs.
 - `Array.prototype.sort` and `toSorted` go through all indices of an array-like, as the specification
   has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
 - A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
@@ -75,12 +85,8 @@ deliberate limit.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `console` string quoting/layout differs from V8's.
-- V8 names what is not callable or iterable by the position in the source at which the script has failed. qjs4j follows
-  its rules, with two exceptions. For a `yield*` inside a larger expression, V8 also prints the rest of that expression:
-  `yield* (intermediate value).y is not iterable` for `(yield* x).y`. And where V8 leaves out a read of a variable
-  because it has just read it, as in `[a] = (o, o)`, it finds a name that qjs4j does not.
-- Many texts of errors for a receiver or an argument of the wrong type differ from V8's, such as `this is not a Date
-  object.` for `Date.prototype.getDate.call({})`. The error types are the same.
+- Error texts are V8's where both engines report the same error. They can still differ for syntax errors, whose text
+  depends on what the parser expected next.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
   follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a

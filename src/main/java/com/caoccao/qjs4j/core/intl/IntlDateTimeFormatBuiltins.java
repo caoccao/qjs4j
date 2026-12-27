@@ -20,7 +20,9 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
+import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 import java.math.BigInteger;
 import java.time.DateTimeException;
@@ -60,284 +62,180 @@ final class IntlDateTimeFormatBuiltins {
         return tag.length() == baseLength ? base : Locale.forLanguageTag(tag.toString());
     }
 
+    /**
+     * CreateDateTimeFormat (ECMA-402 11.1.2).
+     *
+     * @param required
+     *            "date", "time" or "any": which components keep the defaults away
+     * @param defaults
+     *            "date", "time" or "all": which components are added when there are none
+     * @param fixedTimeZone
+     *            the time zone of the Temporal.ZonedDateTime to format, which the options must not name then, or null
+     * @param service
+     *            the caller, for the errors to name
+     */
     static JSValue createDateTimeFormat(JSContext context, JSObject prototype, JSValue[] args, String required,
-            String defaults) {
-        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "DateTimeFormat");
+            String defaults, String fixedTimeZone, String service) {
+        IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,
+                prototype, args, "DateTimeFormat");
+        if (constructor == null) {
+            return JSUndefined.INSTANCE;
+        }
+        IntlOptions options = IntlOptions.coerce(context, JSValue.argumentOrUndefined(args, 1), service);
+        if (options == null) {
+            return JSUndefined.INSTANCE;
+        }
+        Locale locale = constructor.locale();
+        options.localeMatcher();
+        String calendar = IntlBuiltins.canonicalizeCalendar(options.unicodeType(JSPropertyKey.CALENDAR));
+        String numberingSystem = options.numberingSystem();
+        Boolean hour12 = options.logical(JSPropertyKey.HOUR12);
+        String hourCycle = options.choice(JSPropertyKey.HOUR_CYCLE, null, "h11", "h12", "h23", "h24");
+        JSValue timeZoneValue = options.read(JSPropertyKey.TIME_ZONE);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        try {
-            Locale locale = IntlBuiltins.resolveLocale(context, args, 0);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            JSValue rawOptions = JSValue.argumentOrUndefined(args, 1);
-            boolean optionsIsUndefined = rawOptions instanceof JSUndefined;
-
-            // Convert options to Object per spec: undefined → null-prototype object, null → TypeError
-            // Per ToDateTimeOptions: undefined → OrdinaryObjectCreate(null) to avoid Object.prototype pollution
-            JSObject optionsObject;
-            if (optionsIsUndefined) {
-                optionsObject = IntlFormatOptions.emptyOptions(context);
-            } else if (rawOptions instanceof JSNull) {
-                return context.throwTypeError("Cannot convert null to object");
-            } else if (rawOptions instanceof JSObject obj) {
-                optionsObject = obj;
-            } else {
-                // Primitive → ToObject (wraps as a wrapper object with no own properties)
-                optionsObject = context.createJSObject();
-            }
-
-            // Read ALL options in ECMA-402 CreateDateTimeFormat spec order,
-            // triggering getters and propagating exceptions.
-
-            // 1. localeMatcher
-            String localeMatcher = IntlFormatOptions.readStringOption(context, optionsObject,
-                    JSPropertyKey.LOCALE_MATCHER);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (!IntlFormatOptions.isValidLocaleMatcher(localeMatcher)) {
-                return context.throwRangeError("Invalid option value " + localeMatcher + " for property localeMatcher");
-            }
-
-            // 2. calendar
-            String calendar = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.CALENDAR);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (!IntlFormatOptions.validateUnicodeType(context, "calendar", calendar)) {
-                return context.getPendingException();
-            }
-            if (calendar != null) {
-                calendar = IntlBuiltins.canonicalizeCalendar(calendar);
-            }
-
-            // 3. numberingSystem
-            String numberingSystem = IntlFormatOptions.readStringOption(context, optionsObject,
-                    JSPropertyKey.NUMBERING_SYSTEM);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (!IntlFormatOptions.validateUnicodeType(context, "numberingSystem", numberingSystem)) {
-                return context.getPendingException();
-            }
-
-            // 4. hour12
-            JSValue hour12Value = optionsObject.get(JSPropertyKey.HOUR12);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            // 5. hourCycle
-            String hourCycle = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.HOUR_CYCLE);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (hourCycle != null && !"h11".equals(hourCycle) && !"h12".equals(hourCycle) && !"h23".equals(hourCycle)
-                    && !"h24".equals(hourCycle)) {
-                return context.throwRangeError("Invalid hourCycle: " + hourCycle);
-            }
-
-            // 6. timeZone
-            String timeZone = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.TIME_ZONE);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (timeZone != null) {
-                String requestedTimeZone = timeZone;
-                timeZone = validateAndCanonicalizeTimeZone(timeZone);
-                if (timeZone == null) {
-                    return context.throwRangeError("Invalid time zone specified: " + requestedTimeZone);
-                }
-            } else {
-                timeZone = ZoneId.systemDefault().getId();
-            }
-
-            // 7-15. Component options
-            IntlDateFields dateFields = IntlDateFields.read(context, optionsObject);
-            IntlTimeFields timeFields = IntlTimeFields.read(context, optionsObject);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            // 16. fractionalSecondDigits (GetNumberOption: ToNumber, range check, then floor)
-            Integer fractionalSecondDigits = null;
-            JSValue fsdValue = optionsObject.get(JSPropertyKey.FRACTIONAL_SECOND_DIGITS);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (fsdValue != null && !(fsdValue instanceof JSUndefined)) {
-                double fsdDouble = JSTypeConversions.toDouble(context, fsdValue);
-                // DefaultNumberOption: check NaN and range BEFORE flooring
-                if (Double.isNaN(fsdDouble) || fsdDouble < 1 || fsdDouble > 3) {
-                    return context.throwRangeError("fractionalSecondDigits value is out of range.");
-                }
-                fractionalSecondDigits = (int) Math.floor(fsdDouble);
-            }
-
-            // 17. timeZoneName
-            String timeZoneNameOption = IntlFormatOptions.readValidatedOption(context, optionsObject,
-                    JSPropertyKey.TIME_ZONE_NAME, "long", "short", "longOffset", "shortOffset", "longGeneric",
-                    "shortGeneric");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            // 18. formatMatcher
-            String formatMatcher = IntlFormatOptions.readStringOption(context, optionsObject,
-                    JSPropertyKey.FORMAT_MATCHER);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (formatMatcher != null && !"basic".equals(formatMatcher) && !"best fit".equals(formatMatcher)) {
-                return context.throwRangeError("Invalid formatMatcher: " + formatMatcher);
-            }
-
-            // 19-20. dateStyle and timeStyle
-            String dateStyleStr = IntlFormatOptions.readValidatedOption(context, optionsObject,
-                    JSPropertyKey.DATE_STYLE, FORMAT_STYLE_VALUES);
-            String timeStyleStr = IntlFormatOptions.readValidatedOption(context, optionsObject,
-                    JSPropertyKey.TIME_STYLE, FORMAT_STYLE_VALUES);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            FormatStyle dateStyle = parseFormatStyle(dateStyleStr);
-            FormatStyle timeStyle = parseFormatStyle(timeStyleStr);
-
-            // Check dateStyle/timeStyle conflict with explicit components
-            if (dateStyle != null || timeStyle != null) {
-                if (dateFields.specified() || dateFields.era() != null || timeFields.specified()
-                        || fractionalSecondDigits != null || timeZoneNameOption != null) {
-                    return context.throwTypeError(
-                            "dateStyle and timeStyle may not be used with other DateTimeFormat options");
-                }
-            }
-
-            // Apply defaults per ECMA-402 ToDateTimeOptions(options, required, defaults):
-            // 'required' determines which component types to check for needDefaults.
-            // 'defaults' determines which defaults to add when needDefaults is true.
-            boolean hasDefaultDateComponents = false;
-            boolean hasDefaultTimeComponents = false;
-            if (dateStyle == null && timeStyle == null) {
-                boolean hasDateComponent = dateFields.specified();
-                boolean hasTimeComponent = timeFields.specified() || fractionalSecondDigits != null;
-                boolean needDefaults;
-                if ("date".equals(required)) {
-                    needDefaults = !hasDateComponent;
-                } else if ("time".equals(required)) {
-                    needDefaults = !hasTimeComponent;
-                } else {
-                    // "any"
-                    needDefaults = !hasDateComponent && !hasTimeComponent;
-                }
-                if (needDefaults) {
-                    if ("date".equals(defaults) || "all".equals(defaults)) {
-                        dateFields = dateFields.withDate("numeric", "numeric", "numeric");
-                        hasDefaultDateComponents = true;
-                    }
-                    if ("time".equals(defaults) || "all".equals(defaults)) {
-                        timeFields = timeFields.withClock("numeric");
-                        hasDefaultTimeComponents = true;
-                    }
-                }
-            }
-
-            // Resolve calendar from locale unicode extension if not specified in options
-            Map<String, String> unicodeExtensions = IntlLocaleTag.parseUnicodeExtensions(locale.toLanguageTag());
-            // If option value is not a supported calendar, treat as if not specified
-            if (calendar != null && !IntlBuiltins.isSupportedCalendar(calendar)) {
-                calendar = null;
-            }
-            if (calendar == null) {
-                if (unicodeExtensions.containsKey("ca")) {
-                    String extensionCalendar = IntlBuiltins.canonicalizeCalendar(unicodeExtensions.get("ca"));
-                    if (IntlBuiltins.isSupportedCalendar(extensionCalendar)) {
-                        calendar = extensionCalendar;
-                    }
-                }
-            }
-            if (calendar == null) {
-                calendar = "gregory";
-            }
-
-            // Resolve numberingSystem
-            // If option value is not supported, treat as if not specified
-            if (numberingSystem != null && !isSupportedDateTimeNumberingSystem(numberingSystem)) {
-                numberingSystem = null;
-            }
-            if (numberingSystem == null && unicodeExtensions.containsKey("nu")) {
-                String localeNumberingSystem = unicodeExtensions.get("nu").toLowerCase(Locale.ROOT);
-                if (isSupportedDateTimeNumberingSystem(localeNumberingSystem)) {
-                    numberingSystem = localeNumberingSystem;
-                }
-            }
-
-            // Resolve hourCycle per ECMA-402:
-            // 1. If hour12 is not undefined, it takes precedence (sets hourCycle to null, resolved later)
-            // 2. Else if hourCycle option is set, use it
-            // 3. Else if locale has -u-hc- extension, use it
-            // 4. Else use locale default
-            Boolean hour12 = null;
-            if (!(hour12Value instanceof JSUndefined) && hour12Value != null) {
-                hour12 = JSTypeChecking.isTruthy(hour12Value);
-                // hour12 takes precedence over hourCycle
-                hourCycle = null;
-            }
-
-            String hourCycleFromExtension = unicodeExtensions.containsKey("hc") ? unicodeExtensions.get("hc") : null;
-
-            if (hourCycle == null && hour12 == null && hourCycleFromExtension != null) {
-                if ("h11".equals(hourCycleFromExtension) || "h12".equals(hourCycleFromExtension)
-                        || "h23".equals(hourCycleFromExtension) || "h24".equals(hourCycleFromExtension)) {
-                    hourCycle = hourCycleFromExtension;
-                }
-            }
-
-            // If hour12 is set, derive hourCycle from locale default
-            if (hour12 != null) {
-                if (hour12) {
-                    // Prefer h12 for most locales, h11 for ja
-                    String lang = locale.getLanguage();
-                    hourCycle = "ja".equals(lang) ? "h11" : "h12";
-                } else {
-                    hourCycle = "h23";
-                }
-            }
-
-            // Resolve the locale tag BEFORE modifying hourCycle for no-hour-component.
-            // Per spec, ResolveLocale (step 9) runs before [[HourCycle]] nullification (step 32).
-            // The pre-nullification hourCycle value determines which extensions appear in the locale tag.
-            Locale resolvedLocale = buildResolvedLocale(locale, unicodeExtensions, calendar, hourCycle, hour12,
-                    numberingSystem);
-
-            // Finalize hourCycle for the instance:
-            // - If no hour component, set to null (step 32 of CreateDateTimeFormat)
-            // - If still null (no option/extension/hour12), use locale default
-            String hourCycleForInstant = hourCycle;
-            boolean hasHourComponent = timeFields.hour() != null || timeStyle != null;
-            if (!hasHourComponent) {
-                hourCycle = null;
-            } else if (hourCycle == null) {
-                hourCycle = IntlBuiltins.getLocaleDefaultHourCycle(locale);
-                hourCycleForInstant = hourCycle;
-            }
-
-            JSIntlDateTimeFormat dateTimeFormat = new JSIntlDateTimeFormat(context, resolvedLocale, dateStyle,
-                    timeStyle, calendar, numberingSystem, timeZone, hourCycle, hourCycleForInstant, dateFields,
-                    timeFields, fractionalSecondDigits, timeZoneNameOption, hasDefaultDateComponents,
-                    hasDefaultTimeComponents);
-            dateTimeFormat.setPrototype(resolvedPrototype);
-            return dateTimeFormat;
-        } catch (IllegalArgumentException e) {
-            return context.throwRangeError(e.getMessage());
+        String timeZone;
+        if (timeZoneValue instanceof JSUndefined) {
+            timeZone = fixedTimeZone != null ? fixedTimeZone : ZoneId.systemDefault().getId();
+        } else if (fixedTimeZone != null) {
+            return context.throwTypeError("Invalid time zone specified: " + fixedTimeZone);
+        } else {
+            timeZone = JSTypeConversions.toJavaString(context, timeZoneValue);
         }
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        timeZone = validateAndCanonicalizeTimeZone(timeZone);
+        if (timeZone == null) {
+            return context.throwRangeError("Invalid time zone specified: " + JSCall.describeValue(timeZoneValue));
+        }
+
+        IntlDateFields dateFields = IntlDateFields.read(options);
+        IntlTimeFields timeFields = IntlTimeFields.read(options);
+        Integer fractionalSecondDigits = options.integer(JSPropertyKey.FRACTIONAL_SECOND_DIGITS, 1, 3);
+        String timeZoneNameOption = options.choice(JSPropertyKey.TIME_ZONE_NAME, null, "long", "short", "longOffset",
+                "shortOffset", "longGeneric", "shortGeneric");
+        options.choice(JSPropertyKey.FORMAT_MATCHER, null, "best fit", "basic");
+        FormatStyle dateStyle = parseFormatStyle(options.choice(JSPropertyKey.DATE_STYLE, null, FORMAT_STYLE_VALUES));
+        FormatStyle timeStyle = parseFormatStyle(options.choice(JSPropertyKey.TIME_STYLE, null, FORMAT_STYLE_VALUES));
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+
+        boolean hasDefaultDateComponents = false;
+        boolean hasDefaultTimeComponents = false;
+        boolean hasDateComponent = dateFields.specified();
+        boolean hasTimeComponent = timeFields.specified() || fractionalSecondDigits != null;
+        if (dateStyle != null || timeStyle != null) {
+            if (hasDateComponent || dateFields.era() != null || hasTimeComponent || timeZoneNameOption != null) {
+                return context.throwTypeError("Invalid option : option");
+            }
+            if ("date".equals(required) && timeStyle != null) {
+                return context.throwTypeError("Invalid option : timeStyle");
+            }
+            if ("time".equals(required) && dateStyle != null) {
+                return context.throwTypeError("Invalid option : dateStyle");
+            }
+        } else if (!(hasDateComponent && !"time".equals(required) || hasTimeComponent && !"date".equals(required))) {
+            if (!"time".equals(defaults)) {
+                dateFields = dateFields.withDate("numeric", "numeric", "numeric");
+                hasDefaultDateComponents = true;
+            }
+            if (!"date".equals(defaults)) {
+                timeFields = timeFields.withClock("numeric");
+                hasDefaultTimeComponents = true;
+            }
+            if (fixedTimeZone != null && timeZoneNameOption == null) {
+                timeZoneNameOption = TemporalUtils.isOffsetTimeZoneIdentifier(fixedTimeZone) ? "shortOffset" : "short";
+            }
+        }
+
+        // Resolve calendar from locale unicode extension if not specified in options
+        Map<String, String> unicodeExtensions = IntlLocaleTag.parseUnicodeExtensions(locale.toLanguageTag());
+        // If option value is not a supported calendar, treat as if not specified
+        if (calendar != null && !IntlBuiltins.isSupportedCalendar(calendar)) {
+            calendar = null;
+        }
+        if (calendar == null) {
+            if (unicodeExtensions.containsKey("ca")) {
+                String extensionCalendar = IntlBuiltins.canonicalizeCalendar(unicodeExtensions.get("ca"));
+                if (IntlBuiltins.isSupportedCalendar(extensionCalendar)) {
+                    calendar = extensionCalendar;
+                }
+            }
+        }
+        if (calendar == null) {
+            calendar = "gregory";
+        }
+
+        // Resolve numberingSystem
+        // If option value is not supported, treat as if not specified
+        if (numberingSystem != null && !isSupportedDateTimeNumberingSystem(numberingSystem)) {
+            numberingSystem = null;
+        }
+        if (numberingSystem == null && unicodeExtensions.containsKey("nu")) {
+            String localeNumberingSystem = unicodeExtensions.get("nu").toLowerCase(Locale.ROOT);
+            if (isSupportedDateTimeNumberingSystem(localeNumberingSystem)) {
+                numberingSystem = localeNumberingSystem;
+            }
+        }
+
+        // Resolve hourCycle per ECMA-402:
+        // 1. If hour12 is not undefined, it takes precedence (sets hourCycle to null, resolved later)
+        // 2. Else if hourCycle option is set, use it
+        // 3. Else if locale has -u-hc- extension, use it
+        // 4. Else use locale default
+        if (hour12 != null) {
+            hourCycle = null;
+        }
+
+        String hourCycleFromExtension = unicodeExtensions.containsKey("hc") ? unicodeExtensions.get("hc") : null;
+
+        if (hourCycle == null && hour12 == null && hourCycleFromExtension != null) {
+            if ("h11".equals(hourCycleFromExtension) || "h12".equals(hourCycleFromExtension)
+                    || "h23".equals(hourCycleFromExtension) || "h24".equals(hourCycleFromExtension)) {
+                hourCycle = hourCycleFromExtension;
+            }
+        }
+
+        // If hour12 is set, derive hourCycle from locale default
+        if (hour12 != null) {
+            if (hour12) {
+                // Prefer h12 for most locales, h11 for ja
+                String lang = locale.getLanguage();
+                hourCycle = "ja".equals(lang) ? "h11" : "h12";
+            } else {
+                hourCycle = "h23";
+            }
+        }
+
+        // Resolve the locale tag BEFORE modifying hourCycle for no-hour-component.
+        // Per spec, ResolveLocale (step 9) runs before [[HourCycle]] nullification (step 32).
+        // The pre-nullification hourCycle value determines which extensions appear in the locale tag.
+        Locale resolvedLocale = buildResolvedLocale(locale, unicodeExtensions, calendar, hourCycle, hour12,
+                numberingSystem);
+
+        // Finalize hourCycle for the instance:
+        // - If no hour component, set to null (step 32 of CreateDateTimeFormat)
+        // - If still null (no option/extension/hour12), use locale default
+        String hourCycleForInstant = hourCycle;
+        boolean hasHourComponent = timeFields.hour() != null || timeStyle != null;
+        if (!hasHourComponent) {
+            hourCycle = null;
+        } else if (hourCycle == null) {
+            hourCycle = IntlBuiltins.getLocaleDefaultHourCycle(locale);
+            hourCycleForInstant = hourCycle;
+        }
+
+        JSIntlDateTimeFormat dateTimeFormat = new JSIntlDateTimeFormat(context, resolvedLocale, dateStyle, timeStyle,
+                calendar, numberingSystem, timeZone, hourCycle, hourCycleForInstant, dateFields, timeFields,
+                fractionalSecondDigits, timeZoneNameOption, hasDefaultDateComponents, hasDefaultTimeComponents);
+        return constructor.finish(dateTimeFormat);
     }
 
     private static JSIntlDateTimeFormat createTemporalDateTimeFormat(JSContext context,
-            JSIntlDateTimeFormat baseDateTimeFormat, DateTimeFormattableKind formattableKind) {
+            JSIntlDateTimeFormat baseDateTimeFormat, DateTimeFormattableKind formattableKind, JSValue value) {
         boolean instant = formattableKind == DateTimeFormattableKind.INSTANT;
         boolean fullDate = instant || formattableKind == DateTimeFormattableKind.PLAIN_DATE
                 || formattableKind == DateTimeFormattableKind.PLAIN_DATE_TIME;
@@ -382,7 +280,7 @@ final class IntlDateTimeFormatBuiltins {
         boolean hasDate = dateStyle != null || date.specified();
         if (!hasDate && !hasTime) {
             if (requestedComponents && date.era() == null) {
-                return context.rejectTypeError("Invalid date/time formatting options");
+                return rejectTemporal(context, value);
             }
             date = date.withDate(supportsYear ? "numeric" : null, supportsMonth ? "numeric" : null,
                     supportsDay ? "numeric" : null);
@@ -417,7 +315,9 @@ final class IntlDateTimeFormatBuiltins {
 
     static JSValue dateTimeFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlDateTimeFormat dateTimeFormat)) {
-            return context.throwTypeError("Intl.DateTimeFormat.prototype.format called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context,
+                    thisArg instanceof JSObject ? "UnwrapDateTimeFormat" : "get Intl.DateTimeFormat.prototype.format",
+                    thisArg);
         }
         return dateTimeFormat.getOrCreateBoundFunction(context, 1, IntlDateTimeFormatBuiltins::dateTimeFormatFormat);
     }
@@ -460,43 +360,46 @@ final class IntlDateTimeFormatBuiltins {
         return hasDifference && hasHourDifference;
     }
 
+    /**
+     * The formatter for a value: the given one for a number, or one with the components that the kind of Temporal
+     * object has. It also checks the value: its calendar first, then the options, then the time.
+     *
+     * @return the formatter; null with an exception pending
+     */
+    private static JSIntlDateTimeFormat effectiveFormat(JSContext context, JSIntlDateTimeFormat format,
+            DateTimeFormattable formattable, JSValue value) {
+        if (!isTemporalCalendarCompatibleWithDateTimeFormat(context, formattable, format)) {
+            return null;
+        }
+        JSIntlDateTimeFormat effective = getEffectiveDateTimeFormat(context, format, formattable.kind(), value);
+        return effective != null && isFormattableEpochMillisValid(context, formattable) ? effective : null;
+    }
+
     private static JSValue formatDateRange(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
         if (!(thisArg instanceof JSIntlDateTimeFormat dateTimeFormat)) {
             String method = toParts ? "formatRangeToParts" : "formatRange";
-            return context
-                    .throwTypeError("Intl.DateTimeFormat.prototype." + method + " called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.DateTimeFormat.prototype." + method, thisArg);
         }
         JSValue startArg = JSValue.argumentOrUndefined(args, 0);
         JSValue endArg = JSValue.argumentOrUndefined(args, 1);
         if (startArg instanceof JSUndefined || endArg instanceof JSUndefined) {
-            return context.throwTypeError("start date or end date is undefined");
+            return context.throwTypeError("Invalid time value");
         }
-        DateTimeFormattable startFormattable = toDateTimeFormattable(context, startArg, false);
-        if (startFormattable == null || context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        DateTimeFormattable endFormattable = toDateTimeFormattable(context, endArg, false);
-        if (endFormattable == null || context.hasPendingException()) {
+        DateTimeFormattable startFormattable = toDateTimeFormattable(context, startArg);
+        DateTimeFormattable endFormattable = startFormattable == null ? null : toDateTimeFormattable(context, endArg);
+        if (endFormattable == null) {
             return JSUndefined.INSTANCE;
         }
         if (startFormattable.kind() != endFormattable.kind()) {
-            return context.throwTypeError("Invalid range");
+            return rejectTemporal(context,
+                    endFormattable.kind() == DateTimeFormattableKind.NUMBER
+                            ? JSNumber.of(endFormattable.epochMillis())
+                            : endArg);
         }
-        if (startFormattable.calendarId() != null && endFormattable.calendarId() != null
-                && !startFormattable.calendarId().equals(endFormattable.calendarId())) {
-            return context.throwRangeError("Invalid date/time value");
-        }
-        JSIntlDateTimeFormat effectiveDateTimeFormat = getEffectiveDateTimeFormat(context, dateTimeFormat,
-                startFormattable.kind());
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!isTemporalCalendarCompatibleWithDateTimeFormat(context, startFormattable, effectiveDateTimeFormat)
-                || !isTemporalCalendarCompatibleWithDateTimeFormat(context, endFormattable, effectiveDateTimeFormat)) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!isFormattableEpochMillisValid(context, startFormattable)
-                || !isFormattableEpochMillisValid(context, endFormattable)) {
+        JSIntlDateTimeFormat effectiveDateTimeFormat = effectiveFormat(context, dateTimeFormat, startFormattable,
+                startArg);
+        if (effectiveDateTimeFormat == null
+                || effectiveFormat(context, dateTimeFormat, endFormattable, endArg) == null) {
             return JSUndefined.INSTANCE;
         }
         double startDate = startFormattable.epochMillis();
@@ -522,23 +425,20 @@ final class IntlDateTimeFormatBuiltins {
 
     private static JSValue formatDateTime(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
         if (!(thisArg instanceof JSIntlDateTimeFormat dateTimeFormat)) {
-            return context.throwTypeError(toParts
-                    ? "Intl.DateTimeFormat.prototype.formatToParts called on incompatible receiver"
-                    : "Intl.DateTimeFormat.prototype.format called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context,
+                    toParts
+                            ? "Intl.DateTimeFormat.prototype.formatToParts"
+                            : "get Intl.DateTimeFormat.prototype.format",
+                    thisArg);
         }
-        DateTimeFormattable formattable = toDateTimeFormattable(context, JSValue.argumentOrUndefined(args, 0), true);
-        if (formattable == null || context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        JSIntlDateTimeFormat effectiveDateTimeFormat = getEffectiveDateTimeFormat(context, dateTimeFormat,
-                formattable.kind());
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!isTemporalCalendarCompatibleWithDateTimeFormat(context, formattable, effectiveDateTimeFormat)) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!isFormattableEpochMillisValid(context, formattable)) {
+        JSValue value = JSValue.argumentOrUndefined(args, 0);
+        DateTimeFormattable formattable = value instanceof JSUndefined
+                ? new DateTimeFormattable(DateTimeFormattableKind.NUMBER, System.currentTimeMillis(), null)
+                : toDateTimeFormattable(context, value);
+        JSIntlDateTimeFormat effectiveDateTimeFormat = formattable == null
+                ? null
+                : effectiveFormat(context, dateTimeFormat, formattable, value);
+        if (effectiveDateTimeFormat == null) {
             return JSUndefined.INSTANCE;
         }
         if (toParts) {
@@ -558,14 +458,11 @@ final class IntlDateTimeFormatBuiltins {
     }
 
     private static JSIntlDateTimeFormat getEffectiveDateTimeFormat(JSContext context,
-            JSIntlDateTimeFormat baseDateTimeFormat, DateTimeFormattableKind formattableKind) {
+            JSIntlDateTimeFormat baseDateTimeFormat, DateTimeFormattableKind formattableKind, JSValue value) {
         return switch (formattableKind) {
             case NUMBER -> baseDateTimeFormat;
-            case ZONED_DATE_TIME -> {
-                context.throwTypeError("Invalid date/time value");
-                yield null;
-            }
-            default -> createTemporalDateTimeFormat(context, baseDateTimeFormat, formattableKind);
+            case ZONED_DATE_TIME -> rejectTemporal(context, value);
+            default -> createTemporalDateTimeFormat(context, baseDateTimeFormat, formattableKind, value);
         };
     }
 
@@ -595,8 +492,13 @@ final class IntlDateTimeFormatBuiltins {
         if (temporalCalendarId == null) {
             return true;
         }
+        if (formattable.kind() == DateTimeFormattableKind.ZONED_DATE_TIME) {
+            return true;
+        }
         String canonicalTemporalCalendarId = IntlBuiltins.canonicalizeCalendar(temporalCalendarId.identifier());
-        if ("iso8601".equals(canonicalTemporalCalendarId)) {
+        // A whole date in the ISO calendar can be shown in any calendar; a part of one cannot.
+        if ("iso8601".equals(canonicalTemporalCalendarId) && (formattable.kind() == DateTimeFormattableKind.PLAIN_DATE
+                || formattable.kind() == DateTimeFormattableKind.PLAIN_DATE_TIME)) {
             return true;
         }
         String formatterCalendarId = dateTimeFormat.getCalendar();
@@ -605,7 +507,7 @@ final class IntlDateTimeFormatBuiltins {
         }
         String canonicalFormatterCalendarId = IntlBuiltins.canonicalizeCalendar(formatterCalendarId);
         if (!canonicalTemporalCalendarId.equals(canonicalFormatterCalendarId)) {
-            context.throwRangeError("Invalid date/time value");
+            context.throwRangeError("Mismatched calendars.");
             return false;
         }
         return true;
@@ -695,6 +597,11 @@ final class IntlDateTimeFormatBuiltins {
         };
     }
 
+    /** The TypeError for a value that cannot be formatted with the formatter's options, or with the other end. */
+    private static <T> T rejectTemporal(JSContext context, JSValue value) {
+        return context.rejectTypeError("Invalid argument for Temporal " + JSCall.describeValue(value));
+    }
+
     private static String resolveHourCycle(JSIntlDateTimeFormat formatter) {
         String cycle = formatter.getHourCycle();
         if (cycle != null) {
@@ -711,15 +618,7 @@ final class IntlDateTimeFormatBuiltins {
                 : IntlBuiltins.getLocaleDefaultHourCycle(locale);
     }
 
-    private static DateTimeFormattable toDateTimeFormattable(JSContext context, JSValue value,
-            boolean useCurrentTimeForUndefined) {
-        if (useCurrentTimeForUndefined && value instanceof JSUndefined) {
-            return new DateTimeFormattable(DateTimeFormattableKind.NUMBER, System.currentTimeMillis(), null);
-        }
-
-        if (value instanceof JSDate jsDate) {
-            return new DateTimeFormattable(DateTimeFormattableKind.NUMBER, jsDate.getTimeValue(), null);
-        }
+    private static DateTimeFormattable toDateTimeFormattable(JSContext context, JSValue value) {
         if (value instanceof JSTemporalInstant temporalInstant) {
             return new DateTimeFormattable(DateTimeFormattableKind.INSTANT,
                     toEpochMillisFromEpochNanoseconds(temporalInstant.getEpochNanoseconds()), null);

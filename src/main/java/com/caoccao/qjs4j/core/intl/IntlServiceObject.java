@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.intl;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 import java.util.Locale;
@@ -35,8 +37,11 @@ public abstract class IntlServiceObject extends IntlLocaleObject {
     static JSValue resolvedOptions(JSContext context, JSValue receiver, Class<? extends IntlServiceObject> type,
             String name) {
         if (!type.isInstance(receiver)) {
-            return context
-                    .throwTypeError("Intl." + name + ".prototype.resolvedOptions called on incompatible receiver");
+            // The two constructors that can also be called on an existing object have V8 look for it in a helper.
+            boolean unwraps = receiver instanceof JSObject
+                    && ("DateTimeFormat".equals(name) || "NumberFormat".equals(name));
+            return BuiltinErrors.incompatibleReceiver(context,
+                    unwraps ? "Unwrap" + name : "Intl." + name + ".prototype.resolvedOptions", receiver);
         }
         IntlServiceObject service = type.cast(receiver);
         JSObject options = context.createJSObject();

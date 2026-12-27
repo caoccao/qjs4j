@@ -35,7 +35,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         if (parserContext.inClassStaticInit) {
             for (String name : boundNames) {
                 if (JSKeyword.AWAIT.equals(name)) {
-                    throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
             }
         }
@@ -45,7 +45,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
     void collectPatternBoundNamesAndCheckDuplicates(Pattern pattern, Set<String> names) {
         for (String name : pattern.getBoundNames()) {
             if (parserContext.inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             if (!names.add(name)) {
                 throw duplicate(name);
@@ -135,7 +135,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
     void validateBoundNames(VariableKind kind, Pattern pattern, Set<String> lexicalNames) {
         for (String name : pattern.getBoundNames()) {
             if (parserContext.inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             if (parserContext.strictMode && (JSKeyword.EVAL.equals(name) || JSKeyword.ARGUMENTS.equals(name))) {
                 throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
@@ -328,10 +328,6 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         void collect(Statement statement, boolean inSwitch) {
             if (statement instanceof VariableDeclaration variableDeclaration
                     && variableDeclaration.getKind() != VariableKind.VAR) {
-                if (inSwitch && StatementParser.hasUsingInitializer(variableDeclaration)) {
-                    throw new JSSyntaxErrorException(
-                            "using declarations are not allowed directly in case/default clauses");
-                }
                 for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
                     Pattern pattern = declarator.getId();
                     if (pattern.getBoundNames().size() <= 1) {

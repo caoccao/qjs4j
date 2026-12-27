@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.collection;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSWeakRef;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of WeakRef.prototype methods. Based on ES2021 WeakRef specification.
@@ -30,7 +31,7 @@ public final class WeakRefPrototype {
      */
     public static JSValue deref(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakRef weakRef)) {
-            return context.throwTypeError("WeakRef.prototype.deref called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakRef.prototype.deref", thisArg);
         }
         return weakRef.deref();
     }

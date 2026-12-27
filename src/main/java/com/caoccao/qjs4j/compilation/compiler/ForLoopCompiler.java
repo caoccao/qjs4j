@@ -373,12 +373,12 @@ final class ForLoopCompiler {
     private static void startIteration(CompilerContext compilerContext, ForEachStatement statement) {
         BytecodeEmitter emitter = compilerContext.emitter;
         Expression iterable = statement.getRight();
+        compilerContext.callSiteNames.setStatementPosition(iterable);
         if (statement instanceof ForInStatement) {
             compilerContext.compileExpression(iterable);
             emitter.emitOpcode(Opcode.FOR_IN_START);
         } else {
             CallSiteNames.Role role = statement.isAsync() ? CallSiteNames.Role.ASYNC_LOOP : CallSiteNames.Role.LOOP;
-            compilerContext.callSiteNames.setStatementPosition(iterable.getLocation());
             compilerContext.callSiteNames.compileIterable(compilerContext, iterable, role);
             emitter.emitSourcePosition(iterable.getLocation());
             emitter.emitCallSite(compilerContext.callSiteNames.describeIteration(iterable, role, true));

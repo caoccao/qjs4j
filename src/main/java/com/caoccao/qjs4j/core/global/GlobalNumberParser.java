@@ -56,7 +56,7 @@ public final class GlobalNumberParser {
             return context.throwTypeError("Cannot convert a Symbol value to a number");
         }
         if (value.isBigInt() || value.isBigIntObject()) {
-            return context.throwTypeError("cannot convert bigint to number");
+            return context.throwTypeError("Cannot convert a BigInt value to a number");
         }
         return null;
     }

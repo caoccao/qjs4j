@@ -261,6 +261,11 @@ public record IntlDateTimePattern(Locale locale, String calendar, FormatStyle da
         if (pattern == null) {
             return null;
         }
+        if (!era.isEmpty() && "M".equals(month) && (pattern.contains("MMM") || pattern.contains("LLL"))) {
+            // The JDK has the month of an era only as text; ICU adds the era to the pattern with its number.
+            String numericPattern = invokeLocalizedSkeletonPattern(year + month + (weekday.isEmpty() ? "" : "E") + day);
+            pattern = numericPattern == null ? pattern : numericPattern + " G";
+        }
         // The skeleton names only requested fields, so every field of the pattern has an option.
         StringBuilder result = new StringBuilder(pattern.length());
         boolean quoted = false;

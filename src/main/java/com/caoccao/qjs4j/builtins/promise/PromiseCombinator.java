@@ -236,7 +236,7 @@ enum PromiseCombinator {
             settled = true;
             if (mode == ANY) {
                 callCallable(context, capability.reject(), JSUndefined.INSTANCE,
-                        new JSValue[]{JSAggregateError.create(context, values)});
+                        new JSValue[]{JSAggregateError.createForRejections(context, values)});
             } else {
                 callCallable(context, capability.resolve(), JSUndefined.INSTANCE, new JSValue[]{values});
             }

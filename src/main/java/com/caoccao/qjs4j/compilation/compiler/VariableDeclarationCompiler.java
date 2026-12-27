@@ -97,7 +97,8 @@ final class VariableDeclarationCompiler {
             }
             // Assign to pattern (handles Identifier, ObjectPattern, ArrayPattern)
             if (declarator.getId() instanceof ArrayPattern) {
-                compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeDeclaredArray(declarator);
+                compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeDeclaredArray(compilerContext,
+                        declarator);
             } else if (declarator.getId() instanceof ObjectPattern) {
                 compilerContext.objectPatternSource = new CallSiteNames.PatternSource(
                         CallPrinter.print(declarator.getInit()), null, false);

@@ -16,99 +16,98 @@
 
 package com.caoccao.qjs4j.builtins.temporal.zoned;
 
-import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
+import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.iso.IsoOffset;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
 
 import java.math.BigInteger;
-import java.time.*;
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 
-/** Resolve a wall time and its explicit offset against the offsets allowed by a time zone. */
+/** Resolves a wall time and its explicit offset against the offsets that a time zone allows. */
 public final class TemporalOffsetInterpretation {
+    private static final BigInteger DAY_LIMIT = BigInteger.valueOf(100_000_000);
+
     private TemporalOffsetInterpretation() {
     }
 
-    private static BigInteger computeWallEpochNanoseconds(JSContext context, IsoDate isoDate, IsoTime isoTime,
-            String timeZoneId, String disambiguation) {
-        if (!isoDate.isWithinInstantDateTimeRange(isoTime)) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
-        try {
-            return isoDate.atTime(isoTime).toEpochNs(timeZoneId, disambiguation);
-        } catch (DateTimeException dateTimeException) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
-        }
+    private static BigInteger exact(IsoDateTime dateTime, IsoOffset offset) {
+        return TemporalTimeZone.utcDateTimeToEpochNs(dateTime.date(), dateTime.time(),
+                BigInteger.valueOf(offset.nanoseconds()));
     }
 
-    private static BigInteger findMatchingEpochNanosecondsForExplicitOffset(JSContext context, IsoDate isoDate,
-            IsoTime isoTime, String timeZoneId, int explicitOffsetSeconds, boolean offsetTimeZoneIdentifier,
-            boolean allowMinuteRounding) {
-        if (offsetTimeZoneIdentifier) {
-            int timeZoneOffsetSeconds = TemporalTimeZone.parseOffsetSeconds(timeZoneId);
-            if (matches(timeZoneOffsetSeconds, explicitOffsetSeconds, allowMinuteRounding)) {
-                return TemporalTimeZone.utcDateTimeToEpochNs(isoDate, isoTime, timeZoneOffsetSeconds);
-            } else {
-                return null;
-            }
+    /**
+     * The instant of a wall time (InterpretISODateTimeOffset).
+     *
+     * @param context
+     *            the context
+     * @param date
+     *            the date
+     * @param time
+     *            the time, or null for the start of the day
+     * @param offset
+     *            the explicit offset, or null without one
+     * @param minutes
+     *            whether an offset without seconds also matches one of the time zone that is rounded to minutes
+     * @param timeZoneId
+     *            the time zone
+     * @param options
+     *            what an offset means that the time zone does not have, and how to choose without one
+     * @return the instant in nanoseconds, or null after an error
+     */
+    static BigInteger interpret(JSContext context, IsoDate date, IsoTime time, IsoOffset offset, boolean minutes,
+            String timeZoneId, TemporalZonedDateTimeOptions options) {
+        if (time == null) {
+            BigInteger start = TemporalTimeZone.startOfDayToEpochNs(date, timeZoneId);
+            return requireInstant(context, start, timeZoneId) ? start : null;
         }
-
-        try {
-            return selectMatchingEpochNanosecondsForExplicitOffset(isoDate, isoTime, timeZoneId, explicitOffsetSeconds,
-                    allowMinuteRounding);
-        } catch (DateTimeException dateTimeException) {
-            return context.rejectRangeError("Temporal error: Invalid time zone: " + timeZoneId);
+        IsoDateTime dateTime = date.atTime(time);
+        if (offset == IsoOffset.ZULU || offset != null && "use".equals(options.offset())) {
+            BigInteger instant = exact(dateTime, offset);
+            return requireInstant(context, instant, "+00:00") ? instant : null;
         }
-    }
-
-    static BigInteger interpretOffset(JSContext context, IsoDate isoDate, IsoTime isoTime, String timeZoneId,
-            Integer explicitOffsetSeconds, boolean hasExplicitOffset, boolean hasZuluOffset, boolean stringInput,
-            boolean stringOffsetIncludesSecondsOrFraction, TemporalZonedDateTimeOptions options) {
-        boolean offsetTimeZoneIdentifier = TemporalUtils.isOffsetTimeZoneIdentifier(timeZoneId);
-
-        BigInteger epochNanoseconds;
-        String option = options.offset();
-        if (hasExplicitOffset && hasZuluOffset) {
-            epochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNs(isoDate, isoTime, 0);
-        } else if (!hasExplicitOffset || "ignore".equals(option)) {
-            epochNanoseconds = resolveEpochNanosecondsIgnoringOffset(context, isoDate, isoTime, timeZoneId,
-                    offsetTimeZoneIdentifier, options.disambiguation());
-        } else if ("use".equals(option)) {
-            epochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNs(isoDate, isoTime,
-                    explicitOffsetSeconds == null ? 0 : explicitOffsetSeconds);
-        } else {
-            if (!isoDate.isWithinInstantDateTimeRange(isoTime)) {
-                return TemporalError.INVALID_ISO_DATE.reject(context);
-            }
-            epochNanoseconds = findMatchingEpochNanosecondsForExplicitOffset(context, isoDate, isoTime, timeZoneId,
-                    explicitOffsetSeconds == null ? 0 : explicitOffsetSeconds, offsetTimeZoneIdentifier,
-                    stringInput && !stringOffsetIncludesSecondsOrFraction);
-            if (epochNanoseconds == null && !context.hasPendingException()) {
-                if ("reject".equals(option)) {
-                    return TemporalError.INVALID_OFFSET.reject(context);
-                }
-                epochNanoseconds = resolveEpochNanosecondsIgnoringOffset(context, isoDate, isoTime, timeZoneId,
-                        offsetTimeZoneIdentifier, options.disambiguation());
-            }
+        if (offset == null || "ignore".equals(options.offset())) {
+            return toInstant(context, dateTime, timeZoneId, options.disambiguation());
         }
-        if (context.hasPendingException() || epochNanoseconds == null) {
-            return null;
+        if (Math.abs(date.toEpochDay()) > DAY_LIMIT.intValue()) {
+            return TemporalError.NOT_IN_DAY_RANGE.reject(context);
         }
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.reject(context);
+        BigInteger instant = matchingInstant(dateTime, offset, minutes && offset.minutePrecision(), timeZoneId);
+        if (instant != null) {
+            return requireInstant(context, instant, timeZoneId) ? instant : null;
         }
-
-        return epochNanoseconds;
+        return "reject".equals(options.offset())
+                ? TemporalError.OFFSET_MISMATCH.reject(context)
+                : toInstant(context, dateTime, timeZoneId, options.disambiguation());
     }
 
     public static boolean matches(int actualSeconds, int parsedSeconds, boolean minutePrecision) {
         return (minutePrecision
                 ? TemporalUtils.roundOffsetSecondsToMinute(actualSeconds)
                 : actualSeconds) == parsedSeconds;
+    }
+
+    private static BigInteger matchingInstant(IsoDateTime dateTime, IsoOffset offset, boolean minutePrecision,
+            String timeZoneId) {
+        if (offset.nanoseconds() % TemporalConstants.SECOND_NANOSECONDS != 0) {
+            return null;
+        }
+        int seconds = (int) (offset.nanoseconds() / TemporalConstants.SECOND_NANOSECONDS);
+        if (TemporalUtils.isOffsetTimeZoneIdentifier(timeZoneId)) {
+            return TemporalTimeZone.parseOffsetSeconds(timeZoneId) == seconds ? exact(dateTime, offset) : null;
+        }
+        ZoneOffset zoneOffset = matchingOffset(dateTime.toLocalDateTime(), timeZoneId, seconds, minutePrecision);
+        return zoneOffset == null
+                ? null
+                : TemporalTimeZone.utcDateTimeToEpochNs(dateTime.date(), dateTime.time(), zoneOffset.getTotalSeconds());
     }
 
     /** Pick the earliest matching instant when the local time occurs twice. */
@@ -124,31 +123,51 @@ public final class TemporalOffsetInterpretation {
         return selected;
     }
 
-    private static BigInteger resolveEpochNanosecondsIgnoringOffset(JSContext context, IsoDate isoDate, IsoTime isoTime,
-            String timeZoneId, boolean offsetTimeZoneIdentifier, String disambiguation) {
-        if (offsetTimeZoneIdentifier) {
-            int timeZoneOffsetSeconds = TemporalTimeZone.parseOffsetSeconds(timeZoneId);
-            return TemporalTimeZone.utcDateTimeToEpochNs(isoDate, isoTime, timeZoneOffsetSeconds);
-        } else {
-            return computeWallEpochNanoseconds(context, isoDate, isoTime, timeZoneId, disambiguation);
+    /**
+     * Whether nanoseconds are in the range of an instant.
+     *
+     * @param context
+     *            the context, which gets a RangeError otherwise
+     * @param nanoseconds
+     *            the nanoseconds
+     * @param timeZoneId
+     *            the time zone they have been calculated for, because V8 looks at the day first when it is an offset
+     * @return whether they are
+     */
+    public static boolean requireInstant(JSContext context, BigInteger nanoseconds, String timeZoneId) {
+        if (TemporalUtils.isValidEpochNanoseconds(nanoseconds)) {
+            return true;
         }
+        BigInteger[] days = nanoseconds.divideAndRemainder(TemporalConstants.BI_DAY_NANOSECONDS);
+        BigInteger day = days[1].signum() < 0 ? days[0].subtract(BigInteger.ONE) : days[0];
+        boolean dayInRange = day.abs().compareTo(DAY_LIMIT) <= 0;
+        (TemporalUtils.isOffsetTimeZoneIdentifier(timeZoneId) && !dayInRange
+                ? TemporalError.NOT_IN_DAY_RANGE
+                : TemporalError.INSTANT_OUT_OF_RANGE).raise(context);
+        return false;
     }
 
-    private static BigInteger selectMatchingEpochNanosecondsForExplicitOffset(IsoDate isoDate, IsoTime isoTime,
-            String timeZoneId, int parsedOffsetSeconds, boolean allowMinuteRounding) {
-        int second = isoTime.second();
-        BigInteger leapSecondNanoseconds = BigInteger.ZERO;
-        if (second == 60) {
-            leapSecondNanoseconds = BigInteger.valueOf(1_000_000_000L);
+    /**
+     * The instant of a wall time without an explicit offset.
+     *
+     * @param context
+     *            the context
+     * @param dateTime
+     *            the wall time
+     * @param timeZoneId
+     *            the time zone
+     * @param disambiguation
+     *            how to resolve a time that the time zone skips or repeats
+     * @return the instant in nanoseconds, or null after an error
+     */
+    public static BigInteger toInstant(JSContext context, IsoDateTime dateTime, String timeZoneId,
+            String disambiguation) {
+        BigInteger instant;
+        try {
+            instant = dateTime.toEpochNs(timeZoneId, disambiguation);
+        } catch (DateTimeException ambiguous) {
+            return TemporalError.AMBIGUOUS_TIME.reject(context);
         }
-
-        LocalDateTime localDateTime = isoDate.atTime(isoTime).withClampedSecondToValidRange().toLocalDateTime();
-        ZoneOffset offset = matchingOffset(localDateTime, timeZoneId, parsedOffsetSeconds, allowMinuteRounding);
-        if (offset == null) {
-            return null;
-        }
-        Instant instant = localDateTime.atOffset(offset).toInstant();
-        return BigInteger.valueOf(instant.getEpochSecond()).multiply(TemporalConstants.BI_SECOND_NANOSECONDS)
-                .add(BigInteger.valueOf(instant.getNano())).add(leapSecondNanoseconds);
+        return requireInstant(context, instant, timeZoneId) ? instant : null;
     }
 }

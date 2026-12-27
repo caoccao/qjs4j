@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.builtins.iterator;
 
+import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype.IteratorObjectKind;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
@@ -53,7 +54,7 @@ final class IteratorHelpers {
             }
             sources.add(new ConcatSource(sourceObject, iteratorMethod));
         }
-        return new ConcatCursor(sources).create(context, context, "Iterator Concat");
+        return new ConcatCursor(sources).create(context, context);
     }
 
     static JSValue createHelper(JSContext context, JSValue thisArg, JSValue[] args, HelperOperation operation) {
@@ -82,14 +83,15 @@ final class IteratorHelpers {
             return context.getPendingException();
         }
         if (operation == HelperOperation.FLAT_MAP) {
-            return new FlatMapCursor(iterated, callback).create(context, context, "Iterator Helper");
+            return new FlatMapCursor(iterated, callback).create(context, context);
         }
         IteratorHelper helper = new IteratorHelper(iterated, operation, callback, count);
-        return helper.create(context, iterator.getContext(), "Iterator Helper");
+        return helper.create(context, iterator.getContext());
     }
 
     /**
-     * ToNumber and ToIntegerOrInfinity of take's or drop's limit, which must not be NaN or negative.
+     * ToNumber and ToIntegerOrInfinity of take's or drop's limit, which must not be NaN, negative, or finite and beyond
+     * the safe integers.
      *
      * @return the limit, with +Infinity as {@code Number.MAX_SAFE_INTEGER}; null with an exception pending
      */
@@ -100,7 +102,8 @@ final class IteratorHelpers {
         if (context.hasPendingException()) {
             return null;
         }
-        if (Double.isNaN(number) || number <= -1) {
+        if (Double.isNaN(number) || number <= -1
+                || number > NumberPrototype.MAX_SAFE_INTEGER && !Double.isInfinite(number)) {
             return context.rejectRangeError(JSCall.describeValue(limitValue) + " must be positive");
         }
         if (Double.isInfinite(number)) {
@@ -267,9 +270,9 @@ final class IteratorHelpers {
          */
         abstract JSValue closeUnderlying(JSContext context);
 
-        final JSObject create(JSContext context, JSContext returnContext, String tag) {
+        final JSObject create(JSContext context, JSContext returnContext) {
             return createIteratorObject(context, new JSNativeFunction(context, "next", 0, this::next),
-                    new JSNativeFunction(returnContext, "return", 0, this::returnMethod), tag);
+                    new JSNativeFunction(returnContext, "return", 0, this::returnMethod), IteratorObjectKind.HELPER);
         }
 
         final JSValue next(JSContext context, JSValue thisArg, JSValue[] args) {

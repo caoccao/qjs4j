@@ -32,6 +32,7 @@ final class RegExpCompilation {
     int currentFlags;
     final int flags;
     boolean lastAtomCanRepeat;
+    private boolean lastAtomIsLookaround;
     boolean lastUnicodeSetsOperandWasRange;
     /** The next free register; released back to a term's base once the term is compiled. */
     int nextRegister;
@@ -200,7 +201,7 @@ final class RegExpCompilation {
 
     private void compileEscape(boolean isBackwardDirection) {
         if (!hasMore()) {
-            throw new RegExpSyntaxException("Incomplete escape sequence");
+            throw new RegExpSyntaxException("\\ at end of pattern");
         }
 
         int ch = read();
@@ -221,10 +222,12 @@ final class RegExpCompilation {
             }
             case 'b' -> {
                 // \b - match word boundary
+                lastAtomCanRepeat = false;
                 emit(isIgnoreCase() && isUnicodeMode() ? RegExpOpcode.WORD_BOUNDARY_I : RegExpOpcode.WORD_BOUNDARY);
             }
             case 'B' -> {
                 // \B - match non-word boundary
+                lastAtomCanRepeat = false;
                 emit(isIgnoreCase() && isUnicodeMode()
                         ? RegExpOpcode.NOT_WORD_BOUNDARY_I
                         : RegExpOpcode.NOT_WORD_BOUNDARY);
@@ -237,7 +240,7 @@ final class RegExpCompilation {
                     break;
                 }
                 if (!consume('<')) {
-                    throw new RegExpSyntaxException("expecting group name");
+                    throw new RegExpSyntaxException("Invalid named reference");
                 }
 
                 String name = RegExpCaptures.readName(this);
@@ -264,7 +267,8 @@ final class RegExpCompilation {
                 while (hasMore()) {
                     int nextCh = peek();
                     if (nextCh >= '0' && nextCh <= '9') {
-                        groupNum = groupNum * 10 + (nextCh - '0');
+                        // There are never that many groups, whatever the number is.
+                        groupNum = Math.min(groupNum, RegExpCaptures.CAPTURE_COUNT_MAX) * 10 + (nextCh - '0');
                         pos++;
                     } else {
                         break;
@@ -290,7 +294,7 @@ final class RegExpCompilation {
                     }
                 } else {
                     // Unicode mode: invalid backreference is a syntax error
-                    throw new RegExpSyntaxException("Invalid backreference \\" + groupNum);
+                    throw new RegExpSyntaxException("Invalid escape");
                 }
             }
             case 'c' -> {
@@ -307,7 +311,7 @@ final class RegExpCompilation {
                     // In unicode mode, only syntax characters are valid identity escapes
                     // QuickJS: ^$\.*+?()[]{}|/
                     if (!isSyntaxCharacter(ch)) {
-                        throw new RegExpSyntaxException("invalid escape sequence in regular expression");
+                        throw new RegExpSyntaxException("Invalid escape");
                     }
                 }
                 // Non-unicode mode: any character is a valid identity escape (Annex B)
@@ -350,11 +354,13 @@ final class RegExpCompilation {
                 // Positive lookahead (?=...)
                 compileLookaround(false, false);
                 lastAtomCanRepeat = !isUnicodeMode();
+                lastAtomIsLookaround = true;
                 return;
             } else if (groupType == '!') {
                 // Negative lookahead (?!...)
                 compileLookaround(true, false);
                 lastAtomCanRepeat = !isUnicodeMode();
+                lastAtomIsLookaround = true;
                 return;
             } else if (groupType == '<') {
                 if (hasMore() && (peek() == '=' || peek() == '!')) {
@@ -362,6 +368,7 @@ final class RegExpCompilation {
                     pos++;
                     compileLookaround(isNegative, true);
                     lastAtomCanRepeat = false;
+                    lastAtomIsLookaround = true;
                     return;
                 }
 
@@ -390,6 +397,7 @@ final class RegExpCompilation {
             throw new RegExpSyntaxException("Unterminated group");
         }
         lastAtomCanRepeat = true;
+        lastAtomIsLookaround = false;
     }
 
     void compileLiteralChar(int ch) {
@@ -443,6 +451,7 @@ final class RegExpCompilation {
         registerPeak = registerBase;
 
         // Parse the atom
+        lastAtomIsLookaround = false;
         compileAtom(isBackwardDirection);
 
         // The atom's own quantifiers have released their registers, but a quantifier wrapped around the atom runs
@@ -457,7 +466,7 @@ final class RegExpCompilation {
             RegExpQuantifier quantifier = RegExpQuantifier.read(this);
             if (quantifier != null) {
                 if (!lastAtomCanRepeat) {
-                    throw new RegExpSyntaxException("Nothing to repeat");
+                    throw new RegExpSyntaxException(lastAtomIsLookaround ? "Invalid quantifier" : "Nothing to repeat");
                 }
                 nextRegister = atomPeak;
                 quantifier.emit(this, atomStart, captureCountBeforeAtom, captures.count());

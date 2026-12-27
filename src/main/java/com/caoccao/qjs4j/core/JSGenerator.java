@@ -154,7 +154,7 @@ public final class JSGenerator extends JSObject {
 
     private JSObject resumeAbrupt(JSGeneratorState.ResumeKind kind, JSValue value) {
         if (state == State.EXECUTING) {
-            context.throwTypeError("cannot invoke a running generator");
+            context.throwTypeError("Generator is already running");
             return context.createIteratorResult(JSUndefined.INSTANCE, true);
         }
         boolean throwing = kind == JSGeneratorState.ResumeKind.THROW;
@@ -196,7 +196,7 @@ public final class JSGenerator extends JSObject {
 
     private JSValue resumeNext(JSValue value) {
         if (state == State.EXECUTING) {
-            context.throwTypeError("cannot invoke a running generator");
+            context.throwTypeError("Generator is already running");
             return JSUndefined.INSTANCE;
         }
 

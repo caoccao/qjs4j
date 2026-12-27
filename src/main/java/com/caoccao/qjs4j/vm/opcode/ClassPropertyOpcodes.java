@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm.opcode;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.value.JSStackValue;
+import com.caoccao.qjs4j.core.value.PrivateMethodOwner;
 import com.caoccao.qjs4j.vm.CallStack;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
@@ -39,9 +40,7 @@ final class ClassPropertyOpcodes {
         }
         JSObject object = receiver instanceof JSObject obj ? obj : vm.toObject(receiver);
         if (object == null) {
-            vm.pendingException = vm.context.throwTypeError(write
-                    ? "Cannot write private member to a non-object"
-                    : "Cannot read private member from a non-object");
+            vm.pendingException = vm.context.throwTypeError(describeMissingElement(receiver, symbol, write));
             return value;
         }
         JSValue result = JSObject.PROPERTY_LAYOUT.accessPrivateField(object, symbol, write ? value : null);
@@ -50,7 +49,9 @@ final class ClassPropertyOpcodes {
         }
         JSPropertyKey key = JSPropertyKey.fromSymbol(symbol);
         JSPropertyDescriptor descriptor = object.getOwnPrivatePropertyDescriptorDirect(key);
-        if (descriptor != null) {
+        if (descriptor == null) {
+            vm.pendingException = vm.context.throwTypeError(describeMissingElement(object, symbol, write));
+        } else {
             if (descriptor.isAccessorDescriptor()) {
                 // The functions of a private accessor are methods of the class.
                 JSFunction accessor = (JSFunction) (write ? descriptor.getSetter() : descriptor.getGetter());
@@ -61,16 +62,17 @@ final class ClassPropertyOpcodes {
                     accessor.call(vm.context, object, vm.singleArg(value));
                     return value;
                 }
+                vm.pendingException = vm.context.throwTypeError(
+                        "'" + symbol.getDescription() + "' was defined without a " + (write ? "setter" : "getter"));
             } else if (!write) {
                 return descriptor.getValue();
             } else if (descriptor.isWritable()) {
                 object.setPrivatePropertyDirect(key, value);
-                return value;
+            } else {
+                vm.pendingException = vm.context
+                        .throwTypeError("Private method '" + symbol.getDescription() + "' is not writable");
             }
         }
-        vm.pendingException = vm.context.throwTypeError(
-                (write ? "Cannot write private member " : "Cannot read private member ") + symbol.getDescription()
-                        + (write ? " to" : " from") + " an object whose class did not declare it");
         return value;
     }
 
@@ -89,6 +91,39 @@ final class ClassPropertyOpcodes {
         }
         object.definePrivatePropertyDirect(key,
                 JSPropertyDescriptor.dataDescriptor(value, JSPropertyDescriptor.DataState.ConfigurableWritable));
+    }
+
+    /** The message for a value that does not have a private element. */
+    private static String describeMissingElement(JSValue receiver, JSSymbol symbol, boolean write) {
+        PrivateMethodOwner owner = symbol.getPrivateMethodOwner();
+        if (owner != null && owner.isStatic()) {
+            return "Receiver must be class " + owner.className();
+        }
+        if (receiver.isNullOrUndefined()) {
+            return write && owner == null
+                    ? "Cannot set properties of " + receiver + " (setting '" + symbol.getDescription() + "')"
+                    : "Cannot read properties of " + receiver + " (reading '" + describePrivateName(symbol) + "')";
+        }
+        if (owner != null) {
+            return "Receiver must be an instance of class " + owner.className();
+        }
+        return (write ? "Cannot write private member " : "Cannot read private member ") + symbol.getDescription()
+                + (write ? " to" : " from") + " an object whose class did not declare it";
+    }
+
+    /**
+     * What V8 looks for in an object: the private field or static method itself, or any instance method of the class.
+     */
+    private static String describePrivateName(JSSymbol symbol) {
+        PrivateMethodOwner owner = symbol.getPrivateMethodOwner();
+        return owner == null || owner.isStatic() ? symbol.getDescription() : owner.className();
+    }
+
+    /** The message for an object that gets the private methods of a class again. */
+    static String describeSecondInitialization(JSSymbol symbol) {
+        PrivateMethodOwner owner = symbol.getPrivateMethodOwner();
+        return "Cannot initialize private methods of class " + (owner == null ? "anonymous" : owner.className())
+                + " twice on the same object";
     }
 
     static void handleDefinePrivateField(Opcode op, StackFrame frame) {
@@ -162,7 +197,7 @@ final class ClassPropertyOpcodes {
         if (!(object instanceof JSObject jsObj)) {
             frame.failStackTypeError(op,
                     "Cannot use 'in' operator to search for '" + (privateField instanceof JSSymbol symbol
-                            ? symbol.getDescription()
+                            ? describePrivateName(symbol)
                             : JSCall.describeValue(privateField)) + "' in " + JSCall.describeValue(object));
             return;
         }

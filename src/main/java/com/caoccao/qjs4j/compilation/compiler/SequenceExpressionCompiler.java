@@ -29,6 +29,9 @@ final class SequenceExpressionCompiler {
     static void compile(CompilerContext compilerContext, SequenceExpression seqExpr) {
         List<Expression> expressions = seqExpr.getExpressions();
         for (int i = 0; i < expressions.size(); i++) {
+            if (i > 0) {
+                compilerContext.callSiteNames.setStatementPosition(expressions.get(i));
+            }
             if (i < expressions.size() - 1) {
                 compilerContext.pushState();
                 compilerContext.emitTailCalls = false;
