@@ -45,5 +45,8 @@ bin/
 # Claude
 .claude/
 
+# Python
+__pycache__/
+
 # Test
 temp/

@@ -316,7 +316,7 @@ public final class NumberFormatter {
 
     /** Write digits in the numbering system of the format. */
     private String localize(String digits) {
-        return IntlNumberingSystem.localize(digits, numberingSystem, false);
+        return IntlNumberingSystem.localize(digits, numberingSystem);
     }
 
     /** The name of the currency or unit, for numbers of a plural category. */

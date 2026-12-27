@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.intl.collation.Collation;
 
 import java.util.*;
 
@@ -25,13 +26,6 @@ import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.Collator construction, locale options and bound comparison. */
 final class IntlCollatorBuiltins {
-    /**
-     * Check if a collation value is valid/supported.
-     */
-    private static final Set<String> VALID_COLLATION_TYPES = Set.of("big5han", "compat", "dict", "direct", "ducet",
-            "emoji", "eor", "gb2312", "phonebk", "phonetic", "pinyin", "reformed", "searchjl", "stroke", "trad",
-            "unihan", "zhuyin");
-
     private IntlCollatorBuiltins() {
     }
 
@@ -100,56 +94,36 @@ final class IntlCollatorBuiltins {
         }
 
         Locale locale = constructor.locale();
-        String language = locale.getLanguage();
         // Unicode extension keys of the locale tag (e.g. en-u-kn-true-co-phonebk) are defaults for the options.
         Map<String, String> unicodeExtensions = IntlLocaleTag.parseUnicodeExtensions(locale.toLanguageTag());
         String extensionCollation = unicodeExtensions.get("co");
-        String collation = supportedCollation(language, optionCollation)
-                ? optionCollation
-                : supportedCollation(language, extensionCollation) ? extensionCollation : "default";
+        // A search has an order of its own.
+        String collation = "search".equals(usage)
+                ? "default"
+                : Collation.isSupported(locale, optionCollation)
+                        ? optionCollation
+                        : Collation.isSupported(locale, extensionCollation) ? extensionCollation : "default";
+        Collation order = JSIntlCollator.collation(locale, usage, collation);
         boolean numeric = numericOption != null
                 ? numericOption
                 : unicodeExtensions.containsKey("kn") && !"false".equals(unicodeExtensions.get("kn"));
         if (caseFirst == null) {
             String extension = unicodeExtensions.get("kf");
-            // CLDR's Danish tailoring orders uppercase first, and ICU reports that as the resolved default.
             caseFirst = "upper".equals(extension) || "lower".equals(extension) || "false".equals(extension)
                     ? extension
-                    : "da".equals(language) ? "upper" : "false";
+                    : order.isUpperFirst() ? "upper" : "false";
         }
         if (sensitivity == null) {
-            sensitivity = "search".equals(usage) ? "base" : "variant";
+            sensitivity = "variant";
         }
-        // Punctuation is ignored by default in Thai only.
-        boolean ignorePunctuation = ignorePunctuationOption != null ? ignorePunctuationOption : "th".equals(language);
+        boolean ignorePunctuation = ignorePunctuationOption != null
+                ? ignorePunctuationOption
+                : order.isPunctuationIgnored();
 
         Locale resolvedLocale = IntlLocaleTag.stripUnicodeExtensions(locale);
         String resolvedLocaleTag = buildResolvedLocaleTag(locale, collation, numeric, caseFirst, unicodeExtensions);
         JSIntlCollator collator = new JSIntlCollator(context, resolvedLocale, sensitivity, usage, collation, numeric,
                 caseFirst, ignorePunctuation, resolvedLocaleTag);
         return constructor.finish(collator);
-    }
-
-    /**
-     * Check if a collation type is supported for a given locale language. Based on CLDR data for common locale-specific
-     * collation types.
-     */
-    private static boolean supportedCollation(String language, String collation) {
-        if (collation == null || !VALID_COLLATION_TYPES.contains(collation)) {
-            return false;
-        }
-        return switch (language) {
-            case "de" -> "phonebk".equals(collation) || "eor".equals(collation);
-            case "es" -> "trad".equals(collation) || "eor".equals(collation);
-            case "zh" -> "pinyin".equals(collation) || "stroke".equals(collation) || "zhuyin".equals(collation)
-                    || "big5han".equals(collation) || "gb2312".equals(collation) || "unihan".equals(collation);
-            case "ja", "ko" -> "unihan".equals(collation) || "searchjl".equals(collation);
-            case "si" -> "dict".equals(collation);
-            case "sv" -> "reformed".equals(collation);
-            case "en" -> "ducet".equals(collation) || "emoji".equals(collation) || "eor".equals(collation);
-            case "ln" -> "phonetic".equals(collation);
-            case "hi" -> "direct".equals(collation);
-            default -> false;
-        };
     }
 }

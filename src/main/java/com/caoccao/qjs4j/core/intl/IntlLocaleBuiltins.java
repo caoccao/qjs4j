@@ -18,12 +18,14 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.intl.collation.Collation;
+import com.caoccao.qjs4j.core.intl.date.DateLocale;
 
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.canonicalizeLocaleTag;
-import static com.caoccao.qjs4j.core.intl.IntlBuiltins.getLocaleDefaultHourCycle;
 
 /** ECMA-402 Intl.Locale construction, accessors and locale information operations. */
 final class IntlLocaleBuiltins {
@@ -277,6 +279,8 @@ final class IntlLocaleBuiltins {
                 Antarctica/Syowa
                 Antarctica/Troll
                 Antarctica/Vostok""");
+    /** A region with the name of a part of it: unicode_subdivision_id. */
+    private static final Pattern SUBDIVISION = Pattern.compile("(?:[A-Za-z]{2}|[0-9]{3})[0-9A-Za-z]{1,4}");
 
     private IntlLocaleBuiltins() {
     }
@@ -425,7 +429,14 @@ final class IntlLocaleBuiltins {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getCalendars", thisArg);
         }
         String value = intlLocale.getCalendar();
-        return singleStringArray(context, value == null || value.isEmpty() ? "gregory" : value);
+        if (value != null && !value.isEmpty()) {
+            return singleStringArray(context, value);
+        }
+        JSArray result = context.createJSArray();
+        for (String calendar : DateLocale.calendars(preferredRegion(intlLocale.getLocale()))) {
+            result.push(new JSString(calendar));
+        }
+        return result;
     }
 
     static JSValue localeGetCollations(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -436,10 +447,10 @@ final class IntlLocaleBuiltins {
         String collation = intlLocale.getCollation();
         if (collation != null && !collation.isEmpty() && !"standard".equals(collation) && !"search".equals(collation)) {
             result.push(new JSString(collation));
-        }
-        if (result.getLength() == 0) {
-            result.push(new JSString("emoji"));
-            result.push(new JSString("eor"));
+        } else {
+            for (String type : Collation.types(intlLocale.getLocale())) {
+                result.push(new JSString(type));
+            }
         }
         return result;
     }
@@ -449,8 +460,11 @@ final class IntlLocaleBuiltins {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getHourCycles", thisArg);
         }
         String value = intlLocale.getHourCycle();
-        return singleStringArray(context,
-                value == null || value.isEmpty() ? getLocaleDefaultHourCycle(intlLocale.getLocale()) : value);
+        if (value == null || value.isEmpty()) {
+            Locale locale = intlLocale.getLocale();
+            value = DateLocale.hourCycle(locale.getLanguage(), preferredRegion(locale));
+        }
+        return singleStringArray(context, value);
     }
 
     static JSValue localeGetNumberingSystems(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -537,6 +551,28 @@ final class IntlLocaleBuiltins {
         }
         String value = getter.apply(locale);
         return value == null ? JSUndefined.INSTANCE : new JSString(value);
+    }
+
+    /**
+     * RegionPreference of ECMA-402: the region of the extension rg, or else the one of the locale, of the extension sd
+     * or of most people who speak the language.
+     */
+    private static String preferredRegion(Locale locale) {
+        String region = regionOfSubdivision(locale.getUnicodeLocaleType("rg"));
+        if (region.isEmpty()) {
+            region = locale.getCountry();
+        }
+        if (region.isEmpty()) {
+            region = regionOfSubdivision(locale.getUnicodeLocaleType("sd"));
+        }
+        return region.isEmpty() ? IntlLikelySubtags.maximize(locale).getCountry() : region;
+    }
+
+    /** The region that a part of a region such as usca belongs to, or an empty text. */
+    private static String regionOfSubdivision(String subdivision) {
+        return subdivision != null && SUBDIVISION.matcher(subdivision).matches()
+                ? subdivision.substring(0, Character.isDigit(subdivision.charAt(0)) ? 3 : 2).toUpperCase(Locale.ROOT)
+                : "";
     }
 
     private static Map<String, List<String>> regionTimeZones(String lines) {

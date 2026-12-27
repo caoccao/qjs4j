@@ -85,8 +85,8 @@ public final class JSReflectObject {
         if (!JSTypeChecking.isConstructor(target)) {
             return JSCall.throwNotConstructor(context, target);
         }
-        // Without the list of arguments, V8 has no new.target either.
-        JSValue newTarget = args.length > 2 ? args[2] : args.length > 1 ? target : JSUndefined.INSTANCE;
+        // V8 has no new.target on ARM processors if there is no list of arguments, but on others it is the target.
+        JSValue newTarget = args.length > 2 ? args[2] : target;
         if (!JSTypeChecking.isConstructor(newTarget)) {
             return JSCall.throwNotConstructor(context, newTarget);
         }

@@ -29,7 +29,7 @@ import java.util.function.Function;
  * @param <V>
  *            the result
  */
-final class LocaleDataCache<K, V> {
+public final class LocaleDataCache<K, V> {
     private static final int CAPACITY = 256;
     private final Map<K, V> values = new ConcurrentHashMap<>();
 
@@ -42,7 +42,7 @@ final class LocaleDataCache<K, V> {
      *            the search, whose result is not null
      * @return the result
      */
-    V get(K key, Function<K, V> search) {
+    public V get(K key, Function<K, V> search) {
         V value = values.get(key);
         if (value == null) {
             value = search.apply(key);

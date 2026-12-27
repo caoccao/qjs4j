@@ -18,9 +18,8 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.intl.collation.Collation;
 
-import java.text.DateFormat;
-import java.text.SimpleDateFormat;
 import java.time.ZoneId;
 import java.util.*;
 
@@ -77,14 +76,6 @@ public abstract class IntlBuiltins {
     private static final List<String> SUPPORTED_CALENDARS = List.of("""
             buddhist chinese coptic dangi ethioaa ethiopic gregory hebrew indian islamic-civil islamic-tbla
             islamic-umalqura iso8601 japanese persian roc""".split("\\s+"));
-    /**
-     * The collations, per ECMA-402, which must not include {@code standard} or {@code search}; no major Collator
-     * implementation accepts {@code compat}.
-     */
-    private static final List<String> SUPPORTED_COLLATIONS = List.of("""
-            big5han dict direct ducet emoji eor gb2312 phonebk phonetic pinyin reformed searchjl stroke trad unihan
-            zhuyin""".split("\\s+"));
-
     /**
      * Lazy-initialized map of lowercased timezone ID → canonical casing. Built from ZoneId.getAvailableZoneIds() plus
      * supplementary valid IANA timezone IDs that Java's ZoneId does not include.
@@ -428,29 +419,6 @@ public abstract class IntlBuiltins {
         return IntlLocaleList.getCanonicalLocales(context, thisArg, args);
     }
 
-    /**
-     * Get the default hourCycle for a locale by inspecting the locale's time format pattern.
-     */
-    static String getLocaleDefaultHourCycle(Locale locale) {
-        DateFormat df = DateFormat.getTimeInstance(DateFormat.SHORT, locale);
-        if (df instanceof SimpleDateFormat sdf) {
-            String pattern = sdf.toPattern();
-            if (pattern.contains("K")) {
-                return "h11"; // 0-11 hour (ja, ko)
-            }
-            if (pattern.contains("h")) {
-                return "h12"; // 1-12 hour (en, es)
-            }
-            if (pattern.contains("H")) {
-                return "h23"; // 0-23 hour (fr, de)
-            }
-            if (pattern.contains("k")) {
-                return "h24"; // 1-24 hour
-            }
-        }
-        return "h23"; // Default fallback
-    }
-
     static Map<String, String> getTimezoneLookupMap() {
         if (TIMEZONE_LOOKUP_MAP == null) {
             synchronized (JSIntlObject.class) {
@@ -713,7 +681,7 @@ public abstract class IntlBuiltins {
         }
         List<String> values = switch (key) {
             case "calendar" -> SUPPORTED_CALENDARS;
-            case "collation" -> SUPPORTED_COLLATIONS;
+            case "collation" -> List.copyOf(Collation.types());
             case "currency" ->
                 Currency.getAvailableCurrencies().stream().map(Currency::getCurrencyCode).sorted().toList();
             case "numberingSystem" -> IntlFormatOptions.SUPPORTED_NUMBERING_SYSTEMS.stream().sorted().toList();

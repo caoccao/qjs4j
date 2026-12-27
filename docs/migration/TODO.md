@@ -57,9 +57,8 @@ deliberate limit.
 
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
 - `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
-  German, Japanese, Chinese and French; component date patterns follow CLDR skeletons on JDK 19+
-  and the date styles on JDK 17/18; the JDK's CLDR version, which dates use, differs from V8's ICU
-  data.
+  German, Japanese, Chinese and French. The long names of time zones are those of the JDK, whose CLDR
+  version differs from that of V8.
 - `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
   currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
   of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than
@@ -75,11 +74,23 @@ deliberate limit.
 - An empty string as the `era` of a date is an error, as the specification has it. V8 ignores it.
 - Without `new`, `Intl.NumberFormat` and `Intl.DateTimeFormat` never return the object they are called on, and
   `resolvedOptions` and `format` do not look for a formatter in it (the normative optional parts of ECMA-402).
-- The names of eras in dates are English, except in the formats that the JDK has. Dates in other calendars than the
-  Gregorian lack the era that V8 adds to the year (`9/24/1420 AH`), and the Hebrew and the Chinese one the order and the
-  form of the year (`23 Tevet 5760`). V8 also counts years before 1582 of calendars such as `buddhist` in the Julian
-  calendar.
-- `Intl.Collator` and `localeCompare` sort punctuation in the order of the JDK: `-1` comes after `1`, and in V8 before it.
+- Dates of calendars such as `buddhist` before 1582 are in the Gregorian calendar, as in `Temporal`. V8 has them in the
+  Julian calendar. The months of the Chinese and the Korean calendar begin on the day of the new moon as in `Temporal`,
+  where the approximation of V8's `Intl.DateTimeFormat` is a day off now and then.
+- `Intl.DateTimeFormat` has the eras of `Temporal` for years before the Hijra (`23 BH`) and before the Coptic era
+  (`-34 AM`), where V8 has `-22 AH` and no era.
+- `hour12` and `hourCycle` replace the `-u-hc-` of a locale completely, `hour12: true` is `h11` in Japanese, and formats of
+  `Temporal` objects follow both options. V8 ignores them for `Temporal` objects, and `toLocaleTimeString` can have the
+  hours of an earlier call.
+- `Intl.DateTimeFormat` writes Hebrew numerals in Hebrew dates of the Hebrew calendar. The V8 of Chrome and Javet has no
+  data for them and gives texts such as `57790927 12:00 AM`.
+- `resolvedOptions` of `Intl.DateTimeFormat` has the year of a Chinese or Korean date, and no fields for letters in the
+  quoted texts of a pattern. V8 leaves the year out, and reports an `hour` for the `h` in such a text.
+- `resolvedOptions` of `Intl.Collator` calls the usual collation of Chinese `default`, as the specification has it, where
+  V8 says `pinyin` or `stroke`, and the `locale` has no `-u-co-` for a collation that comes from the options.
+- `Intl.Collator` does not copy two errors that V8 makes after a common beginning of two texts: a number with digits of
+  another script (`48٣`) counts as two numbers in most languages, and accents after ignored punctuation count. It also
+  reads a mark that stands for two, U+0344, as both of them everywhere.
 - `new ArrayBuffer(length, options)` converts the length before it reads the options, as the specification has it.
 - `Atomics` rejects a `Float16Array`, and `Intl` rejects an invalid language tag wherever it is in a list. V8 looks at
   no more than it needs.
