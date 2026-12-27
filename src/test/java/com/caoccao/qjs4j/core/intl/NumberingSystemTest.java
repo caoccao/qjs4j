@@ -66,6 +66,34 @@ public class NumberingSystemTest extends BaseJavetTest {
     }
 
     @Test
+    public void testLocaleInfo() {
+        assertStringWithJavet(
+                """
+                        ['ar', 'ar-EG', 'ar-AE', 'ar-MA', 'ar-SA', 'bn', 'bn-IN', 'bn-US', 'fa', 'fa-AF', 'fa-US', 'mr', 'mr-IN', 'en', 'en-IN', 'hi', 'ur', 'ur-IN', 'uz', 'uz-AF', 'uz-Arab', 'pa', 'pa-PK', 'pa-Arab', 'az-IR', 'th', 'ta', 'he', 'zh', 'ja', 'qqq', 'und', 'und-IR', 'en-001']
+                          .map((tag) => `${tag} ${new Intl.Locale(tag).getNumberingSystems()}`).join('\\n');""",
+                """
+                        ['fa-u-nu-latn', 'fa-u-nu-native', 'en-u-nu-arab', 'bn-u-nu-foo', 'ta-u-nu-taml', 'fa-u-ca-buddhist', 'en-u-rg-irzzzz', 'fa-IR-u-rg-uszzzz', 'mr-x-foo'].map((tag) => new Intl.Locale(tag))
+                          .map((locale) => [locale, locale.maximize(), locale.minimize(), new Intl.Locale(locale, { numberingSystem: 'deva' })].map((value) => `${value} ${value.getNumberingSystems()}`).join()).join('\\n');""",
+                """
+                        const systems = new Intl.Locale('fa').getNumberingSystems();
+                        systems.push('latn');
+                        `${Array.isArray(systems)} ${new Intl.Locale('fa').getNumberingSystems().length}`;""");
+        // Only the ICU of V8 in Node.js has the data of these languages.
+        assertThat(resetContext()
+                .eval("""
+                        ['ars', 'as', 'bgc', 'bho', 'ccp', 'ckb', 'dz', 'ff-Adlm', 'ks', 'ks-Deva', 'lrc', 'mni', 'my', 'mzn', 'ne', 'nqo', 'ps', 'raj', 'sa', 'sat', 'sd', 'sd-Deva']
+                          .map((tag) => `${tag} ${new Intl.Locale(tag).getNumberingSystems()}`).join();""")
+                .toString()).isEqualTo(
+                        "ars arab,as beng,bgc deva,bho deva,ccp cakm,ckb arab,dz tibt,ff-Adlm adlm,ks arabext,ks-Deva latn,lrc arabext,mni beng,my mymr,mzn arabext,ne deva,nqo nkoo,ps arabext,raj deva,sa deva,sat olck,sd arab,sd-Deva latn");
+        // The specification has the numbering system of Intl.NumberFormat, where V8 says latn if the script is unusual.
+        assertThat(resetContext()
+                .eval("""
+                        ['ar', 'as', 'bn', 'ckb', 'en', 'fa', 'ff', 'ks', 'mr', 'my', 'ne', 'pa', 'sd', 'ur', 'uz', 'zh'].flatMap((language) => ['', '-Arab', '-Latn', '-Deva', '-Adlm'].flatMap((script) => ['', '-IN', '-PK', '-AF', '-EG'].map((region) => language + script + region)))
+                          .filter((tag) => new Intl.Locale(tag).getNumberingSystems()[0] !== new Intl.NumberFormat(tag).resolvedOptions().numberingSystem).join() + new Intl.Locale('fa-Latn').getNumberingSystems();""")
+                .toString()).isEqualTo("arabext");
+    }
+
+    @Test
     public void testNewestDigitsNextToACode() {
         // Java does not know the digits of the newest Unicode versions, which need a space after a code as well.
         assertStringWithJavet(

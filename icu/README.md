@@ -9,8 +9,8 @@ It was copied from `../google/v8/third_party/icu/common/icudtl.dat`.
 Update this file together with Javet when its bundled V8 changes ICU versions. Incompatible ICU data can crash
 the native runtime during locale and Temporal operations.
 
-qjs4j has the data of the same ICU revision for formats, collation, names and locale identifiers. Generate it again after
-an update:
+qjs4j has the data of the same ICU revision for formats, collation, names, scripts and locale identifiers. Generate it
+again after an update:
 
 ```bash
 python3 scripts/python/generate_number_format_data.py ../google/v8/third_party/icu
@@ -19,6 +19,7 @@ python3 scripts/python/generate_zone_name_data.py ../google/v8/third_party/icu
 python3 scripts/python/generate_display_name_data.py ../google/v8/third_party/icu
 python3 scripts/python/generate_likely_subtags.py ../google/v8/third_party/icu
 python3 scripts/python/generate_locale_alias_data.py ../google/v8/third_party/icu
+python3 scripts/python/generate_script_data.py ../google/v8/third_party/icu
 python3 scripts/python/generate_collation_data.py ../google/v8/third_party/icu
 ./gradlew spotlessApply
 ```

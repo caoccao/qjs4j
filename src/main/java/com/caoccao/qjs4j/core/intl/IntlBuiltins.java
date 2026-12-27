@@ -580,6 +580,12 @@ public abstract class IntlBuiltins {
         return IntlPluralRulesBuiltins.pluralRulesSelectRange(context, thisArg, args);
     }
 
+    /** The canonical names of the time zones that formatters know, in alphabetical order. */
+    static List<String> primaryTimeZones() {
+        return ZoneId.getAvailableZoneIds().stream()
+                .filter(id -> !id.startsWith("SystemV/") && !NON_CANONICAL_TIME_ZONES.contains(id)).sorted().toList();
+    }
+
     private static JSValue relativeTimeFormat(JSContext context, IntlFormatOptions.ConstructorLocale constructor,
             IntlOptions options) {
         String numberingSystemOption = options.numberingSystem();
@@ -682,9 +688,7 @@ public abstract class IntlBuiltins {
             case "collation" -> List.copyOf(Collation.types());
             case "currency" -> CurrencyData.codes();
             case "numberingSystem" -> IntlFormatOptions.SUPPORTED_NUMBERING_SYSTEMS.stream().sorted().toList();
-            case "timeZone" -> ZoneId.getAvailableZoneIds().stream()
-                    .filter(id -> !id.startsWith("SystemV/") && !NON_CANONICAL_TIME_ZONES.contains(id)).sorted()
-                    .toList();
+            case "timeZone" -> primaryTimeZones();
             case "unit" -> SORTED_SIMPLE_UNITS;
             default -> null;
         };

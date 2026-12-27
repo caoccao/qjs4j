@@ -58,9 +58,15 @@ deliberate limit.
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
 - `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
   German, Japanese, Chinese and French.
-- `Intl.Locale`: `getTimeZones()` knows the time zones of about 50 regions only and has `Etc/UTC` for the others,
-  `getTextInfo()` misses some 250 languages that are written from right to left, such as `acm`, and
-  `getNumberingSystems()` has `latn` for all languages.
+- `Intl.Locale.prototype.getTimeZones` has the current names of time zones, as `Intl.supportedValuesOf('timeZone')` and
+  the specification have them, where V8 has older ones such as `Asia/Calcutta`. For the region `001`, V8 adds names that
+  are no longer canonical, such as `SystemV/AST4`.
+- `Intl.Locale.prototype.getTextInfo` has `undefined` as the direction of a language or script that CLDR has none for, as
+  the specification has it, where V8 says `ltr`. It also knows that `Aran`, `Syre`, `Syrj` and `Syrn` are forms of
+  scripts that are written from right to left.
+- `Intl.Locale.prototype.getNumberingSystems` always has the numbering system of `Intl.NumberFormat`, as the
+  specification has it. V8 says `latn` for a script that is unusual for the language, such as `fa-Latn`, and `arab` for
+  `ar-Arab-EG`, and its `Intl.NumberFormat` does not agree.
 - Withdrawn codes in locale identifiers are replaced with the data of CLDR, as the specification has it. V8 keeps `tw`
   and `bh`, and has `nsl` for `sgn-NO`, `jv` for `jaw`, `-u-va-posix` for the variant `posix` and nothing for the value
   `yes` of all keys.

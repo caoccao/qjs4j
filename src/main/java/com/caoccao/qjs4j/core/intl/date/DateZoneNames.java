@@ -230,4 +230,15 @@ public final class DateZoneNames {
         return rules.isDaylightSavings(instant) && (rules.nextTransition(instant) != null
                 || !rules.isDaylightSavings(instant.plus(DAYLIGHT_SAVINGS_RANGE.multipliedBy(200))));
     }
+
+    /**
+     * The region that a time zone is in.
+     *
+     * @param zone
+     *            the name of the time zone
+     * @return the code of the region, or null if the time zone is in none, such as UTC
+     */
+    public static String region(String zone) {
+        return ZoneGroups.region(ZoneGroups.canonicalId(zone));
+    }
 }

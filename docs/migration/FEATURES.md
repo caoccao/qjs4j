@@ -211,7 +211,7 @@ This document provides a comprehensive list of all JavaScript features implement
 - **Intl.PluralRules**: constructor, `select()`, `resolvedOptions()`, `supportedLocalesOf()`
 - **Intl.RelativeTimeFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`
 - **Intl.ListFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`
-- **Intl.Locale**: constructor (`new`), `toString()`, `baseName`, `language`, `script`, `region`
+- **Intl.Locale**: constructor (`new`), `toString()`, `maximize()`, `minimize()`, `baseName`, `language`, `script`, `region`, and `getCalendars()`, `getCollations()`, `getHourCycles()`, `getNumberingSystems()`, `getTextInfo()`, `getTimeZones()` and `getWeekInfo()` with the data of CLDR for all languages and regions
 
 ### RegExp
 - **Construction**: /pattern/flags, new RegExp(pattern, flags)

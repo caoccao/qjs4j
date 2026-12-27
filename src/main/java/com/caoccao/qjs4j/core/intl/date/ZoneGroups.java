@@ -76,9 +76,12 @@ final class ZoneGroups {
     }
 
     /** The name of a time zone in CLDR. */
-    static String canonicalId(ZoneId zone) {
-        String id = zone.getId();
+    static String canonicalId(String id) {
         return ALIASES.getOrDefault(id, id);
+    }
+
+    static String canonicalId(ZoneId zone) {
+        return canonicalId(zone.getId());
     }
 
     /**
