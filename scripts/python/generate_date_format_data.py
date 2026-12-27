@@ -10,7 +10,7 @@ Run spotlessApply afterwards.
 """
 import re
 
-from icu_resources import Alias, DATA, TARGET, chain, constant, header, load, locales, parse, quote
+from icu_resources import Alias, DATA, TARGET, chain, constant, groups, header, load, locales, method, parse, quote
 
 DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-'
 CHUNK = 64
@@ -54,14 +54,10 @@ def texts(locale):
         name = (content.get('fields') or {}).get(field, {})
         if isinstance(name, dict) and 'dn' in name:
             result['fields/' + field] = name['dn']
-    zones = load('zone', locale).get('zoneStrings') or {}
-    for name, node in zones.items():
-        if name in ('gmtFormat', 'hourFormat', 'regionFormat'):
+    # generate_zone_name_data.py has the names of time zones.
+    for name, node in (load('zone', locale).get('zoneStrings') or {}).items():
+        if name in ('fallbackFormat', 'gmtFormat', 'hourFormat', 'regionFormat'):
             result['zones/' + name] = node
-        elif isinstance(node, dict):
-            # Java has the long names. Few locales have short ones.
-            result.update(('zones/' + name.replace('/', ':') + '/' + kind, node[kind])
-                          for kind in ('ss', 'sd', 'sg') if kind in node)
     return result
 
 
@@ -76,14 +72,6 @@ def number(value):
         text += DIGITS[value & 31 | 32]
         value >>= 5
     return text + DIGITS[value]
-
-
-def groups(values):
-    """Lines with a value and the names that have it."""
-    result = {}
-    for name, value in values:
-        result.setdefault(value, []).append(name)
-    return [value + '\t' + ' '.join(names) for value, names in result.items()]
 
 
 def supplemental(name):
@@ -104,135 +92,25 @@ def known_regions():
     return [language + ' ' + ' '.join(regions) for language, regions in sorted(result.items())]
 
 
-def likely_regions():
-    """The regions with the languages, with or without a script, that are most likely from there."""
-    likely = load('misc', 'langInfo')['likely']
-    trie, numbers = bytes.fromhex(''.join(likely['trie'])), [int(number) for number in likely['lsrnum']]
-    found = {}
-
-    def value_at(position, lead):
-        """The number with a lead byte, and the position after it."""
-        if lead < 0x51:
-            return lead - 0x10, position
-        if lead < 0x6c:
-            return (lead - 0x51) << 8 | trie[position], position + 1
-        if lead < 0x7e:
-            return (lead - 0x6c) << 16 | trie[position] << 8 | trie[position + 1], position + 2
-        size = lead - 0x7e + 3
-        return int.from_bytes(trie[position:position + size], 'big'), position + size
-
-    def jump(position):
-        lead = trie[position]
-        position += 1
-        if lead < 0xc0:
-            return position + lead
-        size = 1 if lead < 0xf0 else 2 if lead < 0xfe else lead - 0xfe + 3
-        delta = int.from_bytes(trie[position:position + size], 'big') \
-            + ((lead - 0xc0) << 8 if size == 1 else (lead - 0xf0) << 16 if size == 2 else 0)
-        return position + size + delta
-
-    def branch(position, length, key):
-        while length > 5:
-            position += 1
-            branch(jump(position), length >> 1, key)
-            length -= length >> 1
-            lead = trie[position]
-            position += 1 + (0 if lead < 0xc0 else 1 if lead < 0xf0 else 2 if lead < 0xfe else lead - 0xfe + 3)
-        for index in range(length - 1):
-            unit, lead = trie[position], trie[position + 1]
-            value, position = value_at(position + 2, lead >> 1)
-            if lead & 1:
-                found[key + bytes([unit])] = value
-            else:
-                node(position + value, key + bytes([unit]))
-        node(position + 1, key + trie[position:position + 1])
-
-    def node(position, key):
-        while True:
-            lead = trie[position]
-            position += 1
-            if lead < 0x10:
-                length = lead
-                if not length:
-                    length = trie[position]
-                    position += 1
-                branch(position, length + 1, key)
-                return
-            if lead < 0x20:
-                length = lead - 0x10 + 1
-                key += trie[position:position + length]
-                position += length
-            else:
-                value, position = value_at(position, lead >> 1)
-                found[key] = value
-                if lead & 1:
-                    return
-
-    node(0, b'')
-
-    def key(*parts):
-        return b''.join(part[:-1].encode() + bytes([ord(part[-1]) | 0x80]) if part else b'*' for part in parts)
-
-    def region(language, script):
-        for parts in ((language, script, ''), (language, script), (language, '', ''), (language, ''), (language,)):
-            number = found.get(key(*parts), 0)
-            if number > 1:
-                code = (numbers[number] & 0xFFFFFF) // 27 ** 3
-                return likely['m49'][code] if code < 27 else chr(code % 27 + 64) + chr(code // 27 % 27 + 64)
-        return None
-
-    names = [name for name in locales('locales') if name != 'root' and not re.search(r'_([A-Z]{2}|[0-9]{3})$', name)]
-    regions = {name: region(*(name.split('_') + [''])[:2]) for name in names}
-    return groups((name, region) for name, region in regions.items()
-                  if region and ('_' not in name or regions.get(name.split('_')[0]) != region))
-
-
 def calendars():
     """The calendars of the regions. The first one is the usual one."""
     return groups((region, ' '.join([names] if isinstance(names, str) else names))
                   for region, names in supplemental('calendarPreferenceData').items())
 
 
+def weeks():
+    """The regions with their first day of the week and weekend. ICU counts from Sunday, and has the parts of a day."""
+    def week(region, numbers):
+        first, _, onset, onset_time, cease, cease_time = map(int, numbers)
+        assert onset_time == 0 and cease_time == 86400000, region
+        return ' '.join(str((day + 5) % 7 + 1) for day in (first, onset, cease))
+
+    return groups((region, week(region, numbers)) for region, numbers in supplemental('weekData').items())
+
+
 def japanese_eras():
     eras = supplemental('calendarData')['japanese']['eras']
     return ' '.join(':'.join([era, *eras[era]['start']]) for era in sorted(eras, key=int) if 'start' in eras[era])
-
-
-def meta_zones():
-    """The time zones that have the same names, with the time until when they have them."""
-    named = {path.split('/')[1].removeprefix('meta:') for table in TEXTS.values() for path in table
-             if path.startswith('zones/meta:')}
-    result = []
-    for zone, periods in load('misc', 'metaZones')['metazoneInfo'].items():
-        periods = [[periods]] if isinstance(periods, str) else [periods] if isinstance(periods[0], str) else periods
-        if any(period[0] in named for period in periods):
-            result.append((zone.replace(':', '/'), '\t'.join(
-                period[0] + ('' if len(period) < 3 else '=' + '='.join(part.replace(' ', 'T') for part in period[1:]))
-                for period in periods if period[0] in named)))
-    return groups(result)
-
-
-def zone_regions():
-    """The regions with their time zones. The first one has the name of the region, unless it is a dash."""
-    zones = load('misc', 'zoneinfo64')
-    canonical = {zone.replace(':', '/') for zone in load('misc', 'metaZones')['metazoneInfo']}
-    primary = load('misc', 'metaZones')['primaryZones']
-    regions = {}
-    for zone, region in zip(zones['Names'], zones['Regions']):
-        if re.fullmatch('[A-Z]{2}', region) and zone in canonical:
-            regions.setdefault(region, []).append(zone)
-    result = []
-    for region, names in sorted(regions.items()):
-        first = names[0] if len(names) == 1 else primary.get(region)
-        result.append(region + ' ' + ' '.join(sorted(names, key=lambda name: name != first) if first in names
-                                              else ['-'] + names))
-    return result
-
-
-def zone_aliases():
-    """The names of the time zones in CLDR with the other names that they have."""
-    aliases = load('misc', 'timezoneTypes')['typeAlias']['timezone']
-    return groups((alias.replace(':', '/'), zone) for alias, zone in sorted(aliases.items()))
 
 
 def day_periods():
@@ -257,14 +135,6 @@ def day_periods():
         if rule in names:
             result.append(' '.join(hours) + special + '\t' + ' '.join(names[rule]))
     return result
-
-
-def method(comment, parameter, cases, other, name='numbers'):
-    """A method with a text for each value, which Java only loads when it is asked for."""
-    return '    /** ' + comment + ' */\n    static String ' + name + '(' + parameter + ') {\n        return switch (' \
-        + parameter.split()[1] + ') {\n' \
-        + ''.join('            case %s -> %s;\n' % (key, quote(text)) for key, text in cases) \
-        + '            default -> ' + other + ';\n        };\n    }\n'
 
 
 def main():
@@ -309,12 +179,8 @@ def main():
             constant('The regions with the hours that they prefer.', 'HOUR_CYCLES', hour_cycles()),
             '    /** The numbers of the Japanese eras with their first days. */\n    static final String JAPANESE_ERAS = '
             + quote(japanese_eras()) + ';\n',
-            constant('The groups of time zones with common names, with the first and the last time, and their zones.',
-                     'META_ZONES', meta_zones()),
-            constant('The regions with the languages that are most likely from there.', 'REGIONS', likely_regions()),
-            constant('The regions with their time zones. The first one has the name of the region, unless it is a dash.',
-                     'ZONE_REGIONS', zone_regions()),
-            constant('The time zones with their other names.', 'ZONE_ALIASES', zone_aliases()),
+            constant('The regions with the first day of the week and the first and the last one of the weekend, from 1 for '
+                     'Monday to 7 for Sunday.', 'WEEKS', weeks()),
             '    private DateFormatData() {\n    }\n',
             method('The numbers of the paths of a locale, each one as the difference to the one before, and of their '
                    'texts.', 'String locale', [(quote(name), line) for name, line in lines], 'null'),

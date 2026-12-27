@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.date.JSDateParser;
+import com.caoccao.qjs4j.core.intl.date.DateZoneNames;
 
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -42,11 +43,6 @@ public final class JSDate extends JSObject {
     private static final int[] MONTH_DAYS = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     public static final String NAME = "Date";
     private static final ZoneRules SYSTEM_ZONE_RULES = ZoneId.systemDefault().getRules();
-    /**
-     * The full, DST-aware zone name, such as "Central European Standard Time"; formatters are immutable and shared.
-     */
-    private static final DateTimeFormatter ZONE_NAME_LONG_FORMATTER = DateTimeFormatter.ofPattern("zzzz",
-            Locale.ENGLISH);
     /**
      * The short zone name, such as "CET".
      */
@@ -287,11 +283,9 @@ public final class JSDate extends JSObject {
     public static String getTimezoneName(long epochMillis, boolean longFormat) {
         ZoneId zone = ZoneId.systemDefault();
         Instant instant = Instant.ofEpochMilli(epochMillis);
-        ZonedDateTime zdt = ZonedDateTime.ofInstant(instant, zone);
-        // Use DateTimeFormatter pattern to get DST-aware timezone name
-        // "zzzz" gives full name like "Central European Standard Time"
-        // "z" gives short name like "CET"
-        return zdt.format(longFormat ? ZONE_NAME_LONG_FORMATTER : ZONE_NAME_SHORT_FORMATTER);
+        return longFormat
+                ? DateZoneNames.currentName(zone, instant)
+                : ZonedDateTime.ofInstant(instant, zone).format(ZONE_NAME_SHORT_FORMATTER);
     }
 
     /**

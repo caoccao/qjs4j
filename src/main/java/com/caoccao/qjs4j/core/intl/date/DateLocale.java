@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl.date;
 
+import com.caoccao.qjs4j.core.intl.IntlLikelySubtags;
 import com.caoccao.qjs4j.core.intl.LocaleDataCache;
 import com.caoccao.qjs4j.core.intl.NumberSymbols;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 /** The patterns, names and preferences of a locale for dates in a calendar. */
 public final class DateLocale {
@@ -36,10 +38,9 @@ public final class DateLocale {
     private static final Map<String, Character> HOURS = new HashMap<>();
     /** The languages together with each region that CLDR has them for, such as de_AT. */
     private static final Set<String> LANGUAGE_REGIONS = new HashSet<>();
-    /** The regions that the languages are most likely from. */
-    private static final Map<String, String> REGIONS = new HashMap<>();
     /** The skeletons of the times in each style. */
     private static final String[] TIMES = {"jmmsszzzz", "jmmssz", "jmmss", "jmm"};
+    private static final Map<String, Week> WEEKS = new HashMap<>();
     private static final String WORLD = "001";
     static {
         for (String line : DateFormatData.CALENDARS) {
@@ -61,10 +62,15 @@ public final class DateLocale {
                 LANGUAGE_REGIONS.add(names[0] + '_' + names[index]);
             }
         }
-        for (String line : DateFormatData.REGIONS) {
-            int separator = line.indexOf('\t');
-            for (String language : line.substring(separator + 1).split(" ")) {
-                REGIONS.put(language, line.substring(0, separator));
+        for (String line : DateFormatData.WEEKS) {
+            int start = line.charAt(2) - '0';
+            int end = line.charAt(4) - '0';
+            Week week = new Week(line.charAt(0) - '0',
+                    IntStream.rangeClosed(1, 7)
+                            .filter(day -> start <= end ? day >= start && day <= end : day >= start || day <= end)
+                            .boxed().toList());
+            for (String region : line.substring(6).split(" ")) {
+                WEEKS.put(region, week);
             }
         }
     }
@@ -294,7 +300,7 @@ public final class DateLocale {
      * The region whose preferences count for a locale. CLDR does not know a locale such as de-US, so that it is the
      * same as the language alone.
      */
-    private static String region(Locale locale) {
+    static String region(Locale locale) {
         String language = locale.getLanguage();
         String region = locale.getCountry();
         String withScript = language + '_' + locale.getScript();
@@ -302,8 +308,10 @@ public final class DateLocale {
                 || LANGUAGE_REGIONS.contains(withScript + '_' + region)) {
             return region;
         }
-        region = REGIONS.get(withScript);
-        return region == null ? REGIONS.getOrDefault(language, WORLD) : region;
+        region = IntlLikelySubtags
+                .maximize(new Locale.Builder().setLanguage(language).setScript(locale.getScript()).build())
+                .getCountry();
+        return region.isEmpty() ? WORLD : region;
     }
 
     private static String replaceHours(String pattern, char hour) {
@@ -323,6 +331,29 @@ public final class DateLocale {
         return result.toString();
     }
 
+    /**
+     * The week of a region.
+     *
+     * @param region
+     *            the region
+     * @return the first day and the weekend
+     */
+    public static Week week(String region) {
+        Week week = WEEKS.get(region);
+        return week == null ? WEEKS.get(WORLD) : week;
+    }
+
     private record Key(Locale locale, String calendar, String numberingSystem, String hourCycle) {
+    }
+
+    /**
+     * The week of a region. The days have numbers from 1 for Monday to 7 for Sunday.
+     *
+     * @param firstDay
+     *            the day that a week begins with
+     * @param weekend
+     *            the days of the weekend, in the order of their numbers
+     */
+    public record Week(int firstDay, List<Integer> weekend) {
     }
 }

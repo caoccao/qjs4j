@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.intl.date.DateKind;
 import com.caoccao.qjs4j.core.intl.date.DateLocale;
 import com.caoccao.qjs4j.core.intl.date.DatePart;
 import com.caoccao.qjs4j.core.intl.date.DateRangeFormatter;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 
 import java.time.DateTimeException;
 import java.time.Instant;
@@ -36,7 +37,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TimeZone;
 
 /**
  * Intl.DateTimeFormat instance object. Stores all resolved options per ECMA-402.
@@ -208,23 +208,15 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
 
     private ZoneId zoneId() {
         String timeZone = settings.timeZone();
-        if (timeZone != null) {
-            try {
-                return ZoneId.of(timeZone);
-            } catch (DateTimeException e) {
-                // An abbreviation, such as PST, that ZoneId.SHORT_IDS maps to a region.
-                String region = ZoneId.SHORT_IDS.get(timeZone);
-                if (region != null) {
-                    return ZoneId.of(region);
-                }
-                // TimeZone knows more aliases, and answers GMT for one it does not know.
-                TimeZone tz = TimeZone.getTimeZone(timeZone);
-                if (!"GMT".equals(tz.getID()) || "GMT".equalsIgnoreCase(timeZone)) {
-                    return tz.toZoneId();
-                }
-            }
+        if (timeZone == null) {
+            return ZoneId.systemDefault();
         }
-        return ZoneId.systemDefault();
+        try {
+            return ZoneId.of(timeZone);
+        } catch (DateTimeException e) {
+            // Java does not have a few old names, such as EST and ROC.
+            return TemporalTimeZone.resolveTimeZone(timeZone);
+        }
     }
 
     private static void defineStyle(JSObject options, JSPropertyKey name, FormatStyle style) {

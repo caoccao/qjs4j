@@ -405,19 +405,6 @@ final class IntlLocaleBuiltins {
     }
 
     /**
-     * Get the default first day of the week for a locale. Returns 1-7 (1=Monday through 7=Sunday).
-     */
-    private static int getLocaleDefaultFirstDay(Locale locale) {
-        // Java's Calendar.getFirstDayOfWeek() returns Calendar.SUNDAY=1 through Calendar.SATURDAY=7
-        int javaFirstDay = Calendar.getInstance(locale).getFirstDayOfWeek();
-        // Convert Java's numbering (Sun=1..Sat=7) to ISO (Mon=1..Sun=7)
-        if (javaFirstDay == Calendar.SUNDAY) {
-            return 7;
-        }
-        return javaFirstDay - 1;
-    }
-
-    /**
      * Get timezone IDs for a given ISO 3166 region code.
      */
     private static List<String> getTimeZonesForRegion(String region) {
@@ -433,7 +420,7 @@ final class IntlLocaleBuiltins {
             return singleStringArray(context, value);
         }
         JSArray result = context.createJSArray();
-        for (String calendar : DateLocale.calendars(preferredRegion(intlLocale.getLocale()))) {
+        for (String calendar : DateLocale.calendars(preferredRegion(intlLocale))) {
             result.push(new JSString(calendar));
         }
         return result;
@@ -461,8 +448,7 @@ final class IntlLocaleBuiltins {
         }
         String value = intlLocale.getHourCycle();
         if (value == null || value.isEmpty()) {
-            Locale locale = intlLocale.getLocale();
-            value = DateLocale.hourCycle(locale.getLanguage(), preferredRegion(locale));
+            value = DateLocale.hourCycle(intlLocale.getLanguage(), preferredRegion(intlLocale));
         }
         return singleStringArray(context, value);
     }
@@ -521,21 +507,15 @@ final class IntlLocaleBuiltins {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getWeekInfo", thisArg);
         }
-        JSObject result = context.createJSObject();
-
-        // Determine firstDay from fw extension or locale default
+        DateLocale.Week week = DateLocale.week(preferredRegion(intlLocale));
         int firstDay = firstDayOfWeekToNumber(intlLocale.getFirstDayOfWeek());
-        if (firstDay < 1) {
-            firstDay = getLocaleDefaultFirstDay(intlLocale.getLocale());
-        }
-        result.createDataProperty(JSPropertyKey.FIRST_DAY, JSNumber.of(firstDay));
-
-        // Weekend days: default Sat-Sun (6, 7) for most locales
         JSArray weekend = context.createJSArray();
-        weekend.push(JSNumber.of(6));
-        weekend.push(JSNumber.of(7));
+        for (int day : week.weekend()) {
+            weekend.push(JSNumber.of(day));
+        }
+        JSObject result = context.createJSObject();
+        result.createDataProperty(JSPropertyKey.FIRST_DAY, JSNumber.of(firstDay < 1 ? week.firstDay() : firstDay));
         result.createDataProperty(JSPropertyKey.WEEKEND, weekend);
-
         return result;
     }
 
@@ -557,7 +537,9 @@ final class IntlLocaleBuiltins {
      * RegionPreference of ECMA-402: the region of the extension rg, or else the one of the locale, of the extension sd
      * or of most people who speak the language.
      */
-    private static String preferredRegion(Locale locale) {
+    private static String preferredRegion(JSIntlLocale intlLocale) {
+        // The tag has the present codes of regions, and also the extensions after maximize().
+        Locale locale = Locale.forLanguageTag(intlLocale.getTag());
         String region = regionOfSubdivision(locale.getUnicodeLocaleType("rg"));
         if (region.isEmpty()) {
             region = locale.getCountry();

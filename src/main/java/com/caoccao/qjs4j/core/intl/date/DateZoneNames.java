@@ -18,113 +18,81 @@ package com.caoccao.qjs4j.core.intl.date;
 
 import com.caoccao.qjs4j.core.intl.IntlNumberingSystem;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
+import java.time.zone.ZoneOffsetTransition;
 import java.time.zone.ZoneRules;
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.LongStream;
 
 /**
- * The names of time zones. The long ones are those of Java. A short name such as PST is only for the few languages that
- * have it in CLDR; in all others the difference to UTC takes its place.
+ * The names of time zones, as TimeZoneFormat of ICU has them. A name such as Pacific Standard Time belongs to a group
+ * of time zones. Without one, the name of a region or city or the difference to UTC takes its place, which is what most
+ * languages have for short names.
  */
-final class DateZoneNames {
-    private static final Map<String, String> ALIASES = new HashMap<>();
-    private static final Set<String> BRITISH_AND_IRISH_ZONES = Set.of("Europe/Dublin", "Europe/Guernsey",
-            "Europe/Isle_of_Man", "Europe/Jersey", "Europe/London");
-    /** The number of days before and after a date that count as the time around it. */
-    private static final long DAYLIGHT_SAVINGS_RANGE = 184;
+public final class DateZoneNames {
+    /** The time before and after a date that counts as the time around it. */
+    private static final Duration DAYLIGHT_SAVINGS_RANGE = Duration.ofDays(184);
     private static final String GREENWICH = "GMT";
     private static final String GREENWICH_TIME = "Etc/GMT";
-    private static final Map<String, Period[]> META_ZONES = new HashMap<>();
-    /** In place of a name that a locale does not take from the one it inherits from. */
-    private static final String NO_NAME = "\u2205\u2205\u2205";
-    /**
-     * The regions of the time zones that have the name of their region. It is empty for those with the name of a city.
-     */
-    private static final Map<String, String> REGIONS = new HashMap<>();
     private static final String UNIVERSAL_TIME = "Etc/UTC";
-    static {
-        for (String line : DateFormatData.ZONE_ALIASES) {
-            int separator = line.indexOf('\t');
-            for (String alias : line.substring(separator + 1).split(" ")) {
-                ALIASES.put(alias, line.substring(0, separator));
-            }
-        }
-        for (String line : DateFormatData.ZONE_REGIONS) {
-            String[] fields = line.split(" ");
-            for (int index = 1; index < fields.length; index++) {
-                REGIONS.put(fields[index], index == 1 ? fields[0] : "");
-            }
-        }
-        for (String line : DateFormatData.META_ZONES) {
-            String[] fields = line.split("\t");
-            Period[] periods = new Period[fields.length - 1];
-            for (int index = 0; index < periods.length; index++) {
-                String[] parts = fields[index].split("=");
-                periods[index] = parts.length == 1
-                        ? new Period(parts[0], Instant.EPOCH, Instant.MAX)
-                        : new Period(parts[0], LocalDateTime.parse(parts[1]).toInstant(ZoneOffset.UTC),
-                                LocalDateTime.parse(parts[2]).toInstant(ZoneOffset.UTC));
-            }
-            for (String zone : fields[fields.length - 1].split(" ")) {
-                META_ZONES.put(zone, periods);
-            }
-        }
-    }
-    private final Map<String, DateTimeFormatter> formatters = new ConcurrentHashMap<>();
     private final Locale locale;
     private final String numberingSystem;
+    private final ZoneTexts texts;
 
-    private final DateTexts texts;
-
-    DateZoneNames(Locale locale, DateTexts texts, String numberingSystem) {
+    DateZoneNames(Locale locale, String numberingSystem) {
         this.locale = locale;
-        this.texts = texts;
         this.numberingSystem = numberingSystem;
+        texts = ZoneTexts.of(locale);
     }
 
     private String digits(int value, int width) {
         return IntlNumberingSystem.localize((width == 2 && value < 10 ? "0" : "") + value, numberingSystem);
     }
 
+    private String format(String name) {
+        return DateTexts.of(locale).find("zones/" + name);
+    }
+
     /** The name that does not depend on the date, such as Eastern Time, or else one like Germany Time. */
-    private String genericName(ZonedDateTime dateTime, boolean shortName) {
-        String zone = canonicalId(dateTime);
-        String name = null;
-        // Without daylight saving time in the months around the date, the standard time is the only one.
-        boolean standard = !hasDaylightSavings(dateTime);
-        if (zone.equals(UNIVERSAL_TIME)) {
-            return null;
+    private String genericName(ZonedDateTime dateTime, String width) {
+        String zone = ZoneGroups.canonicalId(dateTime.getZone());
+        String name = texts.name(zone, width + 'g');
+        String group = ZoneGroups.group(zone, dateTime.toInstant());
+        if (name == null && group != null) {
+            name = groupName(dateTime, zone, group, width);
         }
-        if (shortName) {
-            name = shortName(dateTime, standard ? "ss" : "sg");
-        } else if (metaZone(dateTime) != null) {
-            name = javaName(dateTime, standard ? "zzzz" : "vvvv");
-        }
-        String region = REGIONS.get(zone);
-        if (name == null && region != null) {
-            String place = region.isEmpty()
-                    ? zone.substring(zone.lastIndexOf('/') + 1).replace('_', ' ')
-                    : new Locale.Builder().setRegion(region).build().getDisplayCountry(locale);
-            name = DatePattern.join(texts.find("zones/regionFormat"), place);
+        String zoneRegion = ZoneGroups.region(zone);
+        if (name == null && zoneRegion != null) {
+            name = DatePattern.join(format("regionFormat"),
+                    ZoneGroups.isMainZone(zone) ? texts.region(zoneRegion) : city(zone));
         }
         return name;
     }
 
-    /** The name that Java has, or null. */
-    private String javaName(ZonedDateTime dateTime, String letters) {
-        String name = formatters.computeIfAbsent(letters, pattern -> DateTimeFormatter.ofPattern(pattern, locale))
-                .format(dateTime);
-        return isMissing(name, dateTime) ? null : name;
+    /** The name that a time zone has from its group, or null. */
+    private String groupName(ZonedDateTime dateTime, String zone, String group, String width) {
+        String name = texts.name(group, width + 'g');
+        // Without summer time in the months around the date, the standard time is the only one.
+        if (!hasDaylightSavings(dateTime.getZone().getRules(), dateTime.toInstant())) {
+            String standard = specificName(zone, group, width + 's');
+            if (standard != null && !standard.equalsIgnoreCase(name)) {
+                return standard;
+            }
+        }
+        String reference = ZoneGroups.referenceZone(group, DateLocale.region(locale));
+        if (name == null || zone.equals(reference) || hasTimeOf(dateTime, reference)) {
+            return name;
+        }
+        // The time is not the one that people expect from the name.
+        String zoneRegion = ZoneGroups.region(zone);
+        String place = zoneRegion != null && zone.equals(ZoneGroups.referenceZone(group, zoneRegion))
+                ? texts.region(zoneRegion)
+                : city(zone);
+        return DatePattern.join(format("fallbackFormat"), place, name);
     }
 
     /**
@@ -140,35 +108,32 @@ final class DateZoneNames {
      */
     String name(ZonedDateTime dateTime, char field, int width) {
         boolean shortName = width < 4;
-        // An offset with seconds is a local mean time, which is from before every name that the zone has.
-        if (field == 'O' || field == 'z' && dateTime.getOffset().getTotalSeconds() % 60 != 0) {
-            return offset(dateTime, shortName);
-        }
-        if (dateTime.getZone() instanceof ZoneOffset zone) {
-            if (zone.getTotalSeconds() != 0) {
-                return offset(dateTime, shortName);
+        int seconds = dateTime.getOffset().getTotalSeconds();
+        if (dateTime.getZone() instanceof ZoneOffset) {
+            if (seconds != 0) {
+                return offset(seconds, shortName);
             }
             dateTime = dateTime.withZoneSameInstant(ZoneId.of(GREENWICH));
-        } else if (canonicalId(dateTime).equals(GREENWICH_TIME)) {
+        } else if (ZoneGroups.canonicalId(dateTime.getZone()).equals(GREENWICH_TIME)) {
             // Only a difference of zero is Greenwich Mean Time. For V8 a time zone with that name is UTC.
             dateTime = dateTime.withZoneSameInstant(ZoneId.of(UNIVERSAL_TIME));
         }
-        String name;
+        String kind = shortName ? "s" : "l";
+        String name = null;
         if (field == 'v') {
-            name = genericName(dateTime, shortName);
-        } else if (shortName) {
-            name = shortName(dateTime,
-                    dateTime.getZone().getRules().isDaylightSavings(dateTime.toInstant()) ? "sd" : "ss");
-        } else {
-            name = hasLongName(dateTime) ? javaName(dateTime, "zzzz") : null;
+            name = genericName(dateTime, kind);
+        } else if (field == 'z') {
+            Instant instant = dateTime.toInstant();
+            String zone = ZoneGroups.canonicalId(dateTime.getZone());
+            name = specificName(zone, ZoneGroups.group(zone, instant),
+                    kind + (isDaylightSavings(dateTime.getZone().getRules(), instant) ? 'd' : 's'));
         }
-        return name == null ? offset(dateTime, shortName) : name;
+        return name == null ? offset(seconds, shortName) : name;
     }
 
     /** The difference to UTC, such as GMT+1 or GMT+01:00. */
-    private String offset(ZonedDateTime dateTime, boolean shortName) {
-        int seconds = dateTime.getOffset().getTotalSeconds();
-        String[] formats = texts.find("zones/hourFormat").split(";");
+    private String offset(int seconds, boolean shortName) {
+        String[] formats = format("hourFormat").split(";");
         String format = formats[seconds < 0 ? 1 : 0];
         int hours = format.indexOf('H');
         int minutes = format.indexOf("mm");
@@ -183,71 +148,86 @@ final class DateZoneNames {
             }
             text.append(format.substring(minutes + 2));
         }
-        return DatePattern.join(texts.find("zones/gmtFormat"), text.toString());
+        return DatePattern.join(format("gmtFormat"), text.toString());
     }
 
-    private String shortName(ZonedDateTime dateTime, String kind) {
-        String zone = canonicalId(dateTime);
-        String name = texts.find("zones/" + zone.replace('/', ':') + '/' + kind);
-        if (name == null) {
-            String metaZone = metaZone(dateTime);
-            name = metaZone == null ? null : texts.find("zones/meta:" + metaZone + '/' + kind);
-        }
-        return NO_NAME.equals(name) ? null : name;
+    /** The name for the standard or for the summer time, the one of the time zone itself before that of its group. */
+    private String specificName(String zone, String group, String kind) {
+        String name = texts.name(zone, kind);
+        return name == null && group != null ? texts.name(group, kind) : name;
     }
 
-    /** The name of the time zone in CLDR. */
-    private static String canonicalId(ZonedDateTime dateTime) {
-        String id = dateTime.getZone().getId();
-        return ALIASES.getOrDefault(id, id);
-    }
-
-    private static boolean hasDaylightSavings(ZonedDateTime dateTime) {
-        ZoneRules rules = dateTime.getZone().getRules();
-        return LongStream.of(-DAYLIGHT_SAVINGS_RANGE, 0, DAYLIGHT_SAVINGS_RANGE)
-                .anyMatch(days -> rules.isDaylightSavings(dateTime.plusDays(days).toInstant()));
+    /** The city that a time zone is named for. */
+    private static String city(String zone) {
+        return zone.substring(zone.lastIndexOf('/') + 1).replace('_', ' ');
     }
 
     /**
-     * Whether CLDR has a long name for the time zone. Many time zones share theirs. Those of Britain and Ireland only
-     * have a name of their own for the summer.
-     */
-    private static boolean hasLongName(ZonedDateTime dateTime) {
-        String zone = canonicalId(dateTime);
-        return zone.equals(UNIVERSAL_TIME) || metaZone(dateTime) != null || BRITISH_AND_IRISH_ZONES.contains(zone)
-                && dateTime.getZone().getRules().isDaylightSavings(dateTime.toInstant());
-    }
-
-    /** Whether Java has made a name of the difference to UTC or of the name of a city, because the locale has none. */
-    private static boolean isMissing(String name, ZonedDateTime dateTime) {
-        String id = dateTime.getZone().getId();
-        return name.startsWith("GMT+") || name.startsWith("GMT-") || name.endsWith("(+0)") || name.endsWith("(+1)")
-                || name.equals(id) || name.equals(GREENWICH) && UNIVERSAL_TIME.equals(canonicalId(dateTime));
-    }
-
-    /**
-     * The group of zones with the same names that a time zone is in at the time, or null. There are none before 1970.
-     */
-    private static String metaZone(ZonedDateTime dateTime) {
-        Instant instant = dateTime.toInstant();
-        for (Period period : META_ZONES.getOrDefault(canonicalId(dateTime), new Period[0])) {
-            if (!instant.isBefore(period.start) && instant.isBefore(period.end)) {
-                return period.metaZone;
-            }
-        }
-        return null;
-    }
-
-    /**
-     * The time that a time zone has the names of a group of zones.
+     * The name that {@code Date.prototype.toString} has for a time zone. As in V8, it is the one that the time zone has
+     * today, whenever the date is.
      *
-     * @param metaZone
-     *            the group
-     * @param start
-     *            the first time
-     * @param end
-     *            the time after the last one
+     * @param zone
+     *            the time zone
+     * @param instant
+     *            the date, which decides between the standard time and the summer time
+     * @return the long English name
      */
-    private record Period(String metaZone, Instant start, Instant end) {
+    public static String currentName(ZoneId zone, Instant instant) {
+        DateZoneNames names = new DateZoneNames(Locale.US, null);
+        String id = ZoneGroups.canonicalId(zone);
+        ZoneRules rules = zone.getRules();
+        boolean summer = isDaylightSavings(rules, instant);
+        Instant now = Instant.now();
+        String name = names.specificName(id, ZoneGroups.group(id, now), summer ? "ld" : "ls");
+        if (name != null) {
+            return name;
+        }
+        int seconds = rules.getStandardOffset(now).getTotalSeconds();
+        if (summer && hasDaylightSavings(rules, now)) {
+            seconds += (int) rules.getDaylightSavings(instant).toSeconds();
+        }
+        return names.offset(seconds, false);
+    }
+
+    /** Whether it is summer time, or the summer time ended or begins within half a year. */
+    private static boolean hasDaylightSavings(ZoneRules rules, Instant instant) {
+        return isDaylightSavings(rules, instant)
+                || hasDaylightSavings(rules, instant, rules.previousTransition(instant.plusNanos(1)),
+                        instant.minus(DAYLIGHT_SAVINGS_RANGE))
+                || hasDaylightSavings(rules, instant, rules.nextTransition(instant),
+                        instant.plus(DAYLIGHT_SAVINGS_RANGE));
+    }
+
+    /**
+     * Whether it is summer time before or after the nearest transition. When the standard time becomes what the summer
+     * time was, there is no transition, but the two sides of the time until the next one or until the limit differ.
+     */
+    private static boolean hasDaylightSavings(ZoneRules rules, Instant instant, ZoneOffsetTransition transition,
+            Instant limit) {
+        Instant time = transition == null ? null : transition.getInstant();
+        return time == null || Duration.between(instant, time).abs().compareTo(DAYLIGHT_SAVINGS_RANGE) >= 0
+                ? isDaylightSavings(rules, limit)
+                : isDaylightSavings(rules, time) || isDaylightSavings(rules, time.minusNanos(1));
+    }
+
+    /** Whether another time zone has the same standard time and summer time when its clocks show the date. */
+    private static boolean hasTimeOf(ZonedDateTime dateTime, String zone) {
+        ZoneRules rules = ZoneId.of(zone).getRules();
+        LocalDateTime local = dateTime.toLocalDateTime();
+        ZoneOffsetTransition transition = rules.getTransition(local);
+        Instant instant = transition == null
+                ? local.toInstant(rules.getOffset(local))
+                : transition.isOverlap() ? transition.getInstant() : transition.getInstant().minusNanos(1);
+        return rules.getOffset(instant).equals(dateTime.getOffset()) && rules.getStandardOffset(instant)
+                .equals(dateTime.getZone().getRules().getStandardOffset(dateTime.toInstant()));
+    }
+
+    /**
+     * Whether it is summer time. A summer time without an end is the standard time: Java has one in Namibia since 2017,
+     * when the country made its summer time the standard time.
+     */
+    private static boolean isDaylightSavings(ZoneRules rules, Instant instant) {
+        return rules.isDaylightSavings(instant) && (rules.nextTransition(instant) != null
+                || !rules.isDaylightSavings(instant.plus(DAYLIGHT_SAVINGS_RANGE.multipliedBy(200))));
     }
 }

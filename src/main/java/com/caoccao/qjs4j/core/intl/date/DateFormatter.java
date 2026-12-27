@@ -329,7 +329,7 @@ public final class DateFormatter {
     private String zoneName(ZonedDateTime dateTime, char field, int width) {
         DateZoneNames names = zoneNames;
         if (names == null) {
-            names = new DateZoneNames(locale.locale, locale.texts, locale.numberingSystem);
+            names = new DateZoneNames(locale.locale, locale.numberingSystem);
             zoneNames = names;
         }
         return names.name(dateTime, field, width);

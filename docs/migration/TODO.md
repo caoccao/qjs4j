@@ -57,8 +57,9 @@ deliberate limit.
 
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
 - `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
-  German, Japanese, Chinese and French. The long names of time zones are those of the JDK, whose CLDR
-  version differs from that of V8.
+  German, Japanese, Chinese and French.
+- `Intl`: `DisplayNames` has the names of the JDK, whose CLDR version differs from that of V8, and a few hundred
+  withdrawn codes of languages and regions, such as `RH`, are not replaced by the present ones.
 - `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
   currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
   of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than
@@ -84,6 +85,11 @@ deliberate limit.
   hours of an earlier call.
 - `Intl.DateTimeFormat` writes Hebrew numerals in Hebrew dates of the Hebrew calendar. The V8 of Chrome and Javet has no
   data for them and gives texts such as `57790927 12:00 AM`.
+- The time zone data of the JDK decides when a time zone has summer time. V8 has it in Punta Arenas all year round. For
+  dates before 1970, `Date.prototype.toString` names the time that applied, where V8 names that of a similar year.
+- The names of time zones are in Cyrillic letters in `sr-Cyrl-ME`, where V8 has Latin ones.
+- `Intl.Locale.prototype.maximize` replaces `Zzzz` and `ZZ`. V8 misses that when the result is as long as the tag, as for
+  `de-Zzzz-ZZ`.
 - `resolvedOptions` of `Intl.DateTimeFormat` has the year of a Chinese or Korean date, and no fields for letters in the
   quoted texts of a pattern. V8 leaves the year out, and reports an `hour` for the `h` in such a text.
 - `resolvedOptions` of `Intl.Collator` calls the usual collation of Chinese `default`, as the specification has it, where

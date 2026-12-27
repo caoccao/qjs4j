@@ -165,3 +165,34 @@ def by_value(tree, describe):
 def constant(comment, name, lines):
     return '    /** ' + comment + ' */\n    static final String[] ' + name + ' = {\n' \
         + ',\n'.join('            ' + quote(line) for line in lines) + '};\n'
+
+
+def groups(values):
+    """Lines with a value and the names that have it."""
+    result = {}
+    for name, value in values:
+        result.setdefault(value, []).append(name)
+    return [value + '\t' + ' '.join(names) for value, names in result.items()]
+
+
+def method(comment, parameter, cases, other, name='numbers'):
+    """A method with a text for each value, which Java only loads when it is asked for."""
+    return '    /** ' + comment + ' */\n    static String ' + name + '(' + parameter + ') {\n        return switch (' \
+        + parameter.split()[1] + ') {\n' \
+        + ''.join('            case %s -> %s;\n' % (key, quote(text)) for key, text in cases) \
+        + '            default -> ' + other + ';\n        };\n    }\n'
+
+
+def locale_method(comment, texts):
+    """A method with a text for each locale. The texts are in classes by the first letter of the locales, so that Java
+    loads only a small part of them."""
+    letters = {}
+    for locale, text in texts.items():
+        letters.setdefault(locale[0], []).append((quote(locale), text))
+    parts = sorted(letters.items())
+    return '    /** ' + comment + ' */\n    static String names(String locale) {\n        return switch (locale.charAt(0)) {\n' \
+        + ''.join("            case '%s' -> %s.names(locale);\n" % (letter, letter.upper()) for letter, _ in parts) \
+        + '            default -> "";\n        };\n    }\n' \
+        + ''.join('\n    private static final class ' + letter.upper() + ' {\n'
+                  + method('The names of the locales with this letter.', 'String locale', cases, '""', 'names') + '    }\n'
+                  for letter, cases in parts)
