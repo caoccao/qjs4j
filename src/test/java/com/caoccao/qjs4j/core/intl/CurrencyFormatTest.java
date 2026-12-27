@@ -65,7 +65,7 @@ public class CurrencyFormatTest extends BaseJavetTest {
     public void testNames() {
         assertStringWithJavet(
                 """
-                        ['en', 'de', 'fr', 'ja', 'zh', 'ru', 'pl', 'cs', 'ar', 'lt', 'he', 'ro', 'es-MX', 'pt-PT', 'en-AU', 'sw', 'fr-CA'].flatMap((locale) => ['USD', 'EUR', 'SEK', 'DEM', 'XYZ'].map((currency) =>
+                        ['en', 'de', 'fr', 'ja', 'zh', 'ru', 'pl', 'cs', 'ar', 'lt', 'he', 'ro', 'es-MX', 'pt-PT', 'en-AU', 'sw', 'fr-CA'].flatMap((locale) => ['USD', 'EUR', 'SEK', 'XYZ'].map((currency) =>
                           [0, 1, 2, 5, 21, 1.5, -1, 123456].map((value) => new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'name' }).formatToParts(value).find((part) => part.type === 'currency').value).join('|'))).join('\\n');""",
                 """
                         ['en', 'de', 'fr', 'ja', 'zh', 'ro', 'es-MX', 'sw', 'fr-CA'].flatMap((locale) => [1, 2, 20.5].map((value) =>
@@ -78,11 +78,15 @@ public class CurrencyFormatTest extends BaseJavetTest {
 
     @Test
     public void testNamesWhereV8HasNone() {
-        // V8 leaves out the data of Icelandic. Java has the names of its currencies, but no plural forms.
+        // The V8 of the tests leaves out the names of Icelandic and of former currencies. These are those of Node.js.
         assertEvalString(
                 """
                         ['ISK', 'XYZ'].map((currency) => new Intl.NumberFormat('is', { style: 'currency', currency, currencyDisplay: 'name' }).format(2)).join('|');""",
-                "2 \u00EDslensk kr\u00F3na|2,00 XYZ");
+                "2 \u00EDslenskar kr\u00F3nur|2,00 XYZ");
+        assertEvalString(
+                """
+                        ['en', 'de', 'pl'].map((locale) => [1, 2, 5].map((value) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'DEM', currencyDisplay: 'name', maximumFractionDigits: 0 }).format(value)).join()).join('|');""",
+                "1 German mark,2 German marks,5 German marks|1 Deutsche Mark,2 Deutsche Mark,5 Deutsche Mark|1 marka niemiecka,2 marki niemieckie,5 marek niemieckich");
     }
 
     @Test
@@ -178,5 +182,18 @@ public class CurrencyFormatTest extends BaseJavetTest {
                         ['CHF', 'USD', 'XYZ'].flatMap((currency) => [2, -2].map((value) =>
                           new Intl.NumberFormat('km', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value))).join('|');""",
                 "2\u00A0CHF|-2\u00A0CHF|2$|-2$|2\u00A0XYZ|-2\u00A0XYZ");
+    }
+
+    @Test
+    public void testSupportedCurrencies() {
+        // These are all currencies that have a name. V8 has the names of those in use only.
+        assertEvalString(
+                """
+                        const names = new Intl.DisplayNames('en', { type: 'currency', fallback: 'none' });
+                        const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'];
+                        const named = letters.flatMap((first) => letters.flatMap((second) => letters.map((third) => first + second + third))).filter((currency) => names.of(currency));
+                        const supported = Intl.supportedValuesOf('currency');
+                        [supported.join() === named.join(), supported.length > 300, ['USD', 'XCG', 'DEM', 'AYM'].map((currency) => supported.includes(currency))].join();""",
+                "true,true,true,true,true,false");
     }
 }

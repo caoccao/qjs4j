@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.intl.date;
 
+import com.caoccao.qjs4j.core.intl.CodeNames;
 import com.caoccao.qjs4j.core.intl.LocaleDataCache;
 import com.caoccao.qjs4j.core.intl.LocaleInheritance;
 
@@ -25,7 +26,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Function;
 
 /** The names that a locale has for time zones, for groups of them and for their regions. */
 final class ZoneTexts {
@@ -37,22 +37,16 @@ final class ZoneTexts {
     private static final Map<String, String[]> NAMES = new ConcurrentHashMap<>();
     /** In place of a name that a locale does not take from the one it inherits from. */
     private static final String NO_NAME = "\u2205\u2205\u2205";
-    /** The names of regions that each locale has itself. */
-    private static final Map<String, String[]> REGION_NAMES = new ConcurrentHashMap<>();
-    private static final Map<String, Integer> REGIONS = new HashMap<>();
     static {
         for (String name : ZoneData.NAMED.split(" ")) {
             NAMED.put(name, NAMED.size());
         }
-        for (String line : ZoneData.REGIONS) {
-            REGIONS.put(line.substring(0, line.indexOf(' ')), REGIONS.size());
-        }
     }
     private final Map<String, Optional<String>> found = new ConcurrentHashMap<>();
-    private final List<String> locales;
+    private final Locale locale;
 
     private ZoneTexts(Locale locale) {
-        locales = LocaleInheritance.chain(locale);
+        this.locale = locale;
     }
 
     /**
@@ -80,19 +74,13 @@ final class ZoneTexts {
      * @return the name, or the region if there is none
      */
     String region(String region) {
-        int line = REGIONS.get(region);
-        for (String locale : locales) {
-            String name = line(REGION_NAMES, locale, ZoneRegionNameData::names, line);
-            if (!name.isEmpty()) {
-                return name;
-            }
-        }
-        return region;
+        String name = CodeNames.REGIONS.find(locale, region);
+        return name == null ? region : name;
     }
 
     private Optional<String> search(int line, int kind) {
-        for (String locale : locales) {
-            String[] names = line(NAMES, locale, ZoneNameData::names, line).split("\t");
+        for (String name : LocaleInheritance.chain(locale)) {
+            String[] names = line(name, line).split("\t");
             if (kind < names.length && !names[kind].isEmpty()) {
                 return names[kind].equals(NO_NAME) ? Optional.empty() : Optional.of(names[kind]);
             }
@@ -101,8 +89,8 @@ final class ZoneTexts {
     }
 
     /** A line of the text that a locale has itself, which is empty if the locale inherits it. */
-    private static String line(Map<String, String[]> texts, String locale, Function<String, String> data, int number) {
-        String[] lines = texts.computeIfAbsent(locale, key -> data.apply(key).split("\n"));
+    private static String line(String locale, int number) {
+        String[] lines = NAMES.computeIfAbsent(locale, key -> ZoneNameData.names(key).split("\n"));
         return number < lines.length ? lines[number] : "";
     }
 

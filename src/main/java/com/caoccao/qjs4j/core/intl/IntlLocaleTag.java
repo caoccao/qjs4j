@@ -25,238 +25,100 @@ public final class IntlLocaleTag {
     private IntlLocaleTag() {
     }
 
-    private static String appendFields(StringJoiner result, Map<String, String> fields) {
-        for (Map.Entry<String, String> field : fields.entrySet()) {
-            result.add(field.getKey());
-            if (!field.getValue().isEmpty()) {
-                result.add(field.getValue());
-            }
-        }
-        return result.toString();
-    }
-
-    private static int appendTransformLanguage(String[] parts, StringJoiner result) {
-        int i = 0;
-        if (!isTransformFieldKey(parts[i])) {
-            String language = switch (parts[i++]) {
-                case "iw" -> "he";
-                case "in" -> "id";
-                case "ji" -> "yi";
-                default -> parts[0];
-            };
-            result.add(IntlLocaleAliases.language(language));
-            if (i < parts.length && isValidScriptSubtag(parts[i])) {
-                result.add(parts[i++]);
-            }
-            if (i < parts.length && isValidRegionSubtag(parts[i])) {
-                result.add(parts[i++]);
-            }
-            int variants = i;
-            while (i < parts.length && hasVariantShape(parts[i])) {
-                i++;
-            }
-            Arrays.sort(parts, variants, i);
-            for (int j = variants; j < i; j++) {
-                result.add(parts[j]);
-            }
-        }
-        return i;
-    }
-
-    /**
-     * Apply CLDR canonicalization to a tag that has already been through Java's Locale processing.
-     */
-    private static String applyCLDRCanonicalization(String tag) {
-        // Parse the tag into components
-        List<String> parts = Arrays.asList(tag.split("-"));
-        if (parts.isEmpty()) {
-            return tag;
-        }
-
-        // Find boundary indices for different subtag types
-        String originalLanguage = parts.get(0).toLowerCase(Locale.ROOT);
-        String language = IntlLocaleAliases.language(originalLanguage);
-        int idx = 1;
-        String script = "";
-        String region = "";
-        List<String> variants = new ArrayList<>();
-        Map<Character, String> extensions = new TreeMap<>();
-
-        // Check for sign language prefix mappings first (sgn-XX → replacement)
-        if (originalLanguage.equals("sgn") && idx < parts.size()) {
-            String signKey = "sgn-" + parts.get(idx).toLowerCase(Locale.ROOT);
-            String replacement = null;
-            if (idx + 1 < parts.size()) {
-                replacement = IntlLocaleAliases
-                        .signLanguage(signKey + "-" + parts.get(idx + 1).toLowerCase(Locale.ROOT));
-            }
-            if (replacement == null) {
-                replacement = IntlLocaleAliases.signLanguage(signKey);
-            }
-            if (replacement != null) {
-                return replacement;
-            }
-        }
-
-        // Parse script (4 alpha letters, title case after Java processing)
-        if (idx < parts.size() && isValidScriptSubtag(parts.get(idx))) {
-            script = parts.get(idx);
-            idx++;
-        }
-
-        // For complex language aliases: add script if not already present
-        if (script.isEmpty() && originalLanguage.equals("sh")) {
-            script = "Latn";
-        }
-
-        // Parse region (2 alpha or 3 digits)
-        if (idx < parts.size()) {
-            String p = parts.get(idx);
-            if (isValidRegionSubtag(p)) {
-                region = p.toUpperCase(Locale.ROOT);
-                idx++;
-            }
-        }
-
-        // For complex language aliases: add region if not already present
-        if (region.isEmpty() && originalLanguage.equals("cnr")) {
-            region = "ME";
-        }
-        region = IntlLocaleAliases.region(region, language, script);
-
-        // Parse variants
-        while (idx < parts.size()) {
-            String p = parts.get(idx);
-            if (!hasVariantShape(p)) {
-                break;
-            }
-            String lowerVariant = p.toLowerCase(Locale.ROOT);
-            // Check variant-to-language mappings (e.g., hy-arevela → hy, hy-arevmda → hyw)
-            String variantLanguage = IntlLocaleAliases.variantLanguage(lowerVariant);
-            if (variantLanguage != null) {
-                language = variantLanguage;
-            } else {
-                variants.add(lowerVariant.equals("heploc") ? "alalc97" : lowerVariant);
-            }
-            idx++;
-        }
-
-        // When heploc → alalc97, remove the companion hepburn variant
-        if (variants.contains("alalc97")) {
-            variants.remove("hepburn");
-        }
-
-        // Sort variants alphabetically per CLDR canonicalization
-        variants.sort(String.CASE_INSENSITIVE_ORDER);
-
-        // Parse extensions
-        while (idx < parts.size()) {
-            String p = parts.get(idx);
-            if (p.length() == 1 && !p.equalsIgnoreCase("x")) {
-                char singleton = p.toLowerCase(Locale.ROOT).charAt(0);
-                StringBuilder extValue = new StringBuilder();
-                idx++;
-                while (idx < parts.size() && parts.get(idx).length() > 1) {
-                    if (extValue.length() > 0) {
-                        extValue.append("-");
-                    }
-                    extValue.append(parts.get(idx).toLowerCase(Locale.ROOT));
-                    idx++;
-                }
-                String value = extValue.toString();
-                extensions.put(singleton,
-                        singleton == 'u' || singleton == 't' ? canonicalizeExtension(value, singleton) : value);
-            } else if (p.equalsIgnoreCase("x")) {
-                // Private use
-                StringBuilder privateUse = new StringBuilder("x");
-                idx++;
-                while (idx < parts.size()) {
-                    privateUse.append("-").append(parts.get(idx));
-                    idx++;
-                }
-                extensions.put('x', privateUse.toString());
-            } else {
-                idx++;
-            }
-        }
-
-        // Reconstruct the tag
-        StringBuilder result = new StringBuilder(language);
-        if (!script.isEmpty()) {
-            // Title case for script
-            result.append("-").append(Character.toUpperCase(script.charAt(0)))
-                    .append(script.substring(1).toLowerCase(Locale.ROOT));
-        }
-        if (!region.isEmpty()) {
-            result.append("-").append(region.toUpperCase(Locale.ROOT));
-        }
-        for (String variant : variants) {
-            result.append("-").append(variant);
-        }
-        // Extensions in singleton order
-        for (Map.Entry<Character, String> entry : extensions.entrySet()) {
-            char singleton = entry.getKey();
-            String extValue = entry.getValue();
-            if (singleton == 'x') {
-                result.append("-").append(extValue);
-            } else {
-                result.append("-").append(singleton);
-                if (!extValue.isEmpty()) {
-                    result.append("-").append(extValue);
-                }
-            }
-        }
-
-        return result.toString();
-    }
-
-    /**
-     * Canonicalize a Unicode or transform extension, ordering its fields and applying CLDR value aliases.
-     */
-    private static String canonicalizeExtension(String value, char singleton) {
-        if (value.isEmpty()) {
-            return value;
-        }
-        String[] parts = value.split("-");
+    private static String canonicalizeExtension(String[] parts, int start, int end) {
         StringJoiner result = new StringJoiner("-");
-        boolean transform = singleton == 't';
-        int i = 0;
-        if (transform) {
-            i = appendTransformLanguage(parts, result);
-        } else {
-            while (i < parts.length && parts[i].length() != 2) {
-                result.add(parts[i++]);
+        String singleton = parts[start++];
+        result.add(singleton);
+        boolean transform = singleton.equals("t");
+        if (!transform && !singleton.equals("u")) {
+            while (start < end) {
+                result.add(parts[start++]);
             }
+            return result.toString();
+        }
+        int fieldStart = start;
+        while (fieldStart < end
+                && !(transform ? isTransformFieldKey(parts[fieldStart]) : parts[fieldStart].length() == 2)) {
+            fieldStart++;
+        }
+        List<String> beforeFields = Arrays.asList(parts).subList(start, fieldStart);
+        if (transform && !beforeFields.isEmpty()) {
+            LanguageId source = new LanguageId(beforeFields);
+            source.canonicalize();
+            result.add(source.toString().toLowerCase(Locale.ROOT));
+        } else {
+            new TreeSet<>(beforeFields).forEach(result::add);
+        }
+        if (transform) {
+            transformFields(parts, fieldStart, end).stream().sorted().forEach(field -> {
+                String key = field.substring(0, 2);
+                result.add(key).add(IntlLocaleAliases.value(key, field.substring(3)));
+            });
+            return result.toString();
         }
         Map<String, String> fields = new TreeMap<>();
-        readFields(parts, i, parts.length, fields, transform);
-        if (!transform) {
-            fields.replaceAll(IntlLocaleAliases::unicodeValue);
-        }
-        return appendFields(result, fields);
+        readFields(parts, fieldStart, end, fields);
+        fields.forEach((key, value) -> {
+            String canonical = IntlLocaleAliases.value(key, value);
+            result.add(key);
+            if (!canonical.isEmpty() && !canonical.equals("true")) {
+                result.add(canonical);
+            }
+        });
+        return result.toString();
     }
 
     /**
-     * Canonicalize a locale tag string per ECMA-402 CanonicalizeUnicodeLocaleId. Applies CLDR language/region/variant
-     * aliases, sorts variants, and canonicalizes extensions.
+     * The canonical form of a locale identifier: CanonicalizeUnicodeLocaleId of ECMA-402.
+     *
+     * @param localeTag
+     *            the locale identifier
+     * @return the canonical form, with the present codes of withdrawn languages and regions, and with the variants,
+     *         extensions and their fields in alphabetical order
+     * @throws IllegalArgumentException
+     *             if the locale identifier is not valid
      */
     static String canonicalizeLocaleTag(String localeTag) {
-        // First, let Java parse and normalize basic structure (case normalization, grandfathered tag mapping)
-        Locale locale = parseLocaleTag(localeTag);
-        String javaTag = locale.toLanguageTag();
-
-        // Java omits "und" prefix for undetermined language with only extensions/private-use,
-        // producing "x-private" instead of "und-x-private". Fix this.
-        if (locale.getLanguage().isEmpty() && javaTag.startsWith("x-")) {
-            javaTag = "und-" + javaTag;
+        validate(localeTag);
+        String[] parts = localeTag.toLowerCase(Locale.ROOT).split("-");
+        int end = endOfLanguageId(parts, 0, parts.length, localeTag, false);
+        LanguageId languageId = new LanguageId(Arrays.asList(parts).subList(0, end));
+        languageId.canonicalize();
+        StringBuilder result = new StringBuilder(languageId.toString());
+        Map<String, String> extensions = new TreeMap<>();
+        while (end < parts.length && !parts[end].equals("x")) {
+            int start = end;
+            end = endOfExtension(parts, start + 1);
+            extensions.put(parts[start], canonicalizeExtension(parts, start, end));
         }
+        for (String extension : extensions.values()) {
+            result.append('-').append(extension);
+        }
+        // The private use subtags are always the last ones.
+        for (; end < parts.length; end++) {
+            result.append('-').append(parts[end]);
+        }
+        return result.toString();
+    }
 
-        // Strip private-use suffixes that Java adds for grandfathered tags
-        // e.g. "xtg-x-cel-gaulish" → "xtg", "en-GB-x-oed" → needs special handling
-        javaTag = stripJavaGrandfatheredPrivateUse(localeTag, javaTag);
-
-        // Now parse and canonicalize the tag further
-        return applyCLDRCanonicalization(javaTag);
+    /**
+     * The canonical form of a language identifier.
+     *
+     * @param tag
+     *            the language identifier
+     * @return the canonical form
+     * @throws IllegalArgumentException
+     *             if the language identifier is not valid or has an extension
+     */
+    static LanguageId canonicalLanguageId(String tag) {
+        validate(tag);
+        String[] parts = tag.split("-");
+        if (endOfLanguageId(parts, 0, parts.length, tag, false) < parts.length) {
+            throw new IllegalArgumentException("Invalid language: " + tag);
+        }
+        LanguageId languageId = new LanguageId(Arrays.asList(parts));
+        languageId.canonicalize();
+        return languageId;
     }
 
     private static int endOfExtension(String[] parts, int start) {
@@ -317,6 +179,15 @@ public final class IntlLocaleTag {
         for (int i = 0; i < subtag.length(); i++) {
             char c = subtag.charAt(i);
             if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAsciiAlphanumeric(String subtag) {
+        for (int i = 0; i < subtag.length(); i++) {
+            if (!Ascii.isLetterOrDigit(subtag.charAt(i))) {
                 return false;
             }
         }
@@ -390,24 +261,6 @@ public final class IntlLocaleTag {
         return true;
     }
 
-    static Locale parseLocaleTag(String localeTag) {
-        if (localeTag == null) {
-            throw new IllegalArgumentException("Invalid language tag: null");
-        }
-        // Tags with leading/trailing whitespace or internal whitespace are invalid
-        if (localeTag.isEmpty() || !localeTag.equals(localeTag.strip())) {
-            throw new IllegalArgumentException("Invalid language tag: " + localeTag);
-        }
-        String normalizedTag = localeTag;
-        // Additional BCP 47 structural validation that Java's Locale.Builder doesn't enforce
-        validateBcp47Structure(normalizedTag);
-        try {
-            return new Locale.Builder().setLanguageTag(normalizedTag).build();
-        } catch (IllformedLocaleException e) {
-            throw new IllegalArgumentException("Invalid language tag: " + localeTag, e);
-        }
-    }
-
     /**
      * Parse Unicode extension keys and attributes from a BCP 47 locale tag. Attributes (3-8 alphanum subtags before any
      * 2-char key) are stored under the special key "_attr" as a sorted hyphen-separated string.
@@ -432,22 +285,22 @@ public final class IntlLocaleTag {
                     Arrays.sort(parts, start, i);
                     extensions.put("_attr", String.join("-", Arrays.asList(parts).subList(start, i)));
                 }
-                readFields(parts, i, end, extensions, false);
+                readFields(parts, i, end, extensions);
                 break;
             }
         }
         return extensions;
     }
 
-    private static void readFields(String[] parts, int start, int end, Map<String, String> fields, boolean transform) {
+    /** Read the fields of the extension u. If one is there twice, only the first one counts. */
+    private static void readFields(String[] parts, int start, int end, Map<String, String> fields) {
         while (start < end) {
             String key = parts[start++];
             StringJoiner value = new StringJoiner("-");
-            while (start < end && (transform ? !isTransformFieldKey(parts[start]) : parts[start].length() != 2)) {
+            while (start < end && parts[start].length() != 2) {
                 value.add(parts[start++]);
             }
-            String field = value.toString();
-            fields.put(key, transform && key.equals("m0") && field.equals("names") ? "prprname" : field);
+            fields.putIfAbsent(key, value.toString());
         }
     }
 
@@ -463,60 +316,87 @@ public final class IntlLocaleTag {
     }
 
     /**
-     * Fix Java's handling of grandfathered tags that add unnecessary -x- private use.
-     */
-    private static String stripJavaGrandfatheredPrivateUse(String originalTag, String javaTag) {
-        String original = originalTag.toLowerCase(Locale.ROOT);
-        if ("zh-guoyu".equals(original)) {
-            return "zh";
-        }
-        int privateUse = javaTag.indexOf("-x-");
-        if (privateUse >= 0 && ("cel-gaulish".equals(original) || "zh-min".equals(original))) {
-            return javaTag.substring(0, privateUse);
-        }
-        return javaTag;
-    }
-
-    /**
      * Strip unicode extension subtags from a locale tag.
      */
     static Locale stripUnicodeExtensions(Locale locale) {
         String tag = locale.toLanguageTag();
+        String stripped = stripUnicodeExtensions(tag);
+        return stripped.length() == tag.length() ? locale : Locale.forLanguageTag(stripped);
+    }
+
+    static String stripUnicodeExtensions(String tag) {
         int start = tag.indexOf("-u-");
         int privateUse = tag.indexOf("-x-");
         if (start < 0 || privateUse >= 0 && privateUse < start || tag.startsWith("x-")) {
-            return locale;
+            return tag;
         }
-        int end = extensionOffset(tag, start + 2);
-        return Locale.forLanguageTag(tag.substring(0, start) + tag.substring(end));
+        return tag.substring(0, start) + tag.substring(extensionOffset(tag, start + 2));
     }
 
     /**
-     * Validate BCP 47 structural constraints not enforced by Java's Locale.Builder. - 4+ letter primary language
-     * subtags cannot be followed by extlang subtags - Variant subtags must not be duplicated - Extension singletons
-     * must not be duplicated
+     * The part of a locale identifier that decides which locale a service uses: the language identifier and the
+     * extension with the preferences of the user.
+     *
+     * @param tag
+     *            the canonical locale identifier
+     * @return the locale
      */
-    private static void validateBcp47Structure(String tag) {
-        String[] parts = tag.split("-");
-        if (parts.length == 0 || !isValidLanguageSubtag(parts[0])) {
+    static Locale toServiceLocale(String tag) {
+        String base = stripExtensions(tag);
+        String withoutPreferences = stripUnicodeExtensions(tag);
+        int start = tag.indexOf("-u-");
+        return Locale.forLanguageTag(withoutPreferences.length() == tag.length()
+                ? base
+                : base + tag.substring(start, start + tag.length() - withoutPreferences.length()));
+    }
+
+    /** The fields of the extension t, each one with its key and its value. */
+    private static List<String> transformFields(String[] parts, int start, int end) {
+        List<String> fields = new ArrayList<>();
+        while (start < end) {
+            int next = start + 1;
+            while (next < end && !isTransformFieldKey(parts[next])) {
+                next++;
+            }
+            fields.add(String.join("-", Arrays.asList(parts).subList(start, next)));
+            start = next;
+        }
+        return fields;
+    }
+
+    /**
+     * Check a locale identifier: IsStructurallyValidLanguageTag of ECMA-402. A variant or an extension must not be
+     * there twice.
+     *
+     * @param tag
+     *            the locale identifier
+     * @throws IllegalArgumentException
+     *             if the locale identifier is not valid
+     */
+    private static void validate(String tag) {
+        String[] parts = tag.split("-", -1);
+        for (String part : parts) {
+            if (part.isEmpty() || part.length() > 8 || !isAsciiAlphanumeric(part)) {
+                throw new IllegalArgumentException("Invalid language tag: " + tag);
+            }
+        }
+        if (!isValidLanguageSubtag(parts[0])) {
             throw new IllegalArgumentException("Invalid language tag: " + tag);
         }
         int index = endOfLanguageId(parts, 0, parts.length, tag, false);
         Set<Character> singletons = new HashSet<>();
         while (index < parts.length) {
             String part = parts[index++];
-            if (part.length() != 1 || !Ascii.isLetterOrDigit(part.charAt(0))) {
+            if (part.length() != 1) {
                 throw new IllegalArgumentException("Invalid language tag: " + tag);
             }
             char singleton = Character.toLowerCase(part.charAt(0));
-            if (singleton == 'x') {
-                break; // Locale.Builder checks the remaining private-use subtags.
-            }
             if (!singletons.add(singleton)) {
                 throw new IllegalArgumentException(
                         "Invalid language tag: duplicate extension singleton '" + singleton + "': " + tag);
             }
-            int end = endOfExtension(parts, index);
+            // Any other subtags can follow the one for private use.
+            int end = singleton == 'x' ? parts.length : endOfExtension(parts, index);
             if (end == index) {
                 throw new IllegalArgumentException("Invalid language tag: extension singleton without value: " + tag);
             }

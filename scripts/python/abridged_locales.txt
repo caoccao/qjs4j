@@ -853,11 +853,23 @@ ku{
         era{
             dn{"çax"}
         }
+        era-narrow{
+            dn{"çax"}
+        }
+        era-short{
+            dn{"çax"}
+        }
         hour{
             dn{"saet"}
         }
+        hour-short{
+            dn{"sa."}
+        }
         minute{
             dn{"deqîqe"}
+        }
+        minute-short{
+            dn{"dq."}
         }
         month{
             dn{"meh"}
@@ -865,11 +877,23 @@ ku{
         quarter{
             dn{"çaryek"}
         }
+        quarter-short{
+            dn{"çrk."}
+        }
         second{
             dn{"sanîye"}
         }
+        second-short{
+            dn{"sn."}
+        }
         week{
             dn{"hefte"}
+        }
+        week-narrow{
+            dn{"hf"}
+        }
+        week-short{
+            dn{"hf."}
         }
         weekOfMonth{
             dn{"hefteya mehê"}
@@ -885,6 +909,9 @@ ku{
         }
         zone{
             dn{"qada saetê"}
+        }
+        zone-short{
+            dn{"qad"}
         }
     }
     NumberElements{
@@ -1643,6 +1670,9 @@ tg{
         dayOfYear{
             dn{"рӯзи сол"}
         }
+        dayOfYear-short{
+            dn{"рӯзи с."}
+        }
         dayperiod{
             dn{"субҳ/бегоҳ"}
         }
@@ -1652,32 +1682,62 @@ tg{
         hour{
             dn{"соат"}
         }
+        hour-short{
+            dn{"ст."}
+        }
         minute{
             dn{"дақиқа"}
+        }
+        minute-short{
+            dn{"дақ."}
         }
         month{
             dn{"моҳ"}
         }
+        month-short{
+            dn{"м."}
+        }
         quarter{
             dn{"чоряк"}
+        }
+        quarter-short{
+            dn{"чр."}
         }
         second{
             dn{"сония"}
         }
+        second-short{
+            dn{"сон."}
+        }
         week{
             dn{"ҳафта"}
+        }
+        week-short{
+            dn{"ҳ."}
         }
         weekOfMonth{
             dn{"ҳафтаи моҳ"}
         }
+        weekOfMonth-short{
+            dn{"ҳ. м."}
+        }
         weekday{
             dn{"рӯзи ҳафта"}
+        }
+        weekday-short{
+            dn{"рӯзи ҳ."}
         }
         weekdayOfMonth{
             dn{"рӯзи ҳафтаи моҳ"}
         }
+        weekdayOfMonth-short{
+            dn{"рӯзи ҳ. м."}
+        }
         year{
             dn{"сол"}
+        }
+        year-short{
+            dn{"с."}
         }
         zone{
             dn{"минтақаи вақт"}

@@ -25,6 +25,10 @@ import java.util.regex.Pattern;
  * Locale resolution and option access shared by Intl constructors.
  */
 final class IntlFormatOptions {
+    /** The services that ignore the preferences in the extension u of a locale identifier. */
+    private static final Set<String> SERVICES_WITHOUT_PREFERENCES = Set.of("DisplayNames", "ListFormat", "PluralRules",
+            "Segmenter");
+
     /**
      * Supported numbering systems with simple digit mappings (per ECMA-402 Table 10). Used by
      * supportedValuesOf("numberingSystem") and validated in constructors.
@@ -77,7 +81,13 @@ final class IntlFormatOptions {
                 return null;
             }
             Locale locale = IntlBuiltins.resolveLocale(context, args, 0);
-            return context.hasPendingException() ? null : new ConstructorLocale(resolvedPrototype, locale);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            return new ConstructorLocale(resolvedPrototype,
+                    SERVICES_WITHOUT_PREFERENCES.contains(name)
+                            ? IntlLocaleTag.stripUnicodeExtensions(locale)
+                            : locale);
         }
 
         JSObject finish(JSObject instance) {

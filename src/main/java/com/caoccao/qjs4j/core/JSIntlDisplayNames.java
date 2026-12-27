@@ -16,32 +16,19 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.intl.DisplayNames;
 import com.caoccao.qjs4j.core.intl.IntlServiceObject;
 
-import java.util.Currency;
-import java.util.HashSet;
 import java.util.Locale;
-import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * Intl.DisplayNames instance object. Stores all resolved options per ECMA-402 §12.
  */
 public final class JSIntlDisplayNames extends IntlServiceObject {
-    private static final Pattern CALENDAR_KEY = Pattern.compile("^[a-zA-Z0-9]{3,8}(-[a-zA-Z0-9]{3,8})*$");
-    private static final Pattern CURRENCY_CODE = Pattern.compile("^[a-zA-Z]{3}$");
-    private static final Set<String> KNOWN_CALENDARS = Set.of("buddhist", "chinese", "coptic", "dangi", "ethioaa",
-            "ethiopic", "gregory", "hebrew", "indian", "islamic-civil", "islamic-tbla", "islamic-umalqura", "iso8601",
-            "japanese", "persian", "roc");
-    private static final Pattern LANGUAGE_SUBTAG = Pattern.compile("^[a-zA-Z]{2,3}$|^[a-zA-Z]{5,8}$");
     public static final String NAME = "Intl.DisplayNames";
-    private static final Pattern REGION_SUBTAG = Pattern.compile("^[a-zA-Z]{2}$|^[0-9]{3}$");
-    private static final Pattern SCRIPT_SUBTAG = Pattern.compile("^[a-zA-Z]{4}$");
-    private static final Set<String> VALID_DATE_TIME_FIELDS = Set.of("era", "year", "quarter", "month", "weekOfYear",
-            "weekday", "day", "dayPeriod", "hour", "minute", "second", "timeZoneName");
-    private static final Pattern VARIANT_SUBTAG = Pattern.compile("^[a-zA-Z0-9]{5,8}$|^[0-9][a-zA-Z0-9]{3}$");
     private final String fallback;
     private final String languageDisplay;
+    private final DisplayNames names;
     private final String style;
     private final String type;
 
@@ -52,6 +39,7 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         this.type = type;
         this.fallback = fallback;
         this.languageDisplay = languageDisplay;
+        names = new DisplayNames(locale, type, style, fallback, languageDisplay);
     }
 
     @Override
@@ -62,14 +50,6 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         if ("language".equals(getType())) {
             options.createDataProperty(JSPropertyKey.LANGUAGE_DISPLAY, new JSString(getLanguageDisplay()));
         }
-    }
-
-    private JSValue displayNameOrFallback(String name, String canonicalCode, String originalCode) {
-        return name.isEmpty() || name.equals(canonicalCode) ? fallbackName(originalCode) : new JSString(name);
-    }
-
-    private JSValue fallbackName(String code) {
-        return "none".equals(fallback) ? JSUndefined.INSTANCE : new JSString(code);
     }
 
     public String getFallback() {
@@ -93,169 +73,15 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
      * is "none" and no name found.
      */
     public JSValue of(JSContext context, String code) {
-        if (code == null || code.isEmpty()) {
+        if (code == null) {
             return context.rejectRangeError("invalid_argument");
         }
-        return switch (type) {
-            case "language" -> ofLanguage(context, code);
-            case "region" -> ofRegion(context, code);
-            case "script" -> ofScript(context, code);
-            case "currency" -> ofCurrency(context, code);
-            case "calendar" -> ofCalendar(context, code);
-            case "dateTimeField" -> ofDateTimeField(context, code);
-            default -> {
-                context.throwRangeError("invalid type: " + type);
-                yield null;
-            }
-        };
-    }
-
-    private JSValue ofCalendar(JSContext context, String code) {
-        if (!CALENDAR_KEY.matcher(code).matches()) {
-            return context.rejectRangeError("invalid_argument");
-        }
-        // Reject underscore separator
-        if (code.contains("_")) {
-            return context.rejectRangeError("invalid_argument");
-        }
-        String lowerCode = code.toLowerCase(Locale.ROOT);
-        if (KNOWN_CALENDARS.contains(lowerCode)) {
-            // Return display name for known calendars (using code as display name)
-            return new JSString(code);
-        }
-        return fallbackName(code);
-    }
-
-    private JSValue ofCurrency(JSContext context, String code) {
-        if (!CURRENCY_CODE.matcher(code).matches()) {
-            return context.rejectRangeError("invalid_argument");
-        }
+        String name;
         try {
-            Currency currency = Currency.getInstance(code.toUpperCase(Locale.ROOT));
-            String displayName = currency.getDisplayName(locale);
-            if (displayName.isEmpty()) {
-                displayName = code.toUpperCase(Locale.ROOT);
-            }
-            // Valid currency code → always return display name (even if it equals code)
-            return new JSString(displayName);
+            name = names.of(code);
         } catch (IllegalArgumentException e) {
-            return fallbackName(code);
-        }
-    }
-
-    private JSValue ofDateTimeField(JSContext context, String code) {
-        if (!VALID_DATE_TIME_FIELDS.contains(code)) {
             return context.rejectRangeError("invalid_argument");
         }
-        // dateTimeField display names not available via standard Java APIs, use fallback
-        return fallbackName(code);
-    }
-
-    private JSValue ofLanguage(JSContext context, String code) {
-        // Validate: must be a structurally valid unicode_language_id
-        // unicode_language_id = unicode_language_subtag ("-" unicode_script_subtag)? ("-" unicode_region_subtag)? ("-"
-        // unicode_variant_subtag)*
-        if (!isStructurallyValidLanguageTag(code)) {
-            return context.rejectRangeError("invalid_argument");
-        }
-        Locale codeLocale = Locale.forLanguageTag(code);
-        String displayName = codeLocale.getDisplayName(locale);
-        return displayNameOrFallback(displayName, code, code);
-    }
-
-    private JSValue ofRegion(JSContext context, String code) {
-        if (!REGION_SUBTAG.matcher(code).matches()) {
-            return context.rejectRangeError("invalid_argument");
-        }
-        String upperCode = code.toUpperCase(Locale.ROOT);
-        Locale regionLocale = new Locale.Builder().setRegion(upperCode).build();
-        String displayName = regionLocale.getDisplayCountry(locale);
-        return displayNameOrFallback(displayName, upperCode, code);
-    }
-
-    private JSValue ofScript(JSContext context, String code) {
-        if (!SCRIPT_SUBTAG.matcher(code).matches()) {
-            return context.rejectRangeError("invalid_argument");
-        }
-        String titleCode = code.substring(0, 1).toUpperCase(Locale.ROOT) + code.substring(1).toLowerCase(Locale.ROOT);
-        Locale scriptLocale = new Locale.Builder().setScript(titleCode).build();
-        String displayName = scriptLocale.getDisplayScript(locale);
-        return displayNameOrFallback(displayName, titleCode, code);
-    }
-
-    /**
-     * Validates code as a structurally valid unicode_language_id per ECMA-402. Format: language ("-" script)? ("-"
-     * region)? ("-" variant)* Rejects: "root", bare script subtags, singletons, underscore separators.
-     */
-    private static boolean isStructurallyValidLanguageTag(String code) {
-        if (code == null || code.isEmpty()) {
-            return false;
-        }
-        // Reject underscore separator
-        if (code.contains("_")) {
-            return false;
-        }
-        // Reject leading/trailing separator or consecutive separators
-        if (code.endsWith("-")) {
-            return false;
-        }
-        // Reject "root"
-        if ("root".equalsIgnoreCase(code)) {
-            return false;
-        }
-        String[] parts = code.split("-");
-        int index = 0;
-
-        // First part must be a language subtag
-        if (index >= parts.length) {
-            return false;
-        }
-        String languagePart = parts[index];
-        if (!LANGUAGE_SUBTAG.matcher(languagePart).matches()) {
-            return false;
-        }
-        index++;
-
-        // Optional script subtag (4 alpha)
-        boolean hasScript = false;
-        if (index < parts.length && SCRIPT_SUBTAG.matcher(parts[index]).matches()) {
-            hasScript = true;
-            index++;
-            // Reject duplicate script
-            if (index < parts.length && SCRIPT_SUBTAG.matcher(parts[index]).matches()) {
-                return false;
-            }
-        }
-
-        // Optional region subtag (2 alpha or 3 digit)
-        boolean hasRegion = false;
-        if (index < parts.length && REGION_SUBTAG.matcher(parts[index]).matches()) {
-            hasRegion = true;
-            index++;
-            // Reject duplicate region
-            if (index < parts.length && REGION_SUBTAG.matcher(parts[index]).matches()) {
-                return false;
-            }
-        }
-
-        // Optional variant subtags
-        Set<String> seenVariants = new HashSet<>();
-        while (index < parts.length) {
-            String part = parts[index];
-            if (VARIANT_SUBTAG.matcher(part).matches()) {
-                String normalized = part.toLowerCase(Locale.ROOT);
-                if (!seenVariants.add(normalized)) {
-                    return false; // Duplicate variant
-                }
-                index++;
-            } else if (part.length() == 1) {
-                // Singleton - not allowed in unicode_language_id
-                return false;
-            } else {
-                return false;
-            }
-        }
-
-        return true;
+        return name == null ? JSUndefined.INSTANCE : new JSString(name);
     }
 }

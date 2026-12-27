@@ -120,7 +120,7 @@ public abstract class IntlBuiltins {
         if ("islamic".equals(lowered) || "islamic-rgsa".equals(lowered)) {
             return "islamic-civil";
         }
-        return IntlLocaleAliases.calendar(lowered);
+        return IntlLocaleAliases.value("ca", lowered);
     }
 
     static String canonicalizeLocaleTag(String localeTag) {
@@ -271,22 +271,10 @@ public abstract class IntlBuiltins {
 
     public static JSValue createSegmenter(JSContext context, JSObject prototype, JSObject segmentsPrototype,
             JSValue[] args) {
-        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Segmenter");
-        if (context.hasPendingException()) {
+        IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,
+                prototype, args, "Segmenter");
+        if (constructor == null) {
             return JSUndefined.INSTANCE;
-        }
-        List<String> requestedLocales = IntlLocaleList.canonicalizeLocaleList(context,
-                JSValue.argumentOrUndefined(args, 0));
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        Locale locale = Locale.getDefault();
-        for (String localeTag : requestedLocales) {
-            Locale candidateLocale = IntlLocaleList.supportedLocale(localeTag);
-            if (candidateLocale != null) {
-                locale = candidateLocale;
-                break;
-            }
         }
         IntlOptions options = IntlOptions.require(context, JSValue.argumentOrUndefined(args, 1), "Intl.Segmenter");
         if (options == null) {
@@ -297,11 +285,7 @@ public abstract class IntlBuiltins {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        JSIntlSegmenter segmenter = new JSIntlSegmenter(context, locale, granularity, segmentsPrototype);
-        if (resolvedPrototype != null) {
-            segmenter.setPrototype(resolvedPrototype);
-        }
-        return segmenter;
+        return constructor.finish(new JSIntlSegmenter(context, constructor.locale(), granularity, segmentsPrototype));
     }
 
     public static JSValue dateTimeFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -596,6 +580,12 @@ public abstract class IntlBuiltins {
         return IntlPluralRulesBuiltins.pluralRulesSelectRange(context, thisArg, args);
     }
 
+    /** The canonical names of the time zones that formatters know, in alphabetical order. */
+    static List<String> primaryTimeZones() {
+        return ZoneId.getAvailableZoneIds().stream()
+                .filter(id -> !id.startsWith("SystemV/") && !NON_CANONICAL_TIME_ZONES.contains(id)).sorted().toList();
+    }
+
     private static JSValue relativeTimeFormat(JSContext context, IntlFormatOptions.ConstructorLocale constructor,
             IntlOptions options) {
         String numberingSystemOption = options.numberingSystem();
@@ -625,8 +615,22 @@ public abstract class IntlBuiltins {
                 "RelativeTimeFormat");
     }
 
+    /**
+     * The first locale that a script asks for, whether or not there is data for it.
+     *
+     * @return the locale, the default one if the script has none, or null with an exception pending
+     */
+    public static Locale requestedLocale(JSContext context, JSValue[] args, int index) {
+        return IntlLocaleList.requestedLocale(context, JSValue.argumentOrUndefined(args, index));
+    }
+
+    /**
+     * The first locale that a script asks for and that there is data for.
+     *
+     * @return the locale, the default one if the script has none, or null with an exception pending
+     */
     public static Locale resolveLocale(JSContext context, JSValue[] args, int index) {
-        return IntlLocaleList.resolveLocale(context, args, index);
+        return IntlLocaleList.resolveLocale(context, JSValue.argumentOrUndefined(args, index));
     }
 
     public static JSValue segmenterResolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -682,12 +686,9 @@ public abstract class IntlBuiltins {
         List<String> values = switch (key) {
             case "calendar" -> SUPPORTED_CALENDARS;
             case "collation" -> List.copyOf(Collation.types());
-            case "currency" ->
-                Currency.getAvailableCurrencies().stream().map(Currency::getCurrencyCode).sorted().toList();
+            case "currency" -> CurrencyData.codes();
             case "numberingSystem" -> IntlFormatOptions.SUPPORTED_NUMBERING_SYSTEMS.stream().sorted().toList();
-            case "timeZone" -> ZoneId.getAvailableZoneIds().stream()
-                    .filter(id -> !id.startsWith("SystemV/") && !NON_CANONICAL_TIME_ZONES.contains(id)).sorted()
-                    .toList();
+            case "timeZone" -> primaryTimeZones();
             case "unit" -> SORTED_SIMPLE_UNITS;
             default -> null;
         };

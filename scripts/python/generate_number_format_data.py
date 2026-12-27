@@ -4,15 +4,14 @@ Usage: python3 scripts/python/generate_number_format_data.py <directory of ICU>
 Source: the ICU 78 sources that V8 uses, whose revision is in icu/README.md, such as ../google/v8/third_party/icu
 Data license: Unicode-3.0 (see LICENSE-UNICODE).
 
-The names of currencies cover the languages and currencies that V8 has them for. All other data covers every locale and
-the numbering systems that ECMA-402 lists.
+The data covers every locale and the numbering systems that ECMA-402 lists.
 Run spotlessApply afterwards.
 """
 from functools import lru_cache
 import re
 
-from icu_resources import Alias, ICU, TARGET, by_value, chain, constant, header, inherited, load, locales, merge, \
-    parent, quote, read_json
+from icu_resources import Alias, TARGET, by_value, chain, constant, header, inherited, load, locale_method, locales, \
+    merge, parent, quote
 
 # The numbering systems of ECMA-402, table "Numbering systems with simple digit mappings".
 SYSTEMS = 'latn ' \
@@ -115,6 +114,12 @@ def currency_digits():
     return [digits + ' ' + ' '.join(codes) for digits, codes in sorted(groups.items())]
 
 
+def currencies():
+    """The currencies that have a name. ECMA-402 wants all of them, also former ones, where ICU has a list of those in
+    use."""
+    return sorted(code for code in inherited('curr', 'en', 'Currencies') if re.fullmatch('[A-Z]{3}', code))
+
+
 def currency_patterns(locale):
     """The currencies that have a pattern, a decimal separator and a group separator of their own in a locale."""
     fields = {code: entry[2] for code, entry in inherited('curr', locale, 'Currencies').items() if len(entry) > 2}
@@ -148,30 +153,35 @@ def parents():
 
 
 def currency_names():
-    filters = read_json(ICU / 'filters/common.json')
-    languages = set(filters['featureFilters']['curr_tree']['includelist'])
-    codes = sorted({rule[-3:] for group in filters['resourceFilters'] if group['categories'] == ['curr_tree']
-                    for rule in group['rules'] if re.fullmatch(r'\+/\*/[A-Z]{3}', rule)})
+    """Lines with the code of a currency, its name after a number, the names for other plural categories, and the name on
+    its own unless that is the one for the category "one"."""
+    codes = sorted({code for locale in locales('curr') for table in ('Currencies', 'CurrencyPlurals')
+                    for code in load('curr', locale).get(table) or {} if re.fullmatch('[A-Z]{3}', code)})
 
     @lru_cache(None)
     def names(locale):
         singles, plurals = inherited('curr', locale, 'Currencies'), inherited('curr', locale, 'CurrencyPlurals')
         result = {}
         for code in codes:
-            forms = dict(plurals.get(code) or ({'other': singles[code][1]} if code in singles else {}))
-            if 'other' in forms:
-                other = forms.pop('other')
-                result[code] = '\t'.join([code, other] + [category + '=' + form
-                                                          for category, form in sorted(forms.items()) if form != other])
+            if code not in singles and code not in plurals:
+                continue
+            # A few currencies only have a name after a number.
+            name = singles[code][1] if code in singles else code
+            forms = dict(plurals.get(code) or {})
+            other = forms.pop('other', name)
+            forms = {category: form for category, form in sorted(forms.items()) if form != other}
+            if name != forms.get('one', other):
+                forms['name'] = name
+            result[code] = '\t'.join([code, other] + [key + '=' + form for key, form in forms.items()])
         return result
 
-    cases = []
+    cases = {}
     for locale in locales('curr'):
         above = parent('curr', locale)
-        if locale.split('_')[0] in languages and locale != 'root':
-            own = [line for code, line in names(locale).items() if names(above).get(code) != line]
-            if own:
-                cases.append('            case ' + quote(locale) + ' -> ' + quote('\n'.join([''] + own + [''])) + ';\n')
+        inherited_names = names(above) if above else {}
+        own = [line for code, line in names(locale).items() if inherited_names.get(code) != line]
+        if own:
+            cases[locale] = '\n'.join(own)
 
     def patterns(locale):
         table = dict(inherited('curr', locale, 'CurrencyUnitPatterns'))
@@ -219,6 +229,7 @@ CASES, PATTERNS = currency_names()
              compact_patterns('patternsLong/decimalFormat')),
     constant('The locales with their patterns of short compact numbers.', 'COMPACT_SHORT_PATTERNS',
              compact_patterns('patternsShort/decimalFormat')),
+    '    /** The currencies that have a name. */\n    static final String CURRENCIES = ' + quote(' '.join(currencies())) + ';\n',
     constant('The numbers of decimals other than two, with the currencies that have them.', 'CURRENCY_DIGITS',
              currency_digits()),
     constant('The locales with the patterns of an amount and the name of its currency, by plural category.',
@@ -243,21 +254,11 @@ CASES, PATTERNS = currency_names()
              by_value('locales', lambda locale: inherited('locales', locale, 'NumberElements/latn/miscPatterns')
                       .get('range', '{0}–{1}'))),
 ]) + '\n    private NumberFormatData() {\n    }\n}\n', encoding='utf-8')
-(TARGET / 'CurrencyNameData.java').write_text(HEADER + '''final class CurrencyNameData {
-    private CurrencyNameData() {
-    }
-
-    /**
-     * The names of currencies that a locale does not inherit: lines with the code, the name, and the names for other
-     * plural categories.
-     */
-    static String names(String locale) {
-        return switch (locale) {
-''' + ''.join(CASES) + '''            default -> null;
-        };
-    }
-}
-''', encoding='utf-8')
+(TARGET / 'CurrencyNameData.java').write_text(HEADER + 'final class CurrencyNameData {\n'
+    '    private CurrencyNameData() {\n    }\n\n'
+    + locale_method('The names of currencies that a locale does not inherit: lines with the code, the name after a number, '
+                    'the names for other plural categories, and the name on its own unless it is the one for one.', CASES)
+    + '}\n', encoding='utf-8')
 (TARGET / 'UnitNameData.java').write_text(HEADER + '''final class UnitNameData {
     private UnitNameData() {
     }

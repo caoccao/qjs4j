@@ -18,9 +18,9 @@ package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
 
-import java.util.Locale;
+import java.util.Arrays;
 import java.util.Map;
-import java.util.StringJoiner;
+import java.util.TreeMap;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
@@ -87,22 +87,17 @@ record IntlLocaleOptions(String language, String script, String region, String v
         return value;
     }
 
-    void applyLanguageId(Locale.Builder builder) {
-        if (language != null) {
-            builder.setLanguage(language);
-        }
-        if (script != null) {
-            builder.setScript(script);
-        }
-        if (region != null) {
-            builder.setRegion(region);
-        }
-        if (variants != null) {
-            builder.setVariant(variants);
-        }
-    }
-
-    void applyExtensions(Locale.Builder builder, Map<String, String> extensions) {
+    /**
+     * Apply the options to a locale identifier.
+     *
+     * @param tag
+     *            the canonical locale identifier
+     * @return the locale identifier with the options, which can have another canonical form
+     */
+    String applyTo(String tag) {
+        LanguageId languageId = new LanguageId(Arrays.asList(IntlLocaleTag.stripExtensions(tag).split("-")));
+        languageId.replace(language, script, region, variants);
+        Map<String, String> extensions = new TreeMap<>(IntlLocaleTag.parseUnicodeExtensions(tag));
         put(extensions, "ca", calendar);
         put(extensions, "co", collation);
         put(extensions, "fw", firstDayOfWeek);
@@ -110,23 +105,21 @@ record IntlLocaleOptions(String language, String script, String region, String v
         put(extensions, "kf", caseFirst);
         put(extensions, "kn", numeric == null ? null : numeric.toString());
         put(extensions, "nu", numberingSystem);
-        extensions.computeIfPresent("ca", (key, value) -> IntlBuiltins.canonicalizeCalendar(value));
-
-        StringJoiner fields = new StringJoiner("-");
-        String attributes = extensions.remove("_attr");
-        if (attributes != null && !attributes.isEmpty()) {
-            fields.add(attributes);
-        }
-        for (Map.Entry<String, String> entry : extensions.entrySet()) {
-            fields.add(entry.getKey());
-            String value = entry.getValue();
-            if (!value.isEmpty() && !value.equals("true")) {
-                fields.add(value);
+        StringBuilder result = new StringBuilder(languageId.toString());
+        if (!extensions.isEmpty()) {
+            result.append("-u");
+            String attributes = extensions.remove("_attr");
+            if (attributes != null) {
+                result.append('-').append(attributes);
             }
+            extensions.forEach((key, value) -> {
+                result.append('-').append(key);
+                if (!value.isEmpty()) {
+                    result.append('-').append(value);
+                }
+            });
         }
-        if (fields.length() > 0) {
-            builder.setExtension('u', fields.toString());
-        }
+        return result + IntlLocaleTag.getExtensionSuffix(IntlLocaleTag.stripUnicodeExtensions(tag));
     }
 
     private static void put(Map<String, String> extensions, String key, String value) {

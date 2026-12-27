@@ -16,16 +16,19 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import java.util.Currency;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** What CLDR knows about currencies: their decimals, symbols and names. */
 public final class CurrencyData {
     private static final Map<String, Integer> DIGITS = new HashMap<>();
     private static final Map<String, String> NAME_PATTERNS = LocaleInheritance
             .table(NumberFormatData.CURRENCY_NAME_PATTERNS);
+    /** The names of the currencies by their codes, for each locale those that it has itself. */
+    private static final Map<String, Map<String, String>> NAMES = new ConcurrentHashMap<>();
     private static final Map<String, String> NARROW_SYMBOLS = LocaleInheritance.table(NumberFormatData.NARROW_SYMBOLS);
 
     /** What locale data has instead of the symbol of the currency {@code XXX}, which stands for no currency. */
@@ -45,13 +48,9 @@ public final class CurrencyData {
     private CurrencyData() {
     }
 
-    private static Currency currency(String code) {
-        try {
-            return Currency.getInstance(code);
-        } catch (IllegalArgumentException ignored) {
-            // A well-formed code that Java does not know.
-            return null;
-        }
+    /** The codes of the currencies that have a name, also of former ones, in alphabetical order. */
+    static List<String> codes() {
+        return List.of(NumberFormatData.CURRENCIES.split(" "));
     }
 
     /**
@@ -65,20 +64,39 @@ public final class CurrencyData {
         return DIGITS.getOrDefault(code, 2);
     }
 
+    /**
+     * The name of a currency on its own, such as "US Dollar".
+     *
+     * @param locale
+     *            the locale
+     * @param code
+     *            the code of the currency in upper case
+     * @return the name, or null
+     */
+    static String displayName(Locale locale, String code) {
+        String line = nameLine(locale, code);
+        if (line == null) {
+            return null;
+        }
+        String name = LocaleInheritance.field(line, "name");
+        name = name == null ? LocaleInheritance.form(line, "one") : name;
+        return name.equals(code) ? null : name;
+    }
+
     private static String name(Locale locale, String code, String plural) {
-        boolean hasNames = false;
+        String line = nameLine(locale, code);
+        return line == null ? code : LocaleInheritance.form(line, plural);
+    }
+
+    /** The names of a currency, or null. */
+    private static String nameLine(Locale locale, String code) {
         for (String name : LocaleInheritance.chain(locale)) {
-            String lines = CurrencyNameData.names(name);
-            int start = lines == null ? -1 : lines.indexOf('\n' + code + '\t');
-            hasNames |= lines != null;
-            if (start >= 0) {
-                start += code.length() + 2;
-                return LocaleInheritance.form(lines.substring(start, lines.indexOf('\n', start)), plural);
+            String line = NAMES.computeIfAbsent(name, CurrencyData::readNames).get(code);
+            if (line != null) {
+                return line;
             }
         }
-        // Java has the names of more languages, but not their plural forms.
-        Currency currency = hasNames ? null : currency(code);
-        return currency == null ? code : currency.getDisplayName(locale);
+        return null;
     }
 
     /**
@@ -123,6 +141,17 @@ public final class CurrencyData {
     static String[] pattern(Locale locale, String code) {
         String fields = LocaleInheritance.field('\t' + LocaleInheritance.find(PATTERNS, locale), code);
         return fields == null ? null : fields.split("\\|", -1);
+    }
+
+    private static Map<String, String> readNames(String locale) {
+        Map<String, String> names = new HashMap<>();
+        for (String line : CurrencyNameData.names(locale).split("\n")) {
+            int end = line.indexOf('\t');
+            if (end > 0) {
+                names.put(line.substring(0, end), line.substring(end + 1));
+            }
+        }
+        return names;
     }
 
     /**

@@ -17,27 +17,16 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.intl.date.DateLocale;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.*;
-import java.util.stream.Collectors;
+import java.util.function.Predicate;
 
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Canonicalization, resolution and supported-locale matching for Intl constructors. */
 final class IntlLocaleList {
-    private static final Set<String> AVAILABLE_LOCALE_LANGUAGES;
-
-    static {
-        AVAILABLE_LOCALE_LANGUAGES = Arrays.stream(Locale.getAvailableLocales()).map(Locale::toLanguageTag)
-                .filter(tag -> !tag.isEmpty() && !"und".equals(tag)).map(tag -> {
-                    int dashIndex = tag.indexOf('-');
-                    return dashIndex > 0
-                            ? tag.substring(0, dashIndex).toLowerCase(Locale.ROOT)
-                            : tag.toLowerCase(Locale.ROOT);
-                }).collect(Collectors.toSet());
-    }
-
     private IntlLocaleList() {
     }
 
@@ -132,6 +121,15 @@ final class IntlLocaleList {
         }
     }
 
+    private static Locale firstLocale(JSContext context, JSValue locales, Predicate<String> usable) {
+        for (String tag : canonicalizeLocaleList(context, locales)) {
+            if (usable.test(tag)) {
+                return IntlLocaleTag.toServiceLocale(tag);
+            }
+        }
+        return context.hasPendingException() ? null : Locale.getDefault();
+    }
+
     static JSValue getCanonicalLocales(JSContext context, JSValue thisArg, JSValue[] args) {
         try {
             List<String> localeList = canonicalizeLocaleList(context, JSValue.argumentOrUndefined(args, 0));
@@ -145,32 +143,32 @@ final class IntlLocaleList {
         }
     }
 
-    static Locale resolveLocale(JSContext context, JSValue[] args, int index) {
-        if (index >= args.length || args[index].isUndefined()) {
-            return Locale.getDefault();
-        }
-        // Per ECMA-402 CanonicalizeLocaleList: null → TypeError
-        if (args[index] instanceof JSNull) {
-            return context.rejectTypeError("Cannot convert undefined or null to object");
-        }
-        List<String> canonicalLocales = canonicalizeLocaleList(context, args[index]);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (canonicalLocales.isEmpty()) {
-            return Locale.getDefault();
-        }
-        return Locale.forLanguageTag(canonicalLocales.get(0));
+    private static boolean isSupported(String tag) {
+        int end = tag.indexOf('-');
+        return DateLocale.hasLanguage(end < 0 ? tag : tag.substring(0, end));
+    }
+
+    /**
+     * The first one of the requested locales, or else the default locale.
+     *
+     * @return the locale, or null with an exception pending
+     */
+    static Locale requestedLocale(JSContext context, JSValue locales) {
+        return firstLocale(context, locales, tag -> true);
+    }
+
+    /**
+     * The first one of the requested locales whose language CLDR has data for, or else the default locale.
+     *
+     * @return the locale, or null with an exception pending
+     */
+    static Locale resolveLocale(JSContext context, JSValue locales) {
+        return firstLocale(context, locales, IntlLocaleList::isSupported);
     }
 
     private static List<String> singletonLocale(JSContext context, String tag) {
         String canonical = canonicalTag(context, tag);
         return canonical == null ? List.of() : List.of(canonical);
-    }
-
-    static Locale supportedLocale(String tag) {
-        Locale locale = Locale.forLanguageTag(tag);
-        return AVAILABLE_LOCALE_LANGUAGES.contains(locale.getLanguage().toLowerCase(Locale.ROOT)) ? locale : null;
     }
 
     static JSValue supportedLocalesOf(JSContext context, JSValue[] args, String service) {
@@ -192,7 +190,7 @@ final class IntlLocaleList {
             }
             JSArray localesArray = context.createJSArray();
             for (String localeTag : canonicalLocales) {
-                if (supportedLocale(localeTag) != null) {
+                if (isSupported(localeTag)) {
                     localesArray.push(new JSString(localeTag));
                 }
             }

@@ -58,8 +58,22 @@ deliberate limit.
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
 - `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
   German, Japanese, Chinese and French.
-- `Intl`: `DisplayNames` has the names of the JDK, whose CLDR version differs from that of V8, and a few hundred
-  withdrawn codes of languages and regions, such as `RH`, are not replaced by the present ones.
+- `Intl.Locale.prototype.getTimeZones` has the current names of time zones, as `Intl.supportedValuesOf('timeZone')` and
+  the specification have them, where V8 has older ones such as `Asia/Calcutta`. For the region `001`, V8 adds names that
+  are no longer canonical, such as `SystemV/AST4`.
+- `Intl.Locale.prototype.getTextInfo` has `undefined` as the direction of a language or script that CLDR has none for, as
+  the specification has it, where V8 says `ltr`. It also knows that `Aran`, `Syre`, `Syrj` and `Syrn` are forms of
+  scripts that are written from right to left.
+- `Intl.Locale.prototype.getNumberingSystems` always has the numbering system of `Intl.NumberFormat`, as the
+  specification has it. V8 says `latn` for a script that is unusual for the language, such as `fa-Latn`, and `arab` for
+  `ar-Arab-EG`, and its `Intl.NumberFormat` does not agree.
+- Withdrawn codes in locale identifiers are replaced with the data of CLDR, as the specification has it. V8 keeps `tw`
+  and `bh`, and has `nsl` for `sgn-NO`, `jv` for `jaw`, `-u-va-posix` for the variant `posix` and nothing for the value
+  `yes` of all keys.
+- `Intl.DisplayNames` looks for the canonical form of a code: `us` is the United States, and `gregory` stays as it is in
+  a locale without a name for it. V8 looks for the code as it is written, except for the code of a language. The names
+  are complete, as in Node.js, where Chrome's copy of ICU has only the names of common languages and currencies.
+  `Intl.supportedValuesOf('currency')` has all currencies with a name, as the specification has it.
 - `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
   currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
   of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than
