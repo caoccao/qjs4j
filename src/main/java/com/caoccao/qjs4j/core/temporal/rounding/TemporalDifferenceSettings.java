@@ -16,152 +16,85 @@
 
 package com.caoccao.qjs4j.core.temporal.rounding;
 
-import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 
 import java.math.BigInteger;
-import java.util.Optional;
 
-/**
- * Parsed and validated settings for Temporal since()/until() operations.
- * <p>
- * The {@link #parse} factory method holds the option-parsing logic that every Temporal prototype's since()/until()
- * shares.
- */
+/** The options of the methods {@code since} and {@code until} of Temporal, checked. */
 public record TemporalDifferenceSettings(TemporalUnit largestUnit, TemporalUnit smallestUnit, long roundingIncrement,
         TemporalRoundingMode roundingMode) {
 
     /**
-     * Parses and validates difference options from a JS options argument, for every Temporal prototype.
+     * Read the options of a method {@code since} or {@code until}.
      *
      * @param context
-     *            the JS context
-     * @param sinceOperation
-     *            true for .since(), false for .until()
-     * @param optionsArg
-     *            the raw JS options argument (may be undefined/null)
-     * @param allowedMin
-     *            the largest allowed unit (e.g. YEAR for PlainDate, HOUR for PlainTime)
-     * @param allowedMax
-     *            the smallest allowed unit (e.g. DAY for PlainDate, NANOSECOND for PlainTime)
-     * @param defaultSmallestUnit
-     *            the default smallestUnit when not specified (e.g. DAY for PlainDate, NANOSECOND for PlainTime)
-     * @param autoLargestUnit
-     *            what "auto" resolves to before being compared with smallestUnit
-     * @param negateModeForSince
-     *            whether to negate roundingMode for since operations
-     * @param validateSubDayIncrement
-     *            whether to validate increment against sub-day maximums (hour:24, minute:60, etc.)
-     * @return parsed settings, or null if a JS error was thrown
+     *            the context
+     * @param since
+     *            whether the method is {@code since}, which rounds in the other direction
+     * @param value
+     *            the options argument
+     * @param method
+     *            the name of the method that V8 has in its errors
+     * @param largest
+     *            the largest unit that the difference can have
+     * @param smallest
+     *            the smallest unit that the difference can have, which is the default for the smallest one
+     * @param defaultLargest
+     *            the largest unit without the option, unless the smallest one is larger
+     * @return the settings, or null after an error
      */
-    public static TemporalDifferenceSettings parse(JSContext context, boolean sinceOperation, JSValue optionsArg,
-            TemporalUnit allowedMin, TemporalUnit allowedMax, TemporalUnit defaultSmallestUnit,
-            TemporalUnit autoLargestUnit, boolean negateModeForSince, boolean validateSubDayIncrement) {
-
-        // 1. Convert options to object
-        JSObject optionsObject = null;
-        if (!(optionsArg instanceof JSUndefined) && optionsArg != null) {
-            if (optionsArg instanceof JSObject castedOptionsObject) {
-                optionsObject = castedOptionsObject;
-            } else {
-                return context.rejectTypeError("Temporal error: Options must be an object.");
-            }
+    public static TemporalDifferenceSettings read(JSContext context, boolean since, JSValue value, String method,
+            TemporalUnit largest, TemporalUnit smallest, TemporalUnit defaultLargest) {
+        TemporalOptions options = TemporalOptions.require(context, value, method);
+        if (options == null) {
+            return null;
         }
-
-        // 2. Extract raw option values
-        String largestUnitText = null;
-        long roundingIncrement = 1L;
-        String roundingModeText = "trunc";
-        String smallestUnitText = null;
-        if (optionsObject != null) {
-            largestUnitText = TemporalUtils.getStringOption(context, optionsObject, "largestUnit", null);
-            if (context.hasPendingException()) {
-                return null;
-            }
-
-            roundingIncrement = TemporalUtils.getRoundingIncrementOption(context, optionsObject,
-                    TemporalError.INVALID_ROUNDING_INCREMENT.message());
-            if (context.hasPendingException()) {
-                return null;
-            }
-
-            roundingModeText = TemporalUtils.getStringOption(context, optionsObject, "roundingMode", "trunc");
-            if (context.hasPendingException()) {
-                return null;
-            }
-
-            smallestUnitText = TemporalUtils.getStringOption(context, optionsObject, "smallestUnit", null);
-            if (context.hasPendingException()) {
-                return null;
-            }
+        TemporalUnitOption largestOption = options.largestUnit();
+        long increment = options.roundingIncrement();
+        TemporalRoundingMode mode = options.roundingMode(TemporalRoundingMode.TRUNC);
+        TemporalUnitOption smallestOption = options.smallestUnit(false);
+        if (context.hasPendingException()) {
+            return null;
         }
-
-        // 3. Canonicalize and validate largestUnit
-        TemporalUnit largestUnit = null;
-        if (largestUnitText == null) {
-        } else if ("auto".equals(largestUnitText)) {
-        } else {
-            Optional<TemporalUnit> parsed = TemporalUnit.fromString(largestUnitText)
-                    .filter(u -> u.rank() >= allowedMin.rank() && u.rank() <= allowedMax.rank());
-            if (parsed.isEmpty()) {
-                return context.rejectRangeError("Temporal error: Invalid largest unit.");
-            }
-            largestUnit = parsed.get();
+        if (smallest == TemporalUnit.MONTH && (isWeekOrDay(largestOption) || isWeekOrDay(smallestOption))) {
+            return TemporalError.WEEKS_OR_DAYS_IN_YEAR_MONTH.reject(context);
         }
-
-        // 4. Canonicalize and validate smallestUnit
-        TemporalUnit smallestUnit;
-        if (smallestUnitText == null) {
-            smallestUnit = defaultSmallestUnit;
-        } else {
-            Optional<TemporalUnit> parsed = TemporalUnit.fromString(smallestUnitText)
-                    .filter(u -> u.rank() >= allowedMin.rank() && u.rank() <= allowedMax.rank());
-            if (parsed.isEmpty()) {
-                return context.rejectRangeError("Temporal error: Invalid smallest unit.");
-            }
-            smallestUnit = parsed.get();
+        TemporalError wrongUnit = smallest == TemporalUnit.NANOSECOND
+                ? TemporalError.UNIT_NOT_TIME
+                : TemporalError.UNIT_NOT_DATE;
+        if (!isBetween(largestOption, largest, smallest) || !isBetween(smallestOption, largest, smallest)) {
+            return wrongUnit.reject(context);
         }
-
-        // 5. Validate rounding mode
-        TemporalRoundingMode roundingMode = TemporalRoundingMode.fromString(roundingModeText);
-        if (roundingMode == null) {
-            return TemporalError.INVALID_ROUNDING_MODE.reject(context);
+        if (smallestOption.auto()) {
+            return (largest == TemporalUnit.YEAR && smallest == TemporalUnit.NANOSECOND
+                    ? TemporalError.AUTO_IN_COMPARISON
+                    : wrongUnit).reject(context);
         }
-
-        // 6. Negate rounding mode for since operations
-        if (sinceOperation && negateModeForSince) {
-            roundingMode = roundingMode.negate();
+        TemporalUnit smallestUnit = smallestOption.orElse(smallest);
+        TemporalUnit largestUnit = largestOption.orElse(defaultLargest.coarserDurationUnit(smallestUnit));
+        if (smallestUnit.isLargerThan(largestUnit)) {
+            return TemporalError.UNIT_ORDER_DIFFERENCE.reject(context);
         }
-
-        // 7. Resolve "auto" for largestUnit
-        if (largestUnit == null) {
-            if (autoLargestUnit.isLargerThan(smallestUnit)) {
-                largestUnit = autoLargestUnit;
-            } else {
-                largestUnit = smallestUnit;
-            }
+        if (smallestUnit.isTimeUnit() && !TemporalOptions.validateIncrement(context, increment,
+                smallestUnit.getMaximumSubDayIncrement(), false)) {
+            return null;
         }
+        return new TemporalDifferenceSettings(largestUnit, smallestUnit, increment, since ? mode.negate() : mode);
+    }
 
-        // 8. Validate largestUnit >= smallestUnit
-        if (largestUnit.rank() > smallestUnit.rank()) {
-            return TemporalError.INVALID_UNIT_ORDER.reject(context);
-        }
+    private static boolean isBetween(TemporalUnitOption option, TemporalUnit largest, TemporalUnit smallest) {
+        TemporalUnit unit = option.unit();
+        return unit == null || !unit.isLargerThan(largest) && !smallest.isLargerThan(unit);
+    }
 
-        // 9. Validate rounding increment
-        if (validateSubDayIncrement) {
-            if (smallestUnit.isTimeUnit()) {
-                long maximumIncrement = smallestUnit.getMaximumSubDayIncrement();
-                if (maximumIncrement > 0
-                        && (roundingIncrement >= maximumIncrement || maximumIncrement % roundingIncrement != 0)) {
-                    return TemporalError.INVALID_ROUNDING_INCREMENT.reject(context);
-                }
-            }
-        }
-
-        return new TemporalDifferenceSettings(largestUnit, smallestUnit, roundingIncrement, roundingMode);
+    private static boolean isWeekOrDay(TemporalUnitOption option) {
+        return option.unit() == TemporalUnit.WEEK || option.unit() == TemporalUnit.DAY;
     }
 
     public TemporalDuration roundTimeDifference(BigInteger nanoseconds) {

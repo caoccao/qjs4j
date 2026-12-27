@@ -117,24 +117,17 @@ public final class FunctionConstructor {
         toStringSource.append(body);
         toStringSource.append("\n}");
 
-        StringBuilder parameterValidationSource = new StringBuilder(toStringSourcePrefix);
-        if (!paramsSource.isEmpty()) {
-            parameterValidationSource.append(paramsSource);
-        }
-        parameterValidationSource.append(parameterSuffix);
-        parameterValidationSource.append("\n}");
-
         JSBytecodeFunction created;
         try {
-            Compiler compiler = new Compiler(functionSource.toString(), filename).setContext(context);
+            // The line break before the closing parenthesis is the first character of the suffix.
+            int parametersEnd = sourcePrefix.length() + paramsSource.length() + 1;
+            Compiler compiler = new Compiler(functionSource.toString(), filename).setContext(context)
+                    .setParametersEnd(parametersEnd);
             CompilationCache cache = context.getCompilationCache();
             // Where the parameters end is part of the key: the same text can be divided in a way that is an error.
-            Compiler.CacheKey key = compiler.getCacheKey(paramsSource.length());
+            Compiler.CacheKey key = compiler.getCacheKey(parametersEnd);
             CompiledCode code = cache.find(key);
             if (code == null) {
-                // Validate parameter list in isolation so comment/string bridging from body
-                // cannot make malformed parameters parse successfully.
-                new Compiler(parameterValidationSource.toString(), filename).setContext(context).parse(false);
                 code = new CompiledCode(compiler.compile(false));
                 cache.add(key, code);
             }

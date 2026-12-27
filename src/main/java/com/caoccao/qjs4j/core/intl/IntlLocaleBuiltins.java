@@ -17,15 +17,19 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.intl.collation.Collation;
+import com.caoccao.qjs4j.core.intl.date.DateLocale;
 
 import java.util.*;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.canonicalizeLocaleTag;
-import static com.caoccao.qjs4j.core.intl.IntlBuiltins.getLocaleDefaultHourCycle;
 
 /** ECMA-402 Intl.Locale construction, accessors and locale information operations. */
 final class IntlLocaleBuiltins {
+    private static final String EMPTY_TAG = "First argument to Intl.Locale constructor can't be empty or missing";
     /**
      * The time zones of each region (CLDR): a region code, then its zones, one per indented line. A region not listed
      * has {@code Etc/UTC}.
@@ -275,14 +279,16 @@ final class IntlLocaleBuiltins {
                 Antarctica/Syowa
                 Antarctica/Troll
                 Antarctica/Vostok""");
+    /** A region with the name of a part of it: unicode_subdivision_id. */
+    private static final Pattern SUBDIVISION = Pattern.compile("(?:[A-Za-z]{2}|[0-9]{3})[0-9A-Za-z]{1,4}");
+
     private IntlLocaleBuiltins() {
     }
 
     static JSValue changeLikelySubtags(JSContext context, JSValue thisArg, boolean maximize) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError(maximize
-                    ? "Intl.Locale.prototype.maximize called on incompatible receiver"
-                    : "Intl.Locale.prototype.minimize called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context,
+                    maximize ? "Intl.Locale.prototype.maximize" : "Intl.Locale.prototype.minimize", thisArg);
         }
         try {
             String tag = intlLocale.getTag();
@@ -311,42 +317,28 @@ final class IntlLocaleBuiltins {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        if (args.length == 0 || args[0].isNullOrUndefined()) {
-            return context.throwTypeError("Intl.Locale requires a locale argument");
-        }
-
-        // Step 1: Tag type check — must be String or Object, not boolean/number/symbol
-        JSValue tagArg = args[0];
+        JSValue tagArg = JSValue.argumentOrUndefined(args, 0);
         if (!(tagArg instanceof JSString) && !(tagArg instanceof JSObject)) {
-            String tagStr = JSTypeConversions.toJavaString(context, tagArg);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            return context.throwTypeError(tagStr + " is an invalid tag value");
+            return context.throwTypeError(EMPTY_TAG);
+        }
+        String localeTag = tagArg instanceof JSIntlLocale inputLocale
+                ? inputLocale.getTag()
+                : JSTypeConversions.toJavaString(context, tagArg);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        IntlOptions options = IntlOptions.coerce(context, JSValue.argumentOrUndefined(args, 1), "Intl.Locale");
+        if (options == null) {
+            return JSUndefined.INSTANCE;
+        }
+        if (localeTag.isEmpty()) {
+            return context.throwRangeError(EMPTY_TAG);
         }
 
         try {
-            String localeTag;
-            if (tagArg instanceof JSIntlLocale inputLocale) {
-                localeTag = inputLocale.getTag();
-            } else {
-                localeTag = JSTypeConversions.toJavaString(context, tagArg);
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-            }
-
             // The tag is checked before any option is read.
             Locale locale = IntlLocaleTag.parseLocaleTag(localeTag);
-
-            JSValue options = JSValue.argumentOrUndefined(args, 1);
-            if (!(options instanceof JSUndefined)) {
-                options = IntlFormatOptions.coerceOptionsObject(context, options);
-                if (context.hasPendingException()) {
-                    return options;
-                }
-            }
-            IntlLocaleOptions overrides = IntlLocaleOptions.read(context, options);
+            IntlLocaleOptions overrides = IntlLocaleOptions.read(options);
             if (overrides == null) {
                 return JSUndefined.INSTANCE;
             }
@@ -388,7 +380,7 @@ final class IntlLocaleBuiltins {
             intlLocale.setPrototype(resolvedPrototype);
             return intlLocale;
         } catch (IllegalArgumentException e) {
-            return context.throwRangeError(e.getMessage());
+            return context.throwRangeError("Incorrect locale information provided");
         }
     }
 
@@ -413,19 +405,6 @@ final class IntlLocaleBuiltins {
     }
 
     /**
-     * Get the default first day of the week for a locale. Returns 1-7 (1=Monday through 7=Sunday).
-     */
-    private static int getLocaleDefaultFirstDay(Locale locale) {
-        // Java's Calendar.getFirstDayOfWeek() returns Calendar.SUNDAY=1 through Calendar.SATURDAY=7
-        int javaFirstDay = Calendar.getInstance(locale).getFirstDayOfWeek();
-        // Convert Java's numbering (Sun=1..Sat=7) to ISO (Mon=1..Sun=7)
-        if (javaFirstDay == Calendar.SUNDAY) {
-            return 7;
-        }
-        return javaFirstDay - 1;
-    }
-
-    /**
      * Get timezone IDs for a given ISO 3166 region code.
      */
     private static List<String> getTimeZonesForRegion(String region) {
@@ -434,40 +413,49 @@ final class IntlLocaleBuiltins {
 
     static JSValue localeGetCalendars(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getCalendars called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getCalendars", thisArg);
         }
         String value = intlLocale.getCalendar();
-        return singleStringArray(context, value == null || value.isEmpty() ? "gregory" : value);
+        if (value != null && !value.isEmpty()) {
+            return singleStringArray(context, value);
+        }
+        JSArray result = context.createJSArray();
+        for (String calendar : DateLocale.calendars(preferredRegion(intlLocale))) {
+            result.push(new JSString(calendar));
+        }
+        return result;
     }
 
     static JSValue localeGetCollations(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getCollations called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getCollations", thisArg);
         }
         JSArray result = context.createJSArray();
         String collation = intlLocale.getCollation();
         if (collation != null && !collation.isEmpty() && !"standard".equals(collation) && !"search".equals(collation)) {
             result.push(new JSString(collation));
-        }
-        if (result.getLength() == 0) {
-            result.push(new JSString("emoji"));
-            result.push(new JSString("eor"));
+        } else {
+            for (String type : Collation.types(intlLocale.getLocale())) {
+                result.push(new JSString(type));
+            }
         }
         return result;
     }
 
     static JSValue localeGetHourCycles(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getHourCycles called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getHourCycles", thisArg);
         }
         String value = intlLocale.getHourCycle();
-        return singleStringArray(context,
-                value == null || value.isEmpty() ? getLocaleDefaultHourCycle(intlLocale.getLocale()) : value);
+        if (value == null || value.isEmpty()) {
+            value = DateLocale.hourCycle(intlLocale.getLanguage(), preferredRegion(intlLocale));
+        }
+        return singleStringArray(context, value);
     }
 
     static JSValue localeGetNumberingSystems(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getNumberingSystems called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getNumberingSystems", thisArg);
         }
         String value = intlLocale.getNumberingSystem();
         return singleStringArray(context, value == null || value.isEmpty() ? "latn" : value);
@@ -475,14 +463,14 @@ final class IntlLocaleBuiltins {
 
     static JSValue localeGetNumeric(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.numeric called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.numeric", thisArg);
         }
         return intlLocale.isNumericSet() ? JSBoolean.valueOf(intlLocale.getNumeric()) : JSBoolean.FALSE;
     }
 
     static JSValue localeGetTextInfo(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getTextInfo called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getTextInfo", thisArg);
         }
         JSObject result = context.createJSObject();
         // Determine text direction based on locale's script or language
@@ -501,7 +489,7 @@ final class IntlLocaleBuiltins {
 
     static JSValue localeGetTimeZones(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getTimeZones called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getTimeZones", thisArg);
         }
         String region = intlLocale.getRegion();
         if (region == null || region.isEmpty()) {
@@ -517,23 +505,17 @@ final class IntlLocaleBuiltins {
 
     static JSValue localeGetWeekInfo(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
-            return context.throwTypeError("Intl.Locale.prototype.getWeekInfo called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getWeekInfo", thisArg);
+        }
+        DateLocale.Week week = DateLocale.week(preferredRegion(intlLocale));
+        int firstDay = firstDayOfWeekToNumber(intlLocale.getFirstDayOfWeek());
+        JSArray weekend = context.createJSArray();
+        for (int day : week.weekend()) {
+            weekend.push(JSNumber.of(day));
         }
         JSObject result = context.createJSObject();
-
-        // Determine firstDay from fw extension or locale default
-        int firstDay = firstDayOfWeekToNumber(intlLocale.getFirstDayOfWeek());
-        if (firstDay < 1) {
-            firstDay = getLocaleDefaultFirstDay(intlLocale.getLocale());
-        }
-        result.createDataProperty(JSPropertyKey.FIRST_DAY, JSNumber.of(firstDay));
-
-        // Weekend days: default Sat-Sun (6, 7) for most locales
-        JSArray weekend = context.createJSArray();
-        weekend.push(JSNumber.of(6));
-        weekend.push(JSNumber.of(7));
+        result.createDataProperty(JSPropertyKey.FIRST_DAY, JSNumber.of(firstDay < 1 ? week.firstDay() : firstDay));
         result.createDataProperty(JSPropertyKey.WEEKEND, weekend);
-
         return result;
     }
 
@@ -545,10 +527,34 @@ final class IntlLocaleBuiltins {
     static JSValue localeString(JSContext context, JSValue receiver, String name,
             Function<JSIntlLocale, String> getter) {
         if (!(receiver instanceof JSIntlLocale locale)) {
-            return context.throwTypeError("Intl.Locale.prototype." + name + " called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype." + name, receiver);
         }
         String value = getter.apply(locale);
         return value == null ? JSUndefined.INSTANCE : new JSString(value);
+    }
+
+    /**
+     * RegionPreference of ECMA-402: the region of the extension rg, or else the one of the locale, of the extension sd
+     * or of most people who speak the language.
+     */
+    private static String preferredRegion(JSIntlLocale intlLocale) {
+        // The tag has the present codes of regions, and also the extensions after maximize().
+        Locale locale = Locale.forLanguageTag(intlLocale.getTag());
+        String region = regionOfSubdivision(locale.getUnicodeLocaleType("rg"));
+        if (region.isEmpty()) {
+            region = locale.getCountry();
+        }
+        if (region.isEmpty()) {
+            region = regionOfSubdivision(locale.getUnicodeLocaleType("sd"));
+        }
+        return region.isEmpty() ? IntlLikelySubtags.maximize(locale).getCountry() : region;
+    }
+
+    /** The region that a part of a region such as usca belongs to, or an empty text. */
+    private static String regionOfSubdivision(String subdivision) {
+        return subdivision != null && SUBDIVISION.matcher(subdivision).matches()
+                ? subdivision.substring(0, Character.isDigit(subdivision.charAt(0)) ? 3 : 2).toUpperCase(Locale.ROOT)
+                : "";
     }
 
     private static Map<String, List<String>> regionTimeZones(String lines) {

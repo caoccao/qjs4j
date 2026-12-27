@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
+import com.caoccao.qjs4j.core.value.PrivateMethodOwner;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.util.concurrent.atomic.AtomicInteger;
@@ -48,6 +49,8 @@ public final class JSSymbol extends JSValue {
     private static final int WELL_KNOWN_ID_START = 1000;
     private final String description;
     private final int id;
+    /** The class of a private method or accessor; null for a private field and any other symbol. */
+    private final PrivateMethodOwner privateMethodOwner;
     private final boolean privateName;
     private final boolean registered;
     /**
@@ -64,11 +67,13 @@ public final class JSSymbol extends JSValue {
     }
 
     public JSSymbol(String description, boolean registered) {
-        this(description, registered, false);
+        this(description, registered, false, null);
     }
 
-    private JSSymbol(String description, boolean registered, boolean privateName) {
+    private JSSymbol(String description, boolean registered, boolean privateName,
+            PrivateMethodOwner privateMethodOwner) {
         this.privateName = privateName;
+        this.privateMethodOwner = privateMethodOwner;
         this.id = nextId.getAndIncrement();
         this.description = description;
         this.registered = registered;
@@ -77,6 +82,7 @@ public final class JSSymbol extends JSValue {
 
     private JSSymbol(String description, int id) {
         this.privateName = false;
+        this.privateMethodOwner = null;
         this.id = id;
         this.description = description;
         this.registered = false;
@@ -85,7 +91,7 @@ public final class JSSymbol extends JSValue {
 
     /** Create a fresh key for a new evaluation of the same class definition. */
     public JSSymbol freshClassKey() {
-        return new JSSymbol(description, false, privateName);
+        return new JSSymbol(description, false, privateName, privateMethodOwner);
     }
 
     public String getDescription() {
@@ -94,6 +100,11 @@ public final class JSSymbol extends JSValue {
 
     public int getId() {
         return id;
+    }
+
+    /** The class of a private method or accessor, or null for a private field and any other symbol. */
+    public PrivateMethodOwner getPrivateMethodOwner() {
+        return privateMethodOwner;
     }
 
     public boolean isPrivateName() {
@@ -175,6 +186,19 @@ public final class JSSymbol extends JSValue {
 
     /** A class private name has its own identity, even when a public symbol has the same description. */
     public static JSSymbol privateName(String description) {
-        return new JSSymbol(description, false, true);
+        return privateName(description, null);
+    }
+
+    /**
+     * A class private name.
+     *
+     * @param description
+     *            the name with its {@code #}
+     * @param owner
+     *            the class when it names a method or an accessor, or null for a field
+     * @return the symbol
+     */
+    public static JSSymbol privateName(String description, PrivateMethodOwner owner) {
+        return new JSSymbol(description, false, true, owner);
     }
 }

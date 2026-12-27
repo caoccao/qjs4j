@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.intl.NumberPart;
 import com.caoccao.qjs4j.core.intl.NumberValue;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
+import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationConversion;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigDecimal;
@@ -363,147 +364,17 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
     }
 
     /**
-     * IsValidDurationRecord — checks sign consistency and range limits.
-     */
-    private static boolean isValidDurationRecord(JSContext context, Map<String, Double> record) {
-        // Check mixed signs: all non-zero values must have the same sign
-        int positiveCount = 0;
-        int negativeCount = 0;
-        for (double value : record.values()) {
-            if (value > 0) {
-                positiveCount++;
-            }
-            if (value < 0) {
-                negativeCount++;
-            }
-        }
-        if (positiveCount > 0 && negativeCount > 0) {
-            context.throwRangeError("Mixed-sign duration is not allowed");
-            return false;
-        }
-
-        // Check years, months, weeks: abs < 2^32
-        double twoTo32 = 4294967296.0; // 2^32
-        for (String unit : new String[]{"years", "months", "weeks"}) {
-            double value = record.getOrDefault(unit, 0.0);
-            if (Math.abs(value) >= twoTo32) {
-                context.throwRangeError("Duration " + unit + " value out of range");
-                return false;
-            }
-        }
-
-        // Check normalizedSeconds: abs < 2^53
-        // Use BigInteger for exact computation to avoid floating-point imprecision.
-        // The spec computes: days*86400 + hours*3600 + minutes*60 + seconds
-        // + milliseconds*10^-3 + microseconds*10^-6 + nanoseconds*10^-9
-        // We scale everything to nanoseconds to use integer arithmetic:
-        // normalizedNanos = (days*86400 + hours*3600 + minutes*60 + seconds) * 10^9
-        // + milliseconds * 10^6 + microseconds * 10^3 + nanoseconds
-        // Then check: abs(normalizedNanos) >= 2^53 * 10^9
-        double days = record.getOrDefault("days", 0.0);
-        double hours = record.getOrDefault("hours", 0.0);
-        double minutes = record.getOrDefault("minutes", 0.0);
-        double seconds = record.getOrDefault("seconds", 0.0);
-        double milliseconds = record.getOrDefault("milliseconds", 0.0);
-        double microseconds = record.getOrDefault("microseconds", 0.0);
-        double nanoseconds = record.getOrDefault("nanoseconds", 0.0);
-
-        // Convert doubles to their exact BigInteger values (since all are integers per prior check)
-        // Use BigDecimal for exact conversion to handle values larger than Long.MAX_VALUE
-        BigInteger bdDays = new BigDecimal(days).toBigInteger();
-        BigInteger bdHours = new BigDecimal(hours).toBigInteger();
-        BigInteger bdMinutes = new BigDecimal(minutes).toBigInteger();
-        BigInteger bdSeconds = new BigDecimal(seconds).toBigInteger();
-        BigInteger bdMilliseconds = new BigDecimal(milliseconds).toBigInteger();
-        BigInteger bdMicroseconds = new BigDecimal(microseconds).toBigInteger();
-        BigInteger bdNanoseconds = new BigDecimal(nanoseconds).toBigInteger();
-
-        BigInteger BILLION = BigInteger.valueOf(1_000_000_000L);
-        BigInteger normalizedNanos = bdDays.multiply(BigInteger.valueOf(86400L))
-                .add(bdHours.multiply(BigInteger.valueOf(3600L))).add(bdMinutes.multiply(BigInteger.valueOf(60L)))
-                .add(bdSeconds).multiply(BILLION)
-                .add(bdMilliseconds.multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS))
-                .add(bdMicroseconds.multiply(BigInteger.valueOf(1_000L))).add(bdNanoseconds);
-
-        // limit = 2^53 * 10^9
-        BigInteger limit = BigInteger.valueOf(9007199254740992L).multiply(BILLION);
-        if (normalizedNanos.abs().compareTo(limit) >= 0) {
-            context.throwRangeError("Duration total seconds out of range");
-            return false;
-        }
-
-        return true;
-    }
-
-    /**
-     * Validate and extract a duration record from a JSValue. Returns null if the value is invalid (exception already
-     * thrown on context).
+     * The fields of a duration that a script passes.
+     *
+     * @param context
+     *            the context
+     * @param input
+     *            a duration, a string, or an object with fields of a duration
+     * @return the fields, or null after an error
      */
     public static Map<String, Double> toDurationRecord(JSContext context, JSValue input) {
-        if (input instanceof JSTemporalDuration temporalDurationObject) {
-            return toDurationRecordMap(temporalDurationObject.getDuration());
-        }
-
-        if (input instanceof JSString durationString) {
-            TemporalDuration parsedDuration = TemporalDuration.parseDurationString(context, durationString.value());
-            if (parsedDuration == null || context.hasPendingException()) {
-                return null;
-            }
-            Map<String, Double> durationRecord = toDurationRecordMap(parsedDuration);
-            if (!isValidDurationRecord(context, durationRecord)) {
-                return null;
-            }
-            return durationRecord;
-        }
-
-        // Step 2: If Type(input) is not Object, throw TypeError
-        if (!(input instanceof JSObject inputObj)) {
-            return context.rejectTypeError("Invalid duration value");
-        }
-
-        Map<String, Double> result = new LinkedHashMap<>();
-        boolean anyDefined = false;
-
-        for (String unitName : UNIT_NAMES) {
-            JSValue val = inputObj.get(JSPropertyKey.fromString(unitName));
-            if (context.hasPendingException()) {
-                return null;
-            }
-
-            if (JSTypeChecking.isUndefinedOrMissing(val)) {
-                result.put(unitName, 0.0);
-            } else {
-                anyDefined = true;
-                double numericValue = JSTypeConversions.toDouble(context, val);
-                if (context.hasPendingException()) {
-                    return null;
-                }
-                if (Double.isNaN(numericValue) || Double.isInfinite(numericValue)) {
-                    return context.rejectRangeError("Invalid duration value for " + unitName);
-                }
-                // Duration values must be integers
-                if (numericValue != Math.floor(numericValue)) {
-                    return context.rejectRangeError("Duration " + unitName + " must be an integer");
-                }
-                // Convert -0 to 0
-                if (numericValue == 0.0) {
-                    numericValue = 0.0;
-                }
-                result.put(unitName, numericValue);
-            }
-        }
-
-        // If no properties were defined, throw TypeError
-        if (!anyDefined) {
-            return context.rejectTypeError("Invalid duration value");
-        }
-
-        // Validate: IsValidDurationRecord
-        if (!isValidDurationRecord(context, result)) {
-            return null;
-        }
-
-        return result;
+        TemporalDuration duration = TemporalDurationConversion.toDuration(context, input);
+        return duration == null ? null : toDurationRecordMap(duration);
     }
 
     private static Map<String, Double> toDurationRecordMap(TemporalDuration temporalDuration) {
@@ -516,8 +387,8 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         durationRecord.put("minutes", (double) temporalDuration.minutes());
         durationRecord.put("seconds", (double) temporalDuration.seconds());
         durationRecord.put("milliseconds", (double) temporalDuration.milliseconds());
-        durationRecord.put("microseconds", (double) temporalDuration.microseconds());
-        durationRecord.put("nanoseconds", (double) temporalDuration.nanoseconds());
+        durationRecord.put("microseconds", temporalDuration.microseconds());
+        durationRecord.put("nanoseconds", temporalDuration.nanoseconds());
         return durationRecord;
     }
 

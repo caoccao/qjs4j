@@ -271,7 +271,6 @@ enum IntrinsicFunctions {
         properties.method(Method.FLAT_MAP, IteratorPrototype::flatMap);
         properties.method(Method.FOR_EACH, IteratorPrototype::forEach);
         properties.method(Method.MAP, IteratorPrototype::map);
-        properties.method("next", 0, IteratorPrototype::next);
         properties.method(Method.REDUCE, IteratorPrototype::reduce);
         properties.method(Method.SOME, IteratorPrototype::some);
         properties.method("take", 1, IteratorPrototype::take);

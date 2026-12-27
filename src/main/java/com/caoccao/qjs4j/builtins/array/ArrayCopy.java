@@ -17,10 +17,14 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.core.*;
 
 /** Copying indexed properties into a new array or species object. */
 final class ArrayCopy {
+    /** The most elements a copy can have: it stores every one, holes included, in a Java array. */
+    private static final long MAX_COPY_LENGTH = Integer.MAX_VALUE - 8;
+
     private ArrayCopy() {
     }
 
@@ -45,7 +49,7 @@ final class ArrayCopy {
                 return null;
             }
         }
-        return ArrayMutation.setOrThrow(context, result, JSPropertyKey.LENGTH, JSNumber.of(count)) ? result : null;
+        return PropertyOperations.setOrThrow(context, result, JSPropertyKey.LENGTH, JSNumber.of(count)) ? result : null;
     }
 
     private static JSValue copySpliced(JSContext context, JSObject obj, JSValue[] args, long length, long start,
@@ -53,11 +57,11 @@ final class ArrayCopy {
 
         // Step 12: If newLen > 2^53 - 1, throw a TypeError exception.
         if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
-            return context.throwTypeError("Array length out of range");
+            return context.throwTypeError("Invalid array length");
         }
 
-        // ArrayCreate step 1: If newLen > 2^32 - 1, throw a RangeError exception.
-        if (newLen > 0xFFFF_FFFFL) {
+        // An array longer than any array that can be created is a RangeError, as in ArrayCreate step 1.
+        if (newLen > MAX_COPY_LENGTH) {
             return context.throwRangeError("Invalid array length");
         }
 
@@ -138,8 +142,8 @@ final class ArrayCopy {
             return context.getPendingException();
         }
 
-        // ArrayCreate step 1: If length > 2^32 - 1, throw a RangeError exception.
-        if (length > 0xFFFF_FFFFL) {
+        // An array longer than any array that can be created is a RangeError, as in ArrayCreate step 1.
+        if (length > MAX_COPY_LENGTH) {
             return context.throwRangeError("Invalid array length");
         }
 
@@ -160,8 +164,8 @@ final class ArrayCopy {
             return context.getPendingException();
         }
 
-        // ArrayCreate step 1: If length > 2^32 - 1, throw a RangeError exception.
-        if (length > 0xFFFF_FFFFL) {
+        // An array longer than any array that can be created is a RangeError, as in ArrayCreate step 1.
+        if (length > MAX_COPY_LENGTH) {
             return context.throwRangeError("Invalid array length");
         }
 
@@ -171,7 +175,8 @@ final class ArrayCopy {
         }
 
         if (index < 0 || index >= length) {
-            return context.throwRangeError("Index out of bounds");
+            return context
+                    .throwRangeError("Invalid index : " + JSCall.describeValue(JSValue.argumentOrUndefined(args, 0)));
         }
 
         CopyResult result = new CopyResult(context, length);

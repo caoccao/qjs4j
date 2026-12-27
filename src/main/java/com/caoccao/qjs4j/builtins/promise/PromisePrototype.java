@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.promise;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -29,6 +31,9 @@ public final class PromisePrototype {
      */
     public static JSValue catchMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         // catch is just then(undefined, onRejected)
+        if (thisArg.isNullOrUndefined()) {
+            return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'then')");
+        }
         JSValue[] thenArgs = new JSValue[]{JSUndefined.INSTANCE, JSValue.argumentOrUndefined(args, 0)};
         return invokeThen(context, thisArg, thenArgs);
     }
@@ -64,7 +69,7 @@ public final class PromisePrototype {
     public static JSValue finallyMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue onFinallyValue = JSValue.argumentOrUndefined(args, 0);
         if (!(thisArg instanceof JSObject promise)) {
-            return context.throwTypeError("Promise.prototype.finally called on a non-object");
+            return context.throwTypeError("Promise.prototype.finally called on non-object");
         }
         JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));
         if (context.hasPendingException()) {
@@ -96,7 +101,7 @@ public final class PromisePrototype {
      */
     public static JSValue then(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSPromise promise)) {
-            return context.throwTypeError("Promise.prototype.then called on non-Promise");
+            return BuiltinErrors.incompatibleReceiver(context, "Promise.prototype.then", thisArg);
         }
 
         JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));

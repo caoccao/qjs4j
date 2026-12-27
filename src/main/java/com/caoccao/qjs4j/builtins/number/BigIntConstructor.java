@@ -92,10 +92,15 @@ public final class BigIntConstructor {
         JSValue bitsArg = JSValue.argumentOrUndefined(args, 0);
         JSValue bigIntArg = JSValue.argumentOrUndefined(args, 1);
         try {
-            long bits = JSTypeConversions.toIndex(context, bitsArg);
+            double bitCount = bitsArg instanceof JSUndefined ? 0 : JSTypeConversions.toInteger(context, bitsArg);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
+            if (bitCount < 0 || bitCount > NumberPrototype.MAX_SAFE_INTEGER) {
+                return context.throwRangeError("Invalid value " + JSCall.describeValue(JSNumber.of(bitCount))
+                        + ": not (convertible to) a safe integer");
+            }
+            long bits = (long) bitCount;
             JSBigInt bigInt = JSTypeConversions.toBigInt(context, bigIntArg);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;

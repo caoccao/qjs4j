@@ -450,6 +450,17 @@ public final class AndroidSmoke {
                     \u03A9 === '\u03A9';
                     """);
             check(context, "Intl.PluralRules", "new Intl.PluralRules('en').select(1) === 'one'");
+            check(context, "CLDR collation and date range parts", """
+                    (() => {
+                      const collator = new Intl.Collator('sv');
+                      const dates = new Intl.DateTimeFormat('en-US', {
+                        year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC'
+                      });
+                      const parts = dates.formatRangeToParts(Date.UTC(2026, 0, 1), Date.UTC(2027, 1, 2));
+                      return collator.compare('z', '\u00e5') < 0 &&
+                        parts.some(p => p.source === 'endRange' && p.type === 'year' && p.value === '2027');
+                    })();
+                    """);
             check(context, "Intl currency grouping and range parts", """
                     (() => {
                       const usd = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});

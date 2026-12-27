@@ -85,6 +85,7 @@ public final class JSReflectObject {
         if (!JSTypeChecking.isConstructor(target)) {
             return JSCall.throwNotConstructor(context, target);
         }
+        // V8 has no new.target on ARM processors if there is no list of arguments, but on others it is the target.
         JSValue newTarget = args.length > 2 ? args[2] : target;
         if (!JSTypeChecking.isConstructor(newTarget)) {
             return JSCall.throwNotConstructor(context, newTarget);
@@ -123,8 +124,11 @@ public final class JSReflectObject {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (result instanceof JSObject jsObject) {
-                applyConstructorPrototype(context, jsObject, function, resolvedPrototype);
+            if (result instanceof JSRegExp regexp) {
+                applyConstructorPrototype(context, regexp, function, resolvedPrototype);
+                if (newTarget != function) {
+                    regexp.disableLegacyFeatures();
+                }
             }
             return result;
         }

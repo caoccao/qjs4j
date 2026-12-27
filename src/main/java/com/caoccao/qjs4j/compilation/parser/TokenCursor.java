@@ -43,6 +43,7 @@ final class TokenCursor {
     private Token nextToken;
     private int previousTokenEndLine;
     private int previousTokenEndOffset;
+    private TokenType previousTokenType;
 
     TokenCursor(Lexer lexer, boolean moduleMode, Function<Token, String> describeUnexpectedToken) {
         this.lexer = lexer;
@@ -54,6 +55,7 @@ final class TokenCursor {
     void advance() {
         previousTokenEndLine = currentToken.endLine();
         previousTokenEndOffset = currentToken.endOffset();
+        previousTokenType = currentToken.type();
         currentToken = nextToken != null ? nextToken : lexer.nextToken();
         nextToken = null;
     }
@@ -202,6 +204,10 @@ final class TokenCursor {
 
     int previousEnd() {
         return previousTokenEndOffset;
+    }
+
+    boolean previousIs(TokenType type) {
+        return previousTokenType == type;
     }
 
     void requireUnescapedToken(String message) {

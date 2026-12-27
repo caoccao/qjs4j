@@ -30,16 +30,6 @@ public abstract sealed class Expression extends Pattern
         super(location);
     }
 
-    /**
-     * Whether this expression is a member access or call whose chain of objects and callees contains an optional
-     * {@code ?.} link, parenthesised or not.
-     *
-     * @return true when the chain contains an optional link
-     */
-    public boolean containsOptionalChain() {
-        return false;
-    }
-
     public boolean hasTailCallInTailPosition() {
         return false;
     }

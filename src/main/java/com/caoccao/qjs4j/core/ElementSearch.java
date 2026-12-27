@@ -46,7 +46,7 @@ public enum ElementSearch {
 
     ElementSearch(String methodName) {
         this.methodName = methodName;
-        this.typedArrayMethodName = "TypedArray.prototype." + methodName;
+        this.typedArrayMethodName = "%TypedArray%.prototype." + methodName;
     }
 
     /**

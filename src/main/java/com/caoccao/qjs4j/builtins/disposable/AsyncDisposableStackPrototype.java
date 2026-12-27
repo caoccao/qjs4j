@@ -36,8 +36,7 @@ public final class AsyncDisposableStackPrototype {
     public static JSValue disposeAsync(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSAsyncDisposableStack stack)) {
             JSPromise rejectedPromise = context.createJSPromise();
-            JSValue error = context
-                    .throwTypeError("AsyncDisposableStack.prototype.disposeAsync called on non-AsyncDisposableStack");
+            JSValue error = context.throwTypeError("Receiver is not an AsyncDisposableStack");
             if (context.hasPendingException()) {
                 context.clearPendingException();
             }

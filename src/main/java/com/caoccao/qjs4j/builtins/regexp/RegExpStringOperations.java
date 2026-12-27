@@ -19,6 +19,8 @@ package com.caoccao.qjs4j.builtins.regexp;
 import com.caoccao.qjs4j.builtins.text.StringReplacement;
 import com.caoccao.qjs4j.builtins.text.StringResultBuilder;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
@@ -170,41 +172,19 @@ final class RegExpStringOperations {
 
     static JSValue regExpStringIteratorNext(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSRegExpStringIterator regExpStringIterator)) {
-            return context
-                    .throwTypeError("Method RegExp String Iterator.prototype.next called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "%RegExpStringIterator%.prototype.next", thisArg);
         }
         return regExpStringIterator.next(context);
     }
 
-    private static boolean restoreLastIndex(JSContext context, JSObject regexpObject, JSValue previousLastIndex) {
-        JSValue savedException = context.hasPendingException() ? context.getPendingException() : null;
-        if (savedException != null) {
-            context.clearPendingException();
-        }
-        setLastIndexOrThrow(context, regexpObject, previousLastIndex);
-        if (context.hasPendingException()) {
-            return false;
-        }
-        if (savedException != null) {
-            context.setPendingException(savedException);
-        }
-        return true;
-    }
-
     static JSValue setLastIndexOrThrow(JSContext context, JSObject regexpObject, JSValue value) {
-        boolean success = regexpObject.setWithResult(JSPropertyKey.LAST_INDEX, value);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!success) {
-            return context.throwTypeError("Cannot assign to read only property 'lastIndex'");
-        }
+        PropertyOperations.setOrThrow(context, regexpObject, JSPropertyKey.LAST_INDEX, value);
         return JSUndefined.INSTANCE;
     }
 
     static JSValue symbolMatch(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject rxObj)) {
-            return context.throwTypeError("RegExp.prototype[@@match] called on non-object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.@@match", thisArg);
         }
 
         JSString str = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
@@ -232,7 +212,7 @@ final class RegExpStringOperations {
 
     static JSValue symbolMatchAll(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype[Symbol.matchAll] called on non-object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.@@matchAll", thisArg);
         }
 
         JSString inputString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
@@ -263,7 +243,7 @@ final class RegExpStringOperations {
 
     static JSValue symbolReplace(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype[Symbol.replace] called on non-object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.@@replace", thisArg);
         }
 
         JSString inputStringValue = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
@@ -404,7 +384,7 @@ final class RegExpStringOperations {
 
     static JSValue symbolSearch(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype[Symbol.search] called on non-object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.@@search", thisArg);
         }
 
         JSString inputString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
@@ -416,8 +396,7 @@ final class RegExpStringOperations {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        boolean restoreRequired = !isSameValuePositiveZero(previousLastIndex);
-        if (restoreRequired) {
+        if (!isSameValuePositiveZero(previousLastIndex)) {
             setLastIndexOrThrow(context, regexpObject, JSNumber.of(0));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
@@ -426,22 +405,17 @@ final class RegExpStringOperations {
 
         Match match = nextMatch(context, regexpObject, inputString);
         if (context.hasPendingException()) {
-            if (restoreRequired) {
-                restoreLastIndex(context, regexpObject, previousLastIndex);
-            }
             return JSUndefined.INSTANCE;
         }
 
         // ES2024 22.2.5.10 steps 8-9: Restore lastIndex BEFORE reading result properties
         JSValue currentLastIndex = regexpObject.get(JSPropertyKey.LAST_INDEX);
         if (context.hasPendingException()) {
-            if (restoreRequired) {
-                restoreLastIndex(context, regexpObject, previousLastIndex);
-            }
             return JSUndefined.INSTANCE;
         }
         if (!JSObject.sameValue(currentLastIndex, previousLastIndex)) {
-            if (!restoreLastIndex(context, regexpObject, previousLastIndex)) {
+            setLastIndexOrThrow(context, regexpObject, previousLastIndex);
+            if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
         }
@@ -456,7 +430,7 @@ final class RegExpStringOperations {
 
     static JSValue symbolSplit(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype[@@split] called on non-object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.@@split", thisArg);
         }
 
         JSString input = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
@@ -562,7 +536,7 @@ final class RegExpStringOperations {
 
     static JSValue test(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype.test called on non-object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.test", thisArg);
         }
         JSString inputString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {

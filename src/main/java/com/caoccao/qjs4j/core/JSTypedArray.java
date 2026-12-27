@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.buffer.JSTypedArrayKind;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.exceptions.JSTypeErrorException;
@@ -58,7 +59,7 @@ public sealed abstract class JSTypedArray extends JSObject
             throw new JSTypeErrorException("Cannot create TypedArray on null buffer");
         }
         if (buffer.isDetached()) {
-            throw new JSTypeErrorException("ArrayBuffer is detached");
+            throw new JSTypeErrorException(BuiltinErrors.describeDetached("Construct"));
         }
 
         this.kind = kind;
@@ -69,7 +70,7 @@ public sealed abstract class JSTypedArray extends JSObject
                     "start offset of " + kind.name + " should be a multiple of " + bytesPerElement);
         }
         if (byteOffset > buffer.getByteLength()) {
-            throw new JSRangeErrorException("TypedArray byteOffset out of range");
+            throw new JSRangeErrorException(describeInvalidOffset(String.valueOf(byteOffset)));
         }
         this.byteOffset = byteOffset;
 
@@ -89,11 +90,11 @@ public sealed abstract class JSTypedArray extends JSObject
             this.trackRab = false;
             this.length = length;
             if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH / bytesPerElement) {
-                throw new JSRangeErrorException("invalid length");
+                throw new JSRangeErrorException(describeInvalidLength(String.valueOf(length)));
             }
             this.byteLength = length * bytesPerElement;
             if (this.byteLength > buffer.getByteLength() - byteOffset) {
-                throw new JSRangeErrorException("TypedArray extends beyond buffer");
+                throw new JSRangeErrorException(describeInvalidLength(String.valueOf(length)));
             }
         }
 
@@ -106,11 +107,8 @@ public sealed abstract class JSTypedArray extends JSObject
     protected JSTypedArray(JSContext context, long length, JSTypedArrayKind kind) {
         super(context);
         int bytesPerElement = kind.bytesPerElement;
-        if (length < 0) {
-            throw new JSRangeErrorException("invalid length");
-        }
-        if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH / bytesPerElement) {
-            throw new JSRangeErrorException("invalid array buffer length");
+        if (length < 0 || length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH / bytesPerElement) {
+            throw new JSRangeErrorException(describeInvalidLength(String.valueOf(length)));
         }
         this.kind = kind;
         this.length = length;
@@ -133,6 +131,11 @@ public sealed abstract class JSTypedArray extends JSObject
         cachedByteLength = currentByteLength;
         cachedJSByteBuffer = slice;
         return cachedJSByteBuffer;
+    }
+
+    /** Whether resizing the buffer can change the view's length: it follows the buffer or can fall out of it. */
+    final boolean canChangeLength() {
+        return trackRab || buffer.supportsLengthTracking() && !buffer.isShared();
     }
 
     /**
@@ -205,7 +208,7 @@ public sealed abstract class JSTypedArray extends JSObject
             // In-bounds element: not deletable
             if (index < getLength() && !buffer.isDetached()) {
                 if (throwOnFailure) {
-                    context.throwTypeError(
+                    context.getRunningContext().throwTypeError(
                             "Cannot delete property '" + index + "' of " + getObjectDescriptionForError(true));
                 }
                 return false;
@@ -327,10 +330,6 @@ public sealed abstract class JSTypedArray extends JSObject
             return Math.max(0L, available) / kind.bytesPerElement;
         }
         return byteLength <= available ? length : 0;
-    }
-
-    public final String getObjectTag() {
-        return kind.objectTag;
     }
 
     /**
@@ -802,6 +801,14 @@ public sealed abstract class JSTypedArray extends JSObject
         return sb.toString();
     }
 
+    public static String describeInvalidLength(String length) {
+        return "Invalid typed array length: " + length;
+    }
+
+    public static String describeInvalidOffset(String offset) {
+        return "Start offset " + offset + " is outside the bounds of the buffer";
+    }
+
     private static boolean isValidDoubleString(String str) {
         if ("NaN".equals(str) || "Infinity".equals(str) || "-Infinity".equals(str)) {
             return true;
@@ -873,7 +880,7 @@ public sealed abstract class JSTypedArray extends JSObject
     protected static long toArrayLikeLength(JSContext context, JSValue value) {
         long length = JSTypeConversions.toLength(context, JSTypeConversions.toNumber(context, value));
         if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
-            throw new JSRangeErrorException("invalid array length");
+            throw new JSRangeErrorException(describeInvalidLength(String.valueOf(length)));
         }
         return length;
     }

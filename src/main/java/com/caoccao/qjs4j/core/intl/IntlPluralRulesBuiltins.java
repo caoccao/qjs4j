@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
@@ -25,55 +26,42 @@ final class IntlPluralRulesBuiltins {
     private IntlPluralRulesBuiltins() {
     }
 
-    static JSValue create(JSContext context, IntlFormatOptions.ConstructorLocale constructor, JSObject optionsObject) {
-        String type = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.TYPE, "cardinal",
-                "cardinal", "ordinal");
-        DigitOptions digits = DigitOptions.read(context, optionsObject);
+    static JSValue create(JSContext context, IntlFormatOptions.ConstructorLocale constructor, IntlOptions options) {
+        String type = options.choice(JSPropertyKey.TYPE, "cardinal", "cardinal", "ordinal");
+        String notation = readNotation(options);
+        options.choice(JSPropertyKey.COMPACT_DISPLAY, "short", "short", "long");
+        NumberDigits digits = readDigits(options, 0, 3, "compact".equals(notation));
         if (digits == null) {
             return JSUndefined.INSTANCE;
         }
-        String notation = digits.notation();
-        int minimumIntegerDigits = digits.minimumIntegerDigits();
-        DigitRange fractionDigits = digits.fractionDigits();
-
-        boolean hasFractionDigits = fractionDigits.specified();
-        fractionDigits = fractionDigits.resolveFraction(0, 3);
-
-        DigitRange significantDigits = DigitRange.readSignificant(context, optionsObject);
-        if (significantDigits == null) {
-            return JSUndefined.INSTANCE;
-        }
-        if (significantDigits.specified()) {
-            significantDigits = significantDigits.resolveSignificant();
-        } else if ("compact".equals(notation) && !hasFractionDigits) {
-            significantDigits = new DigitRange(1, 2);
-        }
-
-        if (readRoundingOptions(context, optionsObject, false) == null) {
-            return JSUndefined.INSTANCE;
-        }
         JSIntlPluralRules pluralRules = new JSIntlPluralRules(context, constructor.locale(), type, notation,
-                minimumIntegerDigits, fractionDigits.minimum(), fractionDigits.maximum(), significantDigits.minimum(),
-                significantDigits.maximum());
+                digits.minimumIntegerDigits(), digits.fraction().minimum(), digits.fraction().maximum(),
+                digits.significant().minimum(), digits.significant().maximum());
         return constructor.finish(pluralRules);
     }
 
     static JSValue pluralRulesSelect(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlPluralRules pluralRules)) {
-            return context.throwTypeError("Intl.PluralRules.prototype.select called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.PluralRules.prototype.select", thisArg);
         }
         double value = args.length > 0 ? JSTypeConversions.toDouble(context, args[0]) : Double.NaN;
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         return new JSString(pluralRules.select(value));
     }
 
     static JSValue pluralRulesSelectRange(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlPluralRules pluralRules)) {
-            return context.throwTypeError("Intl.PluralRules.prototype.selectRange called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.PluralRules.prototype.selectRange", thisArg);
         }
         JSValue startValue = JSValue.argumentOrUndefined(args, 0);
         JSValue endValue = JSValue.argumentOrUndefined(args, 1);
-        if (startValue instanceof JSUndefined || endValue instanceof JSUndefined) {
-            return context.throwTypeError("Intl.PluralRules.prototype.selectRange requires start and end");
+        if (startValue instanceof JSUndefined) {
+            return context.throwTypeError("Invalid startRange : undefined");
+        }
+        if (endValue instanceof JSUndefined) {
+            return context.throwTypeError("Invalid endRange : undefined");
         }
         double start = JSTypeConversions.toDouble(context, startValue);
         if (context.hasPendingException()) {
@@ -83,8 +71,11 @@ final class IntlPluralRulesBuiltins {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        if (Double.isNaN(start) || Double.isNaN(end)) {
-            return context.throwRangeError("NaN is not allowed in Intl.PluralRules.prototype.selectRange");
+        if (Double.isNaN(start)) {
+            return context.throwRangeError("Invalid startRange : NaN");
+        }
+        if (Double.isNaN(end)) {
+            return context.throwRangeError("Invalid endRange : NaN");
         }
         try {
             return new JSString(pluralRules.selectRange(start, end));

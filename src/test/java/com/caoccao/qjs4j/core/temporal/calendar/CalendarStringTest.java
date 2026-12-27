@@ -83,9 +83,9 @@ public class CalendarStringTest extends BaseJavetTest {
     @Test
     public void testErrorMessage() {
         assertEvalThrows("new Temporal.PlainDate(2020, 1, 2).withCalendar('2020-01-02[!foo=bar]')",
-                "Temporal error: Invalid calendar.");
+                "Temporal error: Invalid calendar string");
         assertEvalThrows("new Temporal.PlainDate(2020, 1, 2).withCalendar('2020-01-02[u-ca=gregory')",
-                "Temporal error: Invalid calendar.");
+                "Temporal error: Invalid calendar string");
     }
 
     @Test
@@ -131,6 +131,7 @@ public class CalendarStringTest extends BaseJavetTest {
                           '03:04Z', 'T03:04Z', '03:04Z[u-ca=gregory]'
                         ].map((text) => { try { return date.withCalendar(text).calendarId; } catch (error) { return error.name; } }).join();""",
                 "gregory,gregory,gregory,gregory,iso8601,iso8601,iso8601" + ",RangeError".repeat(14));
-        assertEvalThrows("Temporal.PlainTime.from('03:04[caf\\u00e9]')", "Temporal error: Invalid ISO date.");
+        assertEvalThrows("Temporal.PlainTime.from('03:04[caf\\u00e9]')",
+                "Temporal error: Invalid IANA time zone character after '/'.");
     }
 }

@@ -54,7 +54,7 @@ public final class NumericOpcodes {
                     return JSUndefined.INSTANCE;
                 }
                 if (exponent.bitLength() > 31) {
-                    vm.pendingException = vm.context.throwRangeError("BigInt exponent is too large");
+                    vm.pendingException = vm.context.throwRangeError("Maximum BigInt size exceeded");
                     return JSUndefined.INSTANCE;
                 }
                 return left.power(right);
@@ -487,7 +487,9 @@ public final class NumericOpcodes {
         JSValue result = JSUndefined.INSTANCE;
         if (vm.pendingException == null) {
             if (leftNumeric instanceof JSBigInt || rightNumeric instanceof JSBigInt) {
-                frame.raiseTypeError("BigInts do not support >>>");
+                frame.raiseTypeError(leftNumeric instanceof JSBigInt && rightNumeric instanceof JSBigInt
+                        ? "BigInts have no unsigned right shift, use >> instead"
+                        : "Cannot mix BigInt and other types, use explicit conversions");
             } else if (leftNumeric instanceof JSNumber x && rightNumeric instanceof JSNumber y) {
                 result = unsignedShift(x, y);
             }

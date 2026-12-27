@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
 import java.util.*;
@@ -29,55 +30,27 @@ final class IntlListFormatBuiltins {
     }
 
     static JSValue createListFormat(JSContext context, JSObject prototype, JSValue[] args) {
-        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "ListFormat");
-        if (context.hasPendingException()) {
+        IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,
+                prototype, args, "ListFormat");
+        if (constructor == null) {
             return JSUndefined.INSTANCE;
         }
-        try {
-            Locale locale = resolveLocale(context, args, 0);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            // GetOptionsObject: validate options argument
-            JSValue optionsArg = JSValue.argumentOrUndefined(args, 1);
-            JSValue optionsObj = IntlFormatOptions.getOptionsObject(context, optionsArg);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            // Read options in spec order: localeMatcher, type, style
-            JSValue matcherError = IntlFormatOptions.localeMatcherError(context, optionsObj, "Intl.ListFormat");
-            if (matcherError != null) {
-                return matcherError;
-            }
-
-            String type = IntlFormatOptions.normalizeOption(
-                    IntlFormatOptions.readStringOption(context, optionsObj, JSPropertyKey.TYPE), "conjunction",
-                    "conjunction", "disjunction", "unit");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            String style = IntlFormatOptions.normalizeOption(
-                    IntlFormatOptions.readStringOption(context, optionsObj, JSPropertyKey.STYLE), "long", "long",
-                    "short", "narrow");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            JSIntlListFormat listFormat = new JSIntlListFormat(context, locale, style, type);
-            listFormat.setPrototype(resolvedPrototype);
-            return listFormat;
-        } catch (IllegalArgumentException e) {
-            return context.throwRangeError(e.getMessage());
+        IntlOptions options = IntlOptions.require(context, JSValue.argumentOrUndefined(args, 1), "Intl.ListFormat");
+        if (options == null) {
+            return JSUndefined.INSTANCE;
         }
+        options.localeMatcher();
+        String type = options.choice(JSPropertyKey.TYPE, "conjunction", "conjunction", "disjunction", "unit");
+        String style = options.choice(JSPropertyKey.STYLE, "long", "long", "short", "narrow");
+        return context.hasPendingException()
+                ? JSUndefined.INSTANCE
+                : constructor.finish(new JSIntlListFormat(context, constructor.locale(), style, type));
     }
 
     private static JSValue format(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
         if (!(thisArg instanceof JSIntlListFormat listFormat)) {
             String method = toParts ? "formatToParts" : "format";
-            return context.throwTypeError("Intl.ListFormat.prototype." + method + " called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.ListFormat.prototype." + method, thisArg);
         }
         JSValue listArg = JSValue.argumentOrUndefined(args, 0);
         List<String> values = stringListFromIterable(context, listArg);

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 import java.util.*;
 
@@ -41,176 +42,96 @@ final class IntlNumberFormatBuiltins {
     private IntlNumberFormatBuiltins() {
     }
 
-    static JSValue createNumberFormat(JSContext context, JSObject prototype, JSValue[] args) {
-        try {
-            IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,
-                    prototype, args, "NumberFormat");
-            if (constructor == null) {
-                return JSUndefined.INSTANCE;
-            }
-            JSValue optionsArgument = JSValue.argumentOrUndefined(args, 1);
-            JSObject optionsObject;
-            if (JSTypeChecking.isUndefinedOrMissing(optionsArgument)) {
-                optionsObject = IntlFormatOptions.emptyOptions(context);
-            } else {
-                optionsObject = JSTypeConversions.toObject(context, optionsArgument);
-                if (optionsObject == null) {
-                    return context.throwTypeError("Cannot convert "
-                            + JSTypeConversions.toJavaString(context, optionsArgument) + " to object");
-                }
-            }
-
-            // Option read order must match ECMA-402.
-            JSValue matcherError = IntlFormatOptions.localeMatcherError(context, optionsObject, "Intl.NumberFormat");
-            if (matcherError != null) {
-                return matcherError;
-            }
-
-            String numberingSystemOption = IntlFormatOptions.readStringOption(context, optionsObject,
-                    JSPropertyKey.NUMBERING_SYSTEM);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (!IntlFormatOptions.validateUnicodeType(context, "numberingSystem", numberingSystemOption)) {
-                return context.getPendingException();
-            }
-            if (numberingSystemOption != null) {
-                numberingSystemOption = numberingSystemOption.toLowerCase(Locale.ROOT);
-            }
-
-            String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.STYLE,
-                    "decimal", NUMBER_STYLE_VALUES);
-            String currency = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.CURRENCY);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (currency != null) {
-                if (!isWellFormedCurrencyCode(currency)) {
-                    return context.throwRangeError("Invalid currency code: " + currency);
-                }
-                currency = currency.toUpperCase(Locale.ROOT);
-            }
-
-            String currencyDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    JSPropertyKey.CURRENCY_DISPLAY, "symbol", CURRENCY_DISPLAY_VALUES);
-            String currencySign = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    JSPropertyKey.CURRENCY_SIGN, "standard", CURRENCY_SIGN_VALUES);
-            String unit = IntlFormatOptions.readStringOption(context, optionsObject, JSPropertyKey.UNIT);
-            String unitDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    JSPropertyKey.UNIT_DISPLAY, "short", UNIT_DISPLAY_VALUES);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            if ("currency".equals(style) && currency == null) {
-                return context.throwTypeError("Currency code is required with currency style");
-            }
-            if ("unit".equals(style) && unit == null) {
-                return context.throwTypeError("Unit is required with unit style");
-            }
-            if (unit != null) {
-                if (!isWellFormedUnitIdentifier(unit)) {
-                    return context.throwRangeError("Invalid unit argument: " + unit);
-                }
-            }
-
-            DigitOptions digits = DigitOptions.read(context, optionsObject);
-            if (digits == null) {
-                return JSUndefined.INSTANCE;
-            }
-            String notation = digits.notation();
-            int minimumIntegerDigits = digits.minimumIntegerDigits();
-            DigitRange fractionDigits = digits.fractionDigits();
-
-            DigitRange significantDigits = DigitRange.readSignificant(context, optionsObject);
-            if (significantDigits == null) {
-                return JSUndefined.INSTANCE;
-            }
-
-            RoundingOptions rounding = readRoundingOptions(context, optionsObject, true);
-            if (rounding == null) {
-                return JSUndefined.INSTANCE;
-            }
-
-            String compactDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    JSPropertyKey.COMPACT_DISPLAY, "short", COMPACT_DISPLAY_VALUES);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            JSValue useGroupingValue = optionsObject.get(JSPropertyKey.USE_GROUPING);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            String useGroupingMode = parseUseGroupingOption(context, useGroupingValue, notation);
-            String signDisplay = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    JSPropertyKey.SIGN_DISPLAY, "auto", SIGN_DISPLAY_VALUES);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            int minimumFractionDefault = 0;
-            int maximumFractionDefault = "percent".equals(style) ? 0 : 3;
-            if ("currency".equals(style) && "standard".equals(notation)) {
-                minimumFractionDefault = CurrencyData.digits(currency);
-                maximumFractionDefault = minimumFractionDefault;
-            }
-
-            // SetNumberFormatDigitOptions: which of the two kinds of digits are used, or both.
-            String roundingPriority = rounding.roundingPriority();
-            boolean automatic = "auto".equals(roundingPriority);
-            boolean useSignificantDigits = !automatic || significantDigits.specified();
-            boolean useFractionDigits = !automatic
-                    || !significantDigits.specified() && (fractionDigits.specified() || !"compact".equals(notation));
-            if (useSignificantDigits) {
-                significantDigits = significantDigits.resolveSignificant();
-            }
-            if (useFractionDigits) {
-                fractionDigits = fractionDigits.resolveFraction(minimumFractionDefault, maximumFractionDefault);
-            } else {
-                fractionDigits = new DigitRange(0, 0);
-            }
-            if (!useSignificantDigits && !useFractionDigits) {
-                // Compact notation shows integers, but at least two digits.
-                useSignificantDigits = true;
-                significantDigits = new DigitRange(1, 2);
-                roundingPriority = "morePrecision";
-            }
-
-            if (rounding.roundingIncrement() != 1) {
-                if (useSignificantDigits) {
-                    return context.throwTypeError("Invalid roundingIncrement for current rounding settings");
-                }
-                if (!fractionDigits.minimum().equals(fractionDigits.maximum())) {
-                    return context.throwRangeError(
-                            "maximumFractionDigits and minimumFractionDigits must be equal when roundingIncrement is used");
-                }
-            }
-
-            IntlFormatOptions.NumberingLocale numbering = IntlFormatOptions.NumberingLocale
-                    .resolve(constructor.locale(), numberingSystemOption);
-            JSIntlNumberFormat numberFormat = new JSIntlNumberFormat(context, numbering.locale(), style, currency,
-                    useGroupingMode, minimumIntegerDigits, fractionDigits.minimum(), fractionDigits.maximum(),
-                    useSignificantDigits, useSignificantDigits ? significantDigits.minimum() : 0,
-                    useSignificantDigits ? significantDigits.maximum() : 0, unit, unitDisplay, signDisplay,
-                    rounding.roundingMode(), numbering.numberingSystem(), notation,
-                    "compact".equals(notation) ? compactDisplay : null, currencyDisplay, currencySign,
-                    rounding.roundingIncrement(), roundingPriority, rounding.trailingZeroDisplay());
-            return constructor.finish(numberFormat);
-        } catch (IllegalArgumentException e) {
-            return context.throwRangeError(e.getMessage());
+    static JSValue createNumberFormat(JSContext context, JSObject prototype, JSValue[] args, String service) {
+        IntlFormatOptions.ConstructorLocale constructor = IntlFormatOptions.ConstructorLocale.resolve(context,
+                prototype, args, "NumberFormat");
+        if (constructor == null) {
+            return JSUndefined.INSTANCE;
         }
+        IntlOptions options = IntlOptions.coerce(context, JSValue.argumentOrUndefined(args, 1), service);
+        if (options == null) {
+            return JSUndefined.INSTANCE;
+        }
+
+        options.localeMatcher();
+        String numberingSystemOption = options.numberingSystem();
+        String style = options.choice(JSPropertyKey.STYLE, "decimal", NUMBER_STYLE_VALUES);
+        String currency = options.string(JSPropertyKey.CURRENCY);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (currency == null) {
+            if ("currency".equals(style)) {
+                return context.throwTypeError("Currency code is required with currency style.");
+            }
+        } else if (!isWellFormedCurrencyCode(currency)) {
+            return context.throwRangeError("Invalid currency code : " + currency);
+        } else {
+            currency = currency.toUpperCase(Locale.ROOT);
+        }
+        String currencyDisplay = options.choice(JSPropertyKey.CURRENCY_DISPLAY, "symbol", CURRENCY_DISPLAY_VALUES);
+        String currencySign = options.choice(JSPropertyKey.CURRENCY_SIGN, "standard", CURRENCY_SIGN_VALUES);
+        String unit = options.string(JSPropertyKey.UNIT);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (unit == null) {
+            if ("unit".equals(style)) {
+                return context.throwTypeError("Invalid unit argument for " + service + "() ''");
+            }
+        } else if (!isWellFormedUnitIdentifier(unit)) {
+            return context.throwRangeError("Invalid unit argument for " + service + "() '" + unit + "'");
+        }
+        String unitDisplay = options.choice(JSPropertyKey.UNIT_DISPLAY, "short", UNIT_DISPLAY_VALUES);
+        String notation = readNotation(options);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+
+        boolean compact = "compact".equals(notation);
+        int minimumFractionDefault = 0;
+        int maximumFractionDefault = "percent".equals(style) ? 0 : 3;
+        if ("currency".equals(style) && "standard".equals(notation)) {
+            minimumFractionDefault = CurrencyData.digits(currency);
+            maximumFractionDefault = minimumFractionDefault;
+        }
+        NumberDigits digits = readDigits(options, minimumFractionDefault, maximumFractionDefault, compact);
+        if (digits == null) {
+            return JSUndefined.INSTANCE;
+        }
+        String compactDisplay = options.choice(JSPropertyKey.COMPACT_DISPLAY, "short", COMPACT_DISPLAY_VALUES);
+        String useGrouping = readUseGrouping(options, compact ? "min2" : "auto");
+        String signDisplay = options.choice(JSPropertyKey.SIGN_DISPLAY, "auto", SIGN_DISPLAY_VALUES);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+
+        IntlFormatOptions.NumberingLocale numbering = IntlFormatOptions.NumberingLocale.resolve(constructor.locale(),
+                numberingSystemOption);
+        RoundingOptions rounding = digits.rounding();
+        boolean significant = digits.usesSignificant();
+        JSIntlNumberFormat numberFormat = new JSIntlNumberFormat(context, numbering.locale(), style, currency,
+                useGrouping, digits.minimumIntegerDigits(), digits.fraction().minimum(), digits.fraction().maximum(),
+                significant, significant ? digits.significant().minimum() : 0,
+                significant ? digits.significant().maximum() : 0, unit, unitDisplay, signDisplay,
+                rounding.roundingMode(), numbering.numberingSystem(), notation, compact ? compactDisplay : null,
+                currencyDisplay, currencySign, rounding.roundingIncrement(), rounding.roundingPriority(),
+                rounding.trailingZeroDisplay());
+        return constructor.finish(numberFormat);
     }
 
     private static JSValue formatNumberRange(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
             String method = toParts ? "formatRangeToParts" : "formatRange";
-            return context.throwTypeError("Intl.NumberFormat.prototype." + method + " called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype." + method, thisArg);
         }
         JSValue startValue = JSValue.argumentOrUndefined(args, 0);
         JSValue endValue = JSValue.argumentOrUndefined(args, 1);
-        if (startValue instanceof JSUndefined || endValue instanceof JSUndefined) {
-            return context.throwTypeError("start and end must not be undefined");
+        if (startValue instanceof JSUndefined) {
+            return context.throwTypeError("Invalid start : undefined");
+        }
+        if (endValue instanceof JSUndefined) {
+            return context.throwTypeError("Invalid end : undefined");
         }
         NumberValue start = toNumberValue(context, numberFormat, startValue);
         NumberValue end = start == null ? null : toNumberValue(context, numberFormat, endValue);
@@ -258,7 +179,7 @@ final class IntlNumberFormatBuiltins {
 
     static JSValue numberFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return context.throwTypeError("Intl.NumberFormat.prototype.format called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype.format", thisArg);
         }
         NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
         return value == null ? JSUndefined.INSTANCE : new JSString(numberFormat.format(value));
@@ -266,7 +187,9 @@ final class IntlNumberFormatBuiltins {
 
     static JSValue numberFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return context.throwTypeError("Intl.NumberFormat.prototype.format called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context,
+                    thisArg instanceof JSObject ? "UnwrapNumberFormat" : "get Intl.NumberFormat.prototype.format",
+                    thisArg);
         }
         return numberFormat.getOrCreateBoundFunction(context, 1, IntlNumberFormatBuiltins::numberFormatFormat);
     }
@@ -281,54 +204,34 @@ final class IntlNumberFormatBuiltins {
 
     static JSValue numberFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return context.throwTypeError("Intl.NumberFormat.prototype.formatToParts called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype.formatToParts", thisArg);
         }
         NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
         return value == null ? JSUndefined.INSTANCE : numberFormat.formatToParts(context, value);
     }
 
-    private static String parseUseGroupingOption(JSContext context, JSValue useGroupingValue, String notation) {
-        String defaultValue = "compact".equals(notation) ? "min2" : "auto";
-        if (JSTypeChecking.isUndefinedOrMissing(useGroupingValue)) {
-            return defaultValue;
+    /** GetBooleanOrStringNumberFormatOption for {@code useGrouping}: a strategy, or {@code false} for no grouping. */
+    private static String readUseGrouping(IntlOptions options, String fallback) {
+        JSContext context = options.context();
+        JSValue value = options.read(JSPropertyKey.USE_GROUPING);
+        if (context.hasPendingException() || value instanceof JSUndefined) {
+            return fallback;
         }
-        if (useGroupingValue instanceof JSBoolean jsBoolean) {
-            if (jsBoolean.value()) {
-                return "always";
-            }
+        if (value == JSBoolean.TRUE) {
+            return "always";
+        }
+        if (JSTypeConversions.toBoolean(value) == JSBoolean.FALSE) {
             return "false";
         }
-        if (useGroupingValue instanceof JSNull) {
-            return "false";
+        String text = JSTypeConversions.toJavaString(context, value);
+        if (context.hasPendingException()) {
+            return null;
         }
-        if (useGroupingValue instanceof JSString jsString) {
-            String value = jsString.value();
-            if ("auto".equals(value) || "always".equals(value) || "min2".equals(value)) {
-                return value;
-            }
-            if ("true".equals(value) || "false".equals(value)) {
-                return defaultValue;
-            }
-            if (value.isEmpty()) {
-                return "false";
-            }
-            context.throwRangeError("Invalid option value: " + value);
-            return defaultValue;
-        }
-        if (useGroupingValue instanceof JSNumber jsNumber) {
-            double number = jsNumber.value();
-            if (number == 0) {
-                return "false";
-            }
-            context.throwRangeError("Invalid option value: " + useGroupingValue);
-            return defaultValue;
-        }
-        boolean booleanValue = JSTypeChecking.isTruthy(useGroupingValue);
-        if (!booleanValue) {
-            return "false";
-        }
-        context.throwRangeError("Invalid option value: " + JSTypeConversions.toJavaString(context, useGroupingValue));
-        return defaultValue;
+        return switch (text) {
+            case "true", "false" -> fallback;
+            case "min2", "auto", "always" -> text;
+            default -> options.rejectValue(JSPropertyKey.USE_GROUPING, JSCall.describeValue(value));
+        };
     }
 
     /** ToIntlMathematicalValue; the result is null after an exception. */

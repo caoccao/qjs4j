@@ -142,33 +142,10 @@ public enum TemporalUnit {
     }
 
     /**
-     * Returns true if this unit is smaller than (or equal to) the other unit.
-     */
-    public boolean isSmallerOrEqual(TemporalUnit other) {
-        return rank >= other.rank;
-    }
-
-    /**
      * Returns true for HOUR through NANOSECOND.
      */
     public boolean isTimeUnit() {
         return rank >= HOUR.rank;
-    }
-
-    /**
-     * Validates rounding increment constraints for a unit-specific Temporal rounding operation. Non-time units do not
-     * impose an increment bound here.
-     */
-    public boolean isValidIncrement(long roundingIncrement) {
-        if (!isTimeUnit()) {
-            return true;
-        }
-        long maximumIncrement = getMaximumSubDayIncrement();
-        if (maximumIncrement <= 0L) {
-            return true;
-        } else {
-            return roundingIncrement < maximumIncrement && maximumIncrement % roundingIncrement == 0L;
-        }
     }
 
     public int rank() {

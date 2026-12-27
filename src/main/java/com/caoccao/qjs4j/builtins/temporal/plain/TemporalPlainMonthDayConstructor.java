@@ -19,15 +19,17 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.iso.IsoString;
+import com.caoccao.qjs4j.core.temporal.iso.IsoStringParser;
 
 /**
  * Implementation of Temporal.PlainMonthDay constructor and static methods.
  */
 public final class TemporalPlainMonthDayConstructor {
-    private static final int DEFAULT_REFERENCE_ISO_YEAR = 1972;
+    private static final String METHOD = "Temporal.PlainMonthDay.from";
 
     private TemporalPlainMonthDayConstructor() {
     }
@@ -36,15 +38,18 @@ public final class TemporalPlainMonthDayConstructor {
      * Temporal.PlainMonthDay(isoMonth, isoDay, calendar?, referenceISOYear?)
      */
     public static JSValue construct(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TemporalCalendarFields.constructPartialDate(context, args, DEFAULT_REFERENCE_ISO_YEAR,
+        return TemporalCalendarFields.constructPartialDate(context, args, IsoDate.REFERENCE_ISO_YEAR,
                 TemporalPlainMonthDayConstructor::create);
     }
 
     private static JSValue create(JSContext context, int isoMonth, int isoDay, TemporalCalendarId calendarId,
             int referenceYear) {
         IsoDate isoDate = new IsoDate(referenceYear, isoMonth, isoDay);
-        if (!isoDate.isValid()) {
+        if (!isoDate.isReal()) {
             return TemporalError.INVALID_ISO_DATE.undefined(context);
+        }
+        if (!isoDate.isWithinSupportedRange()) {
+            return TemporalError.DATE_OUT_OF_RANGE.undefined(context);
         }
 
         JSObject resolvedPrototype = TemporalUtils.resolveTemporalPrototype(context, "PlainMonthDay");
@@ -63,58 +68,35 @@ public final class TemporalPlainMonthDayConstructor {
         return toTemporalMonthDay(context, item, options);
     }
 
-    static JSValue monthDayFromString(JSContext context, String input) {
-        TemporalCalendarId calendar = TemporalCalendarId.fromDateAnnotation(context, input);
-        if (context.hasPendingException()) {
+    private static JSValue monthDayFromString(JSContext context, String input, JSValue options) {
+        IsoString parsed = IsoStringParser.parseMonthDay(context, input);
+        if (parsed == null || TemporalOptions.overflow(context, options, METHOD) == null) {
             return JSUndefined.INSTANCE;
         }
-
-        IsoDate parsedDate = IsoDate.parseDateString(context, input);
-        if (parsedDate != null && !context.hasPendingException()) {
-            if (calendar == TemporalCalendarId.ISO8601) {
-                return JSTemporalPlainMonthDay.create(context,
-                        new IsoDate(DEFAULT_REFERENCE_ISO_YEAR, parsedDate.month(), parsedDate.day()), calendar);
-            }
-            IsoCalendarDate calendarDateFields = parsedDate.toIsoCalendarDate(calendar);
-            JSTemporalPlainMonthDay plainMonthDay = TemporalCalendarFields.createPlainMonthDayFromCalendarMonthDay(
-                    context, calendar, calendarDateFields.monthCode(), calendarDateFields.day(), "constrain");
-            if (context.hasPendingException() || plainMonthDay == null) {
-                return JSUndefined.INSTANCE;
-            }
-            return plainMonthDay;
+        IsoDate date = parsed.date();
+        if (parsed.calendar() == TemporalCalendarId.ISO8601) {
+            return JSTemporalPlainMonthDay.create(context,
+                    new IsoDate(IsoDate.REFERENCE_ISO_YEAR, date.month(), date.day()), parsed.calendar());
         }
-        context.clearPendingException();
-
-        IsoDate parsedMonthDay = IsoDate.parseMonthDayString(context, input);
-        if (parsedMonthDay == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        if (calendar != TemporalCalendarId.ISO8601) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-
-        return JSTemporalPlainMonthDay.create(context, parsedMonthDay, calendar);
+        return date.isWithinSupportedRange()
+                ? TemporalCalendarFields.monthDayOf(context, date, parsed.calendar())
+                : TemporalError.DATE_OUT_OF_RANGE.undefined(context);
     }
 
     public static JSValue toTemporalMonthDay(JSContext context, JSValue item, JSValue options) {
         if (item instanceof JSTemporalPlainMonthDay plainMonthDay) {
-            if (!TemporalUtils.validateOverflow(context, options)) {
+            if (TemporalOptions.overflow(context, options, METHOD) == null) {
                 return JSUndefined.INSTANCE;
             }
             return JSTemporalPlainMonthDay.create(context, plainMonthDay.getIsoDate(), plainMonthDay.getCalendarId());
         }
         if (item instanceof JSObject itemObj) {
-            JSObject plainMonthDayPrototype = TemporalUtils.getTemporalPrototype(context, "PlainMonthDay");
-            if (itemObj == plainMonthDayPrototype) {
-                return TemporalError.INVALID_MONTH_DAY_ARGUMENT.undefined(context);
-            }
             return TemporalCalendarFields.monthDayFromFields(context, itemObj, options);
         }
         if (item instanceof JSString itemStr) {
-            return TemporalUtils.finishStringConversion(context, monthDayFromString(context, itemStr.value()), options);
+            return monthDayFromString(context, itemStr.value(), options);
         }
-        return TemporalError.INVALID_MONTH_DAY_ARGUMENT.undefined(context);
+        return TemporalError.MONTH_DAY_ARGUMENT.undefined(context);
     }
 
 }

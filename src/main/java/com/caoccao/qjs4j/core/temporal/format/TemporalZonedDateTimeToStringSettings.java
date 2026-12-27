@@ -13,63 +13,47 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.temporal.format;
 
-import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
+/** What {@code Temporal.ZonedDateTime.prototype.toString} gets as its options. */
 public record TemporalZonedDateTimeToStringSettings(String calendarNameOption, String offsetOption,
         String timeZoneNameOption, TemporalUnit smallestUnit, TemporalRoundingMode roundingMode,
         boolean autoFractionalSecondDigits, int fractionalSecondDigits,
         long roundingIncrementNanoseconds) implements TemporalTimePrecision {
-    public static final TemporalZonedDateTimeToStringSettings DEFAULT = new TemporalZonedDateTimeToStringSettings(
-            "auto", "auto", "auto", null, TemporalRoundingMode.TRUNC, true, -1, 1L);
-
-    public static TemporalZonedDateTimeToStringSettings read(JSContext context, JSValue optionsValue) {
-        return TemporalTimeStringOptions.readOptions(context, optionsValue, TemporalError.INVALID_OPTIONS.message(),
-                DEFAULT, TemporalZonedDateTimeToStringSettings::readFields);
-    }
-
-    private static TemporalZonedDateTimeToStringSettings readFields(JSContext context, JSObject optionsObject) {
-        String calendarNameOption = TemporalUtils.getCalendarNameOption(context, optionsObject);
-        if (context.hasPendingException() || calendarNameOption == null) {
-            return null;
-        }
-
-        TemporalFractionalSecondDigitsOption digits = TemporalFractionalSecondDigitsOption.read(context, optionsObject);
-        if (digits == null) {
-            return null;
-        }
-
-        String offsetOption = TemporalUtils.getEnumOption(context, optionsObject, "offset", "auto",
-                TemporalDisplayOffset::fromString);
-        if (context.hasPendingException() || offsetOption == null) {
-            return null;
-        }
-
-        TemporalTimeStringOptions options = TemporalTimeStringOptions.read(context, optionsObject);
+    /**
+     * Read the options.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the options argument
+     * @return the settings, or null after an error
+     */
+    public static TemporalZonedDateTimeToStringSettings read(JSContext context, JSValue value) {
+        TemporalOptions options = TemporalOptions.require(context, value, "Temporal.ZonedDateTime.prototype.toString");
         if (options == null) {
             return null;
         }
-
-        String timeZoneNameOption = TemporalUtils.getEnumOption(context, optionsObject, "timeZoneName", "auto",
-                TemporalDisplayTimeZone::fromString);
-        if (context.hasPendingException() || timeZoneNameOption == null) {
-            return null;
-        }
-
-        TemporalPlainTimeToStringSettings time = options.resolve(context, digits, TemporalUnit.MINUTE,
-                "Temporal error: Invalid smallestUnit option.");
-        if (time == null) {
-            return null;
-        }
-        return new TemporalZonedDateTimeToStringSettings(calendarNameOption, offsetOption, timeZoneNameOption,
-                time.smallestUnit(), time.roundingMode(), time.autoFractionalSecondDigits(),
-                time.fractionalSecondDigits(), time.roundingIncrementNanoseconds());
+        String calendarName = options.calendarName();
+        TemporalFractionalSecondDigitsOption digits = options.fractionalSecondDigits();
+        String offset = options.showOffset();
+        TemporalRoundingMode mode = options.roundingMode(TemporalRoundingMode.TRUNC);
+        TemporalUnitOption unit = options.smallestUnit(false);
+        String timeZoneName = options.timeZoneName();
+        TemporalPlainTimeToStringSettings time = TemporalPlainTimeToStringSettings.resolve(context, digits, mode, unit,
+                TemporalError.SMALLEST_UNIT_HOUR);
+        return time == null
+                ? null
+                : new TemporalZonedDateTimeToStringSettings(calendarName, offset, timeZoneName, time.smallestUnit(),
+                        time.roundingMode(), time.autoFractionalSecondDigits(), time.fractionalSecondDigits(),
+                        time.roundingIncrementNanoseconds());
     }
-
 }

@@ -17,7 +17,6 @@
 package com.caoccao.qjs4j.core.temporal;
 
 import java.math.BigInteger;
-import java.util.Set;
 
 /**
  * Constants of the Temporal implementation: nanosecond conversion factors, the instant range, and calendar epoch
@@ -61,10 +60,6 @@ public final class TemporalConstants {
 
     public static final long MINUTE_NANOSECONDS = 60_000_000_000L;
     public static final long SECOND_NANOSECONDS = 1_000_000_000L;
-
-    public static final Set<Integer> UMALQURA_KNOWN_LEAP_YEARS_1390_TO_1469 = Set.of(1390, 1392, 1397, 1399, 1403, 1405,
-            1406, 1411, 1412, 1414, 1418, 1420, 1425, 1426, 1428, 1433, 1435, 1439, 1441, 1443, 1447, 1448, 1451, 1454,
-            1455, 1457, 1462, 1463, 1467, 1469);
 
     static {
         // Initialized here rather than at their declarations, so that sorting the declarations cannot put one before

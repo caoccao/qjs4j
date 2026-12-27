@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.builtins.temporal.instant;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
-import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDurationConstructor;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
@@ -28,9 +27,10 @@ import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationConversion;
 import com.caoccao.qjs4j.core.temporal.format.TemporalInstantToStringOptions;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalDifferenceSettings;
-import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
+import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
 
 import java.math.BigInteger;
 
@@ -53,13 +53,13 @@ public final class TemporalInstantPrototype {
         if (instant == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalDuration durationRecord = TemporalDurationConstructor.toDurationRecord(context,
+        TemporalDuration durationRecord = TemporalDurationConversion.toDuration(context,
                 JSValue.argumentOrUndefined(args, 0));
         if (durationRecord == null) {
             return JSUndefined.INSTANCE;
         }
         if (durationRecord.hasAnyDateUnits()) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.LARGEST_UNIT_IS_DATE.undefined(context);
         }
 
         BigInteger totalNs = durationRecord.timeNanoseconds();
@@ -69,7 +69,7 @@ public final class TemporalInstantPrototype {
 
         BigInteger result = instant.getEpochNanoseconds().add(totalNs);
         if (!TemporalUtils.isValidEpochNanoseconds(result)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
         return JSTemporalInstant.create(context, result);
     }
@@ -77,8 +77,8 @@ public final class TemporalInstantPrototype {
     private static JSValue difference(JSContext context, JSValue thisArg, JSValue[] args, boolean since) {
         return RECEIVER.convertedDifference(context, thisArg, args, since,
                 (ctx, instant, other, options, backwards) -> backwards
-                        ? instantDifference(ctx, instant, other, options)
-                        : instantDifference(ctx, other, instant, options));
+                        ? instantDifference(ctx, instant, other, options, "since")
+                        : instantDifference(ctx, other, instant, options, "until"));
     }
 
     public static JSValue epochMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -126,9 +126,10 @@ public final class TemporalInstantPrototype {
     }
 
     private static JSValue instantDifference(JSContext context, JSTemporalInstant leftInstant,
-            JSTemporalInstant rightInstant, JSValue optionsArg) {
-        TemporalDifferenceSettings differenceOptions = TemporalDifferenceSettings.parse(context, false, optionsArg,
-                TemporalUnit.HOUR, TemporalUnit.NANOSECOND, TemporalUnit.NANOSECOND, TemporalUnit.SECOND, false, true);
+            JSTemporalInstant rightInstant, JSValue optionsArg, String method) {
+        TemporalDifferenceSettings differenceOptions = TemporalDifferenceSettings.read(context, false, optionsArg,
+                "Temporal.Instant.prototype." + method, TemporalUnit.HOUR, TemporalUnit.NANOSECOND,
+                TemporalUnit.SECOND);
         if (context.hasPendingException() || differenceOptions == null) {
             return JSUndefined.INSTANCE;
         }
@@ -137,7 +138,7 @@ public final class TemporalInstantPrototype {
                 .subtract(rightInstant.getEpochNanoseconds());
         TemporalDuration normalizedDuration = differenceOptions.roundTimeDifference(differenceNanoseconds);
         if (!TemporalDuration.isDurationRecordTimeRangeValid(normalizedDuration)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
         return JSTemporalDuration.create(context, normalizedDuration);
     }
@@ -147,59 +148,17 @@ public final class TemporalInstantPrototype {
         if (instant == null) {
             return JSUndefined.INSTANCE;
         }
-        if (args.length == 0 || args[0] instanceof JSUndefined) {
-            return TemporalError.MISSING_ROUND_TO.undefined(context);
-        }
-        String smallestUnitText;
-        long roundingIncrement = 1L;
-        TemporalRoundingMode roundingMode = TemporalRoundingMode.HALF_EXPAND;
-        if (args[0] instanceof JSString unitStr) {
-            smallestUnitText = unitStr.value();
-        } else if (args[0] instanceof JSObject optionsObj) {
-            roundingIncrement = TemporalUtils.readRoundingIncrement(context, optionsObj,
-                    TemporalError.INVALID_ROUNDING_INCREMENT.message());
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            roundingMode = TemporalRoundingMode.readRoundOption(context, optionsObj, false);
-            if (roundingMode == null) {
-                return JSUndefined.INSTANCE;
-            }
-            smallestUnitText = TemporalUtils.getStringOption(context, optionsObj, "smallestUnit", null);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        } else {
-            return TemporalError.INVALID_ROUND_TO.undefined(context);
-        }
-
-        if (smallestUnitText == null) {
-            context.throwRangeError("Temporal error: smallestUnit is required.");
+        TemporalRoundSettings settings = TemporalRoundSettings.readForInstant(context, args);
+        if (settings == null) {
             return JSUndefined.INSTANCE;
         }
 
-        TemporalUnit smallestUnit = TemporalUnit.fromString(smallestUnitText).filter(TemporalUnit::isTimeUnit)
-                .orElse(null);
-        if (smallestUnit == null) {
-            context.throwRangeError("Temporal error: Invalid unit for Instant.round: " + smallestUnitText);
-            return JSUndefined.INSTANCE;
-        }
-
-        if (roundingIncrement < 1 || roundingIncrement > MAX_ROUNDING_INCREMENT) {
-            return TemporalError.INVALID_ROUNDING_INCREMENT.undefined(context);
-        }
-
-        long maximumRoundingIncrement = smallestUnit.getSolarDayDivisor();
-        if (maximumRoundingIncrement <= 0 || roundingIncrement > maximumRoundingIncrement
-                || maximumRoundingIncrement % roundingIncrement != 0) {
-            return TemporalError.INVALID_ROUNDING_INCREMENT.undefined(context);
-        }
-
-        BigInteger incrementNs = smallestUnit.fixedNanoseconds().multiply(BigInteger.valueOf(roundingIncrement));
+        BigInteger incrementNs = settings.smallestUnit().fixedNanoseconds()
+                .multiply(BigInteger.valueOf(settings.roundingIncrement()));
         BigInteger epochNs = instant.getEpochNanoseconds();
-        BigInteger rounded = roundingMode.roundBigIntegerToIncrementAsIfPositive(epochNs, incrementNs);
+        BigInteger rounded = settings.roundingMode().roundBigIntegerToIncrementAsIfPositive(epochNs, incrementNs);
         if (!TemporalUtils.isValidEpochNanoseconds(rounded)) {
-            return TemporalError.NANOSECONDS_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
         return JSTemporalInstant.create(context, rounded);
     }
@@ -229,7 +188,8 @@ public final class TemporalInstantPrototype {
         if (instant == null) {
             return JSUndefined.INSTANCE;
         }
-        return TemporalLocaleFormat.formatDateTime(context, instant, args, "date");
+        return TemporalLocaleFormat.formatDateTime(context, instant, args, "all",
+                "Temporal.Instant.prototype.toLocaleString");
     }
 
     public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {

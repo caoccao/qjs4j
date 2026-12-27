@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.core.temporal.format;
 
-import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
@@ -34,10 +33,6 @@ public record TemporalFractionalSecondDigitsOption(boolean auto, int digits) {
         }
     }
 
-    public static TemporalFractionalSecondDigitsOption autoOption() {
-        return AUTO;
-    }
-
     public static TemporalFractionalSecondDigitsOption ofDigits(int digits) {
         if (digits < 0 || digits >= DIGIT_OPTIONS.length) {
             throw new JSRangeErrorException("Fractional second digits must be in range [0, 9].");
@@ -45,45 +40,10 @@ public record TemporalFractionalSecondDigitsOption(boolean auto, int digits) {
         return DIGIT_OPTIONS[digits];
     }
 
-    public static TemporalFractionalSecondDigitsOption parse(JSContext context, JSValue fractionalSecondDigitsValue,
-            String invalidOptionMessage) {
-        if (JSTypeChecking.isUndefinedOrMissing(fractionalSecondDigitsValue)) {
-            return autoOption();
-        }
-        if (fractionalSecondDigitsValue instanceof JSNumber fractionalSecondDigitsNumberValue) {
-            double numericValue = fractionalSecondDigitsNumberValue.value();
-            if (!Double.isFinite(numericValue) || Double.isNaN(numericValue)) {
-                return context.rejectRangeError(invalidOptionMessage);
-            }
-            int flooredValue = (int) Math.floor(numericValue);
-            if (flooredValue < 0 || flooredValue > 9) {
-                return context.rejectRangeError(invalidOptionMessage);
-            }
-            return ofDigits(flooredValue);
-        }
-
-        JSString stringValue = JSTypeConversions.toString(context, fractionalSecondDigitsValue);
-        if (context.hasPendingException() || stringValue == null) {
-            return null;
-        }
-        if ("auto".equals(stringValue.value())) {
-            return autoOption();
-        }
-
-        return context.rejectRangeError(invalidOptionMessage);
-    }
-
     public long roundingIncrementNanoseconds() {
         if (auto) {
             return 1L;
         }
         return DIGIT_ROUNDING_INCREMENT_NANOSECONDS[digits];
-    }
-
-    public static TemporalFractionalSecondDigitsOption read(JSContext context, JSObject options) {
-        JSValue value = options.get(JSPropertyKey.FRACTIONAL_SECOND_DIGITS);
-        return context.hasPendingException()
-                ? null
-                : parse(context, value, "Temporal error: Invalid fractionalSecondDigits.");
     }
 }

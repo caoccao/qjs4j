@@ -19,6 +19,8 @@ package com.caoccao.qjs4j.core.proxy;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 /**
  * Unit tests for Reflect object methods.
  */
@@ -124,6 +126,17 @@ public class JSReflectObjectTest extends BaseJavetTest {
                     return e instanceof TypeError;
                   }
                 })()""");
+    }
+
+    /** On ARM processors, V8 says that {@code undefined} is not a constructor, which is not so in the specification. */
+    @Test
+    public void testReflectConstructWithoutArguments() {
+        assertThat(resetContext().eval("""
+                try {
+                  Reflect.construct(Date);
+                } catch (error) {
+                  String(error);
+                }""").toString()).isEqualTo("TypeError: CreateListFromArrayLike called on non-object");
     }
 
     @Test

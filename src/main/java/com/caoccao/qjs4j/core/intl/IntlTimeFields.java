@@ -16,34 +16,38 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 
 /** The time component widths of an Intl.DateTimeFormat. */
-public record IntlTimeFields(String dayPeriod, String hour, String minute, String second) {
+record IntlTimeFields(String dayPeriod, String hour, String minute, String second) {
 
-    static IntlTimeFields read(JSContext context, JSObject options) {
-        return new IntlTimeFields(IntlFormatOptions.readTextWidth(context, options, JSPropertyKey.DAY_PERIOD),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.HOUR),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.MINUTE),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.SECOND));
+    static IntlTimeFields read(IntlOptions options) {
+        return new IntlTimeFields(options.textWidth(JSPropertyKey.DAY_PERIOD), options.numericWidth(JSPropertyKey.HOUR),
+                options.numericWidth(JSPropertyKey.MINUTE), options.numericWidth(JSPropertyKey.SECOND));
     }
 
-    public boolean specified() {
+    boolean specified() {
         return dayPeriod != null || hour != null || minute != null || second != null;
     }
 
-    public void defineOptions(JSObject options) {
-        IntlBuiltins.defineStringOption(options, "dayPeriod", dayPeriod);
-        IntlBuiltins.defineStringOption(options, "hour", hour);
-        IntlBuiltins.defineStringOption(options, "minute", minute);
-        IntlBuiltins.defineStringOption(options, "second", second);
-    }
-
-    static final IntlTimeFields EMPTY = new IntlTimeFields(null, null, null, null);
-
-    IntlTimeFields withClock(String width) {
-        return new IntlTimeFields(dayPeriod, width, width, width);
+    /**
+     * Add the fields to a skeleton.
+     *
+     * @param skeleton
+     *            the skeleton
+     * @param components
+     *            the letters that these fields can have
+     * @param hourLetter
+     *            the letter for the hours of the hour cycle
+     */
+    void addTo(StringBuilder skeleton, StringBuilder components, char hourLetter) {
+        IntlDateFields.add(skeleton, components,
+                dayPeriod == null
+                        ? null
+                        : "long".equals(dayPeriod) ? "BBBB" : "narrow".equals(dayPeriod) ? "BBBBB" : "B",
+                "Bb");
+        IntlDateFields.add(skeleton, components, IntlDateFields.number(hourLetter, hour), "HhKk");
+        IntlDateFields.add(skeleton, components, IntlDateFields.number('m', minute), "m");
+        IntlDateFields.add(skeleton, components, IntlDateFields.number('s', second), "s");
     }
 }

@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.buffer;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -37,8 +39,7 @@ public final class DataViewPrototype {
      * get DataView.prototype.buffer
      */
     public static JSValue getBuffer(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDataView dataView = DataViewElement.requireDataView(context, thisArg,
-                "get DataView.prototype.buffer called on non-DataView");
+        JSDataView dataView = DataViewElement.requireDataView(context, thisArg, "get DataView.prototype.buffer");
         if (dataView == null) {
             return context.getPendingException();
         }
@@ -49,13 +50,12 @@ public final class DataViewPrototype {
      * get DataView.prototype.byteLength
      */
     public static JSValue getByteLength(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDataView dataView = DataViewElement.requireDataView(context, thisArg,
-                "get DataView.prototype.byteLength called on non-DataView");
+        JSDataView dataView = DataViewElement.requireDataView(context, thisArg, "get DataView.prototype.byteLength");
         if (dataView == null) {
             return context.getPendingException();
         }
         if (dataView.isOutOfBounds()) {
-            return context.throwTypeError("DataView is out of bounds");
+            return BuiltinErrors.invalidView(context, "get DataView.prototype.byteLength");
         }
         return JSNumber.of(dataView.getByteLength());
     }
@@ -64,13 +64,12 @@ public final class DataViewPrototype {
      * get DataView.prototype.byteOffset
      */
     public static JSValue getByteOffset(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDataView dataView = DataViewElement.requireDataView(context, thisArg,
-                "get DataView.prototype.byteOffset called on non-DataView");
+        JSDataView dataView = DataViewElement.requireDataView(context, thisArg, "get DataView.prototype.byteOffset");
         if (dataView == null) {
             return context.getPendingException();
         }
         if (dataView.isOutOfBounds()) {
-            return context.throwTypeError("DataView is out of bounds");
+            return BuiltinErrors.invalidView(context, "get DataView.prototype.byteOffset");
         }
         return JSNumber.of(dataView.getByteOffset());
     }

@@ -16,52 +16,53 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 
-import java.time.format.FormatStyle;
-
 /** The date component widths of an Intl.DateTimeFormat. */
-public record IntlDateFields(String weekday, String era, String year, String month, String day) {
+record IntlDateFields(String weekday, String era, String year, String month, String day) {
 
-    static IntlDateFields read(JSContext context, JSObject options) {
-        return new IntlDateFields(IntlFormatOptions.readTextWidth(context, options, JSPropertyKey.WEEKDAY),
-                IntlFormatOptions.readTextWidth(context, options, JSPropertyKey.ERA),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.YEAR),
-                IntlFormatOptions.readValidatedOption(context, options, JSPropertyKey.MONTH, "numeric", "2-digit",
-                        "long", "short", "narrow"),
-                IntlFormatOptions.readNumericWidth(context, options, JSPropertyKey.DAY));
+    static IntlDateFields read(IntlOptions options) {
+        return new IntlDateFields(options.textWidth(JSPropertyKey.WEEKDAY), options.textWidth(JSPropertyKey.ERA),
+                options.numericWidth(JSPropertyKey.YEAR),
+                options.choice(JSPropertyKey.MONTH, null, "numeric", "2-digit", "long", "short", "narrow"),
+                options.numericWidth(JSPropertyKey.DAY));
     }
 
     boolean specified() {
         return weekday != null || year != null || month != null || day != null;
     }
 
-    public void defineOptions(JSObject options) {
-        IntlBuiltins.defineStringOption(options, "weekday", weekday);
-        IntlBuiltins.defineStringOption(options, "era", era);
-        IntlBuiltins.defineStringOption(options, "year", year);
-        IntlBuiltins.defineStringOption(options, "month", month);
-        IntlBuiltins.defineStringOption(options, "day", day);
+    /**
+     * Add the fields to a skeleton.
+     *
+     * @param skeleton
+     *            the skeleton
+     * @param components
+     *            the letters that these fields can have
+     */
+    void addTo(StringBuilder skeleton, StringBuilder components) {
+        add(skeleton, components, text('E', weekday), "Ec");
+        add(skeleton, components, text('G', era), "G");
+        add(skeleton, components, number('y', year), "yrUG");
+        add(skeleton, components,
+                "numeric".equals(month) || "2-digit".equals(month) ? number('M', month) : text('M', month), "ML");
+        add(skeleton, components, number('d', day), "d");
     }
 
-    IntlDateFields withDate(String year, String month, String day) {
-        return new IntlDateFields(weekday, era, year, month, day);
+    static void add(StringBuilder skeleton, StringBuilder components, String field, String letters) {
+        if (field != null) {
+            skeleton.append(field);
+            components.append(letters);
+        }
     }
 
-    IntlDateFields forTemporal(boolean fullDate, boolean yearSupported, boolean monthSupported, boolean daySupported) {
-        return new IntlDateFields(fullDate ? weekday : null, yearSupported ? era : null, yearSupported ? year : null,
-                monthSupported ? month : null, daySupported ? day : null);
+    static String number(char letter, String width) {
+        return width == null ? null : "2-digit".equals(width) ? "" + letter + letter : String.valueOf(letter);
     }
 
-    IntlDateFields withStyle(FormatStyle style) {
-        return new IntlDateFields(weekday == null && style == FormatStyle.FULL ? "long" : weekday, era,
-                year != null ? year : style == FormatStyle.SHORT ? "2-digit" : "numeric",
-                month != null ? month : switch (style) {
-                    case FULL, LONG -> "long";
-                    case MEDIUM -> "short";
-                    case SHORT -> "numeric";
-                }, day != null ? day : "numeric");
+    private static String text(char letter, String width) {
+        return width == null
+                ? null
+                : String.valueOf(letter).repeat("long".equals(width) ? 4 : "narrow".equals(width) ? 5 : 3);
     }
 }

@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 
 /** Array-producing operations that honor the receiver’s Symbol.species constructor. */
@@ -101,7 +102,7 @@ final class ArraySpecies {
         // Step 5: Set length
         if (resultArr != null && resultArr.isLengthWritable()) {
             resultArr.setLength(resultIndex);
-        } else if (!ArrayMutation.setOrThrow(context, resultObj, JSPropertyKey.LENGTH, JSNumber.of(resultIndex))) {
+        } else if (!PropertyOperations.setOrThrow(context, resultObj, JSPropertyKey.LENGTH, JSNumber.of(resultIndex))) {
             return context.getPendingException();
         }
         return resultObj;

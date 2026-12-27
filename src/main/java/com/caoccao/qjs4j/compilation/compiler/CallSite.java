@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.vm.bytecode.CallSites;
 
+import java.util.function.BooleanSupplier;
+
 /**
  * What an instruction calls or iterates, for the error when that fails; see {@link CallSites}.
  *
@@ -25,6 +27,12 @@ import com.caoccao.qjs4j.vm.bytecode.CallSites;
  *            the name V8 gives it
  * @param kind
  *            what the instruction does with it
+ * @param condition
+ *            whether V8 finds the name, which is only known once the whole function has been compiled; null when it
+ *            always does
  */
-record CallSite(String name, CallSites.Kind kind) {
+record CallSite(String name, CallSites.Kind kind, BooleanSupplier condition) {
+    CallSite(String name, CallSites.Kind kind) {
+        this(name, kind, null);
+    }
 }

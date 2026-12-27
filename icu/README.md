@@ -14,8 +14,12 @@ after an update:
 
 ```bash
 python3 scripts/python/generate_number_format_data.py ../google/v8/third_party/icu
+python3 scripts/python/generate_date_format_data.py ../google/v8/third_party/icu
+python3 scripts/python/generate_zone_name_data.py ../google/v8/third_party/icu
+python3 scripts/python/generate_likely_subtags.py ../google/v8/third_party/icu
+python3 scripts/python/generate_collation_data.py ../google/v8/third_party/icu
 ./gradlew spotlessApply
 ```
 
 Chrome's copy of ICU leaves out the number formats of Kurdish and Tajik. They are in
-`scripts/python/abridged_number_formats.txt`, as `derb -s - ku tg` of a complete ICU 78 prints them.
+`scripts/python/abridged_locales.txt`, as `derb -s - ku tg` of a complete ICU 78 prints them.

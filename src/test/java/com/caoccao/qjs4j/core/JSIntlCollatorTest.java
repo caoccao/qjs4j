@@ -86,15 +86,6 @@ class JSIntlCollatorTest extends BaseJavetTest {
     }
 
     @Test
-    void forwardFrenchCollatorsShareOneCachedRuleSet() {
-        assertThat(resetContext().eval("""
-                ['fr', 'fr-FR', 'fr-BE', 'fr-x-a', 'fr-x-b', 'fr-x-c', 'fr-CA']
-                  .map(tag => new Intl.Collator(tag).compare('éa', 'eá')).join(',')
-                """).toString()).isEqualTo("1,1,1,1,1,1,-1");
-        assertThat(JSIntlCollator.FORWARD_FRENCH_COLLATORS).hasSizeLessThanOrEqualTo(1);
-    }
-
-    @Test
     void ignorableCharactersEndDigitRunsButCarryNoWeight() {
         assertStringWithJavet("""
                 (() => {
@@ -217,6 +208,14 @@ class JSIntlCollatorTest extends BaseJavetTest {
                     return pairs.map(([a, b]) => Math.sign(collator.compare(a, b)));
                   })));
                 })()""");
+    }
+
+    @Test
+    void onlyCanadianFrenchWeighsAccentsFromTheEnd() {
+        assertThat(resetContext().eval("""
+                ['fr', 'fr-FR', 'fr-BE', 'fr-x-a', 'fr-x-b', 'fr-x-c', 'fr-CA']
+                  .map(tag => new Intl.Collator(tag).compare('éa', 'eá')).join(',')
+                """).toString()).isEqualTo("1,1,1,1,1,1,-1");
     }
 
     @Test

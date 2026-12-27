@@ -13,30 +13,45 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.temporal.format;
 
-import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
+import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
+/** What {@code Temporal.Duration.prototype.toString} gets as its options. */
 public record TemporalDurationToStringOptions(TemporalUnit smallestUnit, TemporalRoundingMode roundingMode,
         long roundingIncrementNanoseconds, boolean precisionAuto, int fractionalSecondDigits) {
-    public static final TemporalDurationToStringOptions DEFAULT = new TemporalDurationToStringOptions(
-            TemporalUnit.NANOSECOND, TemporalRoundingMode.TRUNC, 1L, true, -1);
-
-    public static TemporalDurationToStringOptions read(JSContext context, JSValue optionsValue) {
-        return TemporalTimeStringOptions.readOptions(context, optionsValue,
-                "Temporal error: Options must be an object.", DEFAULT, TemporalDurationToStringOptions::readFields);
-    }
-
-    private static TemporalDurationToStringOptions readFields(JSContext context, JSObject optionsObject) {
-        TemporalPlainTimeToStringSettings time = TemporalPlainTimeToStringSettings.read(context, optionsObject,
-                TemporalUnit.SECOND, "Temporal error: Invalid smallestUnit.");
+    /**
+     * Read the options.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the options argument
+     * @return the settings, or null after an error
+     */
+    public static TemporalDurationToStringOptions read(JSContext context, JSValue value) {
+        TemporalOptions options = TemporalOptions.require(context, value, "Temporal.Duration.prototype.toString");
+        if (options == null) {
+            return null;
+        }
+        TemporalFractionalSecondDigitsOption digits = options.fractionalSecondDigits();
+        TemporalRoundingMode mode = options.roundingMode(TemporalRoundingMode.TRUNC);
+        TemporalUnitOption unitOption = options.smallestUnit(false);
+        TemporalPlainTimeToStringSettings time = TemporalPlainTimeToStringSettings.resolve(context, digits, mode,
+                unitOption, TemporalError.DURATION_STRING_UNIT);
         if (time == null) {
             return null;
         }
         TemporalUnit unit = time.smallestUnit();
+        if (unit == TemporalUnit.MINUTE) {
+            return TemporalError.DURATION_STRING_UNIT.reject(context);
+        }
         if (unit == null) {
             unit = time.autoFractionalSecondDigits()
                     ? TemporalUnit.NANOSECOND

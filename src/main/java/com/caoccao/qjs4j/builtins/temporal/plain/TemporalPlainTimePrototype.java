@@ -18,14 +18,13 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
-import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDurationConstructor;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
+import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationConversion;
 import com.caoccao.qjs4j.core.temporal.format.TemporalPlainTimeToStringSettings;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalDifferenceSettings;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
@@ -51,7 +50,7 @@ public final class TemporalPlainTimePrototype {
         if (plainTime == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalDuration durationRecord = TemporalDurationConstructor.toDurationRecord(context,
+        TemporalDuration durationRecord = TemporalDurationConversion.toDuration(context,
                 JSValue.argumentOrUndefined(args, 0));
         if (durationRecord == null) {
             return JSUndefined.INSTANCE;
@@ -78,8 +77,9 @@ public final class TemporalPlainTimePrototype {
 
     private static JSValue differencePlainTime(JSContext context, JSTemporalPlainTime plainTime,
             JSTemporalPlainTime other, JSValue optionsArg, boolean sinceOperation) {
-        TemporalDifferenceSettings differenceSettings = TemporalDifferenceSettings.parse(context, false, optionsArg,
-                TemporalUnit.HOUR, TemporalUnit.NANOSECOND, TemporalUnit.NANOSECOND, TemporalUnit.HOUR, false, true);
+        TemporalDifferenceSettings differenceSettings = TemporalDifferenceSettings.read(context, false, optionsArg,
+                "Temporal.PlainTime.prototype." + (sinceOperation ? "since" : "until"), TemporalUnit.HOUR,
+                TemporalUnit.NANOSECOND, TemporalUnit.HOUR);
         if (context.hasPendingException() || differenceSettings == null) {
             return JSUndefined.INSTANCE;
         }
@@ -95,7 +95,7 @@ public final class TemporalPlainTimePrototype {
 
         TemporalDuration normalizedDuration = differenceSettings.roundTimeDifference(differenceNanoseconds);
         if (!normalizedDuration.isValid() || !TemporalDuration.isDurationRecordTimeRangeValid(normalizedDuration)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
         return JSTemporalDuration.create(context, normalizedDuration);
     }
@@ -110,7 +110,8 @@ public final class TemporalPlainTimePrototype {
         if (plainTime == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalRoundSettings roundSettings = TemporalRoundSettings.parseRoundTo(context, args, TemporalUnit.HOUR);
+        TemporalRoundSettings roundSettings = TemporalRoundSettings.read(context, args,
+                "Temporal.PlainDateTime.prototype.round", false);
         if (context.hasPendingException() || roundSettings == null) {
             return JSUndefined.INSTANCE;
         }
@@ -136,11 +137,8 @@ public final class TemporalPlainTimePrototype {
         if (plainTime == null) {
             return JSUndefined.INSTANCE;
         }
-        JSValue dateTimeFormat = TemporalLocaleFormat.create(context, args, "dateStyle");
-        if (dateTimeFormat == null) {
-            return JSUndefined.INSTANCE;
-        }
-        return JSIntlObject.dateTimeFormatFormat(context, dateTimeFormat, new JSValue[]{plainTime});
+        return TemporalLocaleFormat.formatDateTime(context, plainTime, args, "time",
+                "Temporal.PlainTime.prototype.toLocaleString");
     }
 
     public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -168,13 +166,12 @@ public final class TemporalPlainTimePrototype {
     }
 
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RECEIVER.withFields(context, thisArg, args, "Temporal error: Must specify at least one time field.",
-                TemporalPlainTimePrototype::withFields);
+        return RECEIVER.withFields(context, thisArg, args, TemporalPlainTimePrototype::withFields);
     }
 
     private static JSValue withFields(JSContext context, JSTemporalPlainTime plainTime, JSObject fields,
             JSValue[] args) {
         return TemporalPlainTimeConstructor.timeFromFields(context, fields, JSValue.argumentOrUndefined(args, 1),
-                plainTime.getIsoTime(), "Temporal error: Must specify at least one time field.");
+                plainTime.getIsoTime(), "Temporal.PlainTime.prototype.with");
     }
 }

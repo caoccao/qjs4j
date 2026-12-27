@@ -17,11 +17,10 @@
 package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.builtins.array.ArrayIndexRange;
-import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
-import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of ArrayBuffer.prototype methods. Based on ES2020 ArrayBuffer specification.
@@ -33,7 +32,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue getByteLength(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("get ArrayBuffer.prototype.byteLength called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get ArrayBuffer.prototype.byteLength", thisArg);
         }
 
         return JSNumber.of(buffer.getByteLength());
@@ -44,7 +43,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue getDetached(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("get ArrayBuffer.prototype.detached called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get ArrayBuffer.prototype.detached", thisArg);
         }
 
         return JSBoolean.valueOf(buffer.isDetached());
@@ -56,7 +55,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue getImmutable(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("get ArrayBuffer.prototype.immutable called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get ArrayBuffer.prototype.immutable", thisArg);
         }
 
         return JSBoolean.valueOf(buffer.isImmutable());
@@ -68,7 +67,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue getMaxByteLength(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("get ArrayBuffer.prototype.maxByteLength called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get ArrayBuffer.prototype.maxByteLength", thisArg);
         }
 
         // ES2024: If IsDetachedBuffer(O) is true, return +0.
@@ -84,7 +83,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue getResizable(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("get ArrayBuffer.prototype.resizable called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "get ArrayBuffer.prototype.resizable", thisArg);
         }
 
         return JSBoolean.valueOf(buffer.isResizable());
@@ -103,29 +102,26 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue resize(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("ArrayBuffer.prototype.resize called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "ArrayBuffer.prototype.resize", thisArg);
         }
 
         // Step 2: RequireInternalSlot(O, [[ArrayBufferMaxByteLength]]) - check resizable
         if (!buffer.isResizable()) {
-            return context.throwTypeError(
-                    "Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer>");
+            return BuiltinErrors.incompatibleReceiver(context, "ArrayBuffer.prototype.resize", thisArg);
         }
 
         // Step 4: Let newByteLength be ? ToIndex(newLength) - may trigger valueOf which could detach
-        long newByteLength;
-        try {
-            newByteLength = JSTypeConversions.toIndex(context, JSValue.argumentOrUndefined(args, 0));
-        } catch (JSRangeErrorException e) {
-            return context.throwRangeError(e.getMessage());
-        }
+        long newByteLength = JSTypeConversions.toIndexOrNegative(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return context.getPendingException();
+        }
+        if (newByteLength < 0) {
+            return context.throwRangeError("ArrayBuffer.prototype.resize: Invalid length parameter");
         }
 
         // Step 5: If IsDetachedBuffer(O) is true, throw a TypeError
         if (buffer.isDetached()) {
-            return context.throwTypeError("Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer");
+            return context.throwTypeError(BuiltinErrors.describeDetached("ArrayBuffer.prototype.resize"));
         }
 
         // Step 6: If newByteLength > O.[[ArrayBufferMaxByteLength]], throw a RangeError
@@ -149,7 +145,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue slice(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("ArrayBuffer.prototype.slice called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "ArrayBuffer.prototype.slice", thisArg);
         }
 
         return sliceBuffer(context, buffer, args);
@@ -158,7 +154,7 @@ public final class ArrayBufferPrototype {
     static <T extends JSObject & IJSArrayBuffer> JSValue sliceBuffer(JSContext context, T source, JSValue[] args) {
         boolean shared = source.isShared();
         if (!shared && source.isDetached()) {
-            return context.throwTypeError("Cannot slice a detached ArrayBuffer");
+            return context.throwTypeError(BuiltinErrors.describeDetached("ArrayBuffer.prototype.slice"));
         }
         long length = source.getByteLength();
         long start = ArrayIndexRange.relativeIndex(context, args, 0, length, 0);
@@ -190,20 +186,19 @@ public final class ArrayBufferPrototype {
             result = context.createJSArrayBuffer(newLength);
         }
         if (!(result instanceof IJSArrayBuffer target) || target.isShared() != shared) {
-            return context.throwTypeError("Method " + name + ".prototype.slice called on incompatible receiver "
-                    + JSCall.describeValue(result));
+            return BuiltinErrors.incompatibleReceiver(context, name + ".prototype.slice", result);
         }
         if (target == source) {
             return context.throwTypeError(name + " subclass returned this from species constructor");
         }
         if (!shared && target.isDetached()) {
-            return context.throwTypeError("Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
+            return context.throwTypeError(BuiltinErrors.describeDetached("ArrayBuffer.prototype.slice"));
         }
         if (target.getByteLength() < newLength) {
             return context.throwTypeError("Derived " + name + " constructor created a buffer which was too small");
         }
         if (!shared && source.isDetached()) {
-            return context.throwTypeError("ArrayBuffer was detached during slice");
+            return context.throwTypeError(BuiltinErrors.describeDetached("ArrayBuffer.prototype.slice"));
         }
         if (newLength > 0) {
             source.getBuffer().copyTo(target.getBuffer(), start, 0, newLength);
@@ -220,9 +215,9 @@ public final class ArrayBufferPrototype {
     }
 
     private static JSValue transfer(JSContext context, JSValue thisArg, JSValue[] args, boolean fixedLength) {
-        String methodName = fixedLength ? "transferToFixedLength" : "transfer";
+        String method = "ArrayBuffer.prototype." + (fixedLength ? "transferToFixedLength" : "transfer");
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("ArrayBuffer.prototype." + methodName + " called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, method, thisArg);
         }
 
         // QuickJS ordering: ToIndex before detach check (valueOf could detach)
@@ -230,28 +225,30 @@ public final class ArrayBufferPrototype {
         if (args.length < 1 || args[0] instanceof JSUndefined) {
             newByteLength = buffer.getByteLength();
         } else {
-            try {
-                newByteLength = JSTypeConversions.toIndex(context, args[0]);
-            } catch (JSRangeErrorException e) {
-                return context.throwRangeError(e.getMessage());
-            }
+            double length = JSTypeConversions.toInteger(context, args[0]);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
+            if (length < 0) {
+                return context.throwRangeError("Invalid array buffer length");
+            }
+            if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
+                return context.throwRangeError(method + ": Invalid length parameter");
+            }
+            newByteLength = (long) length;
         }
 
         if (buffer.isDetached()) {
-            return context.throwTypeError(
-                    "Cannot perform ArrayBuffer.prototype." + methodName + " on a detached ArrayBuffer");
+            return context.throwTypeError(BuiltinErrors.describeDetached(method));
         }
 
         // Step 6: If IsImmutableBuffer(arrayBuffer) is true, throw a TypeError
         if (buffer.isImmutable()) {
-            return context.throwTypeError("Cannot transfer an immutable ArrayBuffer");
+            return context.throwTypeError(BuiltinErrors.describeImmutable(method));
         }
 
-        if (newByteLength > NumberPrototype.MAX_SAFE_INTEGER) {
-            return context.throwRangeError("invalid array buffer length");
+        if (!fixedLength && buffer.isResizable() && newByteLength > buffer.getMaxByteLength()) {
+            return context.throwRangeError("Invalid array buffer length");
         }
 
         try {
@@ -280,7 +277,7 @@ public final class ArrayBufferPrototype {
      */
     public static JSValue transferToImmutable(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSArrayBuffer buffer)) {
-            return context.throwTypeError("ArrayBuffer.prototype.transferToImmutable called on non-ArrayBuffer");
+            return BuiltinErrors.incompatibleReceiver(context, "ArrayBuffer.prototype.transferToImmutable", thisArg);
         }
 
         try {

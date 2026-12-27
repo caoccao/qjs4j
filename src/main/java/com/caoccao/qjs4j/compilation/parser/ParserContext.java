@@ -55,6 +55,7 @@ final class ParserContext {
      * Offsets of the direct eval calls parsed so far, in parse order; see {@link Program#getDirectEvalCallOffsets()}.
      */
     private int[] directEvalCallOffsets = new int[0];
+    private final Deque<FunctionContext> enclosingFunctions = new ArrayDeque<>();
     final Set<String> evalPrivateNames;
     final ExpressionParser expressions;
     int functionNesting;
@@ -84,10 +85,11 @@ final class ParserContext {
     boolean needsArguments;
     int newTargetNesting;
     final ObjectAndArrayParser objectAndArray;
+    /** Where the parameters of the next function end, or -1 when only its own text tells. */
+    int parametersEnd = -1;
     private Set<Expression> parenthesizedExpressions;
     boolean parsingClassWithSuper;
     final ExpressionPrimaryParser primary;
-    final Deque<int[]> savedFunctionNestingStack = new ArrayDeque<>();
     /**
      * The {@code =} of the first shorthand property with an initializer, {@code {a = 1}}, in the literal being read, or
      * null. Only a pattern can have one, and what comes after the literal decides whether it is a pattern.
@@ -149,7 +151,10 @@ final class ParserContext {
         if (tokens.hasNewlineBefore() || tokens.match(TokenType.RBRACE) || tokens.match(TokenType.EOF)) {
             return;
         }
-        throw new JSSyntaxErrorException(describeUnexpectedToken());
+        // Outside async code `await` is an identifier, which an operand cannot follow.
+        throw new JSSyntaxErrorException(tokens.previousIs(TokenType.AWAIT) && !isAwaitExpressionAllowed()
+                ? "await is only valid in async functions and the top level bodies of modules"
+                : describeUnexpectedToken());
     }
 
     /**
@@ -189,6 +194,7 @@ final class ParserContext {
             case STRING -> "Unexpected string";
             case TEMPLATE_SPAN, TEMPLATE_TAIL -> "Unexpected template string";
             case AWAIT -> "Unexpected reserved word";
+            case AT -> "Invalid or unexpected token";
             // `as` and `from` carry their own token types here only because module declarations
             // need to spot them; everywhere else they are ordinary identifiers, and this is
             // everywhere else. `let` and `yield` are routed through the same check so that whether
@@ -209,6 +215,10 @@ final class ParserContext {
         if (JSKeyword.ENUM.equals(name)) {
             return "Unexpected reserved word";
         }
+        if (isAlwaysReservedIdentifierName(name)) {
+            // The lexer has no types of their own for some reserved words.
+            return "Unexpected token '" + name + "'";
+        }
         if (strictMode && isStrictReservedIdentifierName(name)) {
             return "Unexpected strict mode reserved word";
         }
@@ -221,16 +231,19 @@ final class ParserContext {
     }
 
     /**
-     * Start the body of an arrow function. In one that is not async, {@code await} is an identifier, whatever is around
-     * the function.
-     *
-     * @return the enclosing async nesting, to restore with {@link #exitArrowFunction(int)}
+     * Start the body of an arrow function. It is not part of a generator or an async function around it, nor of the
+     * parameters of one: {@code yield} is an identifier in it, and {@code await} is one unless it is async itself. End
+     * it with {@link #exitArrowFunction(ArrowContext)}.
      */
-    int enterArrowFunction(boolean asyncFunction) {
-        int enclosingAsyncNesting = asyncFunctionNesting;
+    ArrowContext enterArrowFunction(boolean asyncFunction) {
+        ArrowContext enclosing = new ArrowContext(generatorFunctionNesting, asyncFunctionNesting, inFunctionBody,
+                inClassStaticInit, awaitIsIdentifier);
         functionNesting++;
+        generatorFunctionNesting = 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
-        return enclosingAsyncNesting;
+        inFunctionBody = true;
+        inClassStaticInit = false;
+        return enclosing;
     }
 
     /**
@@ -242,12 +255,13 @@ final class ParserContext {
         enterFunctionContext(false, false);
         inClassInitializer = true;
         inClassStaticInit = staticBlock;
+        superPropertyAllowed = true;
     }
 
     void enterFunctionContext(boolean asyncFunction, boolean generatorFunction) {
-        savedFunctionNestingStack.push(new int[]{generatorFunctionNesting, asyncFunctionNesting, newTargetNesting,
-                inClassInitializer ? 1 : 0, inClassStaticInit ? 1 : 0, needsArguments ? 1 : 0,
-                inOperatorAllowed ? 1 : 0, awaitIsIdentifier ? 1 : 0});
+        enclosingFunctions.push(new FunctionContext(generatorFunctionNesting, asyncFunctionNesting, newTargetNesting,
+                inClassInitializer, inClassStaticInit, needsArguments, inOperatorAllowed, awaitIsIdentifier,
+                superPropertyAllowed, inDerivedConstructor));
         functionNesting++;
         generatorFunctionNesting = generatorFunction ? 1 : 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
@@ -257,6 +271,8 @@ final class ParserContext {
         needsArguments = false;
         inOperatorAllowed = true;
         awaitIsIdentifier = false;
+        superPropertyAllowed = false;
+        inDerivedConstructor = false;
     }
 
     /**
@@ -271,21 +287,27 @@ final class ParserContext {
         return enclosingLabels;
     }
 
-    void exitArrowFunction(int enclosingAsyncNesting) {
-        asyncFunctionNesting = enclosingAsyncNesting;
+    void exitArrowFunction(ArrowContext enclosing) {
+        generatorFunctionNesting = enclosing.generatorFunctionNesting();
+        asyncFunctionNesting = enclosing.asyncFunctionNesting();
+        inFunctionBody = enclosing.inFunctionBody();
+        inClassStaticInit = enclosing.inClassStaticInit();
+        awaitIsIdentifier = enclosing.awaitIsIdentifier();
         functionNesting--;
     }
 
     void exitFunctionContext() {
-        int[] saved = savedFunctionNestingStack.pop();
-        generatorFunctionNesting = saved[0];
-        asyncFunctionNesting = saved[1];
-        newTargetNesting = saved[2];
-        inClassInitializer = saved[3] != 0;
-        inClassStaticInit = saved[4] != 0;
-        needsArguments = saved[5] != 0;
-        inOperatorAllowed = saved[6] != 0;
-        awaitIsIdentifier = saved[7] != 0;
+        FunctionContext saved = enclosingFunctions.pop();
+        generatorFunctionNesting = saved.generatorFunctionNesting();
+        asyncFunctionNesting = saved.asyncFunctionNesting();
+        newTargetNesting = saved.newTargetNesting();
+        inClassInitializer = saved.inClassInitializer();
+        inClassStaticInit = saved.inClassStaticInit();
+        needsArguments = saved.needsArguments();
+        inOperatorAllowed = saved.inOperatorAllowed();
+        awaitIsIdentifier = saved.awaitIsIdentifier();
+        superPropertyAllowed = saved.superPropertyAllowed();
+        inDerivedConstructor = saved.inDerivedConstructor();
         functionNesting--;
     }
 
@@ -387,7 +409,7 @@ final class ParserContext {
             }
             case AWAIT -> {
                 if (!isAwaitIdentifierAllowed()) {
-                    throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                    throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
                 awaitIsIdentifier = true;
             }
@@ -406,6 +428,14 @@ final class ParserContext {
         }
         tokens.advance();
         return name;
+    }
+
+    /** Read the name of a function or a class. It is no use of the variable {@code arguments}. */
+    Identifier parseDefinitionName() {
+        if (inClassInitializer && JSKeyword.ARGUMENTS.equals(tokens.current().value())) {
+            throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
+        }
+        return parseIdentifier();
     }
 
     /**
@@ -494,7 +524,7 @@ final class ParserContext {
 
     void validateBindingIdentifier(String name, boolean isAsyncContext) {
         if (inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
-            throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+            throw new JSSyntaxErrorException("Unexpected reserved word");
         }
         if (isAsyncContext && JSKeyword.AWAIT.equals(name)) {
             throw new JSSyntaxErrorException("'await' is not a valid identifier name in an async function");
@@ -527,7 +557,7 @@ final class ParserContext {
         if (JSKeyword.AWAIT.equals(name)) {
             if (!isAwaitIdentifierAllowed()) {
                 tokens.requireUnescapedToken("Keyword must not contain escaped characters");
-                throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+                throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             awaitIsIdentifier = true;
         }
@@ -579,4 +609,14 @@ final class ParserContext {
         return new JSSyntaxErrorException("Private field '#" + fieldName + "' must be declared in an enclosing class");
     }
 
+    /** What the parser knows of the code around an arrow function. */
+    record ArrowContext(int generatorFunctionNesting, int asyncFunctionNesting, boolean inFunctionBody,
+            boolean inClassStaticInit, boolean awaitIsIdentifier) {
+    }
+
+    /** What the parser knows of the function that contains the current one. */
+    private record FunctionContext(int generatorFunctionNesting, int asyncFunctionNesting, int newTargetNesting,
+            boolean inClassInitializer, boolean inClassStaticInit, boolean needsArguments, boolean inOperatorAllowed,
+            boolean awaitIsIdentifier, boolean superPropertyAllowed, boolean inDerivedConstructor) {
+    }
 }

@@ -70,20 +70,28 @@ public class UsingDeclarationTest {
 
     @Test
     public void testUsingDeclarationRejectsPatterns() {
-        assertThatThrownBy(() -> new Parser(new Lexer("using { x } = obj;")).parse())
+        assertThatThrownBy(() -> new Parser(new Lexer("using { x } = obj;"), true).parse())
                 .isInstanceOf(JSSyntaxErrorException.class);
         ExpressionStatement expressionStatement = ParsedScript.statement("using [ y ] = arr;",
                 ExpressionStatement.class);
         assertThat(expressionStatement.getExpression()).isInstanceOf(AssignmentExpression.class);
         AssignmentExpression assignmentExpression = (AssignmentExpression) expressionStatement.getExpression();
         assertThat(assignmentExpression.getLeft()).isInstanceOf(MemberExpression.class);
-        assertThatThrownBy(() -> new Parser(new Lexer("using value = obj, { x } = obj;")).parse())
+        assertThatThrownBy(() -> new Parser(new Lexer("using value = obj, { x } = obj;"), true).parse())
                 .isInstanceOf(JSSyntaxErrorException.class);
     }
 
     @Test
+    public void testUsingDeclarationsRejectedInScript() {
+        assertThatThrownBy(() -> ParsedScript.parse("using value = resource;"))
+                .isInstanceOf(JSSyntaxErrorException.class).hasMessageContaining("Unexpected identifier 'value'");
+        assertThat(ParsedScript.statement("{ using value = resource; }", BlockStatement.class).getBody()).hasSize(1);
+    }
+
+    @Test
     public void testUsingDeclarationWithSimpleBinding() {
-        VariableDeclaration declaration = ParsedScript.statement("using value = resource;", VariableDeclaration.class);
+        Program program = new Parser(new Lexer("using value = resource;"), true).parse();
+        VariableDeclaration declaration = ParsedScript.statement(program, VariableDeclaration.class);
         assertThat(declaration.getKind()).isEqualTo(VariableKind.USING);
         assertThat(declaration.getDeclarations()).hasSize(1);
         assertThat(declaration.getDeclarations().get(0).getId()).isInstanceOf(Identifier.class);

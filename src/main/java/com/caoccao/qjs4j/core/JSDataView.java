@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTypeErrorException;
 import com.caoccao.qjs4j.utils.Float16;
@@ -28,7 +30,11 @@ import java.nio.ByteOrder;
  * DataView provides a low-level interface for reading and writing multiple number types in an ArrayBuffer.
  */
 public final class JSDataView extends JSObject {
+    /** What V8 calls the operation in the constructor's errors for a detached buffer. */
+    private static final String CONSTRUCTOR = "DataView constructor";
     public static final String NAME = "DataView";
+    /** The text of the RangeError for an access outside the view. */
+    public static final String OFFSET_OUT_OF_BOUNDS = "Offset is outside the bounds of the DataView";
     private final IJSArrayBuffer buffer;
     private final long byteLength;
     private final long byteOffset;
@@ -55,17 +61,17 @@ public final class JSDataView extends JSObject {
             boolean lengthTracking) {
         super(context);
         if (buffer == null || buffer.isDetached()) {
-            throw new JSTypeErrorException("Cannot create DataView on detached buffer");
+            throw new JSTypeErrorException(BuiltinErrors.describeDetached(CONSTRUCTOR));
         }
         if (byteOffset < 0 || byteOffset > buffer.getByteLength()) {
-            throw new JSRangeErrorException("DataView byteOffset out of range");
+            throw new JSRangeErrorException(JSTypedArray.describeInvalidOffset(String.valueOf(byteOffset)));
         }
         if (byteLength < 0) {
-            throw new JSRangeErrorException("DataView byteLength out of range");
+            throw new JSRangeErrorException(describeInvalidLength(byteLength));
         }
         // Subtract rather than add: a Java caller can pass a length near Long.MAX_VALUE that ToIndex never produces.
         if (!lengthTracking && byteLength > buffer.getByteLength() - byteOffset) {
-            throw new JSRangeErrorException("DataView byteLength out of range");
+            throw new JSRangeErrorException(describeInvalidLength(byteLength));
         }
 
         this.buffer = buffer;
@@ -83,7 +89,7 @@ public final class JSDataView extends JSObject {
         }
         long effectiveByteLength = getByteLength();
         if (offset < 0 || offset > effectiveByteLength - size) {
-            throw new JSRangeErrorException("DataView offset out of range");
+            throw new JSRangeErrorException(OFFSET_OUT_OF_BOUNDS);
         }
     }
 
@@ -245,16 +251,16 @@ public final class JSDataView extends JSObject {
      */
     public boolean validateConstructorState(JSContext context) {
         if (buffer.isDetached()) {
-            context.throwTypeError("ArrayBuffer is detached");
+            context.throwTypeError(BuiltinErrors.describeDetached(CONSTRUCTOR));
             return false;
         }
         long currentByteLength = buffer.getByteLength();
         if (byteOffset > currentByteLength) {
-            context.throwRangeError("byteOffset out of range");
+            context.throwRangeError(JSTypedArray.describeInvalidOffset(String.valueOf(byteOffset)));
             return false;
         }
         if (!lengthTracking && byteLength > currentByteLength - byteOffset) {
-            context.throwRangeError("byteOffset + byteLength out of range");
+            context.throwRangeError(describeInvalidLength(byteLength));
             return false;
         }
         return true;
@@ -266,88 +272,59 @@ public final class JSDataView extends JSObject {
      * Based on ES2020 24.3.2.1
      */
     public static JSObject create(JSContext context, JSValue... args) {
-        if (args.length == 0) {
-            return context.throwTypeError("DataView constructor requires at least 1 argument");
-        }
-
-        // Get buffer argument
-        JSValue bufferArg = args[0];
-        if (!(bufferArg instanceof IJSArrayBuffer buffer)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof IJSArrayBuffer buffer)) {
             return context.throwTypeError("First argument to DataView constructor must be an ArrayBuffer");
         }
-
-        // Get byteOffset (optional, default 0)
-        long byteOffset = 0;
-        if (args.length > 1) {
-            Double convertedByteOffset = toIndex(context, args[1], "byteOffset");
-            if (convertedByteOffset == null) {
-                return getPendingExceptionAsObject(context);
-            }
-            byteOffset = convertedByteOffset.longValue();
+        double byteOffset = toInteger(context, JSValue.argumentOrUndefined(args, 1));
+        if (context.hasPendingException()) {
+            return null;
         }
-
+        if (!isIndex(byteOffset)) {
+            return context.throwRangeError(JSTypedArray.describeInvalidOffset(describeNumber(byteOffset)));
+        }
         if (buffer.isDetached()) {
-            return context.throwTypeError("ArrayBuffer is detached");
+            return context.throwTypeError(BuiltinErrors.describeDetached(CONSTRUCTOR));
         }
         if (byteOffset > buffer.getByteLength()) {
-            return context.throwRangeError("byteOffset out of range");
+            return context.throwRangeError(JSTypedArray.describeInvalidOffset(describeNumber(byteOffset)));
         }
-
-        // Get byteLength (optional, default to remaining buffer)
-        long byteLength;
-        boolean lengthTracking = false;
-        if (args.length > 2 && !(args[2] instanceof JSUndefined)) {
-            Double convertedByteLength = toIndex(context, args[2], "byteLength");
-            if (convertedByteLength == null) {
-                return getPendingExceptionAsObject(context);
-            }
-            byteLength = convertedByteLength.longValue();
-            if (buffer.isDetached()) {
-                return context.throwTypeError("ArrayBuffer is detached");
-            }
-            if (byteLength > buffer.getByteLength() - byteOffset) {
-                return context.throwRangeError("byteOffset + byteLength out of range");
-            }
-        } else {
-            byteLength = buffer.getByteLength() - byteOffset;
-            lengthTracking = buffer.supportsLengthTracking();
+        JSValue lengthValue = JSValue.argumentOrUndefined(args, 2);
+        boolean toEnd = lengthValue instanceof JSUndefined;
+        double byteLength = toEnd ? buffer.getByteLength() - byteOffset : toInteger(context, lengthValue);
+        if (context.hasPendingException()) {
+            return null;
         }
-
+        if (!isIndex(byteLength)) {
+            return context.throwRangeError(describeInvalidLength(byteLength));
+        }
         if (buffer.isDetached()) {
-            return context.throwTypeError("ArrayBuffer is detached");
+            return context.throwTypeError(BuiltinErrors.describeDetached(CONSTRUCTOR));
         }
-        if (byteOffset > buffer.getByteLength()) {
-            return context.throwRangeError("byteOffset + byteLength out of range");
+        if (byteOffset + byteLength > buffer.getByteLength()) {
+            return context.throwRangeError(byteOffset > buffer.getByteLength()
+                    ? JSTypedArray.describeInvalidOffset(describeNumber(byteOffset))
+                    : describeInvalidLength(byteLength));
         }
-        if (!lengthTracking && byteLength > buffer.getByteLength() - byteOffset) {
-            return context.throwRangeError("byteOffset + byteLength out of range");
-        }
-
-        JSDataView dataView = new JSDataView(context, buffer, byteOffset, byteLength, lengthTracking);
+        JSDataView dataView = new JSDataView(context, buffer, (long) byteOffset, (long) byteLength,
+                toEnd && buffer.supportsLengthTracking());
         context.transferPrototype(dataView, NAME);
         return dataView;
     }
 
-    private static JSObject getPendingExceptionAsObject(JSContext context) {
-        JSValue pendingException = context.getPendingException();
-        if (pendingException instanceof JSObject jsObject) {
-            return jsObject;
-        }
-        return context.throwError("Unknown pending exception");
+    private static String describeInvalidLength(double length) {
+        return "Invalid DataView length " + describeNumber(length);
     }
 
-    private static Double toIndex(JSContext context, JSValue value, String name) {
-        double index = JSTypeConversions.toInteger(context, value);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        if (Double.isNaN(index) || index < 0 || Double.isInfinite(index)) {
-            return context.rejectRangeError("Invalid " + name);
-        }
-        if (index > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
-            return context.rejectRangeError(name + " out of range");
-        }
-        return index;
+    private static String describeNumber(double number) {
+        return JSCall.describeValue(JSNumber.of(number));
     }
 
+    /** Whether a converted number is an index that a buffer can have. */
+    private static boolean isIndex(double number) {
+        return number >= 0 && number <= NumberPrototype.MAX_SAFE_INTEGER;
+    }
+
+    private static double toInteger(JSContext context, JSValue value) {
+        return value instanceof JSUndefined ? 0 : JSTypeConversions.toInteger(context, value);
+    }
 }

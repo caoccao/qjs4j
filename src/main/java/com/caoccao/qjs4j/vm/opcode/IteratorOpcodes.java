@@ -221,7 +221,7 @@ public final class IteratorOpcodes {
         JSStackValue step = ITERATOR_DONE;
         if (next != ITERATOR_DONE) {
             try {
-                step = stepIterator(frame.virtualMachine.context, (JSObject) stack.stack[marker - 2], (JSValue) next);
+                step = stepIterator(frame, (JSObject) stack.stack[marker - 2], (JSValue) next);
             } catch (RuntimeException exception) {
                 // A failed step never calls return() on this iterator. The interpreter unwinds the other records.
                 stack.stack[marker - 1] = ITERATOR_DONE;
@@ -403,6 +403,13 @@ public final class IteratorOpcodes {
         return guard != null && guard.hasNothingToClose(iterator);
     }
 
+    /** Whether the code drops what FOR_OF_NEXT leaves: a hole in an array pattern, which reads no value. */
+    private static boolean isHole(StackFrame frame) {
+        byte[] code = frame.instructions;
+        int next = frame.pc + OpcodeCodes.SIZE_U8;
+        return next + 1 < code.length && code[next] == OpcodeCodes.DROP && code[next + 1] == OpcodeCodes.DROP;
+    }
+
     /** V8's TypeError for a value that an iteration found not iterable, which names the iterated expression. */
     static String notIterableMessage(StackFrame frame, JSValue iterable) {
         return frame.bytecode.getMetadata().getCallSites().describeNotIterable(frame.pc, iterable);
@@ -535,7 +542,8 @@ public final class IteratorOpcodes {
                 async ? JSCatchOffset.ASYNC_ITERATOR_CLOSE_MARKER : JSCatchOffset.ITERATOR_CLOSE_MARKER);
     }
 
-    private static JSStackValue stepIterator(JSContext context, JSObject iterator, JSValue nextMethod) {
+    private static JSStackValue stepIterator(StackFrame frame, JSObject iterator, JSValue nextMethod) {
+        JSContext context = frame.virtualMachine.context;
         if (iterator instanceof JSIterator engineIterator
                 && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
             return engineIterator.stepValue();
@@ -555,6 +563,12 @@ public final class IteratorOpcodes {
         if (!(result instanceof JSObject resultObject)) {
             context.throwTypeError(notObjectMessage(result));
             return ITERATOR_DONE;
+        }
+        if (isHole(frame)) {
+            JSValue done = resultObject.get(JSPropertyKey.DONE);
+            return context.hasPendingException() || JSTypeConversions.toBoolean(done).isBooleanTrue()
+                    ? ITERATOR_DONE
+                    : JSUndefined.INSTANCE;
         }
         return JSIteratorHelper.stepValue(context, resultObject);
     }

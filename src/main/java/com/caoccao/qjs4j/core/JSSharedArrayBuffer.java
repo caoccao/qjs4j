@@ -233,20 +233,13 @@ public final class JSSharedArrayBuffer extends JSObject implements IJSArrayBuffe
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        try {
-            ArrayBufferLengths lengths = ArrayBufferLengths.forSharedArrayBuffer(context, args);
-            JSObject prototype = JSCall.newTargetPrototype(context, NAME);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            JSSharedArrayBuffer buffer = lengths.allocateShared(context);
-            buffer.setPrototype(prototype);
-            return buffer;
-        } catch (JSException e) {
-            if (e.getErrorValue() instanceof JSObject errorObject) {
-                return errorObject;
-            }
-            return context.throwRangeError("Invalid array buffer length");
+        ArrayBufferLengths lengths = ArrayBufferLengths.of(context, args);
+        JSObject prototype = JSCall.newTargetPrototype(context, NAME);
+        if (context.hasPendingException()) {
+            throw new JSException(context.getPendingException());
         }
+        JSSharedArrayBuffer buffer = lengths.allocateShared(context);
+        buffer.setPrototype(prototype);
+        return buffer;
     }
 }

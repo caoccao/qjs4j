@@ -538,7 +538,7 @@ final class ClassElementCompiler {
             privateNameKinds.put(privateName, "accessor");
             return;
         }
-        throw new JSCompilerException("private class field is already defined", ast);
+        throw new JSCompilerException("Identifier '#" + privateName + "' has already been declared", ast);
     }
 
     record PrivateMethodEntry(String name, JSBytecodeFunction function, String kind, MethodDefinition ast,

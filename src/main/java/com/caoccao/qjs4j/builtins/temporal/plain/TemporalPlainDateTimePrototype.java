@@ -18,26 +18,26 @@ package com.caoccao.qjs4j.builtins.temporal.plain;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalLocaleFormat;
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
-import com.caoccao.qjs4j.builtins.temporal.TemporalTimeFields;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalCalendarDifference;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateAddition;
 import com.caoccao.qjs4j.builtins.temporal.duration.TemporalDateArithmetic;
+import com.caoccao.qjs4j.builtins.temporal.zoned.TemporalOffsetInterpretation;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.IsoDateTime;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalFields;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
-import com.caoccao.qjs4j.core.temporal.TemporalUnit;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalPartialDate;
 import com.caoccao.qjs4j.core.temporal.format.TemporalPlainDateTimeToStringSettings;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundSettings;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
 
 import java.math.BigInteger;
-import java.time.DateTimeException;
 
 /**
  * Implementation of Temporal.PlainDateTime prototype methods.
@@ -69,17 +69,18 @@ public final class TemporalPlainDateTimePrototype {
         if (plainDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalRoundSettings roundSettings = TemporalRoundSettings.parseRoundTo(context, args, TemporalUnit.DAY);
+        TemporalRoundSettings roundSettings = TemporalRoundSettings.read(context, args,
+                "Temporal.PlainDateTime.prototype.round", true);
         if (context.hasPendingException() || roundSettings == null) {
             return JSUndefined.INSTANCE;
         }
 
         IsoDateTime rounded = roundSettings.roundDateTime(plainDateTime.getIsoDateTime());
-        if (!rounded.date().isWithinPlainDateTimeRange(rounded.time())) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
+        if (!rounded.date().isWithinSupportedRange()) {
+            return TemporalError.DATE_TIME_OUT_OF_RANGE.undefined(context);
         }
-
-        return JSTemporalPlainDateTime.create(context, rounded, plainDateTime.getCalendarId());
+        return TemporalPlainDateTimeConstructor.dateTime(context, rounded.date(), rounded.time(),
+                plainDateTime.getCalendarId());
     }
 
     public static JSValue since(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -108,7 +109,8 @@ public final class TemporalPlainDateTimePrototype {
         if (plainDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        return TemporalLocaleFormat.formatDateTime(context, plainDateTime, args, "all");
+        return TemporalLocaleFormat.formatDateTime(context, plainDateTime, args, "all",
+                "Temporal.PlainDateTime.prototype.toLocaleString");
     }
 
     public static JSValue toPlainDate(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -156,7 +158,7 @@ public final class TemporalPlainDateTimePrototype {
         IsoDate roundedDate = roundedNanoseconds == TemporalConstants.DAY_NANOSECONDS ? isoDate.addDays(1) : isoDate;
         IsoTime roundedTime = IsoTime.createFromNanoseconds(roundedNanoseconds);
         if (!roundedDate.isWithinPlainDateTimeRange(roundedTime)) {
-            return TemporalError.INVALID_ISO_DATE.reject(context);
+            return TemporalError.DATE_TIME_LIMITS.reject(context);
         }
 
         String dateTimeString = roundedDate + "T" + toStringSettings.format(roundedTime);
@@ -177,22 +179,17 @@ public final class TemporalPlainDateTimePrototype {
         }
 
         JSValue optionsArg = JSValue.argumentOrUndefined(args, 1);
-        String disambiguation = TemporalZonedDateTimeOptions.disambiguation(context, optionsArg);
-        if (context.hasPendingException() || disambiguation == null) {
+        String disambiguation = TemporalOptions.disambiguation(context, optionsArg,
+                "Temporal.PlainDateTime.prototype.toZonedDateTime");
+        if (disambiguation == null) {
             return JSUndefined.INSTANCE;
         }
 
-        BigInteger epochNanoseconds;
-        try {
-            epochNanoseconds = plainDateTime.getIsoDateTime().toEpochNs(timeZoneId, disambiguation);
-        } catch (DateTimeException dateTimeException) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
-        }
-
-        return JSTemporalZonedDateTime.create(context, epochNanoseconds, timeZoneId, plainDateTime.getCalendarId());
+        BigInteger epochNanoseconds = TemporalOffsetInterpretation.toInstant(context, plainDateTime.getIsoDateTime(),
+                timeZoneId, disambiguation);
+        return epochNanoseconds == null
+                ? JSUndefined.INSTANCE
+                : JSTemporalZonedDateTime.create(context, epochNanoseconds, timeZoneId, plainDateTime.getCalendarId());
     }
 
     public static JSValue until(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -204,8 +201,7 @@ public final class TemporalPlainDateTimePrototype {
     }
 
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RECEIVER.withFields(context, thisArg, args, TemporalError.MISSING_PARTIAL_FIELDS.message(),
-                TemporalPlainDateTimePrototype::withFields);
+        return RECEIVER.withFields(context, thisArg, args, TemporalPlainDateTimePrototype::withFields);
     }
 
     public static JSValue withCalendar(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -213,38 +209,22 @@ public final class TemporalPlainDateTimePrototype {
                 .create(ctx, plainDateTime.getIsoDateTime(), calendarId));
     }
 
-    private static JSValue withFields(JSContext context, JSTemporalPlainDateTime plainDateTime, JSObject fields,
+    private static JSValue withFields(JSContext context, JSTemporalPlainDateTime plainDateTime, JSObject source,
             JSValue[] args) {
-        IsoTime originalTime = plainDateTime.getIsoDateTime().time();
-        TemporalCalendarId calendarId = plainDateTime.getCalendarId();
-        TemporalTimeFields bag = new TemporalTimeFields(context, fields);
-        Integer day = bag.positiveDateField("day");
-        bag.readThroughMinute();
-        Integer month = bag.positiveDateField("month");
-        String monthCode = bag.stringByKey(JSPropertyKey.MONTH_CODE);
-        bag.readNanosecond();
-        bag.readSecond();
-        TemporalPartialDate dateFields = bag.readYearAndEra(calendarId, day, month, monthCode);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (dateFields.isEmpty() && !bag.hasTimeField()) {
-            return TemporalError.MISSING_PARTIAL_FIELDS.undefined(context);
-        }
-
-        JSValue optionsValue = JSValue.argumentOrUndefined(args, 1);
-        String overflow = TemporalUtils.getOverflowOption(context, optionsValue);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-
-        IsoDate resultDate = dateFields.mergeDate(context, plainDateTime.getIsoDateTime().date(), calendarId, overflow);
-        if (resultDate == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        return TemporalPlainDateTimeConstructor.dateTimeFromRegulatedFields(context, bag, resultDate, originalTime,
-                overflow, TemporalError.INVALID_ISO_DATE, plainDateTime.getCalendarId());
+        TemporalCalendarId calendar = plainDateTime.getCalendarId();
+        IsoDateTime original = plainDateTime.getIsoDateTime();
+        TemporalFields fields = TemporalCalendarFields.partial(context, source, calendar,
+                TemporalFields.DATE | TemporalFields.TIME);
+        String overflow = fields == null
+                ? null
+                : TemporalOptions.overflow(context, JSValue.argumentOrUndefined(args, 1),
+                        "Temporal.PlainDateTime.prototype.with");
+        TemporalPartialDate partial = overflow == null ? null : fields.date(overflow);
+        IsoTime time = partial == null ? null : fields.time(overflow, original.time());
+        return time == null
+                ? JSUndefined.INSTANCE
+                : TemporalPlainDateTimeConstructor.dateTime(context,
+                        partial.replaceIn(context, original.date(), calendar, overflow), time, calendar);
     }
 
     public static JSValue withPlainTime(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -257,10 +237,7 @@ public final class TemporalPlainDateTimePrototype {
         if (time == null) {
             return JSUndefined.INSTANCE;
         }
-        if (!plainDateTime.getIsoDateTime().date().isWithinPlainDateTimeRange(time)) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
-        }
-        return JSTemporalPlainDateTime.create(context, plainDateTime.getIsoDateTime().withTime(time),
+        return TemporalPlainDateTimeConstructor.dateTime(context, plainDateTime.getIsoDateTime().date(), time,
                 plainDateTime.getCalendarId());
     }
 

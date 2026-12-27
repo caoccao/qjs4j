@@ -13,61 +13,51 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.temporal.timezone;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSObject;
-import com.caoccao.qjs4j.core.JSTypeChecking;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.core.temporal.TemporalError;
-import com.caoccao.qjs4j.core.temporal.TemporalOverflow;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 
+/**
+ * How the fields of a time in a time zone become an instant.
+ *
+ * @param disambiguation
+ *            how a local time that the time zone skips or repeats is resolved
+ * @param offset
+ *            what an offset means that the time zone does not have
+ * @param overflow
+ *            what happens to fields that are out of range
+ */
 public record TemporalZonedDateTimeOptions(String disambiguation, String offset, String overflow) {
+    /** The values without options. */
     public static final TemporalZonedDateTimeOptions DEFAULT_FROM = new TemporalZonedDateTimeOptions("compatible",
             "reject", "constrain");
-    public static final TemporalZonedDateTimeOptions DEFAULT_WITH = new TemporalZonedDateTimeOptions("compatible",
+    /** The values for a time that keeps its offset where the time zone still has it. */
+    public static final TemporalZonedDateTimeOptions KEEP_OFFSET = new TemporalZonedDateTimeOptions("compatible",
             "prefer", "constrain");
 
-    private static TemporalZonedDateTimeOptions createCanonical(String disambiguation, String offset, String overflow) {
-        if ("compatible".equals(disambiguation) && "constrain".equals(overflow)) {
-            if ("reject".equals(offset)) {
-                return DEFAULT_FROM;
-            } else if ("prefer".equals(offset)) {
-                return DEFAULT_WITH;
-            }
-        }
-        return new TemporalZonedDateTimeOptions(disambiguation, offset, overflow);
-    }
-
-    public static TemporalZonedDateTimeOptions parse(JSContext context, JSValue optionsValue, String defaultOffset) {
-        if (JSTypeChecking.isUndefinedOrMissing(optionsValue)) {
-            return createCanonical("compatible", defaultOffset, "constrain");
-        }
-        if (!(optionsValue instanceof JSObject optionsObject)) {
-            return TemporalError.INVALID_OPTIONS.reject(context);
-        }
-
-        String disambiguation = disambiguation(context, optionsObject);
+    /**
+     * Read the options.
+     *
+     * @param context
+     *            the context
+     * @param options
+     *            the options argument
+     * @param defaultOffset
+     *            the value of {@code offset} without the option
+     * @param method
+     *            the name of the method for the errors
+     * @return the options, or null after an error
+     */
+    public static TemporalZonedDateTimeOptions read(JSContext context, JSValue options, String defaultOffset,
+            String method) {
+        String disambiguation = TemporalOptions.disambiguation(context, options, method);
         if (disambiguation == null) {
             return null;
         }
-        String offset = TemporalUtils.getEnumOption(context, optionsObject, "offset", defaultOffset,
-                TemporalOffsetOption::fromString);
-        if (offset == null) {
-            return null;
-        }
-        String overflow = TemporalUtils.getEnumOption(context, optionsObject, "overflow", "constrain",
-                TemporalOverflow::fromString);
-        if (overflow == null) {
-            return null;
-        }
-        return createCanonical(disambiguation, offset, overflow);
-    }
-
-    public static String disambiguation(JSContext context, JSValue options) {
-        return TemporalUtils.getEnumOption(context, options, "disambiguation", "compatible",
-                TemporalDisambiguation::fromString);
+        String offset = TemporalOptions.offset(context, options, defaultOffset, method);
+        String overflow = offset == null ? null : TemporalOptions.overflow(context, options, method);
+        return overflow == null ? null : new TemporalZonedDateTimeOptions(disambiguation, offset, overflow);
     }
 }

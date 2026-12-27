@@ -77,19 +77,19 @@ final class RegExpEscapes {
         while (context.hasMore() && context.peek() != '}') {
             int digit = AsciiHex.value(context.peek());
             if (digit < 0) {
-                throw new RegExpSyntaxException("Invalid unicode escape");
+                throw new RegExpSyntaxException("Invalid Unicode escape");
             }
             context.pos++;
             value = (value << 4) | digit;
             if (value > MAX_UNICODE_CODE_POINT) {
-                throw new RegExpSyntaxException("Unicode escape out of range");
+                throw new RegExpSyntaxException("Invalid Unicode escape");
             }
         }
         if (context.pos == firstDigit) {
-            throw new RegExpSyntaxException("Empty unicode escape");
+            throw new RegExpSyntaxException("Invalid Unicode escape");
         }
         if (context.pos == context.codePoints.length) {
-            throw new RegExpSyntaxException("Invalid unicode escape");
+            throw new RegExpSyntaxException("Invalid Unicode escape");
         }
         context.pos++;
         // Only four-digit escapes combine with a trailing escaped surrogate.
@@ -137,7 +137,7 @@ final class RegExpEscapes {
                     yield parseLegacyOctalEscape(context, 0);
                 }
                 if (context.hasMore() && context.peek() >= '0' && context.peek() <= '9') {
-                    throw new RegExpSyntaxException("Invalid escape sequence");
+                    throw new RegExpSyntaxException("Invalid decimal escape");
                 }
                 yield 0;
             }
@@ -155,7 +155,7 @@ final class RegExpEscapes {
             }
         }
         if (context.isUnicodeMode()) {
-            throw new RegExpSyntaxException("Invalid control escape");
+            throw new RegExpSyntaxException("Invalid Unicode escape");
         }
         return -1;
     }
@@ -168,7 +168,7 @@ final class RegExpEscapes {
             return value;
         }
         if (context.isUnicodeMode()) {
-            throw new RegExpSyntaxException(escape == 'x' ? "Invalid hex escape" : "Invalid unicode escape");
+            throw new RegExpSyntaxException(escape == 'x' ? "Invalid escape" : "Invalid Unicode escape");
         }
         return escape;
     }

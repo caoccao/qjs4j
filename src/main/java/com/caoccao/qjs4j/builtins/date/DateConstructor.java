@@ -50,6 +50,9 @@ public final class DateConstructor {
         int n = Math.min(args.length, 7);
         for (int i = 0; i < n; i++) {
             fields[i] = JSTypeConversions.toDouble(context, args[i]);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
         }
         return JSNumber.of(JSDate.setDateFieldsChecked(fields, false));
     }

@@ -21,11 +21,14 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.IsoTime;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalFields;
+import com.caoccao.qjs4j.core.temporal.TemporalOverflow;
+import com.caoccao.qjs4j.core.temporal.TemporalTimeZone;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
-import com.caoccao.qjs4j.core.temporal.iso.IsoCalendarDateTime;
-import com.caoccao.qjs4j.core.temporal.iso.IsoDateTimeParser;
+import com.caoccao.qjs4j.core.temporal.calendar.TemporalPartialDate;
+import com.caoccao.qjs4j.core.temporal.iso.IsoString;
+import com.caoccao.qjs4j.core.temporal.iso.IsoStringParser;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimeOptions;
-import com.caoccao.qjs4j.core.temporal.timezone.TemporalZonedDateTimePropertyBagData;
 
 import java.math.BigInteger;
 
@@ -47,7 +50,7 @@ record TemporalRelativeTo(TemporalCalendarId calendar, IsoDate date, BigInteger 
     private static TemporalRelativeTo of(JSContext context, IsoDate date, TemporalCalendarId calendar) {
         return date.isWithinSupportedRange()
                 ? new TemporalRelativeTo(calendar, date, null, null)
-                : TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
+                : TemporalError.DATE_OUT_OF_RANGE.reject(context);
     }
 
     /** The durations that begin there. */
@@ -57,31 +60,45 @@ record TemporalRelativeTo(TemporalCalendarId calendar, IsoDate date, BigInteger 
                 : TemporalRelativeDuration.from(context, epochNanoseconds, timeZoneId, calendar);
     }
 
-    private static TemporalRelativeTo parsePropertyBag(JSContext context, JSObject object) {
-        TemporalZonedDateTimePropertyBagData fields = TemporalZonedDateTimeConstructor
-                .parseZonedDateTimePropertyBag(context, object, false);
-        if (fields == null || context.hasPendingException()) {
+    private static TemporalRelativeTo fromFields(JSContext context, JSObject source) {
+        TemporalCalendarId calendar = TemporalFields.calendar(context, source);
+        TemporalFields fields = calendar == null
+                ? null
+                : TemporalFields.read(context, source, calendar, TemporalZonedDateTimeConstructor.FIELDS, false);
+        if (fields == null) {
             return null;
         }
         if (fields.timeZoneId() != null) {
-            return parseRelativeToValue(context, TemporalZonedDateTimeConstructor
-                    .createZonedDateTimeFromPropertyBag(context, fields, TemporalZonedDateTimeOptions.DEFAULT_FROM));
+            return parseRelativeToValue(context, TemporalZonedDateTimeConstructor.fromFields(context, fields, calendar,
+                    TemporalZonedDateTimeOptions.DEFAULT_FROM));
         }
-        String monthCode = fields.parsedMonthCode() == null ? null : fields.parsedMonthCode().monthCode();
-        IsoDate date = IsoDate.calendarDateToIsoDate(context, fields.calendarId(), fields.year(), fields.month(),
-                monthCode, fields.day(), "constrain");
-        return date == null || context.hasPendingException() ? null : of(context, date, fields.calendarId());
+        TemporalPartialDate partial = fields.date(TemporalOverflow.CONSTRAIN.jsName());
+        if (!partial.isDate()) {
+            return TemporalError.DATE_FIELDS_MISSING.reject(context);
+        }
+        IsoDate date = partial.toDate(context, calendar, TemporalOverflow.CONSTRAIN.jsName());
+        return date == null ? null : of(context, date, calendar);
     }
 
-    static TemporalRelativeTo parseRelativeToOption(JSContext context, JSValue optionsValue) {
-        if (JSTypeChecking.isUndefinedOrMissing(optionsValue)) {
-            return null;
+    /**
+     * Read the option from an argument that can be undefined.
+     *
+     * @param context
+     *            the context
+     * @param options
+     *            the argument
+     * @return the value, or undefined without one and after an error
+     */
+    static JSValue read(JSContext context, JSValue options) {
+        if (options instanceof JSUndefined) {
+            return options;
         }
-        if (!(optionsValue instanceof JSObject optionsObject)) {
-            return TemporalError.INVALID_OPTIONS.reject(context);
+        if (options instanceof JSObject object) {
+            JSValue value = object.get(JSPropertyKey.fromString("relativeTo"));
+            return context.hasPendingException() || value == null ? JSUndefined.INSTANCE : value;
         }
-        JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
-        return context.hasPendingException() ? null : parseRelativeToValue(context, relativeToValue);
+        context.throwTypeError("Temporal error: Option must be object: relativeTo.");
+        return JSUndefined.INSTANCE;
     }
 
     /**
@@ -108,20 +125,23 @@ record TemporalRelativeTo(TemporalCalendarId calendar, IsoDate date, BigInteger 
                     zonedDateTime.getTimeZoneId());
         }
         if (value instanceof JSString string) {
-            return parseString(context, string);
+            return fromString(context, string.value());
         }
         if (value instanceof JSObject object) {
-            return parsePropertyBag(context, object);
+            return fromFields(context, object);
         }
-        return TemporalError.INVALID_RELATIVE_TO.reject(context);
+        return TemporalError.RELATIVE_TO_ARGUMENT.reject(context);
     }
 
-    private static TemporalRelativeTo parseString(JSContext context, JSString string) {
-        if (IsoDateTimeParser.hasTimeZoneAnnotation(string.value())) {
-            return parseRelativeToValue(context,
-                    TemporalZonedDateTimeConstructor.toTemporalZonedDateTime(context, string));
+    private static TemporalRelativeTo fromString(JSContext context, String text) {
+        IsoString parsed = IsoStringParser.parseRelativeTo(context, text,
+                timeZone -> TemporalTimeZone.fromAnnotation(context, timeZone));
+        if (parsed == null) {
+            return null;
         }
-        IsoCalendarDateTime parsed = IsoCalendarDateTime.parseDateTimeString(context, string.value());
-        return parsed == null || context.hasPendingException() ? null : of(context, parsed.date(), parsed.calendar());
+        return parsed.timeZoneId() == null
+                ? of(context, parsed.date(), parsed.calendar())
+                : parseRelativeToValue(context, TemporalZonedDateTimeConstructor.fromString(context, parsed,
+                        TemporalZonedDateTimeOptions.DEFAULT_FROM));
     }
 }

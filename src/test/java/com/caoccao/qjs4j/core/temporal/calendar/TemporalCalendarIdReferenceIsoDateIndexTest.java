@@ -58,15 +58,14 @@ public class TemporalCalendarIdReferenceIsoDateIndexTest {
         for (TemporalCalendarId calendar : new TemporalCalendarId[]{TemporalCalendarId.CHINESE,
                 TemporalCalendarId.DANGI}) {
             long epochDay = new IsoDate(1900, 1, 31).toEpochDay();
-            for (int year = 1900; year <= calendar.getLunisolarMaxYear(); year++) {
+            for (int year = 1900; year <= LunisolarYear.LAST_YEAR; year++) {
                 for (IsoCalendarMonth month : TemporalMonths.get(calendar, year)) {
                     IsoDate first = IsoDate.createFromEpochDay(epochDay);
                     IsoDate last = IsoDate.createFromEpochDay(epochDay + month.daysInMonth() - 1);
                     assertEquals(new IsoCalendarDate(year, month.monthNumber(), month.monthCode(), 1),
                             first.toIsoCalendarDate(calendar));
-                    assertEquals(first, TemporalLunisolarCalendar.toIso(calendar, year, month, 1, "reject"));
-                    assertEquals(last,
-                            TemporalLunisolarCalendar.toIso(calendar, year, month, month.daysInMonth(), "reject"));
+                    assertEquals(first, TemporalLunisolarCalendar.toIso(calendar, year, month, 1));
+                    assertEquals(last, TemporalLunisolarCalendar.toIso(calendar, year, month, month.daysInMonth()));
                     assertEquals(new IsoCalendarDate(year, month.monthNumber(), month.monthCode(), month.daysInMonth()),
                             last.toIsoCalendarDate(calendar));
                     epochDay += month.daysInMonth();
@@ -98,6 +97,21 @@ public class TemporalCalendarIdReferenceIsoDateIndexTest {
         assertNull(TemporalCalendarId.CHINESE.findReferenceIsoDateExact("M03", 0));
         assertNull(TemporalCalendarId.CHINESE.findReferenceIsoDateExact("M03", 32));
         assertNull(TemporalCalendarId.CHINESE.findReferenceIsoDateAtOrBelow("M03", 0));
+    }
+
+    @Test
+    public void testMonthCountsOfYearsWithLeapMonths() {
+        for (TemporalCalendarId calendar : new TemporalCalendarId[]{TemporalCalendarId.CHINESE,
+                TemporalCalendarId.DANGI, TemporalCalendarId.HEBREW}) {
+            for (int[] years : new int[][]{{-276000, -270000}, {-60000, -59000}, {-1000, 3000}, {5000, 6500},
+                    {99000, 101000}, {270000, 280000}}) {
+                long count = TemporalMonths.countBeforeYear(calendar, years[0]);
+                for (int year = years[0]; year < years[1]; year++) {
+                    count += TemporalMonths.get(calendar, year).size();
+                    assertEquals(count, TemporalMonths.countBeforeYear(calendar, year + 1), calendar + " " + year);
+                }
+            }
+        }
     }
 
     @Test

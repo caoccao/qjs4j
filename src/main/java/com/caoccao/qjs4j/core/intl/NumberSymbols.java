@@ -23,13 +23,22 @@ import java.util.Map;
  * The symbols that a locale uses in numbers of one numbering system. Some have more than one character, such as a minus
  * sign with a mark for the text direction.
  */
-record NumberSymbols(String decimalSeparator, String groupSeparator, String currencyDecimalSeparator,
+public record NumberSymbols(String decimalSeparator, String groupSeparator, String currencyDecimalSeparator,
         String currencyGroupSeparator, String minusSign, String plusSign, String percentSign, String exponentSeparator,
         String infinity, String nan, String approximatelySign, String timeSeparator) {
     private static final LocaleDataCache<Key, NumberSymbols> CACHE = new LocaleDataCache<>();
     private static final Map<String, String> SYMBOLS = LocaleInheritance.table(NumberFormatData.NUMBER_SYMBOLS);
 
-    static NumberSymbols of(Locale locale, String numberingSystem) {
+    /**
+     * The symbols of a locale.
+     *
+     * @param locale
+     *            the locale
+     * @param numberingSystem
+     *            the numbering system
+     * @return the symbols
+     */
+    public static NumberSymbols of(Locale locale, String numberingSystem) {
         return CACHE.get(new Key(locale, numberingSystem), NumberSymbols::find);
     }
 

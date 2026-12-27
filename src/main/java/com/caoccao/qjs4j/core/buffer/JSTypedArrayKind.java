@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.buffer;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
@@ -74,7 +75,6 @@ public enum JSTypedArrayKind {
     public final int bytesPerElement;
     public final JSNativeCallback callback;
     public final String name;
-    public final String objectTag;
     private final ViewFactory rawViews;
     public final JSConstructorType type;
     public final boolean waitable;
@@ -82,7 +82,6 @@ public enum JSTypedArrayKind {
     JSTypedArrayKind(String name, int bytesPerElement, JSConstructorType type, LengthFactory arrays,
             ViewFactory bufferViews, ViewFactory rawViews, boolean atomic, boolean waitable) {
         this.name = name;
-        this.objectTag = "[object " + name + "]";
         this.bytesPerElement = bytesPerElement;
         this.type = type;
         this.arrays = arrays;
@@ -106,22 +105,16 @@ public enum JSTypedArrayKind {
             return null;
         }
         if (source instanceof IJSArrayBuffer buffer) {
-            long offset = args.length < 2 ? 0 : resolveAndValidateByteOffset(context, args[1], bytesPerElement, name);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            long count = args.length < 3 || args[2] instanceof JSUndefined
-                    ? -1
-                    : toTypedArrayIndex(context, args[2], bytesPerElement);
-            return context.hasPendingException() ? null : view(context, buffer, offset, count);
-        }
-        if (source instanceof JSNumber) {
-            return allocate(context, toTypedArrayIndex(context, source, bytesPerElement));
+            return createView(context, buffer, JSValue.argumentOrUndefined(args, 1),
+                    JSValue.argumentOrUndefined(args, 2));
         }
         long count;
         if (source instanceof JSTypedArray array) {
             if (array.isOutOfBounds()) {
-                return context.rejectTypeError("source TypedArray is out of bounds");
+                return context.rejectTypeError(BuiltinErrors.describeInvalidView("Construct"));
+            }
+            if (array.hasBigIntElements() != (this == BIGINT64 || this == BIGUINT64)) {
+                return context.rejectTypeError("Cannot mix BigInt and other types, use explicit conversions");
             }
             count = array.getLength();
         } else if (source instanceof JSArray array) {
@@ -133,7 +126,14 @@ public enum JSTypedArrayKind {
             result.setElements(object, 0, count);
             return result;
         } else {
-            return allocate(context, toTypedArrayLength(context, source, bytesPerElement));
+            long length = JSTypeConversions.toIndexOrNegative(context, source);
+            if (context.hasPendingException()) {
+                return null;
+            }
+            if (length < 0 || length > maxLength()) {
+                return context.rejectRangeError(JSTypedArray.describeInvalidLength(JSCall.describeValue(source)));
+            }
+            return allocate(context, length);
         }
         JSTypedArray result = allocate(context, count);
         result.setArray(source, 0);
@@ -144,9 +144,51 @@ public enum JSTypedArrayKind {
         return rawViews.create(context, buffer, byteOffset, length);
     }
 
+    /**
+     * InitializeTypedArrayFromArrayBuffer (ES2024 23.2.5.1.3). The errors name the arguments as the script passed them.
+     */
+    private JSTypedArray createView(JSContext context, IJSArrayBuffer buffer, JSValue offsetValue,
+            JSValue lengthValue) {
+        long offset = JSTypeConversions.toIndexOrNegative(context, offsetValue);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (offset < 0) {
+            return context.rejectRangeError(JSTypedArray.describeInvalidOffset(JSCall.describeValue(offsetValue)));
+        }
+        if (offset % bytesPerElement != 0) {
+            return context.rejectRangeError("start offset of " + name + " should be a multiple of " + bytesPerElement);
+        }
+        boolean toEnd = lengthValue instanceof JSUndefined;
+        long count = JSTypeConversions.toIndexOrNegative(context, lengthValue);
+        if (context.hasPendingException()) {
+            return null;
+        }
+        if (count >= 0 && buffer.isDetached()) {
+            return context.rejectTypeError(BuiltinErrors.describeDetached("Construct"));
+        }
+        long available = buffer.getByteLength() - offset;
+        if (toEnd) {
+            if (!buffer.supportsLengthTracking() && buffer.getByteLength() % bytesPerElement != 0) {
+                return context
+                        .rejectRangeError("byte length of " + name + " should be a multiple of " + bytesPerElement);
+            }
+            if (available < 0) {
+                return context.rejectRangeError(JSTypedArray.describeInvalidOffset(JSCall.describeValue(offsetValue)));
+            }
+        } else if (count < 0 || count > maxLength() || count * bytesPerElement > available) {
+            return context.rejectRangeError(JSTypedArray.describeInvalidLength(JSCall.describeValue(lengthValue)));
+        }
+        return view(context, buffer, offset, toEnd ? -1 : count);
+    }
+
     /** Whether the elements are floating-point numbers, which have two zeros and many NaNs. */
     public boolean isFloatingPoint() {
         return this == FLOAT16 || this == FLOAT32 || this == FLOAT64;
+    }
+
+    private long maxLength() {
+        return JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH / bytesPerElement;
     }
 
     /**
@@ -260,53 +302,14 @@ public enum JSTypedArrayKind {
         return iterableValues == null ? source : iterableValues;
     }
 
-    /**
-     * ES2024 InitializeTypedArrayFromArrayBuffer steps 2-3: Resolve byteOffset via ToIndex, then check alignment before
-     * ToIndex(length). Returns the validated byteOffset, or -1 if a pending exception was set.
-     */
-    private static long resolveAndValidateByteOffset(JSContext context, JSValue value, int bytesPerElement,
-            String typedArrayName) {
-        long byteOffset = toTypedArrayByteOffset(context, value);
-        if (context.hasPendingException()) {
-            return -1;
-        }
-        if (bytesPerElement > 1 && byteOffset % bytesPerElement != 0) {
-            context.throwRangeError(
-                    "start offset of " + typedArrayName + " should be a multiple of " + bytesPerElement);
-            return -1;
-        }
-        return byteOffset;
-    }
-
-    private static long toTypedArrayByteOffset(JSContext context, JSValue value) {
-        long offset = JSTypeConversions.toIndex(context, value);
-        if (offset > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
-            throw new JSRangeErrorException("invalid offset");
-        }
-        return offset;
-    }
-
-    private static long toTypedArrayIndex(JSContext context, JSValue value, int bytesPerElement) {
-        long length;
-        try {
-            length = JSTypeConversions.toIndex(context, value);
-        } catch (JSRangeErrorException notAnIndex) {
-            throw new JSRangeErrorException("Invalid typed array length: " + JSCall.describeValue(value));
-        }
-        return toTypedArrayLength(length, bytesPerElement);
-    }
-
     private static long toTypedArrayLength(JSContext context, JSValue value, int bytesPerElement) {
         return toTypedArrayLength(JSTypeConversions.toLength(context, JSTypeConversions.toNumber(context, value)),
                 bytesPerElement);
     }
 
     private static long toTypedArrayLength(long length, int bytesPerElement) {
-        if (length < 0 || length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH) {
-            throw new JSRangeErrorException("invalid length");
-        }
-        if (length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH / (long) bytesPerElement) {
-            throw new JSRangeErrorException("invalid array buffer length");
+        if (length < 0 || length > JSArrayBuffer.MAX_DATA_BLOCK_BYTE_LENGTH / (long) bytesPerElement) {
+            throw new JSRangeErrorException(JSTypedArray.describeInvalidLength(String.valueOf(length)));
         }
         return length;
     }

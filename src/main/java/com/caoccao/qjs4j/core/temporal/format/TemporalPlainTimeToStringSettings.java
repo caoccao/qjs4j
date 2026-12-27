@@ -13,45 +13,76 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.temporal.format;
 
 import com.caoccao.qjs4j.core.JSContext;
-import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
+import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
+/** How precise the time in a string is. */
 public record TemporalPlainTimeToStringSettings(TemporalUnit smallestUnit, TemporalRoundingMode roundingMode,
         boolean autoFractionalSecondDigits, int fractionalSecondDigits,
         long roundingIncrementNanoseconds) implements TemporalTimePrecision {
+    /** The settings without options. */
     public static final TemporalPlainTimeToStringSettings DEFAULT = new TemporalPlainTimeToStringSettings(null,
             TemporalRoundingMode.TRUNC, true, -1, 1L);
 
-    public static TemporalPlainTimeToStringSettings resolve(JSContext context, String roundingModeText,
-            String smallestUnitText, TemporalFractionalSecondDigitsOption digits) {
-        return new TemporalTimeStringOptions(roundingModeText, smallestUnitText).resolve(context, digits,
-                TemporalUnit.MINUTE, "Temporal error: Invalid smallestUnit option.");
+    /**
+     * Read the options of {@code Temporal.PlainTime.prototype.toString}.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the options argument
+     * @return the settings, or null after an error
+     */
+    public static TemporalPlainTimeToStringSettings read(JSContext context, JSValue value) {
+        TemporalOptions options = TemporalOptions.require(context, value, "Temporal.PlainTime.prototype.toString");
+        return options == null ? null : read(options);
     }
 
-    public static TemporalPlainTimeToStringSettings read(JSContext context, JSValue options) {
-        return TemporalTimeStringOptions.readOptions(context, options, TemporalError.INVALID_OPTIONS.message(), DEFAULT,
-                TemporalPlainTimeToStringSettings::read);
+    /** Read the options for the time of a plain time or date. */
+    static TemporalPlainTimeToStringSettings read(TemporalOptions options) {
+        TemporalFractionalSecondDigitsOption digits = options.fractionalSecondDigits();
+        TemporalRoundingMode mode = options.roundingMode(TemporalRoundingMode.TRUNC);
+        return resolve(options.context(), digits, mode, options.smallestUnit(false),
+                TemporalError.SMALLEST_UNIT_NOT_TIME);
     }
 
-    public static TemporalPlainTimeToStringSettings read(JSContext context, JSObject optionsObject) {
-        return read(context, optionsObject, TemporalUnit.MINUTE, "Temporal error: Invalid smallestUnit option.");
-    }
-
-    static TemporalPlainTimeToStringSettings read(JSContext context, JSObject optionsObject, TemporalUnit largest,
-            String invalidUnit) {
-        TemporalFractionalSecondDigitsOption digits = TemporalFractionalSecondDigitsOption.read(context, optionsObject);
-        if (digits == null) {
+    /**
+     * Combine the options, once all of them have been read.
+     *
+     * @param context
+     *            the context, which has an exception pending when an option could not be read
+     * @param digits
+     *            the digits of the second's fraction
+     * @param mode
+     *            the rounding mode
+     * @param unit
+     *            the smallest unit, which has precedence over the digits
+     * @param hourError
+     *            the error for an hour
+     * @return the settings, or null after an error
+     */
+    static TemporalPlainTimeToStringSettings resolve(JSContext context, TemporalFractionalSecondDigitsOption digits,
+            TemporalRoundingMode mode, TemporalUnitOption unit, TemporalError hourError) {
+        if (context.hasPendingException() || !unit.requireTimeUnit(context, false)) {
             return null;
         }
-
-        TemporalTimeStringOptions options = TemporalTimeStringOptions.read(context, optionsObject);
-        return options == null ? null : options.resolve(context, digits, largest, invalidUnit);
+        TemporalUnit smallestUnit = unit.unit();
+        if (smallestUnit == TemporalUnit.HOUR) {
+            return hourError.reject(context);
+        }
+        if (smallestUnit != null) {
+            return new TemporalPlainTimeToStringSettings(smallestUnit, mode, false,
+                    smallestUnit.getStringFractionalSecondDigits(),
+                    smallestUnit.getStringRoundingIncrementNanoseconds());
+        }
+        return new TemporalPlainTimeToStringSettings(null, mode, digits.auto(), digits.digits(),
+                digits.roundingIncrementNanoseconds());
     }
 }

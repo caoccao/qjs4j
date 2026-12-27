@@ -29,6 +29,9 @@ public final class ProxyDescriptorInvariants {
     /** A successful delete and a failed has trap both report that an own property is absent. */
     public static boolean canHideProperty(JSContext context, JSObject target, JSPropertyKey key, boolean deleting) {
         JSPropertyDescriptor descriptor = target.getOwnPropertyDescriptor(key);
+        if (context.hasPendingException()) {
+            return false;
+        }
         if (descriptor == null) {
             return true;
         }
@@ -37,10 +40,15 @@ public final class ProxyDescriptorInvariants {
             detail = deleting
                     ? "which is non-configurable in the proxy target"
                     : "which exists in the proxy target as non-configurable";
-        } else if (!target.isExtensible()) {
-            detail = deleting ? "but the proxy target is non-extensible" : "but the proxy target is not extensible";
         } else {
-            return true;
+            boolean extensible = target.isExtensible();
+            if (context.hasPendingException()) {
+                return false;
+            }
+            if (extensible) {
+                return true;
+            }
+            detail = deleting ? "but the proxy target is non-extensible" : "but the proxy target is not extensible";
         }
         String failure = deleting
                 ? "'deleteProperty' on proxy: trap returned truish"

@@ -23,7 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /** The order in which locales inherit from each other in CLDR, for tables that only have what a locale changes. */
-final class LocaleInheritance {
+public final class LocaleInheritance {
     private static final LocaleDataCache<Locale, List<String>> CHAINS = new LocaleDataCache<>();
     private static final Map<String, String> PARENTS = new HashMap<>();
     private static final String ROOT = "root";
@@ -47,7 +47,7 @@ final class LocaleInheritance {
      *            the locale
      * @return the names, such as {@code es_MX}, {@code es_419}, {@code es} and {@code root}
      */
-    static List<String> chain(Locale locale) {
+    public static List<String> chain(Locale locale) {
         return CHAINS.get(locale, LocaleInheritance::findChain);
     }
 

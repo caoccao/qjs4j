@@ -212,7 +212,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
 
     /** {@code import.meta}, {@code import.defer(specifier)} or {@code import(specifier, options)}. */
     private Expression parseImportExpression(SourceLocation location) {
-        tokens.requireUnescapedToken("Unexpected token IMPORT");
+        tokens.requireUnescapedToken("Keyword must not contain escaped characters");
         tokens.advance(); // consume 'import'
         if (tokens.match(TokenType.DOT)) {
             if (tokens.nextIs(TokenType.IDENTIFIER) && "meta".equals(tokens.next().value())
@@ -234,9 +234,16 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 tokens.expect(TokenType.RPAREN);
                 return new ImportExpression(source, null, true, location);
             } else {
-                throw new JSSyntaxErrorException("The only valid meta property for import is 'import.meta'");
+                tokens.advance(); // consume '.'
+                if (tokens.match(TokenType.IDENTIFIER) && "meta".equals(tokens.current().value())) {
+                    throw new JSSyntaxErrorException("'import.meta' must not contain escaped characters");
+                }
+                throw tokens.unexpectedToken();
             }
         } else if (tokens.consumeIf(TokenType.LPAREN)) {
+            if (tokens.match(TokenType.RPAREN)) {
+                throw new JSSyntaxErrorException("import() requires a specifier");
+            }
             boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
             parserContext.inOperatorAllowed = true;
             try {
@@ -255,7 +262,10 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 parserContext.inOperatorAllowed = savedInOperatorAllowed;
             }
         } else {
-            throw new JSSyntaxErrorException("Unexpected token " + tokens.current().type());
+            if (!parserContext.moduleMode) {
+                throw new JSSyntaxErrorException("Cannot use import statement outside a module");
+            }
+            throw tokens.unexpectedToken();
         }
     }
 
@@ -269,7 +279,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     Expression parseMemberExpression() {
         if (tokens.match(TokenType.NEW)) {
             SourceLocation location = tokens.getLocation();
-            tokens.requireUnescapedToken("Unexpected token NEW");
+            tokens.requireUnescapedToken("Keyword must not contain escaped characters");
             tokens.advance();
 
             // Handle new.target meta-property
@@ -291,15 +301,21 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 tokens.advance(); // consume 'target'
                 return new Identifier("new.target", location);
             }
+            if (tokens.consumeIf(TokenType.DOT)) {
+                throw tokens.unexpectedToken();
+            }
 
             boolean startsWithImport = tokens.match(TokenType.IMPORT);
             if (startsWithImport && tokens.nextIs(TokenType.LPAREN)) {
-                throw new JSSyntaxErrorException("Unexpected import call in constructor position");
+                throw new JSSyntaxErrorException("Cannot use new with import");
             }
 
             Expression callee = parseMemberExpression();
+            if (callee instanceof Identifier identifier && JSKeyword.SUPER.equals(identifier.getName())) {
+                throw new JSSyntaxErrorException("'super' keyword unexpected here");
+            }
             if (startsWithImport && callee instanceof ImportExpression) {
-                throw new JSSyntaxErrorException("Unexpected import call in constructor position");
+                throw new JSSyntaxErrorException("Cannot use new with import");
             }
 
             while (true) {
@@ -347,13 +363,13 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         if (type == TokenType.PRIVATE_NAME) {
             return parserContext.consumePrivateName();
         }
-        if (type == TokenType.EOF) {
-            throw new JSSyntaxErrorException("Unexpected end of input");
-        }
         throw tokens.unexpectedToken();
     }
 
     private Expression parseNamedMember(Expression base, SourceLocation location) {
+        if (base.isSuperIdentifier() && tokens.match(TokenType.PRIVATE_NAME)) {
+            throw new JSSyntaxErrorException("Unexpected private field");
+        }
         return createMemberExpression(base, parseMemberPropertyName(), false, false, location);
     }
 
@@ -425,24 +441,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         Expression expr = parseCallExpression();
 
         if (!tokens.hasNewlineBefore() && (tokens.match(TokenType.INC) || tokens.match(TokenType.DEC))) {
-            if (expr instanceof Identifier identifier) {
-                String identifierName = identifier.getName();
-                if ("import.meta".equals(identifierName) || "new.target".equals(identifierName)
-                        || JSKeyword.THIS.equals(identifierName)) {
-                    throw new JSSyntaxErrorException("Invalid left-hand side expression in postfix operation");
-                }
-                if (parserContext.strictMode
-                        && (JSKeyword.EVAL.equals(identifierName) || JSKeyword.ARGUMENTS.equals(identifierName))) {
-                    throw new JSSyntaxErrorException("Invalid left-hand side expression in postfix operation");
-                }
-            }
-            // In strict mode, CallExpression as update operand is an early SyntaxError (spec 13.4.1)
-            if (parserContext.strictMode && expr instanceof CallExpression) {
-                throw new JSSyntaxErrorException("Invalid left-hand side expression in postfix operation");
-            }
-            if (expr.containsOptionalChain()) {
-                throw new JSSyntaxErrorException("Invalid left-hand side expression in postfix operation");
-            }
+            validateUpdateTarget(expr, "postfix");
             UnaryOperator op = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
             SourceLocation location = tokens.consumeLocation();
             return new UnaryExpression(op, expr, false, location);
@@ -521,7 +520,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 tokens.advance();
                 yield new Literal(null, location);
             }
-            default -> throw new JSSyntaxErrorException("Unexpected end of input");
+            default -> throw tokens.unexpectedToken();
         };
     }
 
@@ -537,7 +536,9 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         if (parserContext.superPropertyAllowed && (tokens.match(TokenType.DOT) || tokens.match(TokenType.LBRACKET))) {
             return new Identifier(JSKeyword.SUPER, location);
         }
-        throw new JSSyntaxErrorException("'super' keyword unexpected here");
+        throw new JSSyntaxErrorException(parserContext.superPropertyAllowed && tokens.match(TokenType.OPTIONAL_CHAINING)
+                ? "Invalid optional chain from super property"
+                : "'super' keyword unexpected here");
     }
 
     private Expression parseTaggedTemplate(Expression tag) {
@@ -582,24 +583,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             UnaryOperator op = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
             SourceLocation location = tokens.consumeLocation();
             Expression operand = parseUnaryExpression();
-            if (operand instanceof Identifier identifier) {
-                String identifierName = identifier.getName();
-                if ("import.meta".equals(identifierName) || "new.target".equals(identifierName)
-                        || JSKeyword.THIS.equals(identifierName)) {
-                    throw new JSSyntaxErrorException("Invalid left-hand side expression in prefix operation");
-                }
-                if (parserContext.strictMode
-                        && (JSKeyword.EVAL.equals(identifierName) || JSKeyword.ARGUMENTS.equals(identifierName))) {
-                    throw new JSSyntaxErrorException("Invalid left-hand side expression in prefix operation");
-                }
-            }
-            // In strict mode, CallExpression as update operand is an early SyntaxError (spec 13.4.1)
-            if (parserContext.strictMode && operand instanceof CallExpression) {
-                throw new JSSyntaxErrorException("Invalid left-hand side expression in prefix operation");
-            }
-            if (operand.containsOptionalChain()) {
-                throw new JSSyntaxErrorException("Invalid left-hand side expression in prefix operation");
-            }
+            validateUpdateTarget(operand, "prefix");
             return new UnaryExpression(op, operand, true, location);
         }
 
@@ -638,6 +622,25 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             return ParserContext.undeclaredPrivateName(fieldName);
         }
         return new JSSyntaxErrorException("Unexpected identifier '" + name + "'");
+    }
+
+    /**
+     * The early errors of the operand of {@code ++} or {@code --} (ES2024 13.4.1). A call is one in strict code only,
+     * as hosts allow it otherwise, where it fails when it is evaluated.
+     */
+    private void validateUpdateTarget(Expression target, String position) {
+        if (target instanceof Identifier identifier) {
+            String name = identifier.getName();
+            if (parserContext.strictMode && (JSKeyword.EVAL.equals(name) || JSKeyword.ARGUMENTS.equals(name))) {
+                throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
+            }
+        }
+        boolean valid = target instanceof Identifier
+                ? ParserContext.isIdentifierReference(target)
+                : target instanceof MemberExpression || target instanceof CallExpression && !parserContext.strictMode;
+        if (!valid || target.isPartOfOptionalChain()) {
+            throw new JSSyntaxErrorException("Invalid left-hand side expression in " + position + " operation");
+        }
     }
 
     private static boolean isPrivateDeleteTarget(Expression expression) {

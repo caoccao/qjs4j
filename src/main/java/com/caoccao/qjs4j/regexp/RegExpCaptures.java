@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.regexp;
 
+import com.caoccao.qjs4j.unicode.UnicodeData;
 import java.util.*;
 import static com.caoccao.qjs4j.regexp.RegExpCompiler.*;
 import static com.caoccao.qjs4j.regexp.RegExpEscapes.*;
@@ -30,7 +31,7 @@ final class RegExpCaptures {
      * {@code SyntaxError}. A large capture count does not set an unbounded cost: each saved backtrack state grows by
      * two ints per capture, and the backtrack store is capped at 64 MB, past which a match is a {@code RangeError}.
      */
-    private static final int CAPTURE_COUNT_MAX = 32_768;
+    static final int CAPTURE_COUNT_MAX = 32_768;
     private int count = 1; // Capture zero is the entire match.
     private final Map<String, Integer> indices;
     private List<String> names;
@@ -81,15 +82,11 @@ final class RegExpCaptures {
         return totalCount;
     }
 
-    private static boolean isJsIdentifierPart(int codePoint) {
-        return codePoint == '$' || codePoint == '_' || codePoint == 0x200C || codePoint == 0x200D
-                || Character.isUnicodeIdentifierPart(codePoint);
+    private static RegExpSyntaxException invalidName() {
+        return new RegExpSyntaxException("Invalid capture group name");
     }
 
-    private static boolean isJsIdentifierStart(int codePoint) {
-        return codePoint == '$' || codePoint == '_' || Character.isUnicodeIdentifierStart(codePoint);
-    }
-
+    /** Read the name of a group, up to the {@code >} that ends it. */
     private static GroupNameParseResult parseGroupName(int[] codePoints, int startPos) {
         StringBuilder name = new StringBuilder();
         int pos = startPos;
@@ -98,7 +95,7 @@ final class RegExpCaptures {
             int codePoint = codePoints[pos];
             if (codePoint == '>') {
                 if (name.length() == 0) {
-                    return null;
+                    throw invalidName();
                 }
                 return new GroupNameParseResult(name.toString(), pos + 1);
             }
@@ -106,7 +103,9 @@ final class RegExpCaptures {
             if (codePoint == '\\') {
                 EscapedCodePoint escapedCodePoint = tryParseUnicodeEscapeAt(codePoints, pos, true);
                 if (escapedCodePoint == null) {
-                    return null;
+                    throw pos + 1 < codePoints.length && codePoints[pos + 1] == 'u'
+                            ? new RegExpSyntaxException("Invalid Unicode escape")
+                            : invalidName();
                 }
                 codePoint = escapedCodePoint.codePoint();
                 pos = escapedCodePoint.nextPos();
@@ -132,30 +131,22 @@ final class RegExpCaptures {
             }
 
             if (name.length() == 0) {
-                if (!isJsIdentifierStart(codePoint)) {
-                    return null;
+                if (!UnicodeData.isIdentifierStart(codePoint)) {
+                    throw invalidName();
                 }
-            } else if (!isJsIdentifierPart(codePoint)) {
-                return null;
+            } else if (!UnicodeData.isIdentifierPart(codePoint)) {
+                throw invalidName();
             }
             name.appendCodePoint(codePoint);
         }
 
-        return null;
+        throw invalidName();
     }
 
     static String readName(RegExpCompilation context) {
-        GroupNameParseResult result = requireName(context.codePoints, context.pos);
+        GroupNameParseResult result = parseGroupName(context.codePoints, context.pos);
         context.pos = result.nextPos();
         return result.name();
-    }
-
-    private static GroupNameParseResult requireName(int[] source, int start) {
-        GroupNameParseResult result = parseGroupName(source, start);
-        if (result == null) {
-            throw new RegExpSyntaxException("Invalid capture group name");
-        }
-        return result;
     }
 
     static RegExpCaptures scan(int[] source, boolean mayHaveNames) {
@@ -184,12 +175,21 @@ final class RegExpCaptures {
                     next++;
                 } else if (i + 2 < source.length && source[i + 2] == '<'
                         && (i + 3 == source.length || source[i + 3] != '=' && source[i + 3] != '!')) {
-                    GroupNameParseResult named = requireName(source, i + 3);
-                    if (!groups.peek().current.add(named.name())) {
-                        throw new RegExpSyntaxException("Duplicate capture group name");
+                    GroupNameParseResult named;
+                    try {
+                        named = parseGroupName(source, i + 3);
+                    } catch (RegExpSyntaxException ignored) {
+                        // It is reported when the pattern is compiled, after the errors before it.
+                        named = null;
                     }
-                    indices.putIfAbsent(named.name(), next++);
-                    i = named.nextPos() - 1;
+                    if (named != null) {
+                        if (!groups.peek().current.add(named.name())) {
+                            throw new RegExpSyntaxException("Duplicate capture group name");
+                        }
+                        indices.putIfAbsent(named.name(), next);
+                        i = named.nextPos() - 1;
+                    }
+                    next++;
                 }
                 if (groups != null) {
                     groups.push(new Alternatives());

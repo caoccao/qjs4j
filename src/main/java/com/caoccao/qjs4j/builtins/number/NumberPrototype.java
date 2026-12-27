@@ -129,14 +129,12 @@ public final class NumberPrototype {
      */
     public static JSValue toLocaleString(JSContext context, JSValue thisArg, JSValue[] args) {
         return thisArg.asNumberWithDownCast().map(jsNumber -> {
-            JSValue numberFormatValue = JSIntlObject.createNumberFormat(context, null, args);
+            JSValue numberFormatValue = JSIntlObject.createNumberFormat(context, null, args,
+                    "Number.prototype.toLocaleString");
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            if (!(numberFormatValue instanceof JSIntlNumberFormat numberFormat)) {
-                return context.throwTypeError("Intl.NumberFormat.prototype.format called on incompatible receiver");
-            }
-            return new JSString(numberFormat.format(jsNumber.value()));
+            return new JSString(((JSIntlNumberFormat) numberFormatValue).format(jsNumber.value()));
         }).orElseGet(() -> context.throwTypeError("Number.prototype.toLocaleString requires that 'this' be a Number"));
     }
 
@@ -164,7 +162,7 @@ public final class NumberPrototype {
             }
             int precision = (int) precisionRaw;
             if (precision < 1 || precision > DtoaConverter.MAX_PRECISION) {
-                return context.throwRangeError("toPrecision() precision must be between 1 and 100");
+                return context.throwRangeError("toPrecision() argument must be between 1 and 100");
             }
             return new JSString(DtoaConverter.convertWithPrecision(value, precision));
         }).orElseGet(() -> context.throwTypeError("Number.prototype.toPrecision requires that 'this' be a Number"));

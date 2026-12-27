@@ -35,19 +35,12 @@ public final class TemporalCalendarConversion {
             long offsetEpochDay) {
         long calendarOrdinalDay = TemporalUtils.alexandrianOrdinalDay(calendarYear, monthNumber, dayOfMonth);
         long epochDay = calendarOrdinalDay + offsetEpochDay;
-        return IsoDate.fromSupportedEpochDay(epochDay);
-    }
-
-    private static int fromArithmeticPersianYear(int arithmeticPersianYear) {
-        if (arithmeticPersianYear <= -1) {
-            return arithmeticPersianYear + 1;
-        }
-        return arithmeticPersianYear;
+        return IsoDate.createFromEpochDay(epochDay);
     }
 
     private static IsoDate hebrewToIsoDate(int year, int month, int day) {
         long daysBeforeMonth = TemporalMonths.get(TemporalCalendarId.HEBREW, year).daysBeforeMonth(month);
-        return IsoDate.fromSupportedEpochDay(TemporalUtils.hebrewElapsedDays(year) + daysBeforeMonth + day - 1L
+        return IsoDate.createFromEpochDay(TemporalUtils.hebrewElapsedDays(year) + daysBeforeMonth + day - 1L
                 + TemporalConstants.HEBREW_EPOCH_DAY_OFFSET);
     }
 
@@ -70,55 +63,19 @@ public final class TemporalCalendarConversion {
             dayOffset += dayOfMonth - 1L;
         }
         long resultEpochDay = yearStartIsoDate.toEpochDay() + dayOffset;
-        return IsoDate.fromSupportedEpochDay(resultEpochDay);
+        return IsoDate.createFromEpochDay(resultEpochDay);
     }
 
     private static IsoDate islamicToIsoDate(int islamicYear, int monthNumber, int dayOfMonth, long epochDayOffset) {
         long ordinalDay = TemporalUtils.islamicDaysBeforeYear(islamicYear)
                 + (int) (29L * (monthNumber - 1L) + Math.floorDiv(monthNumber, 2L)) + dayOfMonth - 1L;
         long epochDay = ordinalDay + epochDayOffset;
-        return IsoDate.fromSupportedEpochDay(epochDay);
+        return IsoDate.createFromEpochDay(epochDay);
     }
 
-    private static IsoCalendarDate persianCalendarDateFromDayOfYear(int persianYear, long dayOfYear) {
-        int monthNumber;
-        int dayOfMonth;
-        if (dayOfYear < 186L) {
-            monthNumber = (int) (dayOfYear / 31L) + 1;
-            dayOfMonth = (int) (dayOfYear % 31L) + 1;
-        } else {
-            long secondHalfDayOfYear = dayOfYear - 186L;
-            monthNumber = (int) (secondHalfDayOfYear / 30L) + 7;
-            dayOfMonth = (int) (secondHalfDayOfYear % 30L) + 1;
-        }
-        return IsoCalendarDate.regular(persianYear, monthNumber, dayOfMonth);
-    }
-
-    private static long persianDayOfYearOffset(int monthNumber, int dayOfMonth) {
-        if (monthNumber <= 6) {
-            return (monthNumber - 1L) * 31L + dayOfMonth - 1L;
-        }
-        return 186L + (monthNumber - 7L) * 30L + dayOfMonth - 1L;
-    }
-
-    private static IsoDate persianNowruzIsoDate(int persianYear) {
-        IsoGregorianYear persianYearInfo = IsoGregorianYear.createPersian(persianYear);
-        if (persianYearInfo == null) {
-            return null;
-        }
-        return new IsoDate(persianYearInfo.gregorianYear(), 3, persianYearInfo.marchDay());
-    }
-
-    private static IsoDate persianToIsoDate(int persianYear, int monthNumber, int dayOfMonth) {
-        IsoGregorianYear persianYearInfo = IsoGregorianYear.createPersian(persianYear);
-        if (persianYearInfo != null) {
-            IsoDate nowruzIsoDate = new IsoDate(persianYearInfo.gregorianYear(), 3, persianYearInfo.marchDay());
-            long dayOfYearOffset = persianDayOfYearOffset(monthNumber, dayOfMonth);
-            long resultEpochDay = nowruzIsoDate.toEpochDay() + dayOfYearOffset;
-            return IsoDate.fromSupportedEpochDay(resultEpochDay);
-        }
-        long resultEpochDay = IsoGregorianYear.persianCorrectedEpochDay(persianYear, monthNumber, dayOfMonth);
-        return IsoDate.fromSupportedEpochDay(resultEpochDay);
+    private static IsoDate persianToIsoDate(int year, int month, int day) {
+        return IsoDate.createFromEpochDay(PersianYear.start(year)
+                + TemporalMonths.get(TemporalCalendarId.PERSIAN, year).daysBeforeMonth(month) + day - 1L);
     }
 
     private static IsoCalendarDate toAlexandrianCalendarDate(IsoDate date, long offsetEpochDay) {
@@ -206,7 +163,7 @@ public final class TemporalCalendarConversion {
     }
 
     public static IsoDate toIso(TemporalCalendarId calendarId, int calendarYear, IsoCalendarMonth monthSlot,
-            int regulatedDay, String overflow) {
+            int regulatedDay) {
         return switch (calendarId) {
             case ISO8601, GREGORY, JAPANESE -> new IsoDate(calendarYear, monthSlot.monthNumber(), regulatedDay);
             case BUDDHIST -> new IsoDate(calendarYear - 543, monthSlot.monthNumber(), regulatedDay);
@@ -225,8 +182,7 @@ public final class TemporalCalendarConversion {
             case ISLAMIC_UMALQURA -> umalquraToIsoDate(calendarYear, monthSlot.monthNumber(), regulatedDay);
             case PERSIAN -> persianToIsoDate(calendarYear, monthSlot.monthNumber(), regulatedDay);
             case HEBREW -> hebrewToIsoDate(calendarYear, monthSlot.monthNumber(), regulatedDay);
-            case CHINESE, DANGI ->
-                TemporalLunisolarCalendar.toIso(calendarId, calendarYear, monthSlot, regulatedDay, overflow);
+            case CHINESE, DANGI -> TemporalLunisolarCalendar.toIso(calendarId, calendarYear, monthSlot, regulatedDay);
             default -> new IsoDate(calendarYear, monthSlot.monthNumber(), regulatedDay);
         };
     }
@@ -245,83 +201,11 @@ public final class TemporalCalendarConversion {
             case ISLAMIC_CIVIL -> toIslamicCalendarDate(date, TemporalConstants.ISLAMIC_CIVIL_EPOCH_DAY_OFFSET);
             case ISLAMIC_TBLA -> toIslamicCalendarDate(date, TemporalConstants.ISLAMIC_TBLA_EPOCH_DAY_OFFSET);
             case ISLAMIC_UMALQURA -> toUmalquraCalendarDate(date);
-            case PERSIAN -> toPersianCalendarDate(date);
+            case PERSIAN -> PersianYear.fromEpochDay(date.toEpochDay());
             case HEBREW -> toHebrewCalendarDate(date);
             case CHINESE, DANGI -> TemporalLunisolarCalendar.fromIso(date, calendarId);
             default -> IsoCalendarDate.regular(date.year(), date.month(), date.day());
         };
-    }
-
-    private static IsoCalendarDate toPersianCalendarDate(IsoDate date) {
-        if (date.equals(IsoDate.MIN_SUPPORTED)) {
-            return new IsoCalendarDate(-272442, 1, "M01", 9);
-        }
-        if (date.equals(IsoDate.MIN_SUPPORTED_INSTANT_DATE)) {
-            return new IsoCalendarDate(-272442, 1, "M01", 10);
-        }
-        if (date.equals(IsoDate.MAX_SUPPORTED)) {
-            return new IsoCalendarDate(275139, 7, "M07", 12);
-        }
-        IsoCalendarDate breakBasedCalendarDateFields = toPersianCalendarDateUsingBreakData(date);
-        if (breakBasedCalendarDateFields != null) {
-            return breakBasedCalendarDateFields;
-        }
-        return toPersianCalendarDateUsingArithmeticFallback(date);
-    }
-
-    private static IsoCalendarDate toPersianCalendarDateUsingArithmeticFallback(IsoDate date) {
-        long epochDay = date.toEpochDay();
-        int estimatedPersianYear = date.year() - 621;
-        int estimatedArithmeticPersianYear = TemporalUtils.toArithmeticPersianYear(estimatedPersianYear);
-        while (epochDay < IsoGregorianYear
-                .persianCorrectedEpochDay(fromArithmeticPersianYear(estimatedArithmeticPersianYear), 1, 1)) {
-            estimatedArithmeticPersianYear--;
-        }
-        while (epochDay >= IsoGregorianYear
-                .persianCorrectedEpochDay(fromArithmeticPersianYear(estimatedArithmeticPersianYear + 1), 1, 1)) {
-            estimatedArithmeticPersianYear++;
-        }
-        int persianYear = fromArithmeticPersianYear(estimatedArithmeticPersianYear);
-        long dayOfYear = epochDay - IsoGregorianYear.persianCorrectedEpochDay(persianYear, 1, 1);
-        return persianCalendarDateFromDayOfYear(persianYear, dayOfYear);
-    }
-
-    private static IsoCalendarDate toPersianCalendarDateUsingBreakData(IsoDate date) {
-        int estimatedPersianYear = date.year() - 621;
-        if (estimatedPersianYear < IsoGregorianYear.MIN_SUPPORTED_PERSIAN_YEAR
-                || estimatedPersianYear > IsoGregorianYear.MAX_SUPPORTED_PERSIAN_YEAR) {
-            return null;
-        }
-
-        int persianYear = estimatedPersianYear;
-        IsoDate nowruzIsoDate = persianNowruzIsoDate(persianYear);
-        if (nowruzIsoDate == null) {
-            return null;
-        }
-
-        while (persianYear > IsoGregorianYear.MIN_SUPPORTED_PERSIAN_YEAR && date.compareTo(nowruzIsoDate) < 0) {
-            persianYear--;
-            nowruzIsoDate = persianNowruzIsoDate(persianYear);
-            if (nowruzIsoDate == null) {
-                return null;
-            }
-        }
-
-        while (persianYear < IsoGregorianYear.MAX_SUPPORTED_PERSIAN_YEAR) {
-            IsoDate nextNowruzIsoDate = persianNowruzIsoDate(persianYear + 1);
-            if (nextNowruzIsoDate == null || date.compareTo(nextNowruzIsoDate) < 0) {
-                break;
-            }
-            persianYear++;
-            nowruzIsoDate = nextNowruzIsoDate;
-        }
-
-        long dayOfYear = date.toEpochDay() - nowruzIsoDate.toEpochDay();
-        int dayCountInYear = IsoGregorianYear.isPersianLeapYear(persianYear) ? 366 : 365;
-        if (dayOfYear < 0L || dayOfYear >= dayCountInYear) {
-            return null;
-        }
-        return persianCalendarDateFromDayOfYear(persianYear, dayOfYear);
     }
 
     private static IsoCalendarDate toUmalquraCalendarDate(IsoDate date) {

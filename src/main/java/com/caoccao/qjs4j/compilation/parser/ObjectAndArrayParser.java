@@ -80,7 +80,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
     private Pattern parseBindingElement() {
         if (tokens.match(TokenType.ELLIPSIS)) {
             SourceLocation location = tokens.consumeLocation();
-            Pattern argument = parsePattern();
+            Pattern argument = parseNestedPattern();
             if (tokens.match(TokenType.COMMA)) {
                 throw new JSSyntaxErrorException("Rest element must be last element");
             }
@@ -89,7 +89,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             }
             return new RestElement(argument, location);
         }
-        return parseBindingDefault(parsePattern());
+        return parseBindingDefault(parseNestedPattern());
     }
 
     private Expression parseExpressionElement() {
@@ -98,6 +98,19 @@ final class ObjectAndArrayParser extends GrammarProduction {
             return new SpreadElement(parseSpreadArgument(ExpressionParser::parseCoverElement), location);
         }
         return parserContext.expressions.parseCoverElement();
+    }
+
+    /** Parse what a part of another pattern is bound to. As V8 does, name an expression as what it is. */
+    private Pattern parseNestedPattern() {
+        TokenType type = tokens.current().type();
+        boolean isOperator = type == TokenType.AWAIT && !parserContext.isAwaitIdentifierAllowed()
+                || type == TokenType.YIELD && parserContext.generatorFunctionNesting > 0;
+        if (type == TokenType.LBRACE || type == TokenType.LBRACKET || type.isIdentifierCandidate() && !isOperator
+                || type == TokenType.RBRACE || type == TokenType.RBRACKET || type == TokenType.COMMA
+                || type == TokenType.EOF) {
+            return parsePattern();
+        }
+        throw AssignmentPatterns.invalidBinding(parserContext.expressions.parseAssignmentExpression());
     }
 
     Expression parseObjectExpression() {
@@ -161,9 +174,10 @@ final class ObjectAndArrayParser extends GrammarProduction {
 
                     // Parse property name after get/set (may be computed)
                     boolean computed = tokens.match(TokenType.LBRACKET);
-                    Expression key = parserContext.primary.parsePropertyName();
+                    Expression key = parseObjectKey();
 
-                    FunctionExpression value = parseObjectMethod(kind, methodStartLocation, false, false);
+                    FunctionExpression value = parserContext.functions.parseMethod(kind, methodStartLocation, false,
+                            false);
                     properties.add(new ObjectExpressionProperty(key, value, kind, computed, false, false));
 
                     if (!tokens.consumeIf(TokenType.COMMA)) {
@@ -181,15 +195,16 @@ final class ObjectAndArrayParser extends GrammarProduction {
             // Parse property name (can be identifier, string, number, or computed [expr])
             Token keyToken = tokens.current();
             boolean computed = tokens.match(TokenType.LBRACKET);
-            Expression key = parserContext.primary.parsePropertyName();
+            Expression key = parseObjectKey();
 
             // Determine if this is a method or regular property
             if ((isAsync || isGenerator) && !tokens.match(TokenType.LPAREN)) {
-                throw new JSSyntaxErrorException("Unexpected token " + tokens.current().type());
+                throw tokens.unexpectedToken();
             }
             if (tokens.match(TokenType.LPAREN)) {
                 // Method shorthand: name() {} or async name() {} or *name() {} or async *name() {}
-                FunctionExpression value = parseObjectMethod("method", methodStartLocation, isAsync, isGenerator);
+                FunctionExpression value = parserContext.functions.parseMethod("method", methodStartLocation, isAsync,
+                        isGenerator);
                 properties.add(new ObjectExpressionProperty(key, value, "init", computed, false, true));
             } else if (tokens.match(TokenType.COLON)) {
                 // Regular property: key: value
@@ -203,7 +218,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 // so yield/await must be valid identifiers in the current context.
                 // Always-reserved words (e.g. this, break, if) can never be IdentifierReferences.
                 if (parserContext.isAlwaysReservedIdentifier(keyId.getName())) {
-                    throw new JSSyntaxErrorException("Unexpected reserved word");
+                    throw tokens.unexpectedToken(keyToken);
                 }
                 if (parserContext.strictMode && parserContext.isStrictReservedIdentifier(keyId.getName())) {
                     throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
@@ -252,15 +267,12 @@ final class ObjectAndArrayParser extends GrammarProduction {
         return new ObjectExpression(properties, location);
     }
 
-    private FunctionExpression parseObjectMethod(String kind, SourceLocation location, boolean async,
-            boolean generator) {
-        boolean saved = parserContext.superPropertyAllowed;
-        parserContext.superPropertyAllowed = true;
-        try {
-            return parserContext.functions.parseMethod(kind, location, async, generator);
-        } finally {
-            parserContext.superPropertyAllowed = saved;
+    /** Parse the key of a property. Only a class has private ones. */
+    private Expression parseObjectKey() {
+        if (tokens.match(TokenType.PRIVATE_NAME)) {
+            throw tokens.unexpectedToken();
         }
+        return parserContext.primary.parsePropertyName();
     }
 
     private ObjectPattern parseObjectPattern() {
@@ -282,30 +294,29 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 if (tokens.match(TokenType.LBRACE) || tokens.match(TokenType.LBRACKET)) {
                     throw new JSSyntaxErrorException("`...` must be followed by an identifier in declaration contexts");
                 }
-                Pattern restArgument = parsePattern();
+                Pattern restArgument = parseNestedPattern();
                 restElement = new RestElement(restArgument, restLoc);
-                if (!tokens.match(TokenType.RBRACE)) {
+                if (tokens.match(TokenType.COMMA)) {
                     throw new JSSyntaxErrorException("Rest element must be last element");
                 }
                 break;
             }
             boolean computed = tokens.match(TokenType.LBRACKET);
             Token propertyNameToken = tokens.current();
-            Expression key = parserContext.primary.parsePropertyName();
+            Expression key = parseObjectKey();
             Pattern value;
             boolean shorthand = false;
+            boolean shorthandPosition = tokens.match(TokenType.COMMA) || tokens.match(TokenType.RBRACE)
+                    || tokens.match(TokenType.ASSIGN);
             if (tokens.consumeIf(TokenType.COLON)) {
-                value = parsePattern();
-            } else if (!computed && key instanceof Identifier keyIdentifier) {
+                value = parseNestedPattern();
+            } else if (shorthandPosition && !computed && key instanceof Identifier keyIdentifier) {
                 validateObjectPatternShorthandIdentifier(keyIdentifier, propertyNameToken);
                 value = keyIdentifier;
                 shorthand = true;
-            } else if (tokens.match(TokenType.RBRACE) || tokens.match(TokenType.COMMA)
-                    || tokens.match(TokenType.ASSIGN)) {
-                // A string, number or computed key where a shorthand would stand: V8 names the key, not what follows.
-                throw tokens.unexpectedToken(propertyNameToken);
             } else {
-                throw tokens.unexpectedToken();
+                // A string, number or computed key where a shorthand would stand: V8 names the key, not what follows.
+                throw tokens.unexpectedToken(shorthandPosition ? propertyNameToken : tokens.current());
             }
             properties.add(new ObjectPatternProperty(key, parseBindingDefault(value), computed, shorthand));
         }
@@ -358,7 +369,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
             if (propertyNameToken.escaped()) {
                 throw new JSSyntaxErrorException("Keyword must not contain escaped characters");
             }
-            throw new JSSyntaxErrorException("Unexpected 'await' keyword");
+            throw new JSSyntaxErrorException("Unexpected reserved word");
         }
         if (JSKeyword.YIELD.equals(identifierName) && !parserContext.isYieldIdentifierAllowed()) {
             if (propertyNameToken.escaped()) {

@@ -20,46 +20,37 @@ import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDouble;
 
 import java.util.List;
 import java.util.function.ToDoubleFunction;
-import java.util.function.ToLongFunction;
 
-/** Duration component accessors in the order installed on the prototype and on rounded results. */
+/** Duration component accessors. */
 public enum TemporalDurationProperty implements JSNativeCallback {
-    DAYS(TemporalUnit.DAY, TemporalDuration::days, TemporalDurationDouble::days),
-    HOURS(TemporalUnit.HOUR, TemporalDuration::hours, TemporalDurationDouble::hours),
-    MICROSECONDS(TemporalUnit.MICROSECOND, TemporalDuration::microseconds, TemporalDurationDouble::microseconds),
-    MILLISECONDS(TemporalUnit.MILLISECOND, TemporalDuration::milliseconds, TemporalDurationDouble::milliseconds),
-    MINUTES(TemporalUnit.MINUTE, TemporalDuration::minutes, TemporalDurationDouble::minutes),
-    MONTHS(TemporalUnit.MONTH, TemporalDuration::months, TemporalDurationDouble::months),
-    NANOSECONDS(TemporalUnit.NANOSECOND, TemporalDuration::nanoseconds, TemporalDurationDouble::nanoseconds),
-    SECONDS(TemporalUnit.SECOND, TemporalDuration::seconds, TemporalDurationDouble::seconds),
-    WEEKS(TemporalUnit.WEEK, TemporalDuration::weeks, TemporalDurationDouble::weeks),
-    YEARS(TemporalUnit.YEAR, TemporalDuration::years, TemporalDurationDouble::years);
+    DAYS(TemporalUnit.DAY, TemporalDuration::days),
+    HOURS(TemporalUnit.HOUR, TemporalDuration::hours),
+    MICROSECONDS(TemporalUnit.MICROSECOND, TemporalDuration::microseconds),
+    MILLISECONDS(TemporalUnit.MILLISECOND, TemporalDuration::milliseconds),
+    MINUTES(TemporalUnit.MINUTE, TemporalDuration::minutes),
+    MONTHS(TemporalUnit.MONTH, TemporalDuration::months),
+    NANOSECONDS(TemporalUnit.NANOSECOND, TemporalDuration::nanoseconds),
+    SECONDS(TemporalUnit.SECOND, TemporalDuration::seconds),
+    WEEKS(TemporalUnit.WEEK, TemporalDuration::weeks),
+    YEARS(TemporalUnit.YEAR, TemporalDuration::years);
 
     public static final List<TemporalDurationProperty> COMPONENTS = List.of(YEARS, MONTHS, WEEKS, DAYS, HOURS, MINUTES,
             SECONDS, MILLISECONDS, MICROSECONDS, NANOSECONDS);
-    private final ToLongFunction<TemporalDuration> component;
+    private final ToDoubleFunction<TemporalDuration> component;
     private final JSPropertyKey key;
-    private final ToDoubleFunction<TemporalDurationDouble> override;
 
-    TemporalDurationProperty(TemporalUnit unit, ToLongFunction<TemporalDuration> component,
-            ToDoubleFunction<TemporalDurationDouble> override) {
+    TemporalDurationProperty(TemporalUnit unit, ToDoubleFunction<TemporalDuration> component) {
         key = unit.durationProperty();
         this.component = component;
-        this.override = override;
     }
 
     @Override
     public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
         JSTemporalDuration duration = TemporalReceiver.DURATION.require(context, receiver, propertyName());
-        return duration == null ? JSUndefined.INSTANCE : JSNumber.of(component.applyAsLong(duration.getDuration()));
-    }
-
-    void defineOverride(JSTemporalDuration duration, TemporalDurationDouble fields) {
-        duration.defineProperty(key, JSPropertyDescriptor.defaultData(JSNumber.of(override.applyAsDouble(fields))));
+        return duration == null ? JSUndefined.INSTANCE : JSNumber.of(component.applyAsDouble(duration.getDuration()));
     }
 
     public String propertyName() {

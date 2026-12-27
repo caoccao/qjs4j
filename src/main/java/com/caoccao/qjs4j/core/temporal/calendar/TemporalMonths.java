@@ -78,6 +78,10 @@ public final class TemporalMonths extends ArrayList<IsoCalendarMonth> {
         return days;
     }
 
+    int daysInYear() {
+        return daysBeforeMonth(size() + 1);
+    }
+
     public IsoCalendarMonth getByMonthCode(String monthCode) {
         return monthSlotsByCode.get(monthCode);
     }
@@ -87,6 +91,23 @@ public final class TemporalMonths extends ArrayList<IsoCalendarMonth> {
             return null;
         }
         return get(monthNumber - 1);
+    }
+
+    /**
+     * The months between the start of a certain year of the calendar and the start of another year.
+     *
+     * @param calendar
+     *            the calendar
+     * @param year
+     *            the other year
+     * @return the number of months, which is only good for comparisons with the one of another year
+     */
+    static long countBeforeYear(TemporalCalendarId calendar, int year) {
+        return switch (calendar) {
+            case CHINESE, DANGI -> TemporalLunisolarCalendar.monthsBeforeYear(calendar, year);
+            case HEBREW -> Math.floorDiv(235L * year - 234L, 19L);
+            default -> (long) year * get(calendar, year).size();
+        };
     }
 
     private static TemporalMonths create(TemporalCalendarId calendar, int year) {
@@ -157,15 +178,11 @@ public final class TemporalMonths extends ArrayList<IsoCalendarMonth> {
 
     private static TemporalMonths createLunisolar(TemporalCalendarId calendar, int year) {
         TemporalMonths months = new TemporalMonths();
-        if (year < 1900 || year > calendar.getLunisolarMaxYear()) {
-            months.addRegularMonths(12, 30);
-        } else {
-            int leap = calendar.getLunisolarLeapMonth(year);
-            for (int month = 1; month <= 12; month++) {
-                months.addMonth(month, false, calendar.getLunisolarMonthDays(year, month));
-                if (month == leap) {
-                    months.addMonth(month, true, calendar.lunisolarLeapMonthDays(year));
-                }
+        int lengths = LunisolarYear.months(calendar, year);
+        for (int month = 1; month <= 12; month++) {
+            months.addMonth(month, false, (lengths & 0x10000 >> month) != 0 ? 30 : 29);
+            if (month == (lengths & 0xF)) {
+                months.addMonth(month, true, (lengths & 0x10000) != 0 ? 30 : 29);
             }
         }
         return months;
@@ -175,7 +192,7 @@ public final class TemporalMonths extends ArrayList<IsoCalendarMonth> {
         TemporalMonths months = new TemporalMonths();
         months.addRegularMonths(6, 31);
         months.addRegularMonths(5, 30);
-        months.addMonth(12, false, IsoGregorianYear.isPersianLeapYear(year) ? 30 : 29);
+        months.addMonth(12, false, PersianYear.isLeapYear(year) ? 30 : 29);
         return months;
     }
 

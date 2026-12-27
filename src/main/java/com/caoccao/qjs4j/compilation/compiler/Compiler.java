@@ -17,9 +17,6 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.compilation.ast.Program;
-import com.caoccao.qjs4j.compilation.ast.Statement;
-import com.caoccao.qjs4j.compilation.ast.VariableDeclaration;
-import com.caoccao.qjs4j.compilation.ast.VariableKind;
 import com.caoccao.qjs4j.compilation.lexer.Lexer;
 import com.caoccao.qjs4j.compilation.parser.Parser;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
@@ -30,7 +27,6 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
-import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.EvalSurroundings;
 
@@ -56,6 +52,7 @@ public final class Compiler {
     private final String fileName;
     private boolean inheritedStrictMode;
     private boolean isEval; // true if compiling eval code
+    private int parametersEnd = -1;
     private boolean predeclareProgramLexicalsAsLocals;
     private final String source;
     private Set<String> variableObjectFunctionNames;
@@ -112,7 +109,6 @@ public final class Compiler {
     public CompileResult compile(Program ast) {
         boolean isModule = ast.isModule();
         try {
-            validateTopLevelUsingDeclarations(ast, isModule);
             BytecodeCompiler compiler = isModule
                     ? new BytecodeCompiler(ast.getModuleEntries())
                     : new BytecodeCompiler(evalSurroundings);
@@ -189,6 +185,9 @@ public final class Compiler {
         if (classFieldEval) {
             parser.setClassFieldEval(true);
         }
+        if (parametersEnd >= 0) {
+            parser.setParametersEnd(parametersEnd);
+        }
         if (context != null && context.getRuntime().getOptions().isDecoratorsEnabled()) {
             parser.setDecoratorsEnabled(true);
         }
@@ -264,6 +263,19 @@ public final class Compiler {
         return this;
     }
 
+    /**
+     * Set where the parameters of the source's outermost function end; see {@link Parser#setParametersEnd(int)}. It is
+     * for the caller to make it part of a cache key, as the site.
+     *
+     * @param parametersEnd
+     *            the offset of the closing parenthesis
+     * @return this compiler for chaining
+     */
+    public Compiler setParametersEnd(int parametersEnd) {
+        this.parametersEnd = parametersEnd;
+        return this;
+    }
+
     public Compiler setPredeclareProgramLexicalsAsLocals(boolean predeclareProgramLexicalsAsLocals) {
         this.predeclareProgramLexicalsAsLocals = predeclareProgramLexicalsAsLocals;
         return this;
@@ -281,21 +293,6 @@ public final class Compiler {
     public Compiler setVariableObjectFunctionNames(Set<String> variableObjectFunctionNames) {
         this.variableObjectFunctionNames = variableObjectFunctionNames;
         return this;
-    }
-
-    private void validateTopLevelUsingDeclarations(Program ast, boolean isModule) {
-        if (isModule) {
-            return;
-        }
-        for (Statement statement : ast.getBody()) {
-            if (statement instanceof VariableDeclaration variableDeclaration) {
-                VariableKind kind = variableDeclaration.getKind();
-                if (kind == VariableKind.USING || kind == VariableKind.AWAIT_USING) {
-                    throw new JSSyntaxErrorException("using declarations are not allowed at the top level of scripts",
-                            variableDeclaration.getLocation());
-                }
-            }
-        }
     }
 
     /**

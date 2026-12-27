@@ -90,7 +90,10 @@ final class BindingOpcodes {
             return;
         }
         if (context.isStrictMode() && !globalObject.has(variableKey)) {
-            frame.virtualMachine.pendingException = context.throwReferenceError(variableName + " is not defined");
+            // The prototype chain of the global object can have a proxy, whose trap can throw instead of answering.
+            if (!frame.capturePendingException()) {
+                frame.virtualMachine.pendingException = context.throwReferenceError(variableName + " is not defined");
+            }
             return;
         }
         globalObject.set(variableKey, value);
@@ -147,7 +150,10 @@ final class BindingOpcodes {
             // global lexical bindings are not either.
             deleted = false;
         } else {
-            deleted = context.getGlobalObject().delete(JSPropertyKey.fromString(variableName));
+            JSObject globalObject = context.getGlobalObject();
+            JSPropertyKey key = JSPropertyKey.fromString(variableName);
+            deleted = inheritsFromProxy(globalObject) && !globalObject.has(key) || globalObject.delete(key);
+            frame.capturePendingException();
         }
         frame.push(JSBoolean.valueOf(deleted));
         frame.pc = pc + op.getSize();
@@ -329,6 +335,7 @@ final class BindingOpcodes {
             // Eval code can declare a variable of the name before the assignment, which V8 looks up again.
             baseObject = frame.resolvesFreeNamesGlobally() ? context.getGlobalObject() : VARIABLE;
         } else {
+            frame.capturePendingException();
             baseObject = JSUndefined.INSTANCE;
         }
         frame.push(baseObject);
@@ -460,7 +467,12 @@ final class BindingOpcodes {
             return;
         }
 
-        if (!targetObject.has(key) && frame.virtualMachine.context.isStrictMode()) {
+        boolean present = targetObject.has(key);
+        if (frame.capturePendingException()) {
+            frame.finishOpcode(op, sp);
+            return;
+        }
+        if (!present && context.isStrictMode()) {
             undefinedReference(frame.virtualMachine, key);
             frame.finishOpcode(op, sp);
             return;
@@ -638,6 +650,19 @@ final class BindingOpcodes {
     }
 
     /**
+     * Whether the traps of a proxy decide which global variables there are. They see that a variable is looked up
+     * before it is read, which is one step otherwise.
+     */
+    private static boolean inheritsFromProxy(JSObject object) {
+        for (JSObject link = object; link != null; link = link.getPrototype()) {
+            if (link instanceof JSProxy) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Whether a local named like a binding is visible to the running code from a frame nearer than the binding's, or
      * from the binding's frame itself, a local inside the variable environment: a catch parameter or a block's binding
      * is nearer than a var that eval code declared there, and a parameter or the function's own name can be farther.
@@ -688,11 +713,16 @@ final class BindingOpcodes {
                 && context.hasGlobalLexicalBinding(key.asString())) {
             return readVariable(frame, key.asString(), key, false);
         }
-        if (!object.has(key)) {
+        boolean present = object.has(key);
+        if (frame.capturePendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (!present) {
             undefinedReference(vm, key);
             return JSUndefined.INSTANCE;
         }
-        return object.get(key);
+        JSValue value = object.get(key);
+        return frame.capturePendingException() ? JSUndefined.INSTANCE : value;
     }
 
     private static JSValue readVariable(StackFrame frame, String variableName, JSPropertyKey propertyKey,
@@ -714,8 +744,18 @@ final class BindingOpcodes {
                     : lexicalValue;
         }
         JSObject globalObject = context.getGlobalObject();
+        if (inheritsFromProxy(globalObject) && !globalObject.has(propertyKey)) {
+            if (!frame.capturePendingException() && !allowMissing) {
+                frame.virtualMachine.pendingException = context.throwReferenceError(variableName + " is not defined");
+            }
+            return JSUndefined.INSTANCE;
+        }
         JSValue variableValue = globalObject.get(propertyKey);
-        if (variableValue instanceof JSUndefined && !allowMissing && !globalObject.has(propertyKey)) {
+        if (frame.capturePendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (variableValue instanceof JSUndefined && !allowMissing && !globalObject.has(propertyKey)
+                && !frame.capturePendingException()) {
             frame.virtualMachine.pendingException = context.throwReferenceError(variableName + " is not defined");
         }
         return variableValue;

@@ -13,37 +13,43 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.caoccao.qjs4j.core.temporal.format;
 
-import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
+/** What {@code Temporal.PlainDateTime.prototype.toString} gets as its options. */
 public record TemporalPlainDateTimeToStringSettings(String calendarNameOption, TemporalUnit smallestUnit,
         TemporalRoundingMode roundingMode, boolean autoFractionalSecondDigits, int fractionalSecondDigits,
         long roundingIncrementNanoseconds) implements TemporalTimePrecision {
+    /** The settings without options. */
     public static final TemporalPlainDateTimeToStringSettings DEFAULT = new TemporalPlainDateTimeToStringSettings(
             "auto", null, TemporalRoundingMode.TRUNC, true, -1, 1L);
 
-    public static TemporalPlainDateTimeToStringSettings read(JSContext context, JSValue optionsValue) {
-        return TemporalTimeStringOptions.readOptions(context, optionsValue, TemporalError.INVALID_OPTIONS.message(),
-                DEFAULT, TemporalPlainDateTimeToStringSettings::readFields);
-    }
-
-    private static TemporalPlainDateTimeToStringSettings readFields(JSContext context, JSObject optionsObject) {
-        String calendarNameOption = TemporalUtils.getCalendarNameOption(context, optionsObject);
-        if (context.hasPendingException() || calendarNameOption == null) {
+    /**
+     * Read the options.
+     *
+     * @param context
+     *            the context
+     * @param value
+     *            the options argument
+     * @return the settings, or null after an error
+     */
+    public static TemporalPlainDateTimeToStringSettings read(JSContext context, JSValue value) {
+        // V8 has this name in its errors.
+        TemporalOptions options = TemporalOptions.require(context, value, "Temporal.DateTime.prototype.toString");
+        if (options == null) {
             return null;
         }
-
-        TemporalPlainTimeToStringSettings time = TemporalPlainTimeToStringSettings.read(context, optionsObject);
-        if (time == null) {
-            return null;
-        }
-        return new TemporalPlainDateTimeToStringSettings(calendarNameOption, time.smallestUnit(), time.roundingMode(),
-                time.autoFractionalSecondDigits(), time.fractionalSecondDigits(), time.roundingIncrementNanoseconds());
+        String calendarName = options.calendarName();
+        TemporalPlainTimeToStringSettings time = TemporalPlainTimeToStringSettings.read(options);
+        return time == null
+                ? null
+                : new TemporalPlainDateTimeToStringSettings(calendarName, time.smallestUnit(), time.roundingMode(),
+                        time.autoFractionalSecondDigits(), time.fractionalSecondDigits(),
+                        time.roundingIncrementNanoseconds());
     }
 }

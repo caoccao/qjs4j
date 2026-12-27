@@ -121,6 +121,9 @@ final class ProgramCompiler {
                 int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
                 emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
                 compilerContext.tdzLocals.add(className);
+                if (compilerContext.predeclareProgramLexicalsAsLocals) {
+                    compilerContext.captureResolver.shareLocal(localIndex, className);
+                }
             } else if (stmt instanceof VariableDeclaration variableDeclaration) {
                 if (compilerContext.predeclareProgramLexicalsAsLocals
                         && variableDeclaration.getKind() != VariableKind.VAR) {
@@ -201,7 +204,11 @@ final class ProgramCompiler {
         declaration.collectBoundNames(names);
         for (String name : names) {
             if (!onlyInitializeNew || scope.getLocal(name) == null) {
-                compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, scope.declareLocal(name));
+                int localIndex = scope.declareLocal(name);
+                compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
+                if (compilerContext.predeclareProgramLexicalsAsLocals) {
+                    compilerContext.captureResolver.shareLocal(localIndex, name);
+                }
             }
             if (declaration.getKind().isImmutable()) {
                 scope.markConstLocal(name);

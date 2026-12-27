@@ -87,7 +87,7 @@ class JSExceptionTest extends BaseTest {
 
     @Test
     void testEvalLexerExceptionCarriesSourceLocation() {
-        assertEvalFailure("'\\xG1'", "script.js", false, "SyntaxError: Invalid or unexpected token",
+        assertEvalFailure("'\\xG1'", "script.js", false, "SyntaxError: Invalid hexadecimal escape sequence",
                 new SourceLocation(1, 4, 3, 3));
 
     }

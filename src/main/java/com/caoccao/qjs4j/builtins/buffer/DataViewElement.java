@@ -16,18 +16,19 @@
 
 package com.caoccao.qjs4j.builtins.buffer;
 
-import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.exceptions.JSErrorException;
 
 import java.util.function.BiFunction;
 
 /** Describes both directions of access for a DataView element type. */
 final class DataViewElement<T> {
     static final DataViewElement<JSBigInt> BIGINT64 = new DataViewElement<>("BigInt64", 8, JSDataView::getBigInt64,
-            DataViewElement::toBigInt,
+            (context, value) -> JSTypeConversions.toBigInt(context, value, true),
             (view, offset, value, littleEndian) -> view.setBigInt64(offset, value, littleEndian));
     static final DataViewElement<JSBigInt> BIGUINT64 = new DataViewElement<>("BigUint64", 8, JSDataView::getBigUint64,
-            DataViewElement::toBigInt,
+            (context, value) -> JSTypeConversions.toBigInt(context, value, true),
             (view, offset, value, littleEndian) -> view.setBigUint64(offset, value, littleEndian));
     static final DataViewElement<JSNumber> FLOAT16 = new DataViewElement<>("Float16", 2,
             (view, offset, littleEndian) -> JSNumber.of(view.getFloat16(offset, littleEndian)),
@@ -63,17 +64,17 @@ final class DataViewElement<T> {
             (view, offset, value, littleEndian) -> view.setUint8(offset, (int) (value & 0xFF)));
 
     private final BiFunction<JSContext, JSValue, T> converter;
-    private final String getError;
+    private final String getter;
     private final DataViewReader reader;
-    private final String setError;
+    private final String setter;
     private final int size;
     private final DataViewWriter<T> writer;
 
     private DataViewElement(String name, int size, DataViewReader reader, BiFunction<JSContext, JSValue, T> converter,
             DataViewWriter<T> writer) {
         this.size = size;
-        this.getError = "DataView.prototype.get" + name + " called on non-DataView";
-        this.setError = "DataView.prototype.set" + name + " called on non-DataView";
+        this.getter = "DataView.prototype.get" + name;
+        this.setter = "DataView.prototype.set" + name;
         this.reader = reader;
         this.converter = converter;
         this.writer = writer;
@@ -83,7 +84,7 @@ final class DataViewElement<T> {
      * GetViewValue: validate the receiver, convert the offset, then check the current buffer state.
      */
     JSValue get(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDataView dataView = requireDataView(context, thisArg, getError);
+        JSDataView dataView = requireDataView(context, thisArg, getter);
         if (dataView == null) {
             return context.getPendingException();
         }
@@ -92,7 +93,7 @@ final class DataViewElement<T> {
             return context.getPendingException();
         }
         boolean littleEndian = size > 1 && args.length > 1 && JSTypeConversions.toBoolean(args[1]) == JSBoolean.TRUE;
-        JSValue error = checkAccess(context, dataView, byteOffset, size);
+        JSValue error = checkAccess(context, dataView, byteOffset, size, getter);
         if (error != null) {
             return error;
         }
@@ -104,23 +105,28 @@ final class DataViewElement<T> {
      * detach the buffer. The writer receives the converted value.
      */
     JSValue set(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDataView dataView = requireDataView(context, thisArg, setError);
+        JSDataView dataView = requireDataView(context, thisArg, setter);
         if (dataView == null) {
             return context.getPendingException();
         }
         if (dataView.isImmutable()) {
-            return context.throwTypeError("cannot write to an immutable ArrayBuffer");
+            return context.throwTypeError(BuiltinErrors.describeImmutable(setter));
         }
         long byteOffset = toDataViewIndex(context, JSValue.argumentOrUndefined(args, 0));
         if (byteOffset < 0) {
             return context.getPendingException();
         }
-        T value = converter.apply(context, JSValue.argumentOrUndefined(args, 1));
+        T value;
+        try {
+            value = converter.apply(context, JSValue.argumentOrUndefined(args, 1));
+        } catch (JSErrorException e) {
+            return context.throwError(e);
+        }
         if (value == null || context.hasPendingException()) {
             return context.getPendingException();
         }
         boolean littleEndian = size > 1 && args.length > 2 && JSTypeConversions.toBoolean(args[2]) == JSBoolean.TRUE;
-        JSValue error = checkAccess(context, dataView, byteOffset, size);
+        JSValue error = checkAccess(context, dataView, byteOffset, size, setter);
         if (error != null) {
             return error;
         }
@@ -131,65 +137,34 @@ final class DataViewElement<T> {
     /**
      * Pre-validate a DataView access. Returns null on success, or a JS error value on failure.
      */
-    private static JSValue checkAccess(JSContext context, JSDataView dataView, long byteOffset, int size) {
-        if (((IJSArrayBuffer) dataView.getBuffer()).isDetached()) {
-            return context.throwTypeError("ArrayBuffer is detached");
-        }
-        if (dataView.isOutOfBounds()) {
-            return context.throwTypeError("DataView is out of bounds");
+    private static JSValue checkAccess(JSContext context, JSDataView dataView, long byteOffset, int size,
+            String method) {
+        if (((IJSArrayBuffer) dataView.getBuffer()).isDetached() || dataView.isOutOfBounds()) {
+            return BuiltinErrors.invalidView(context, method);
         }
         long effectiveByteLength = dataView.getByteLength();
         if (byteOffset < 0 || byteOffset + size > effectiveByteLength) {
-            return context.throwRangeError("DataView offset out of range");
+            return context.throwRangeError(JSDataView.OFFSET_OUT_OF_BOUNDS);
         }
         return null;
     }
 
-    private static JSBigInt parseBigInt(JSContext context, String value) {
-        JSBigInt parsed = JSTypeConversions.stringToBigInt(value);
-        if (parsed == null) {
-            context.throwSyntaxError("invalid bigint literal");
-            return null;
-        }
-        return parsed;
-    }
-
-    static JSDataView requireDataView(JSContext context, JSValue thisArg, String errorMessage) {
+    static JSDataView requireDataView(JSContext context, JSValue thisArg, String method) {
         if (!(thisArg instanceof JSDataView dataView)) {
-            return context.rejectTypeError(errorMessage);
+            return BuiltinErrors.rejectReceiver(context, method, thisArg);
         }
         return dataView;
     }
 
-    private static JSBigInt toBigInt(JSContext context, JSValue value) {
-        JSValue primitive = JSTypeConversions.toBigIntPrimitive(context,
-                JSTypeConversions.toPrimitiveNatively(context, value, JSTypeConversions.PreferredType.NUMBER));
-        if (primitive instanceof JSBigInt bigInt) {
-            return bigInt;
-        }
-        if (primitive instanceof JSString string) {
-            return parseBigInt(context, string.value());
-        }
-        if (!context.hasPendingException()) {
-            context.throwTypeError("Cannot convert value to BigInt");
-        }
-        return null;
-    }
-
     private static long toDataViewIndex(JSContext context, JSValue value) {
-        double index = JSTypeConversions.toInteger(context, value);
+        long index = JSTypeConversions.toIndexOrNegative(context, value);
         if (context.hasPendingException()) {
             return -1;
         }
-        if (index < 0 || Double.isInfinite(index)) {
-            context.throwRangeError("Invalid byteOffset");
-            return -1;
+        if (index < 0) {
+            context.throwRangeError(JSDataView.OFFSET_OUT_OF_BOUNDS);
         }
-        if (index > NumberPrototype.MAX_SAFE_INTEGER) {
-            context.throwRangeError("byteOffset out of range");
-            return -1;
-        }
-        return (long) index;
+        return index;
     }
 
     private static Long toUint32(JSContext context, JSValue value) {

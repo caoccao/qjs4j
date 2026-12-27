@@ -131,10 +131,13 @@ record RegExpQuantifier(int min, int max) {
         }
     }
 
-    void emit(RegExpCompilation context, int atomStart, int captureCountBeforeAtom, int captureCount) {
+    void requireOrder() {
         if (max < min) {
             throw new RegExpSyntaxException("numbers out of order in {} quantifier");
         }
+    }
+
+    void emit(RegExpCompilation context, int atomStart, int captureCountBeforeAtom, int captureCount) {
         boolean greedy = true;
         // Check for non-greedy modifier '?'
         if (context.at('?')) {

@@ -89,7 +89,7 @@ public final class SymbolConstructor {
     public static JSValue keyFor(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue arg = JSValue.argumentOrUndefined(args, 0);
         if (!(arg instanceof JSSymbol symbol)) {
-            return context.throwTypeError("Symbol.keyFor requires a Symbol");
+            return context.throwTypeError(JSCall.describeValue(arg) + " is not a symbol");
         }
 
         String key = context.getRuntime().getGlobalSymbolKey(symbol);

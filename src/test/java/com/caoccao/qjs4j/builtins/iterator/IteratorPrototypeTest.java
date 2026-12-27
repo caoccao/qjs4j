@@ -222,24 +222,10 @@ public class IteratorPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testNext() {
-        // Create an array iterator
-        JSArray array = nativeArray(1, 2);
-        JSIterator iterator = JSIterator.arrayIterator(context, array);
-
-        // Normal case: next() on iterator
-        var next = builtin(IteratorPrototype::next, iterator);
-        JSValue result = next.call();
-        assertIteratorResult(result, new JSNumber(1.0), false);
-
-        // Continue iteration
-        assertIteratorResult(next.call(), new JSNumber(2.0), false);
-
-        // End of iteration
-        assertIteratorResult(next.call(), JSUndefined.INSTANCE, true);
-
-        // Edge case: called on non-iterator
-        assertTypeError(callBuiltin(IteratorPrototype::next, "not an iterator"));
-        assertThat(context.getPendingException()).isNotNull();
+        JSIterator iterator = JSIterator.arrayIterator(context, nativeArray(1, 2));
+        assertIteratorResult(iterator.next(), new JSNumber(1.0), false);
+        assertIteratorResult(iterator.next(), new JSNumber(2.0), false);
+        assertIteratorResult(iterator.next(), JSUndefined.INSTANCE, true);
     }
 
     @Test
@@ -295,9 +281,8 @@ public class IteratorPrototypeTest extends BaseJavetTest {
         JSObject boxedString = new JSObject(context);
         boxedString.setPrimitiveValue(str);
         iterator(IteratorPrototype::stringIterator, boxedString);
-        assertInvalidReceiver(IteratorPrototype::stringIterator, new JSNumber(123));
-        JSObject badBox = new JSObject(context);
-        badBox.set("[[PrimitiveValue]]", new JSNumber(456));
-        assertInvalidReceiver(IteratorPrototype::stringIterator, badBox);
+        assertValues(iterator(IteratorPrototype::stringIterator, new JSNumber(12)), new JSString("1"),
+                new JSString("2"));
+        assertInvalidReceiver(IteratorPrototype::stringIterator, JSUndefined.INSTANCE);
     }
 }

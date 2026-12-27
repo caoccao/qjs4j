@@ -52,7 +52,7 @@ final class TemplateLiteralParser extends GrammarProduction {
             rawQuasis.add(rawQuasi);
             String cooked = StringEscapes.template(rawQuasi);
             if (cooked == null && !tagged) {
-                throw new JSSyntaxErrorException("Malformed escape sequence in template literal");
+                throw new JSSyntaxErrorException(StringEscapes.describeInvalidEscape(rawQuasi));
             }
             quasis.add(cooked);
             if (tokens.consumeIf(TokenType.TEMPLATE_TAIL)) {

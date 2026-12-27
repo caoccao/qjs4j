@@ -145,6 +145,46 @@ public class BuiltinArgumentEdgeCaseTest extends BaseJavetTest {
     }
 
     @Test
+    public void testNumbersFromObjectsThatConvertToBigInts() {
+        assertStringWithJavet(
+                """
+                        const log = [], value = { valueOf: () => 2n ** 60n + 1n }, target = new Proxy(function () { }, { get(o, key) { log.push(key); return o[key]; } });
+                        const attempts = [() => Number(value), () => new Number(value).valueOf(), () => Number({ [Symbol.toPrimitive]: (hint) => { log.push(hint); return -5n; } }), () => Number(Object(7n)), () => [8n].map(Number), () => Reflect.construct(Number, [{ valueOf() { throw 'first'; } }], target), () => Reflect.construct(Number, [{ valueOf: () => 1n }], target).constructor === Function, () => Number(Symbol()), () => +value];
+                        attempts.map((attempt) => {
+                          try { return String(attempt()); } catch (error) { return `threw ${error}`; }
+                        }).join('\\n') + log.map(String);""");
+    }
+
+    @Test
+    public void testObservableSteps() {
+        assertStringWithJavet(
+                """
+                        const log = [], note = (name, value) => (log.push(name), value);
+                        const watch = (target, name) => new Proxy(target, {
+                          get: (o, key) => note(`${name}.${String(key)}`, Reflect.get(o, key)),
+                          deleteProperty: (o, key) => note(`delete ${name}.${String(key)}`, Reflect.deleteProperty(o, key)),
+                          set: (o, key, value) => note(`set ${name}.${String(key)}`, Reflect.set(o, key, value)),
+                        });
+                        const attempts = [
+                          () => Array.prototype.splice.call(watch({ length: 5, 0: 0, 1: 1, 4: 4 }, 'o'), 0, 3).length,
+                          () => { const o = {}; try { Object.defineProperties(o, { a: { value: 1 }, b: 1 }); } catch (error) { return `${error} ${Object.getOwnPropertyNames(o)}`; } },
+                          () => String.raw({ raw: 1 }), () => String.raw({ raw: watch({ length: 2, 0: 'a', 1: 'b' }, 'raw') }, 1),
+                          () => 'a'.match(watch({ [Symbol.match]: 1 }, 'matcher')), () => String(RegExp(watch({ [Symbol.match]: true, source: 'x', flags: 'g', constructor: RegExp }, 'pattern'))),
+                          () => new Int8Array('-1').length, () => { class T extends Uint8Array { toString() { return 'mine'; } join() { return 'joined'; } } return `${new T(2)} ${String(new T(1))}`; },
+                          () => { const a = new Uint8Array(2); a.buffer.transfer(); return String(a); }, () => [].toSpliced.call({ length: 2 ** 53 - 1 }, 0, 0),
+                          () => Math.hypot({ valueOf: () => note('first', 1) }, { valueOf() { throw 'second'; } }, { valueOf: () => note('third', 1) }), () => Math.imul({ valueOf() { throw 'x'; } }, { valueOf: () => note('y', 1) }),
+                          () => Date.UTC({ valueOf() { throw 'year'; } }, { valueOf: () => note('month', 1) }), () => 'a'.localeCompare({ toString() { throw 'that'; } }, 'invalid_tag'), () => new Intl.Collator('en', null), () => new Intl.NumberFormat('en', { minimumFractionDigits: 1.5 }).resolvedOptions().minimumFractionDigits,
+                          () => typeof Iterator.prototype.next, () => [][Symbol.iterator]().next.call({}), () => { const o = {}; Object.setPrototypeOf(o, Iterator.prototype); o.constructor = 1; return Object.getOwnPropertyNames(o); },
+                        ];
+                        attempts.map((attempt) => {
+                          log.length = 0;
+                          let result;
+                          try { result = String(attempt()); } catch (error) { result = `threw ${error}`; }
+                          return `${result} [${log}]`;
+                        }).join('\\n')""");
+    }
+
+    @Test
     public void testOrderOfConversions() {
         assertStringWithJavet(
                 """
@@ -165,11 +205,39 @@ public class BuiltinArgumentEdgeCaseTest extends BaseJavetTest {
     }
 
     @Test
+    public void testSearchAfterAnError() {
+        assertStringWithJavet(
+                """
+                        const log = [], search = (exec, flags = '') => {
+                          const expression = { get lastIndex() { log.push('get'); return 5; }, set lastIndex(value) { log.push(`set ${value}`); }, exec };
+                          try { return RegExp.prototype[Symbol.search].call(expression, 'a'); } catch (error) { return error; }
+                        };
+                        [search(() => null), search(() => ({ index: 3 })), search(() => { throw 'exec'; }), search(1), search(() => 1), log].join('\\n');""");
+    }
+
+    @Test
     public void testStringMethodsWithoutArguments() {
         assertStringWithJavet("""
                 JSON.stringify(['abc'.at(), 'abc'.at(undefined), 'abc'.at(-1), ''.at(), 'undefined'.includes(),
                   'xundefined'.indexOf(), 'undefinedundefined'.lastIndexOf(), 'undefinedx'.startsWith(),
                   'xundefined'.endsWith(), 'abc'.includes(), 'abc'.indexOf(), 'abc'.startsWith(), 'abc'.endsWith(),
                   'abc'.lastIndexOf()])""");
+    }
+
+    @Test
+    public void testThrowingTraps() {
+        // An error of a trap closes iterators and rejects promises like the error of a getter.
+        assertStringWithJavet(
+                """
+                        const log = [], bad = new Proxy({}, { get(o, key) { throw new RangeError(String(key)); } }), iterator = { next() { return { done: true }; }, get return() { log.push('return'); } };
+                        const caught = (promise) => { promise.catch(() => { }); return promise instanceof Promise; };
+                        const attempts = [
+                          () => Iterator.prototype.take.call(iterator, bad), () => Iterator.prototype.drop.call(iterator, bad), () => caught(Promise.all(bad)), () => caught(Promise.race(bad)), () => caught(Promise.any(bad)), () => caught(Promise.allSettled(bad)),
+                          () => Array.from({ [Symbol.iterator]: () => ({ next: () => ({ value: bad }), get return() { log.push('return'); } }) }, Number), () => new Map([bad]), () => new Set(bad), () => Object.fromEntries([bad]), () => new SuppressedError(1, 2, 'text', bad).message, () => Object.keys(new Proxy({}, { ownKeys() { throw 'keys'; } })),
+                          () => Object.prototype.isPrototypeOf.call('a', new Proxy({}, { getPrototypeOf() { log.push('getPrototypeOf'); return null; } })), () => caught(new Promise((resolve) => resolve(bad)))];
+                        attempts.map((attempt) => {
+                          log.length = 0;
+                          try { return `${attempt()} ${log}`; } catch (error) { return `threw ${error} ${log}`; }
+                        }).join('\\n');""");
     }
 }

@@ -106,7 +106,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
      * name, holds what has no name of its own.
      */
     private Statement parseDefaultExport(SourceLocation location) {
-        tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
+        tokens.requireUnescapedToken("Keyword must not contain escaped characters");
         tokens.advance();
         if (tokens.match(TokenType.CLASS) && tokens.next().type().isIdentifierCandidate()) {
             ClassDeclaration declaration = parserContext.classes().parseClassDeclaration();
@@ -147,7 +147,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
         if (tokens.consumeIf(TokenType.MUL)) {
             String exportedName = null;
             if (tokens.match(TokenType.AS)) {
-                tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
+                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
                 tokens.advance();
                 // export name can be identifier or string literal
                 exportedName = parseModuleExportName();
@@ -201,7 +201,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
                 throw tokens.unexpectedToken();
             }
             if (tokens.match(TokenType.AS)) {
-                tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
+                tokens.requireUnescapedToken("Keyword must not contain escaped characters");
                 tokens.advance();
                 // The exported name can also be identifier or string
                 exportedName = parseModuleExportName();
@@ -214,7 +214,7 @@ final class ModuleDeclarationParser extends GrammarProduction {
         tokens.expect(TokenType.RBRACE);
         ModuleEntries.Request request = null;
         if (tokens.match(TokenType.FROM)) {
-            tokens.requireUnescapedToken("Unexpected token IDENTIFIER");
+            tokens.requireUnescapedToken("Keyword must not contain escaped characters");
             tokens.advance();
             request = parseSourceAndAttributes(false);
         } else if (hasString) {

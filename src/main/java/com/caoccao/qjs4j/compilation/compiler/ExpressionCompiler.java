@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.math.BigInteger;
+import java.util.List;
 
 /**
  * Compiles expression AST nodes into bytecode. Dispatches to specialized expression compilers.
@@ -93,8 +94,12 @@ final class ExpressionCompiler {
             return;
         }
         if (expr instanceof SequenceExpression sequence) {
-            for (Expression element : sequence.getExpressions()) {
-                compileForEffect(compilerContext, element);
+            List<Expression> elements = sequence.getExpressions();
+            for (int i = 0; i < elements.size(); i++) {
+                if (i > 0) {
+                    compilerContext.callSiteNames.setStatementPosition(elements.get(i));
+                }
+                compileForEffect(compilerContext, elements.get(i));
             }
             return;
         }

@@ -269,16 +269,12 @@ public final class MathObject {
      */
     public static JSValue hypot(JSContext context, JSValue thisArg, JSValue[] args) {
         double result = 0.0;
-        if (args.length > 0) {
-            result = JSTypeConversions.toDouble(context, args[0]);
-            if (args.length == 1) {
-                result = Math.abs(result);
-            } else {
-                for (int i = 1; i < args.length; i++) {
-                    double x = JSTypeConversions.toDouble(context, args[i]);
-                    result = Math.hypot(result, x);
-                }
+        for (JSValue arg : args) {
+            double x = JSTypeConversions.toDouble(context, arg);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
             }
+            result = Math.hypot(result, x);
         }
         return JSNumber.of(result);
     }
@@ -288,6 +284,9 @@ public final class MathObject {
      */
     public static JSValue imul(JSContext context, JSValue thisArg, JSValue[] args) {
         int a = args.length > 0 ? JSTypeConversions.toInt32(context, args[0]) : 0;
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
         int b = args.length > 1 ? JSTypeConversions.toInt32(context, args[1]) : 0;
         return JSNumber.of(a * b);
     }
@@ -422,7 +421,14 @@ public final class MathObject {
                     ? JSCall.describeValue(object) + " is not iterable"
                     : IteratorPrototype.notCallableProperty(method, JSPropertyKey.SYMBOL_ITERATOR, object));
         }
-        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorFromMethod(context, iterable, method);
+        JSValue opened = JSCall.call(context, method, iterable);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
+        }
+        if (!(opened instanceof JSObject iteratorObject)) {
+            return context.throwTypeError(JSCall.describeValue(opened) + " is not an iterator");
+        }
+        JSIteratorHelper.IteratorRecord iterator = JSIteratorHelper.getIteratorDirect(context, iteratorObject);
         if (iterator == null) {
             return context.getPendingException();
         }

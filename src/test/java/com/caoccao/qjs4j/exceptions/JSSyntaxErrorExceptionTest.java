@@ -56,7 +56,7 @@ class JSSyntaxErrorExceptionTest {
         JSSyntaxErrorException peekException = catchThrowableOfType(JSSyntaxErrorException.class,
                 () -> new Lexer("'\\xG1'").peekToken());
 
-        assertThat(exception.getMessage()).isEqualTo("Invalid or unexpected token");
+        assertThat(exception.getMessage()).isEqualTo("Invalid hexadecimal escape sequence");
         assertThat(exception.getSourceLocation()).isEqualTo(new SourceLocation(1, 4, 3, 3));
         assertThat(peekException.getSourceLocation()).isEqualTo(exception.getSourceLocation());
     }

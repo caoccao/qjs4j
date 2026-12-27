@@ -1278,7 +1278,7 @@ public final class VirtualMachine {
         BigInteger magnitude = count.abs();
         if (magnitude.bitLength() > 31) {
             if (performLeftShift) {
-                pendingException = context.throwRangeError("BigInt shift count is too large");
+                pendingException = context.throwRangeError("Maximum BigInt size exceeded");
                 return JSUndefined.INSTANCE;
             }
             return new JSBigInt(value.value().signum() < 0 ? -1 : 0);

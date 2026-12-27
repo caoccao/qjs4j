@@ -77,13 +77,14 @@ final class RegExpCharacterClass {
     }
 
     static void compileCharacterClass(RegExpCompilation context, boolean isBackwardDirection) {
-        context.emitPreviousIfBackward(isBackwardDirection);
         if (context.isUnicodeSetsMode()) {
-            emitClassSet(context, RegExpUnicodeSet.read(context));
+            RegExpUnicodeSet set = RegExpUnicodeSet.read(context);
+            emitStringList(context, set.ranges(), set.sequences(), isBackwardDirection);
         } else {
+            context.emitPreviousIfBackward(isBackwardDirection);
             compileRangeClass(context);
+            context.emitPreviousIfBackward(isBackwardDirection);
         }
-        context.emitPreviousIfBackward(isBackwardDirection);
     }
 
     private static void compileRangeClass(RegExpCompilation context) {
@@ -96,7 +97,7 @@ final class RegExpCharacterClass {
                     && context.codePoints[context.pos + 1] != ']';
             if (start == -1) {
                 if (hasRange && context.isUnicodeMode()) {
-                    throw new RegExpSyntaxException("Invalid range in character class");
+                    throw new RegExpSyntaxException("Invalid character class");
                 }
                 continue;
             }
@@ -106,7 +107,7 @@ final class RegExpCharacterClass {
                 end = readRangeAtom(context, ranges);
                 if (end == -1) {
                     if (context.isUnicodeMode()) {
-                        throw new RegExpSyntaxException("Invalid range in character class");
+                        throw new RegExpSyntaxException("Invalid character class");
                     }
                     // Annex B treats a class escape endpoint as a union with a literal hyphen.
                     ranges.add((int) '-', (int) '-');
@@ -128,9 +129,9 @@ final class RegExpCharacterClass {
      */
     static void compileUnicodePropertyEscape(RegExpCompilation context, boolean isInverted,
             boolean isBackwardDirection) {
-        RegExpUnicodeSet property = readProperty(context, context.isUnicodeSetsMode() && !isInverted);
+        RegExpUnicodeSet property = readProperty(context, context.isUnicodeSetsMode() && !isInverted, false);
         if (!property.sequences().isEmpty()) {
-            emitClassSet(context, property);
+            emitStringList(context, property.ranges(), property.sequences(), isBackwardDirection);
             return;
         }
         int[] propertyRanges = property.ranges();
@@ -147,8 +148,10 @@ final class RegExpCharacterClass {
         context.emitPreviousIfBackward(isBackwardDirection);
     }
 
-    private static void emitClassSet(RegExpCompilation context, RegExpUnicodeSet extendedClassSet) {
-        emitStringList(context, extendedClassSet.ranges(), extendedClassSet.sequences());
+    private static void emitDirectedRanges(RegExpCompilation context, int[] ranges, boolean isBackwardDirection) {
+        context.emitPreviousIfBackward(isBackwardDirection);
+        emitRanges(context, ranges, false);
+        context.emitPreviousIfBackward(isBackwardDirection);
     }
 
     /**
@@ -189,11 +192,13 @@ final class RegExpCharacterClass {
      * QuickJS re_emit_string_list in libregexp.c.
      * <p>
      * Emits alternatives: try longest sequences first, then shorter ones, then code point ranges. Uses
-     * SPLIT_NEXT_FIRST/GOTO to create a chain of alternatives.
+     * SPLIT_NEXT_FIRST/GOTO to create a chain of alternatives. In a lookbehind, which matches backward, a sequence
+     * begins with its last character.
      */
-    private static void emitStringList(RegExpCompilation context, int[] ranges, List<int[]> sequences) {
+    private static void emitStringList(RegExpCompilation context, int[] ranges, List<int[]> sequences,
+            boolean isBackwardDirection) {
         if (sequences.isEmpty()) {
-            emitRanges(context, ranges, false);
+            emitDirectedRanges(context, ranges, isBackwardDirection);
             return;
         }
         List<int[]> sorted = new ArrayList<>(sequences);
@@ -207,8 +212,9 @@ final class RegExpCharacterClass {
             }
             boolean last = i + 1 == sorted.size() && ranges.length == 0;
             int next = last ? -1 : context.emitForwardJump(RegExpOpcode.SPLIT_NEXT_FIRST);
-            for (int codePoint : sequence) {
-                context.compileLiteralChar(codePoint);
+            for (int j = 0; j < sequence.length; j++) {
+                context.compileLiteralChar(sequence[isBackwardDirection ? sequence.length - 1 - j : j],
+                        isBackwardDirection);
             }
             if (!last) {
                 exits.add(context.emitForwardJump(RegExpOpcode.GOTO));
@@ -217,7 +223,7 @@ final class RegExpCharacterClass {
         }
         if (ranges.length > 0) {
             int next = empty ? context.emitForwardJump(RegExpOpcode.SPLIT_NEXT_FIRST) : -1;
-            emitRanges(context, ranges, false);
+            emitDirectedRanges(context, ranges, isBackwardDirection);
             if (empty) {
                 context.patchJumpToHere(next);
             }
@@ -225,6 +231,11 @@ final class RegExpCharacterClass {
         for (int exit : exits) {
             context.patchJumpToHere(exit);
         }
+    }
+
+    private static RegExpSyntaxException invalidProperty(boolean inClass) {
+        return new RegExpSyntaxException(
+                inClass ? "Invalid property name in character class" : "Invalid property name");
     }
 
     private static boolean isUnicodePropertyChar(int ch) {
@@ -235,8 +246,6 @@ final class RegExpCharacterClass {
         int ch = context.read();
 
         return switch (ch) {
-            case 'b' -> '\b'; // backspace (U+0008) inside character class
-            case 'n', 'r', 't', 'f', 'v', '0', 'x', 'u' -> readCharacterEscape(context, ch);
             case 'd', 'D', 'w', 'W', 's', 'S' -> {
                 ranges.addAll(characterClassRanges(context, ch));
                 yield -1;
@@ -245,7 +254,7 @@ final class RegExpCharacterClass {
                 if (!context.isUnicodeMode()) {
                     yield ch;
                 }
-                int[] propertyRanges = readProperty(context, false).ranges();
+                int[] propertyRanges = readProperty(context, false, true).ranges();
                 if (ch == 'P') {
                     propertyRanges = UnicodePropertyResolver.invertRanges(propertyRanges);
                 }
@@ -255,34 +264,65 @@ final class RegExpCharacterClass {
             case 'c' -> {
                 int code = readControlLetter(context, true);
                 if (code < 0) {
-                    ranges.add((int) '\\', (int) '\\');
-                    yield 'c';
+                    // The backslash stands for itself, and the letter is the next character of the class.
+                    context.pos--;
+                    yield '\\';
                 }
                 yield code;
             }
+            default -> readClassCharacterEscape(context, ch);
+        };
+    }
+
+    /**
+     * Read an escape in a character class that stands for one character.
+     *
+     * @param context
+     *            the compilation, after the first character of the escape
+     * @param ch
+     *            the first character
+     * @return the character
+     */
+    static int readClassCharacterEscape(RegExpCompilation context, int ch) {
+        return switch (ch) {
+            case 'b' -> '\b'; // backspace (U+0008) inside character class
+            case 'c' -> readControlLetter(context, true);
+            case 'n', 'r', 't', 'f', 'v', '0', 'x', 'u' -> readCharacterEscape(context, ch);
             case '1', '2', '3', '4', '5', '6', '7' -> {
                 if (context.isUnicodeMode()) {
-                    throw new RegExpSyntaxException("Invalid escape sequence");
+                    throw new RegExpSyntaxException("Invalid decimal escape");
                 }
                 yield parseLegacyOctalEscape(context, ch - '0');
             }
             default -> {
-                if (context.isUnicodeMode() && !isSyntaxCharacter(ch) && ch != '/' && ch != '-') {
-                    throw new RegExpSyntaxException("invalid escape sequence in regular expression");
+                if (context.isUnicodeMode() && !isSyntaxCharacter(ch) && ch != '-'
+                        && !(context.isUnicodeSetsMode() && RegExpUnicodeSet.isReservedPunctuator(ch))) {
+                    throw new RegExpSyntaxException("Invalid escape");
                 }
                 yield ch;
             }
         };
     }
 
-    static RegExpUnicodeSet readProperty(RegExpCompilation context, boolean allowSequences) {
+    /**
+     * Read the name of a property after {@code \\p} or {@code \\P}, and find its characters.
+     *
+     * @param context
+     *            the compilation
+     * @param allowSequences
+     *            whether it can be a property of strings
+     * @param inClass
+     *            whether the escape is in a character class
+     * @return the characters
+     */
+    static RegExpUnicodeSet readProperty(RegExpCompilation context, boolean allowSequences, boolean inClass) {
         if (!context.consume('{')) {
-            throw new RegExpSyntaxException("expecting '{' after \\p");
+            throw invalidProperty(inClass);
         }
         String name = readPropertyIdentifier(context);
         String value = context.consume('=') ? readPropertyIdentifier(context) : null;
         if (!context.consume('}')) {
-            throw new RegExpSyntaxException("expecting '}'");
+            throw invalidProperty(inClass);
         }
         int[] ranges = resolveUnicodePropertyRanges(context.properties, name, value);
         if (ranges != null) {
@@ -295,7 +335,7 @@ final class RegExpCharacterClass {
                 return new RegExpUnicodeSet(result.codePointRanges(), result.sequences(), null);
             }
         }
-        throw new RegExpSyntaxException("Invalid property name");
+        throw invalidProperty(inClass);
     }
 
     private static String readPropertyIdentifier(RegExpCompilation context) {
@@ -315,7 +355,7 @@ final class RegExpCharacterClass {
             return ch;
         }
         if (context.pos == context.codePoints.length) {
-            throw new RegExpSyntaxException("Incomplete escape in character class");
+            throw new RegExpSyntaxException("\\ at end of pattern");
         }
         return parseClassEscape(context, ranges);
     }
@@ -324,27 +364,15 @@ final class RegExpCharacterClass {
             String propertyName, String propertyValue) {
         if (propertyValue != null) {
             if ("General_Category".equals(propertyName) || "gc".equals(propertyName)) {
-                int[] ranges = unicodePropertyResolver.resolveGeneralCategory(propertyValue);
-                if (ranges == null) {
-                    throw new RegExpSyntaxException("unknown unicode general category");
-                }
-                return ranges;
+                return unicodePropertyResolver.resolveGeneralCategory(propertyValue);
             }
             if ("Script".equals(propertyName) || "sc".equals(propertyName)) {
-                int[] ranges = unicodePropertyResolver.resolveScript(propertyValue, false);
-                if (ranges == null) {
-                    throw new RegExpSyntaxException("unknown unicode script");
-                }
-                return ranges;
+                return unicodePropertyResolver.resolveScript(propertyValue, false);
             }
             if ("Script_Extensions".equals(propertyName) || "scx".equals(propertyName)) {
-                int[] ranges = unicodePropertyResolver.resolveScript(propertyValue, true);
-                if (ranges == null) {
-                    throw new RegExpSyntaxException("unknown unicode script");
-                }
-                return ranges;
+                return unicodePropertyResolver.resolveScript(propertyValue, true);
             }
-            throw new RegExpSyntaxException("Invalid property name");
+            return null;
         }
 
         // Try General Category first (bare name like \p{Lu} or \p{Letter})

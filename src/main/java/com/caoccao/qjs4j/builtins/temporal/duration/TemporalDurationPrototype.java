@@ -22,12 +22,11 @@ import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUnit;
-import com.caoccao.qjs4j.core.temporal.TemporalUtils;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationDouble;
-import com.caoccao.qjs4j.core.temporal.duration.TemporalPartialDurationFieldValue;
+import com.caoccao.qjs4j.core.temporal.TemporalUnitOption;
+import com.caoccao.qjs4j.core.temporal.duration.TemporalDurationConversion;
 import com.caoccao.qjs4j.core.temporal.format.TemporalDurationToStringOptions;
-import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundComputationResult;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundOptions;
 import com.caoccao.qjs4j.core.temporal.rounding.TemporalRoundingMode;
 
@@ -62,7 +61,7 @@ public final class TemporalDurationPrototype {
         if (duration == null) {
             return JSUndefined.INSTANCE;
         }
-        TemporalDuration rightRecord = TemporalDurationConstructor.toDurationRecord(context,
+        TemporalDuration rightRecord = TemporalDurationConversion.toDuration(context,
                 JSValue.argumentOrUndefined(args, 0));
         if (rightRecord == null) {
             return JSUndefined.INSTANCE;
@@ -71,9 +70,7 @@ public final class TemporalDurationPrototype {
         TemporalDuration leftRecord = duration.getDuration();
 
         if (leftRecord.hasCalendarUnits() || rightRecord.hasCalendarUnits()) {
-            context.throwRangeError(
-                    "Temporal error: A starting point is required for years, months, or weeks arithmetic.");
-            return JSUndefined.INSTANCE;
+            return TemporalError.CALENDAR_UNITS_ADDED.undefined(context);
         }
 
         BigInteger leftNanoseconds = leftRecord.dayTimeNanoseconds();
@@ -86,7 +83,7 @@ public final class TemporalDurationPrototype {
         }
         BigInteger totalNanoseconds = leftNanoseconds.add(signedRightNanoseconds);
         if (totalNanoseconds.abs().compareTo(MAX_ABSOLUTE_TIME_NANOSECONDS) > 0) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.TIME_DURATION_OUT_OF_RANGE.undefined(context);
         }
 
         TemporalUnit receiverLargestUnit = leftRecord.largestUnitOfDuration();
@@ -95,30 +92,14 @@ public final class TemporalDurationPrototype {
         TemporalDuration balanced = TemporalDuration.createBalance(totalNanoseconds, largestUnit);
         TemporalDuration normalized = balanced.normalizeFloat64RepresentableFields();
         if (!TemporalDuration.isDurationRecordTimeRangeValid(normalized)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
         return JSTemporalDuration.create(context, normalized);
-    }
-
-    private static void applyDurationFieldOverrides(JSTemporalDuration duration,
-            TemporalDurationDouble durationFieldOverrides) {
-        for (TemporalDurationProperty property : TemporalDurationProperty.COMPONENTS) {
-            property.defineOverride(duration, durationFieldOverrides);
-        }
     }
 
     public static JSValue blank(JSContext context, JSValue thisArg, JSValue[] args) {
         return RECEIVER.read(context, thisArg, "blank",
                 duration -> duration.getDuration().isBlank() ? JSBoolean.TRUE : JSBoolean.FALSE);
-    }
-
-    private static TemporalUnit canonicalizeTemporalDurationUnit(JSContext context, String unitText,
-            String optionName) {
-        TemporalUnit temporalUnit = TemporalUnit.fromString(unitText).orElse(null);
-        if (temporalUnit == null) {
-            context.throwRangeError("Temporal error: Invalid " + optionName + ".");
-        }
-        return temporalUnit;
     }
 
     public static JSValue days(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -157,124 +138,39 @@ public final class TemporalDurationPrototype {
         return JSTemporalDuration.create(context, duration.getDuration().negated());
     }
 
-    private static RoundArguments parseRoundOptions(JSContext context, JSValue roundToArg,
-            TemporalDuration durationRecord) {
-        String largestUnitText = null;
-        String smallestUnitText = null;
-        TemporalRelativeTo relativeTo = null;
-        boolean largestUnitProvided = false;
-        long roundingIncrement = 1L;
-        TemporalRoundingMode roundingMode = TemporalRoundingMode.HALF_EXPAND;
-
-        if (roundToArg instanceof JSString smallestUnitStringValue) {
-            smallestUnitText = smallestUnitStringValue.value();
-        } else if (roundToArg instanceof JSObject optionsObject) {
-            largestUnitText = TemporalUtils.getStringOption(context, optionsObject, "largestUnit", null);
-            if (context.hasPendingException()) {
-                return null;
-            }
-            if (largestUnitText != null) {
-                largestUnitProvided = true;
-            }
-
-            JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
-            if (context.hasPendingException()) {
-                return null;
-            }
-            relativeTo = TemporalRelativeTo.parseRelativeToValue(context, relativeToValue);
-            if (context.hasPendingException()) {
-                return null;
-            }
-
-            roundingIncrement = TemporalUtils.getRoundingIncrementOption(context, optionsObject,
-                    TemporalError.INVALID_ROUNDING_INCREMENT.message());
-            if (context.hasPendingException()) {
-                return null;
-            }
-
-            roundingMode = TemporalRoundingMode.readRoundOption(context, optionsObject, false);
-            if (roundingMode == null) {
-                return null;
-            }
-            smallestUnitText = TemporalUtils.getStringOption(context, optionsObject, "smallestUnit", null);
-            if (context.hasPendingException()) {
-                return null;
-            }
-        } else {
-            return TemporalError.INVALID_ROUND_TO.reject(context);
+    private static RoundArguments parseRoundOptions(JSContext context, JSValue roundTo, TemporalDuration duration) {
+        TemporalOptions options = TemporalOptions.roundTo(context, roundTo, "Temporal.Duration.prototype.round",
+                TemporalError.ROUND_TO_NOT_OBJECT);
+        if (options == null) {
+            return null;
         }
-
-        TemporalUnit canonicalLargestUnit = null;
-        if (largestUnitText != null) {
-            if (!"auto".equals(largestUnitText)) {
-                canonicalLargestUnit = canonicalizeTemporalDurationUnit(context, largestUnitText, "largestUnit");
-                if (context.hasPendingException()) {
-                    return null;
-                }
-            }
-        }
-
-        TemporalUnit canonicalSmallestUnit = null;
-        if (smallestUnitText != null) {
-            canonicalSmallestUnit = canonicalizeTemporalDurationUnit(context, smallestUnitText, "smallestUnit");
-            if (context.hasPendingException()) {
-                return null;
-            }
-        }
-
-        if (canonicalLargestUnit == null && canonicalSmallestUnit == null && !largestUnitProvided) {
-            return context.rejectRangeError("Temporal error: Must specify either smallestUnit or largestUnit.");
-        }
-
-        if (canonicalSmallestUnit == null) {
-            canonicalSmallestUnit = TemporalUnit.NANOSECOND;
-        }
-        TemporalUnit smallestRoundUnit = canonicalSmallestUnit;
-        TemporalUnit largestRoundUnit;
-        if (canonicalLargestUnit == null) {
-            largestRoundUnit = smallestRoundUnit.coarserDurationUnit(durationRecord.largestUnitOfDuration());
-        } else {
-            largestRoundUnit = canonicalLargestUnit;
-        }
-
-        if (smallestRoundUnit.rank() < largestRoundUnit.rank()) {
-            return TemporalError.INVALID_UNIT_ORDER.reject(context);
-        }
-
-        if (!canonicalSmallestUnit.isValidIncrement(roundingIncrement)) {
-            return TemporalError.INVALID_ROUNDING_INCREMENT.reject(context);
-        }
-
-        if (roundingIncrement != 1 && smallestRoundUnit.isDateUnit()
-                && largestRoundUnit.rank() < smallestRoundUnit.rank()) {
-            return TemporalError.INVALID_ROUNDING_INCREMENT.reject(context);
-        }
-
-        return new RoundArguments(
-                new TemporalRoundOptions(smallestRoundUnit, largestRoundUnit, roundingIncrement, roundingMode),
-                relativeTo);
-    }
-
-    private static TemporalPartialDurationFieldValue readPartialDurationField(JSContext context, JSObject fields,
-            JSPropertyKey fieldKey) {
-        JSValue value = fields.get(fieldKey);
+        TemporalUnitOption largestOption = options.largestUnit();
+        TemporalRelativeTo relativeTo = TemporalRelativeTo.parseRelativeToValue(context, options.relativeTo());
+        long increment = options.roundingIncrement();
+        TemporalRoundingMode mode = options.roundingMode(TemporalRoundingMode.HALF_EXPAND);
+        TemporalUnitOption smallestOption = options.smallestUnit(false);
         if (context.hasPendingException()) {
             return null;
         }
-        if (JSTypeChecking.isUndefinedOrMissing(value)) {
-            return new TemporalPartialDurationFieldValue(false, 0L);
+        if (smallestOption.auto()) {
+            return TemporalError.AUTO_UNIT.reject(context);
         }
-        double numericValue = JSTypeConversions.toDouble(context, value);
-        if (context.hasPendingException()) {
+        if (largestOption.isUnset() && smallestOption.isUnset()) {
+            return TemporalError.NO_LARGEST_SMALLEST_UNIT.reject(context);
+        }
+        TemporalUnit smallest = smallestOption.orElse(TemporalUnit.NANOSECOND);
+        TemporalUnit largest = largestOption.orElse(smallest.coarserDurationUnit(duration.largestUnitOfDuration()));
+        if (smallest.isLargerThan(largest)) {
+            return TemporalError.UNIT_ORDER_ROUND.reject(context);
+        }
+        if (smallest.isTimeUnit() && !TemporalOptions.validateIncrement(context, increment,
+                smallest.getMaximumSubDayIncrement(), false)) {
             return null;
         }
-        if (!Double.isFinite(numericValue) || numericValue != Math.floor(numericValue)) {
-            return TemporalError.EXPECTED_FINITE_INTEGER.reject(context);
+        if (increment > 1 && smallest.isDateUnit() && largest != smallest) {
+            return TemporalError.INCREMENT_OF_DATE_UNIT.reject(context);
         }
-        if (numericValue < Long.MIN_VALUE || numericValue > Long.MAX_VALUE) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.reject(context);
-        }
-        return new TemporalPartialDurationFieldValue(true, (long) numericValue);
+        return new RoundArguments(new TemporalRoundOptions(smallest, largest, increment, mode), relativeTo);
     }
 
     public static JSValue round(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -282,11 +178,8 @@ public final class TemporalDurationPrototype {
         if (duration == null) {
             return JSUndefined.INSTANCE;
         }
-        if (args.length == 0 || args[0] instanceof JSUndefined) {
-            return TemporalError.MISSING_ROUND_TO.undefined(context);
-        }
-
-        RoundArguments arguments = parseRoundOptions(context, args[0], duration.getDuration());
+        RoundArguments arguments = parseRoundOptions(context, JSValue.argumentOrUndefined(args, 0),
+                duration.getDuration());
         if (context.hasPendingException() || arguments == null) {
             return JSUndefined.INSTANCE;
         }
@@ -298,36 +191,23 @@ public final class TemporalDurationPrototype {
         boolean requiresRelativeTo = durationRecord.hasCalendarUnits()
                 || roundOptions.smallestUnit().requiresRelativeTo() || roundOptions.largestUnit().requiresRelativeTo();
         if (requiresRelativeTo && relativeTo == null) {
-            context.throwRangeError(
-                    "Temporal error: A starting point is required for years, months, or weeks arithmetic.");
+            return TemporalError.CALENDAR_UNIT_WITHOUT_START.undefined(context);
+        }
+
+        TemporalDuration rounded = relativeTo == null
+                ? TemporalDurationArithmetic.roundWithoutRelativeTo(context, durationRecord, roundOptions)
+                : relativeTo.durations(context).round(durationRecord, roundOptions.largestUnit(),
+                        roundOptions.smallestUnit(), roundOptions.roundingIncrement(), roundOptions.roundingMode());
+        if (rounded == null) {
             return JSUndefined.INSTANCE;
         }
 
-        TemporalRoundComputationResult roundComputationResult;
-        if (relativeTo == null) {
-            roundComputationResult = TemporalDurationArithmetic.roundWithoutRelativeTo(context, durationRecord,
-                    roundOptions);
-        } else {
-            roundComputationResult = relativeTo.durations(context).round(durationRecord, roundOptions.largestUnit(),
-                    roundOptions.smallestUnit(), roundOptions.roundingIncrement(), roundOptions.roundingMode());
-        }
-        if (context.hasPendingException() || roundComputationResult == null
-                || roundComputationResult.durationRecord() == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        TemporalDuration normalizedDurationRecord = roundComputationResult.durationRecord()
-                .normalizeFloat64RepresentableFields();
+        TemporalDuration normalizedDurationRecord = rounded.normalizeFloat64RepresentableFields();
         if (!normalizedDurationRecord.isValid()
                 || !TemporalDuration.isDurationRecordTimeRangeValid(normalizedDurationRecord)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
-        JSTemporalDuration roundedDuration = JSTemporalDuration.create(context, normalizedDurationRecord);
-        TemporalDurationDouble durationFieldOverrides = roundComputationResult.durationFieldOverrides();
-        if (durationFieldOverrides != null) {
-            applyDurationFieldOverrides(roundedDuration, durationFieldOverrides);
-        }
-        return roundedDuration;
+        return JSTemporalDuration.create(context, normalizedDurationRecord);
     }
 
     public static JSValue seconds(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -351,9 +231,8 @@ public final class TemporalDurationPrototype {
         if (duration == null) {
             return JSUndefined.INSTANCE;
         }
-        JSValue locales = JSValue.argumentOrUndefined(args, 0);
-        JSValue options = JSValue.argumentOrUndefined(args, 1);
-        JSValue durationFormat = JSIntlObject.createDurationFormat(context, null, new JSValue[]{locales, options});
+        JSValue durationFormat = JSIntlObject.createDurationFormat(context, null, args,
+                "Temporal.Duration.prototype.toLocaleString");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -381,14 +260,13 @@ public final class TemporalDurationPrototype {
         BigInteger roundedDayTimeNanoseconds = options.roundingMode()
                 .roundBigIntegerToIncrementSigned(dayTimeNanoseconds, incrementNanoseconds);
         if (roundedDayTimeNanoseconds.abs().compareTo(MAX_ABSOLUTE_TIME_NANOSECONDS) > 0) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
 
         TemporalUnit largestExistingDayTimeUnit = durationRecord.hasAnyDateUnits()
                 ? TemporalUnit.DAY
                 : durationRecord.largestDayTimeUnit();
-        TemporalUnit smallestBalancingUnit = options.smallestUnit();
-        TemporalUnit largestBalancingUnit = largestExistingDayTimeUnit.coarserDurationUnit(smallestBalancingUnit);
+        TemporalUnit largestBalancingUnit = largestExistingDayTimeUnit.coarserDurationUnit(TemporalUnit.SECOND);
         TemporalDuration balancedDayTime = TemporalDuration.createBalance(roundedDayTimeNanoseconds,
                 largestBalancingUnit);
         TemporalDuration roundedDurationRecord = new TemporalDuration(durationRecord.years(), durationRecord.months(),
@@ -397,7 +275,7 @@ public final class TemporalDurationPrototype {
                 balancedDayTime.nanoseconds());
         if (!roundedDurationRecord.isValid()
                 || !TemporalDuration.isDurationRecordTimeRangeValid(roundedDurationRecord)) {
-            return TemporalError.DURATION_FIELD_OUT_OF_RANGE.undefined(context);
+            return TemporalError.INVALID_DURATION.undefined(context);
         }
 
         String formattedDuration = roundedDurationRecord.formatWithPrecision(options);
@@ -409,55 +287,26 @@ public final class TemporalDurationPrototype {
         if (duration == null) {
             return JSUndefined.INSTANCE;
         }
-        if (args.length == 0 || args[0] instanceof JSUndefined || args[0] == null) {
-            context.throwTypeError("Temporal error: Must specify a totalOf parameter");
+        TemporalOptions options = TemporalOptions.requireOrString(context, JSValue.argumentOrUndefined(args, 0),
+                JSPropertyKey.UNIT, "Temporal.Duration.prototype.total", TemporalError.TOTAL_OF_REQUIRED,
+                TemporalError.TOTAL_OF_NOT_OBJECT);
+        if (options == null) {
             return JSUndefined.INSTANCE;
         }
-
-        JSValue totalOfValue = args[0];
-        TemporalRelativeTo relativeTo = null;
-        String unitText;
-
-        if (totalOfValue instanceof JSString unitStringValue) {
-            unitText = unitStringValue.value();
-        } else {
-            if (!(totalOfValue instanceof JSObject optionsObject)) {
-                context.throwTypeError("Temporal error: totalOf must be an object.");
-                return JSUndefined.INSTANCE;
-            }
-            JSValue relativeToValue = optionsObject.get(JSPropertyKey.fromString("relativeTo"));
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            relativeTo = TemporalRelativeTo.parseRelativeToValue(context, relativeToValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            JSValue unitValue = optionsObject.get(JSPropertyKey.UNIT);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (JSTypeChecking.isUndefinedOrMissing(unitValue)) {
-                context.throwRangeError("Temporal error: Must specify a totalOf parameter");
-                return JSUndefined.INSTANCE;
-            }
-            unitText = JSTypeConversions.toJavaString(context, unitValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        TemporalUnit unit = canonicalizeTemporalDurationUnit(context, unitText, "unit");
-        if (context.hasPendingException() || unit == null) {
+        TemporalRelativeTo relativeTo = TemporalRelativeTo.parseRelativeToValue(context, options.relativeTo());
+        TemporalUnitOption unitOption = options.totalUnit();
+        if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
+        if (unitOption.auto()) {
+            return TemporalError.AUTO_UNIT.undefined(context);
+        }
+        TemporalUnit unit = unitOption.unit();
 
         TemporalDuration durationRecord = duration.getDuration();
         boolean requiresRelativeTo = durationRecord.hasCalendarUnits() || unit.requiresRelativeTo();
         if (requiresRelativeTo && relativeTo == null) {
-            context.throwRangeError(
-                    "Temporal error: A starting point is required for years, months, or weeks arithmetic.");
-            return JSUndefined.INSTANCE;
+            return TemporalError.STARTING_POINT_REQUIRED.undefined(context);
         }
 
         Double totalValue = relativeTo == null
@@ -482,32 +331,9 @@ public final class TemporalDurationPrototype {
         if (duration == null) {
             return JSUndefined.INSTANCE;
         }
-        if (args.length == 0 || !(args[0] instanceof JSObject fields)) {
-            return TemporalError.MISSING_PARTIAL_FIELDS.undefined(context);
-        }
-
-        long[] components = duration.getDuration().toComponents();
-        boolean any = false;
-        for (TemporalUnit unit : TemporalUnit.DURATION_PROPERTY_ORDER) {
-            TemporalPartialDurationFieldValue field = readPartialDurationField(context, fields,
-                    unit.durationProperty());
-            if (field == null) {
-                return JSUndefined.INSTANCE;
-            }
-            if (field.present()) {
-                any = true;
-                components[unit.rank()] = field.value();
-            }
-        }
-        if (!any) {
-            return TemporalError.MISSING_PARTIAL_FIELDS.undefined(context);
-        }
-        TemporalDuration newRecord = TemporalDuration.fromComponents(components);
-        if (!newRecord.isValid()) {
-            return TemporalError.INVALID_DURATION.undefined(context);
-        }
-
-        return JSTemporalDuration.create(context, newRecord);
+        TemporalDuration result = TemporalDurationConversion.with(context, duration.getDuration(),
+                JSValue.argumentOrUndefined(args, 0));
+        return result == null ? JSUndefined.INSTANCE : JSTemporalDuration.create(context, result);
     }
 
     public static JSValue years(JSContext context, JSValue thisArg, JSValue[] args) {

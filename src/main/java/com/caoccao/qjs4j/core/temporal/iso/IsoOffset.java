@@ -16,9 +16,16 @@
 
 package com.caoccao.qjs4j.core.temporal.iso;
 
-import java.math.BigInteger;
-
-public record IsoOffset(int totalSeconds, BigInteger totalNanoseconds) {
-
-    static final IsoOffset ZERO = new IsoOffset(0, BigInteger.ZERO);
+/**
+ * An offset from UTC as a string or a field has it.
+ *
+ * @param nanoseconds
+ *            the offset
+ * @param minutePrecision
+ *            whether the text has no seconds, so that it also stands for an offset of the time zone that is rounded to
+ *            minutes
+ */
+public record IsoOffset(long nanoseconds, boolean minutePrecision) {
+    /** The {@code Z} of a string: the time is one in UTC, whatever the offset of the time zone is. */
+    public static final IsoOffset ZULU = new IsoOffset(0, false);
 }

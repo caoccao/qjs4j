@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.utils.AsciiHex;
 
 import java.util.Arrays;
@@ -33,6 +34,8 @@ public final class Uint8ArrayBase64Hex {
     private static final int[] BASE64_DECODE = new int[128];
     private static final String BASE64URL_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     private static final int[] BASE64URL_DECODE = new int[128];
+    private static final String EXTRA_BITS = "The base64 input terminates with non-zero padding bits.";
+    private static final String INCOMPLETE_CHUNK = "The base64 input terminates with a single character, excluding padding (=).";
     private static final Set<String> LAST_CHUNK_HANDLING = Set.of("loose", "strict", "stop-before-partial");
 
     static {
@@ -67,7 +70,7 @@ public final class Uint8ArrayBase64Hex {
         }
         // Option getters can detach or resize the target buffer.
         if (target != null && target.isOutOfBounds()) {
-            return context.throwTypeError("cannot perform setFromBase64 on a detached or out-of-bounds buffer");
+            return BuiltinErrors.invalidView(context, "Uint8Array.prototype.setFromBase64");
         }
         int[] decodeTable = "base64url".equals(alphabet) ? BASE64URL_DECODE : BASE64_DECODE;
         int limit = target == null ? Integer.MAX_VALUE : (int) Math.min(target.getLength(), Integer.MAX_VALUE);
@@ -160,7 +163,9 @@ public final class Uint8ArrayBase64Hex {
                         if ("stop-before-partial".equals(lastChunkHandling)) {
                             return new DecodeResult(read, output, outputIndex, null);
                         }
-                        return DecodeResult.invalidBase64(read, output, outputIndex);
+                        return "strict".equals(lastChunkHandling)
+                                ? new DecodeResult(read, output, outputIndex, INCOMPLETE_CHUNK)
+                                : DecodeResult.invalidBase64(read, output, outputIndex);
                     }
                     if (input.charAt(index) != '=') {
                         return DecodeResult.invalidBase64(read, output, outputIndex);
@@ -186,13 +191,13 @@ public final class Uint8ArrayBase64Hex {
                 if (chunkLength == 2) {
                     // 2 data chars + == → 1 byte
                     if ("strict".equals(lastChunkHandling) && (chunkBuffer & 0xF) != 0) {
-                        return DecodeResult.invalidBase64(read, output, outputIndex);
+                        return new DecodeResult(read, output, outputIndex, EXTRA_BITS);
                     }
                     output[outputIndex++] = (byte) ((chunkBuffer >> 4) & 0xFF);
                 } else {
                     // 3 data chars + = → 2 bytes
                     if ("strict".equals(lastChunkHandling) && (chunkBuffer & 0x3) != 0) {
-                        return DecodeResult.invalidBase64(read, output, outputIndex);
+                        return new DecodeResult(read, output, outputIndex, EXTRA_BITS);
                     }
                     output[outputIndex++] = (byte) ((chunkBuffer >> 10) & 0xFF);
                     output[outputIndex++] = (byte) ((chunkBuffer >> 2) & 0xFF);
@@ -240,8 +245,7 @@ public final class Uint8ArrayBase64Hex {
                 if ("stop-before-partial".equals(lastChunkHandling)) {
                     return new DecodeResult(read, output, outputIndex, null);
                 }
-                return new DecodeResult(read, output, outputIndex,
-                        "The base64 input terminates with a single character, excluding padding (=).");
+                return new DecodeResult(read, output, outputIndex, INCOMPLETE_CHUNK);
             }
 
             if ("stop-before-partial".equals(lastChunkHandling)) {
@@ -249,7 +253,7 @@ public final class Uint8ArrayBase64Hex {
             }
 
             if ("strict".equals(lastChunkHandling)) {
-                return DecodeResult.invalidBase64(read, output, outputIndex);
+                return new DecodeResult(read, output, outputIndex, INCOMPLETE_CHUNK);
             }
 
             // "loose" mode: decode partial chunk
@@ -349,7 +353,7 @@ public final class Uint8ArrayBase64Hex {
             return fallback;
         }
         if (!(raw instanceof JSString str)) {
-            return context.rejectTypeError("invalid option " + raw.toJavaObject());
+            return context.rejectTypeError("invalid option " + JSCall.describeValue(raw));
         }
         String value = str.value();
         if (!allowed.contains(value)) {
@@ -362,16 +366,29 @@ public final class Uint8ArrayBase64Hex {
         return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\f' || ch == '\r';
     }
 
+    /** The error of a method that writes: V8 tells other typed arrays from values that are none. */
+    private static JSValue notUint8Array(JSContext context, JSValue receiver, String method) {
+        if (!(receiver instanceof JSTypedArray typedArray)) {
+            return context.throwTypeError("this is not a typed array.");
+        }
+        return typedArray.isOutOfBounds()
+                ? BuiltinErrors.invalidView(context, method)
+                : BuiltinErrors.incompatibleReceiver(context, method, receiver);
+    }
+
     /**
      * Uint8Array.prototype.setFromBase64(string [, options])
      */
     public static JSValue setFromBase64(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSUint8Array uint8Array)) {
-            return context.throwTypeError("setFromBase64 called on non-Uint8Array");
+            return notUint8Array(context, thisArg, "Uint8Array.prototype.setFromBase64");
+        }
+        if (uint8Array.isOutOfBounds()) {
+            return BuiltinErrors.invalidView(context, "Uint8Array.prototype.setFromBase64");
         }
 
         if (args.length < 1 || !(args[0] instanceof JSString inputStr)) {
-            return context.throwTypeError("expected first argument to be a string");
+            return context.throwTypeError("input argument must be a string");
         }
 
         return decodeBase64(context, inputStr.value(), JSValue.argumentOrUndefined(args, 1), uint8Array);
@@ -382,14 +399,14 @@ public final class Uint8ArrayBase64Hex {
      */
     public static JSValue setFromHex(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSUint8Array uint8Array)) {
-            return context.throwTypeError("setFromHex called on non-Uint8Array");
+            return notUint8Array(context, thisArg, "Uint8Array.prototype.setFromHex");
         }
         if (uint8Array.isOutOfBounds()) {
-            return context.throwTypeError("cannot perform setFromHex on a detached or out-of-bounds buffer");
+            return BuiltinErrors.invalidView(context, "Uint8Array.prototype.setFromHex");
         }
 
         if (args.length < 1 || !(args[0] instanceof JSString inputStr)) {
-            return context.throwTypeError("expected first argument to be a string");
+            return context.throwTypeError("input argument must be a string");
         }
 
         return finishDecode(context,
@@ -412,7 +429,7 @@ public final class Uint8ArrayBase64Hex {
      */
     public static JSValue toBase64(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSUint8Array uint8Array)) {
-            return context.throwTypeError("toBase64 called on non-Uint8Array");
+            return BuiltinErrors.incompatibleReceiver(context, "Uint8Array.prototype.toBase64", thisArg);
         }
 
         JSValue options = JSValue.argumentOrUndefined(args, 0);
@@ -432,7 +449,7 @@ public final class Uint8ArrayBase64Hex {
 
         // Check for detached buffer AFTER reading options (per spec)
         if (uint8Array.isOutOfBounds()) {
-            return context.throwTypeError("cannot perform toBase64 on a detached or out-of-bounds buffer");
+            return BuiltinErrors.invalidView(context, "Uint8Array.prototype.toBase64");
         }
 
         String chars = "base64url".equals(alphabet) ? BASE64URL_CHARS : BASE64_CHARS;
@@ -482,10 +499,10 @@ public final class Uint8ArrayBase64Hex {
      */
     public static JSValue toHex(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSUint8Array uint8Array)) {
-            return context.throwTypeError("toHex called on non-Uint8Array");
+            return BuiltinErrors.incompatibleReceiver(context, "Uint8Array.prototype.toHex", thisArg);
         }
         if (uint8Array.isOutOfBounds()) {
-            return context.throwTypeError("cannot perform toHex on a detached or out-of-bounds buffer");
+            return BuiltinErrors.invalidView(context, "Uint8Array.prototype.toHex");
         }
 
         long sourceLength = uint8Array.getLength();
@@ -512,7 +529,8 @@ public final class Uint8ArrayBase64Hex {
         }
 
         private static DecodeResult invalidBase64(int read, byte[] output, int written) {
-            return new DecodeResult(read, output, written, "invalid base64 string");
+            return new DecodeResult(read, output, written,
+                    "Found a character that cannot be part of a valid base64 string.");
         }
     }
 }

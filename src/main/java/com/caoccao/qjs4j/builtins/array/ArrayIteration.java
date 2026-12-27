@@ -34,7 +34,9 @@ enum ArrayIteration {
 
     ArrayIteration(String methodName, JSBoolean stopWhen, JSValue completion) {
         this.methodName = methodName;
-        this.typedArrayMethod = "TypedArray.prototype." + methodName;
+        // V8's name for findLastIndex in the errors of typed arrays.
+        this.typedArrayMethod = "%TypedArray%.prototype."
+                + ("findLastIndex".equals(methodName) ? "findIndexLast" : methodName);
         this.stopWhen = stopWhen;
         this.completion = completion;
     }

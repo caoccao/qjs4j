@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype.IteratorObjectKind;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 
@@ -79,11 +80,12 @@ final class IteratorZip {
 
     private JSValue create(JSContext context) {
         return createIteratorObject(context, new JSNativeFunction(context, "next", 0, this::next),
-                new JSNativeFunction(context, "return", 0, this::close), "Iterator Helper");
+                new JSNativeFunction(context, "return", 0, this::close), IteratorObjectKind.HELPER);
     }
 
     private JSValue differentLengths(JSContext context) {
-        return finish(context, context.throwTypeError("iterators have different lengths"));
+        return finish(context, context.throwTypeError(
+                "Iterators passed to " + methodName(keys != null) + " in 'strict' mode must have the same length"));
     }
 
     private JSValue finish(JSContext context, JSValue error) {
@@ -216,7 +218,7 @@ final class IteratorZip {
     /**
      * Get and validate the "mode" option. Returns "shortest", "longest", or "strict".
      */
-    private static String getAndValidateMode(JSContext context, JSObject options) {
+    private static String getAndValidateMode(JSContext context, JSObject options, boolean keyed) {
         JSValue modeValue = options.get(JSPropertyKey.fromString("mode"));
         if (context.hasPendingException()) {
             return null;
@@ -225,12 +227,9 @@ final class IteratorZip {
             return "shortest";
         }
         // Must be a string primitive (not a String wrapper), no coercion
-        if (!(modeValue instanceof JSString modeStr)) {
-            return context.rejectTypeError("mode must be a string");
-        }
-        String mode = modeStr.value();
+        String mode = modeValue instanceof JSString string ? string.value() : null;
         if (!"shortest".equals(mode) && !"longest".equals(mode) && !"strict".equals(mode)) {
-            return context.rejectTypeError("mode must be 'shortest', 'longest', or 'strict'");
+            return context.rejectTypeError(methodName(keyed) + " mode must be 'shortest', 'longest', or 'strict'");
         }
         return mode;
     }
@@ -247,30 +246,21 @@ final class IteratorZip {
         if (options instanceof JSObject obj) {
             return obj;
         }
-        return context.rejectTypeError("options must be an object or undefined");
+        return context.rejectTypeError("options called on non-object");
     }
 
-    /**
-     * GetIterator(object, sync) with the zip's own TypeError messages.
-     *
-     * @return the iterator record; null with an exception pending
-     */
-    private static JSIteratorHelper.IteratorRecord openIterable(JSContext context, JSObject source, String missing,
-            String invalid) {
-        JSValue method = source.get(JSPropertyKey.SYMBOL_ITERATOR);
-        if (context.hasPendingException()) {
+    /** The iterator of the padding, or null with an exception pending, after which the other iterators are closed. */
+    private static JSIteratorHelper.IteratorRecord getPaddingIterator(JSContext context, JSObject padding) {
+        try {
+            return JSIteratorHelper.getIterator(context, padding);
+        } catch (RuntimeException exception) {
+            context.setPendingException(context.takeRejectionReason(exception));
             return null;
         }
-        if (!JSTypeChecking.isCallable(method)) {
-            return context.rejectTypeError(missing);
-        }
-        JSValue result = callSafe(context, method, source);
-        if (context.hasPendingException()) {
-            return null;
-        }
-        return result instanceof JSObject iterator
-                ? JSIteratorHelper.getIteratorDirect(context, iterator)
-                : context.rejectTypeError(invalid);
+    }
+
+    private static String methodName(boolean keyed) {
+        return keyed ? "Iterator.zipKeyed" : "Iterator.zip";
     }
 
     static JSValue zipIterables(JSContext context, JSValue[] args, boolean keyed) {
@@ -279,7 +269,7 @@ final class IteratorZip {
 
         // Step 1: If iterables is not an Object, throw a TypeError exception.
         if (!(iterablesArg instanceof JSObject iterablesObject)) {
-            return context.throwTypeError("iterables is not an object");
+            return context.throwTypeError(methodName(keyed) + " called on non-object");
         }
 
         // Step 2: GetOptionsObject
@@ -289,7 +279,7 @@ final class IteratorZip {
         }
 
         // Step 3-5: Get and validate mode
-        String mode = getAndValidateMode(context, options);
+        String mode = getAndValidateMode(context, options, keyed);
         if (mode == null) {
             return context.getPendingException();
         }
@@ -302,7 +292,7 @@ final class IteratorZip {
                 return context.getPendingException();
             }
             if (!(paddingOption instanceof JSUndefined) && !(paddingOption instanceof JSObject)) {
-                return context.throwTypeError("padding must be an object or undefined");
+                return context.throwTypeError("padding called on non-object");
             }
         }
 
@@ -334,8 +324,7 @@ final class IteratorZip {
                     return closeAll(context, records, context.getPendingException());
                 }
                 if (!(value instanceof JSUndefined)) {
-                    JSIteratorHelper.IteratorRecord record = getIteratorFlattenable(context, value,
-                            "value is not an object");
+                    JSIteratorHelper.IteratorRecord record = getIteratorFlattenable(context, value, null);
                     if (record == null) {
                         return closeAll(context, records, context.getPendingException());
                     }
@@ -364,8 +353,7 @@ final class IteratorZip {
     }
 
     private static JSValue zipSequence(JSContext context, JSObject iterable, String mode, JSValue paddingOption) {
-        JSIteratorHelper.IteratorRecord input = openIterable(context, iterable, "iterables is not iterable",
-                "iterator result is not an object");
+        JSIteratorHelper.IteratorRecord input = JSIteratorHelper.getIterator(context, iterable);
         if (input == null) {
             return context.getPendingException();
         }
@@ -377,8 +365,7 @@ final class IteratorZip {
                 }
                 break;
             }
-            JSIteratorHelper.IteratorRecord record = getIteratorFlattenable(context, input.value(),
-                    "value is not an object");
+            JSIteratorHelper.IteratorRecord record = getIteratorFlattenable(context, input.value(), null);
             if (record == null) {
                 records.add(0, input); // Close the input after the iterators it produced.
                 return closeAll(context, records, context.getPendingException());
@@ -388,8 +375,7 @@ final class IteratorZip {
 
         JSValue[] padding = null;
         if (paddingOption instanceof JSObject object) {
-            JSIteratorHelper.IteratorRecord pad = openIterable(context, object, "padding is not iterable",
-                    "padding iterator is not an object");
+            JSIteratorHelper.IteratorRecord pad = getPaddingIterator(context, object);
             if (pad == null) {
                 return closeAll(context, records, context.getPendingException());
             }

@@ -16,56 +16,64 @@
 
 package com.caoccao.qjs4j.core.intl;
 
-import java.util.HashMap;
 import java.util.Locale;
-import java.util.Map;
 
-/** CLDR likely subtags used by Intl.Locale maximize and minimize. */
-final class IntlLikelySubtags {
-    private static final Map<String, Locale> LIKELY = new HashMap<>();
-
-    static {
-        // The lookup key for a default is the language of its maximized tag.
-        for (String tag : new String[]{"aa-Latn-ET", "aae-Latn-IT", "af-Latn-ZA", "am-Ethi-ET", "ar-Arab-EG",
-                "as-Beng-IN", "az-Latn-AZ", "be-Cyrl-BY", "bg-Cyrl-BG", "bn-Beng-BD", "bo-Tibt-CN", "bs-Latn-BA",
-                "ca-Latn-ES", "cs-Latn-CZ", "cy-Latn-GB", "da-Latn-DK", "de-Latn-DE", "el-Grek-GR", "en-Latn-US",
-                "es-Latn-ES", "et-Latn-EE", "eu-Latn-ES", "fa-Arab-IR", "fi-Latn-FI", "fil-Latn-PH", "fr-Latn-FR",
-                "ga-Latn-IE", "gl-Latn-ES", "gu-Gujr-IN", "ha-Latn-NG", "he-Hebr-IL", "hi-Deva-IN", "hr-Latn-HR",
-                "hu-Latn-HU", "hy-Armn-AM", "hyw-Armn-AM", "id-Latn-ID", "is-Latn-IS", "it-Latn-IT", "ja-Jpan-JP",
-                "jv-Latn-ID", "ka-Geor-GE", "kk-Cyrl-KZ", "km-Khmr-KH", "kn-Knda-IN", "ko-Kore-KR", "ky-Cyrl-KG",
-                "lo-Laoo-LA", "lt-Latn-LT", "lv-Latn-LV", "mk-Cyrl-MK", "ml-Mlym-IN", "mn-Cyrl-MN", "mr-Deva-IN",
-                "ms-Latn-MY", "my-Mymr-MM", "nb-Latn-NO", "ne-Deva-NP", "nl-Latn-NL", "nn-Latn-NO", "no-Latn-NO",
-                "or-Orya-IN", "pa-Guru-IN", "pap-Latn-CW", "pl-Latn-PL", "ps-Arab-AF", "pt-Latn-BR", "ro-Latn-RO",
-                "ru-Cyrl-RU", "sd-Arab-PK", "si-Sinh-LK", "sk-Latn-SK", "sl-Latn-SI", "so-Latn-SO", "sq-Latn-AL",
-                "sr-Cyrl-RS", "sv-Latn-SE", "sw-Latn-TZ", "ta-Taml-IN", "te-Telu-IN", "th-Thai-TH", "tk-Latn-TM",
-                "tr-Latn-TR", "uk-Cyrl-UA", "ur-Arab-PK", "uz-Latn-UZ", "vi-Latn-VN", "yo-Latn-NG", "zh-Hans-CN",
-                "zu-Latn-ZA", "jbo-Latn-001", "hak-Hans-CN", "hsn-Hans-CN"}) {
-            Locale locale = Locale.forLanguageTag(tag);
-            LIKELY.put(locale.getLanguage(), locale);
-        }
-        // More specific keys and undetermined languages may share a maximized locale.
-        add("sr-Latn-RS", "sr-Latn");
-        add("en-Latn-US", "und");
-        add("zh-Hant-TW", "zh-Hant", "zh-TW");
-        add("zh-Hant-HK", "zh-HK");
-        add("en-Shaw-GB", "en-Shaw");
-        add("th-Thai-TH", "und-Thai");
-        add("es-Latn-419", "und-419");
-        add("en-Latn-150", "und-150");
-        add("de-Latn-AT", "und-AT");
-        add("en-Latn-AQ", "und-AQ");
-        add("pap-Latn-CW", "und-CW");
-        add("bg-Cyrl-RO", "und-Cyrl-RO");
-    }
+/**
+ * The subtags that a language tag most likely has if it leaves them out. CLDR has them for paths of a language, a
+ * script and a region, in which an asterisk stands for a subtag that the tag does not have.
+ */
+public final class IntlLikelySubtags {
+    private static final LocaleDataCache<Locale, Locale> MAXIMIZED = new LocaleDataCache<>();
 
     private IntlLikelySubtags() {
     }
 
-    private static void add(String tag, String... keys) {
-        Locale locale = Locale.forLanguageTag(tag);
-        for (String key : keys) {
-            LIKELY.put(key, locale);
+    private static Locale addLikelySubtags(Locale locale) {
+        String language = locale.getLanguage();
+        String script = locale.getScript().equals("Zzzz") ? "" : locale.getScript();
+        String region = locale.getCountry().equals("ZZ") ? "" : locale.getCountry();
+        String path = part(language);
+        String likely = find(path);
+        if (likely == null || !language.isEmpty() && !script.isEmpty() && !region.isEmpty()) {
+            return locale;
         }
+        if (likely.isEmpty()) {
+            path += find(path + '-' + part(script)) == null ? "-*" : '-' + part(script);
+            likely = find(path);
+        }
+        if (likely.isEmpty()) {
+            likely = findFirst(path + '-' + part(region), path + "-*", "*-*-" + part(region), "*-*-*");
+        }
+        String[] subtags = likely.split("-");
+        return languageId(language.isEmpty() ? subtags[0] : language, script.isEmpty() ? subtags[1] : script,
+                region.isEmpty() ? subtags[2] : region, locale.getVariant());
+    }
+
+    /**
+     * The likely subtags of a path.
+     *
+     * @param path
+     *            the path
+     * @return the subtags, an empty text if only longer paths have some, or null
+     */
+    private static String find(String path) {
+        String paths = LikelySubtagData.paths(path.charAt(0));
+        int start = paths.indexOf('\n' + path + '=');
+        if (start < 0) {
+            return paths.contains('\n' + path + '-') ? "" : null;
+        }
+        return paths.substring(start + path.length() + 2, paths.indexOf('\n', start + 1));
+    }
+
+    /** The likely subtags of the first path that has some. */
+    private static String findFirst(String... paths) {
+        for (String path : paths) {
+            String likely = find(path);
+            if (likely != null) {
+                return likely;
+            }
+        }
+        throw new IllegalArgumentException(paths[0]);
     }
 
     private static Locale languageId(String language, String script, String region, String variant) {
@@ -73,32 +81,16 @@ final class IntlLikelySubtags {
                 .build();
     }
 
-    static Locale maximize(Locale locale) {
-        String language = locale.getLanguage();
-        String script = locale.getScript();
-        String region = locale.getCountry();
-        String key = language.isEmpty() ? "und" : language;
-        Locale full = null;
-        if (!script.isEmpty() && !region.isEmpty()) {
-            if (!language.isEmpty()) {
-                return locale;
-            }
-            full = LIKELY.get(key + "-" + script + "-" + region);
-        }
-        if (full == null && !script.isEmpty()) {
-            full = LIKELY.get(key + "-" + script);
-        }
-        if (full == null && !region.isEmpty()) {
-            full = LIKELY.get(key + "-" + region);
-        }
-        if (full == null) {
-            full = LIKELY.get(key);
-        }
-        if (full == null) {
-            return locale;
-        }
-        return languageId(full.getLanguage(), script.isEmpty() ? full.getScript() : script,
-                region.isEmpty() ? full.getCountry() : region, locale.getVariant());
+    /**
+     * Add the likely subtags to a language tag.
+     *
+     * @param locale
+     *            the language tag
+     * @return the language tag with a language, a script and a region, or the same one if CLDR does not know the
+     *         language
+     */
+    public static Locale maximize(Locale locale) {
+        return MAXIMIZED.get(locale, IntlLikelySubtags::addLikelySubtags);
     }
 
     static Locale minimize(Locale locale) {
@@ -131,5 +123,9 @@ final class IntlLikelySubtags {
 
         // Can't minimize further, return maximized
         return languageId(maxLang, maxScript, maxRegion, variant);
+    }
+
+    private static String part(String subtag) {
+        return subtag.isEmpty() ? "*" : subtag;
     }
 }

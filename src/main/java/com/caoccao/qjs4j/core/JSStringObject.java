@@ -92,10 +92,9 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
 
     @Override
     public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
-        JSContext context = this.context;
         if (isCharacterIndex(key)) {
             if (throwOnFailure) {
-                context.throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
+                context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
                         + getObjectDescriptionForDelete());
             }
             return false;

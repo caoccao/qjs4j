@@ -763,9 +763,14 @@ public final class StackFrame {
      */
     public void raiseDefinitionError(JSObject object, JSPropertyKey key) {
         JSContext context = virtualMachine.context;
-        setErrorAsPending(context.hasPendingException()
-                ? context.getPendingException()
-                : object.throwDefinePropertyFailure(context, key));
+        if (context.hasPendingException()) {
+            setErrorAsPending(context.getPendingException());
+        } else if (object instanceof JSBytecodeFunction function && function.isClassConstructor()
+                && JSPropertyKey.PROTOTYPE.equals(key)) {
+            raiseTypeError("Classes may not have a static property named 'prototype'");
+        } else {
+            setErrorAsPending(object.throwDefinePropertyFailure(context, key));
+        }
     }
 
     public void raiseReferenceError(String message) {

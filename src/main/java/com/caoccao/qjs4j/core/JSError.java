@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.property.JSShape;
 
 import java.util.function.BiFunction;
@@ -174,7 +175,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      * @return {@code undefined}
      */
     public static JSValue captureStackTrace(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0 || !(args[0] instanceof JSObject targetObject)) {
+        if (args.length == 0 || !(args[0] instanceof JSObject targetObject) || targetObject instanceof JSProxy) {
             // V8's message, verbatim.
             return context.throwTypeError("invalid_argument");
         }
@@ -288,7 +289,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      */
     public static JSValue errorToString(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject error)) {
-            return context.throwTypeError("Error.prototype.toString requires that 'this' be an Object");
+            return BuiltinErrors.incompatibleReceiver(context, "Error.prototype.toString", thisArg);
         }
 
         JSValue nameValue = error.get(JSPropertyKey.NAME);
@@ -335,7 +336,11 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      */
     public static boolean installErrorCause(JSContext context, JSObject obj, JSValue options) {
         if (options instanceof JSObject optionsObj) {
-            if (optionsObj.has("cause")) {
+            boolean hasCause = optionsObj.has("cause");
+            if (context.hasPendingException()) {
+                return false;
+            }
+            if (hasCause) {
                 JSValue cause = optionsObj.get(JSPropertyKey.CAUSE);
                 if (context.hasPendingException()) {
                     return false;

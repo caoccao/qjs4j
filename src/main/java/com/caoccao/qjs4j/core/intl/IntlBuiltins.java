@@ -17,9 +17,9 @@
 package com.caoccao.qjs4j.core.intl;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.intl.collation.Collation;
 
-import java.text.DateFormat;
-import java.text.SimpleDateFormat;
 import java.time.ZoneId;
 import java.util.*;
 
@@ -76,14 +76,6 @@ public abstract class IntlBuiltins {
     private static final List<String> SUPPORTED_CALENDARS = List.of("""
             buddhist chinese coptic dangi ethioaa ethiopic gregory hebrew indian islamic-civil islamic-tbla
             islamic-umalqura iso8601 japanese persian roc""".split("\\s+"));
-    /**
-     * The collations, per ECMA-402, which must not include {@code standard} or {@code search}; no major Collator
-     * implementation accepts {@code compat}.
-     */
-    private static final List<String> SUPPORTED_COLLATIONS = List.of("""
-            big5han dict direct ducet emoji eor gb2312 phonebk phonetic pinyin reformed searchjl stroke trad unihan
-            zhuyin""".split("\\s+"));
-
     /**
      * Lazy-initialized map of lowercased timezone ID → canonical casing. Built from ZoneId.getAvailableZoneIds() plus
      * supplementary valid IANA timezone IDs that Java's ZoneId does not include.
@@ -148,27 +140,39 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue createCollator(JSContext context, JSObject prototype, JSValue[] args) {
-        return IntlCollatorBuiltins.createCollator(context, prototype, args);
+        return createCollator(context, prototype, args, "Intl.Collator");
     }
 
     /**
-     * Default entry: uses required="any", defaults="date" per Intl.DateTimeFormat constructor spec.
+     * Create the collator of a method that takes the constructor's arguments.
+     *
+     * @param service
+     *            the method, for the errors to name
      */
+    public static JSValue createCollator(JSContext context, JSObject prototype, JSValue[] args, String service) {
+        return IntlCollatorBuiltins.createCollator(context, prototype, args, service);
+    }
+
     public static JSValue createDateTimeFormat(JSContext context, JSObject prototype, JSValue[] args) {
-        return createDateTimeFormat(context, prototype, args, "any", "date");
+        return createDateTimeFormat(context, prototype, args, "any", "date", null, "Intl.DateTimeFormat");
     }
 
     /**
-     * Create DateTimeFormat with configurable ToDateTimeOptions behavior.
+     * Create the formatter of a method that takes the constructor's arguments (CreateDateTimeFormat).
      *
      * @param required
-     *            "date", "time", or "any" — which component types to check for needDefaults
+     *            "date", "time" or "any": which components keep the defaults away
      * @param defaults
-     *            "date", "time", or "all" — which defaults to add when needDefaults is true
+     *            "date", "time" or "all": which components are added when there are none
+     * @param timeZone
+     *            the time zone of what is formatted, which the options must not name then, or null
+     * @param service
+     *            the method, for the errors to name
      */
     public static JSValue createDateTimeFormat(JSContext context, JSObject prototype, JSValue[] args, String required,
-            String defaults) {
-        return IntlDateTimeFormatBuiltins.createDateTimeFormat(context, prototype, args, required, defaults);
+            String defaults, String timeZone, String service) {
+        return IntlDateTimeFormatBuiltins.createDateTimeFormat(context, prototype, args, required, defaults, timeZone,
+                service);
     }
 
     /**
@@ -181,81 +185,43 @@ public abstract class IntlBuiltins {
         if (constructor == null) {
             return JSUndefined.INSTANCE;
         }
-
-        // Step 4: Get options object (required, must be an object per GetOptionsObject)
-        JSValue optionsArg = JSValue.argumentOrUndefined(args, 1);
-        if (optionsArg instanceof JSUndefined) {
-            return context.throwTypeError("options must be an object");
-        }
-        if (!(optionsArg instanceof JSObject options)) {
-            return context.throwTypeError(
-                    "Cannot convert " + JSTypeConversions.toJavaString(context, optionsArg) + " to object");
-        }
-
-        // localeMatcher
-        JSValue matcherError = IntlFormatOptions.localeMatcherError(context, options);
-        if (matcherError != null) {
-            return matcherError;
-        }
-
-        // style (default: "long")
-        String style = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.STYLE);
-        if (context.hasPendingException()) {
+        IntlOptions options = IntlOptions.require(context, JSValue.argumentOrUndefined(args, 1), "Intl.DisplayNames");
+        if (options == null) {
             return JSUndefined.INSTANCE;
         }
-        if (style == null) {
-            style = "long";
-        } else if (!"narrow".equals(style) && !"short".equals(style) && !"long".equals(style)) {
-            return context.throwRangeError("style must be \"narrow\", \"short\", or \"long\"");
-        }
-
-        // type (required — TypeError if undefined)
-        String type = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.TYPE);
+        options.localeMatcher();
+        String style = options.choice(JSPropertyKey.STYLE, "long", "long", "short", "narrow");
+        String type = options.choice(JSPropertyKey.TYPE, null, "language", "region", "script", "currency", "calendar",
+                "dateTimeField");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         if (type == null) {
-            return context.throwTypeError("type is required");
+            return context.throwTypeError("invalid_argument");
         }
-        if (!"language".equals(type) && !"region".equals(type) && !"script".equals(type) && !"currency".equals(type)
-                && !"calendar".equals(type) && !"dateTimeField".equals(type)) {
-            return context.throwRangeError(
-                    "type must be \"language\", \"region\", \"script\", \"currency\", \"calendar\", or \"dateTimeField\"");
-        }
-
-        // fallback (default: "code")
-        String fallback = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.FALLBACK);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (fallback == null) {
-            fallback = "code";
-        } else if (!"code".equals(fallback) && !"none".equals(fallback)) {
-            return context.throwRangeError("fallback must be \"code\" or \"none\"");
-        }
-
-        // languageDisplay (default: "dialect")
-        String languageDisplay = IntlFormatOptions.readStringOption(context, options, JSPropertyKey.LANGUAGE_DISPLAY);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (languageDisplay == null) {
-            languageDisplay = "dialect";
-        } else if (!"dialect".equals(languageDisplay) && !"standard".equals(languageDisplay)) {
-            return context.throwRangeError("languageDisplay must be \"dialect\" or \"standard\"");
-        }
-
-        // Create instance and set prototype
-        JSIntlDisplayNames displayNames = new JSIntlDisplayNames(context, constructor.locale(), style, type, fallback,
-                languageDisplay);
-        return constructor.finish(displayNames);
+        String fallback = options.choice(JSPropertyKey.FALLBACK, "code", "code", "none");
+        String languageDisplay = options.choice(JSPropertyKey.LANGUAGE_DISPLAY, "dialect", "dialect", "standard");
+        return context.hasPendingException()
+                ? JSUndefined.INSTANCE
+                : constructor.finish(
+                        new JSIntlDisplayNames(context, constructor.locale(), style, type, fallback, languageDisplay));
     }
 
     /**
      * Intl.DurationFormat constructor.
      */
     public static JSValue createDurationFormat(JSContext context, JSObject prototype, JSValue[] args) {
-        return IntlDurationFormatBuiltins.createDurationFormat(context, prototype, args);
+        return createDurationFormat(context, prototype, args, "Intl.DurationFormat");
+    }
+
+    /**
+     * Create the formatter of a method that takes the constructor's arguments.
+     *
+     * @param service
+     *            the method, for the errors to name
+     */
+    public static JSValue createDurationFormat(JSContext context, JSObject prototype, JSValue[] args, String service) {
+        return IntlDurationFormatBuiltins.createDurationFormat(context, prototype, args, service);
     }
 
     public static JSValue createListFormat(JSContext context, JSObject prototype, JSValue[] args) {
@@ -267,7 +233,17 @@ public abstract class IntlBuiltins {
     }
 
     public static JSValue createNumberFormat(JSContext context, JSObject prototype, JSValue[] args) {
-        return IntlNumberFormatBuiltins.createNumberFormat(context, prototype, args);
+        return createNumberFormat(context, prototype, args, "Intl.NumberFormat");
+    }
+
+    /**
+     * Create the formatter of a method that takes the constructor's arguments.
+     *
+     * @param service
+     *            the method, for the errors to name
+     */
+    public static JSValue createNumberFormat(JSContext context, JSObject prototype, JSValue[] args, String service) {
+        return IntlNumberFormatBuiltins.createNumberFormat(context, prototype, args, service);
     }
 
     static JSObject createPartObject(JSContext context, String type, String value) {
@@ -295,53 +271,37 @@ public abstract class IntlBuiltins {
 
     public static JSValue createSegmenter(JSContext context, JSObject prototype, JSObject segmentsPrototype,
             JSValue[] args) {
-        try {
-            JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Segmenter");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            Locale locale = Locale.getDefault();
-            if (args.length > 0 && !(args[0] instanceof JSUndefined)) {
-                if (args[0] instanceof JSNull) {
-                    return context.throwTypeError("Cannot convert null to object");
-                }
-                List<String> canonicalLocales = IntlLocaleList.canonicalizeLocaleList(context, args[0]);
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-                for (String localeTag : canonicalLocales) {
-                    Locale candidateLocale = IntlLocaleList.supportedLocale(localeTag);
-                    if (candidateLocale != null) {
-                        locale = candidateLocale;
-                        break;
-                    }
-                }
-            }
-
-            JSValue options = IntlFormatOptions.getOptionsObject(context, JSValue.argumentOrUndefined(args, 1));
-            if (context.hasPendingException()) {
-                return options;
-            }
-            options = IntlFormatOptions.coerceOptionsWithLocaleMatcher(context,
-                    new JSValue[]{JSUndefined.INSTANCE, options});
-            if (context.hasPendingException() || !(options instanceof JSObject optionsObject)) {
-                return options;
-            }
-
-            String granularity = IntlFormatOptions.normalizedStringOption(context, optionsObject,
-                    JSPropertyKey.GRANULARITY, "grapheme", "grapheme", "word", "sentence");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            JSIntlSegmenter segmenter = new JSIntlSegmenter(context, locale, granularity, segmentsPrototype);
-            if (resolvedPrototype != null) {
-                segmenter.setPrototype(resolvedPrototype);
-            }
-            return segmenter;
-        } catch (IllegalArgumentException e) {
-            return context.throwRangeError(e.getMessage());
+        JSObject resolvedPrototype = IntlFormatOptions.resolveIntlPrototype(context, prototype, "Segmenter");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
         }
+        List<String> requestedLocales = IntlLocaleList.canonicalizeLocaleList(context,
+                JSValue.argumentOrUndefined(args, 0));
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        Locale locale = Locale.getDefault();
+        for (String localeTag : requestedLocales) {
+            Locale candidateLocale = IntlLocaleList.supportedLocale(localeTag);
+            if (candidateLocale != null) {
+                locale = candidateLocale;
+                break;
+            }
+        }
+        IntlOptions options = IntlOptions.require(context, JSValue.argumentOrUndefined(args, 1), "Intl.Segmenter");
+        if (options == null) {
+            return JSUndefined.INSTANCE;
+        }
+        options.localeMatcher();
+        String granularity = options.choice(JSPropertyKey.GRANULARITY, "grapheme", "grapheme", "word", "sentence");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        JSIntlSegmenter segmenter = new JSIntlSegmenter(context, locale, granularity, segmentsPrototype);
+        if (resolvedPrototype != null) {
+            segmenter.setPrototype(resolvedPrototype);
+        }
+        return segmenter;
     }
 
     public static JSValue dateTimeFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -391,12 +351,9 @@ public abstract class IntlBuiltins {
      */
     public static JSValue displayNamesOf(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlDisplayNames displayNames)) {
-            return context.throwTypeError("Intl.DisplayNames.prototype.of called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.DisplayNames.prototype.of", thisArg);
         }
-        if (args.length == 0) {
-            return context.throwRangeError("invalid code for DisplayNames: undefined");
-        }
-        String code = JSTypeConversions.toJavaString(context, args[0]);
+        String code = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -438,8 +395,7 @@ public abstract class IntlBuiltins {
     private static JSValue formatRelativeTime(JSContext context, JSValue thisArg, JSValue[] args, boolean parts) {
         String method = parts ? "formatToParts" : "format";
         if (!(thisArg instanceof JSIntlRelativeTimeFormat relativeTimeFormat)) {
-            return context
-                    .throwTypeError("Intl.RelativeTimeFormat.prototype." + method + " called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.RelativeTimeFormat.prototype." + method, thisArg);
         }
         double value = JSTypeConversions.toDouble(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
@@ -461,29 +417,6 @@ public abstract class IntlBuiltins {
 
     public static JSValue getCanonicalLocales(JSContext context, JSValue thisArg, JSValue[] args) {
         return IntlLocaleList.getCanonicalLocales(context, thisArg, args);
-    }
-
-    /**
-     * Get the default hourCycle for a locale by inspecting the locale's time format pattern.
-     */
-    static String getLocaleDefaultHourCycle(Locale locale) {
-        DateFormat df = DateFormat.getTimeInstance(DateFormat.SHORT, locale);
-        if (df instanceof SimpleDateFormat sdf) {
-            String pattern = sdf.toPattern();
-            if (pattern.contains("K")) {
-                return "h11"; // 0-11 hour (ja, ko)
-            }
-            if (pattern.contains("h")) {
-                return "h12"; // 1-12 hour (en, es)
-            }
-            if (pattern.contains("H")) {
-                return "h23"; // 0-23 hour (fr, de)
-            }
-            if (pattern.contains("k")) {
-                return "h24"; // 1-24 hour
-            }
-        }
-        return "h23"; // Default fallback
     }
 
     static Map<String, String> getTimezoneLookupMap() {
@@ -664,23 +597,10 @@ public abstract class IntlBuiltins {
     }
 
     private static JSValue relativeTimeFormat(JSContext context, IntlFormatOptions.ConstructorLocale constructor,
-            JSObject optionsObject) {
-        String numberingSystemOption = IntlFormatOptions.readStringOption(context, optionsObject,
-                JSPropertyKey.NUMBERING_SYSTEM);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (numberingSystemOption != null) {
-            numberingSystemOption = numberingSystemOption.toLowerCase(Locale.ROOT);
-            if (!IntlFormatOptions.UNICODE_TYPE_PATTERN.matcher(numberingSystemOption).matches()) {
-                return context.throwRangeError("Invalid numberingSystem: " + numberingSystemOption);
-            }
-        }
-
-        String style = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.STYLE, "long",
-                "long", "short", "narrow");
-        String numeric = IntlFormatOptions.normalizedStringOption(context, optionsObject, JSPropertyKey.NUMERIC,
-                "always", "always", "auto");
+            IntlOptions options) {
+        String numberingSystemOption = options.numberingSystem();
+        String style = options.choice(JSPropertyKey.STYLE, "long", "long", "short", "narrow");
+        String numeric = options.choice(JSPropertyKey.NUMERIC, "always", "always", "auto");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -715,7 +635,7 @@ public abstract class IntlBuiltins {
 
     public static JSValue segmenterSegment(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlSegmenter segmenter)) {
-            return context.throwTypeError("Intl.Segmenter.prototype.segment called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.Segmenter.prototype.segment", thisArg);
         }
         JSValue stringValue = JSValue.argumentOrUndefined(args, 0);
         JSString text = JSTypeConversions.toString(context, stringValue);
@@ -727,7 +647,7 @@ public abstract class IntlBuiltins {
 
     public static JSValue segmentsContaining(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlSegments segments)) {
-            return context.throwTypeError("%Segments.prototype%.containing called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "%Segments.prototype%.containing", thisArg);
         }
         JSValue indexValue = JSValue.argumentOrUndefined(args, 0);
         return segments.containing(context, indexValue);
@@ -735,13 +655,19 @@ public abstract class IntlBuiltins {
 
     public static JSValue segmentsIterator(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlSegments segments)) {
-            return context.throwTypeError("%Segments.prototype%[@@iterator] called on incompatible receiver");
+            return BuiltinErrors.incompatibleReceiver(context, "%SegmentIsPrototype%[@@iterator]", thisArg);
         }
         return segments.createIterator(context);
     }
 
-    public static JSValue supportedLocalesOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return IntlLocaleList.supportedLocalesOf(context, thisArg, args);
+    /**
+     * The {@code supportedLocalesOf} of a constructor.
+     *
+     * @param service
+     *            the method, for the errors to name
+     */
+    public static JSValue supportedLocalesOf(JSContext context, JSValue[] args, String service) {
+        return IntlLocaleList.supportedLocalesOf(context, args, service);
     }
 
     /**
@@ -749,16 +675,13 @@ public abstract class IntlBuiltins {
      * §8.3.2
      */
     public static JSValue supportedValuesOf_Intl(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0) {
-            return context.throwRangeError("invalid key: undefined");
-        }
-        String key = JSTypeConversions.toJavaString(context, args[0]);
+        String key = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         List<String> values = switch (key) {
             case "calendar" -> SUPPORTED_CALENDARS;
-            case "collation" -> SUPPORTED_COLLATIONS;
+            case "collation" -> List.copyOf(Collation.types());
             case "currency" ->
                 Currency.getAvailableCurrencies().stream().map(Currency::getCurrencyCode).sorted().toList();
             case "numberingSystem" -> IntlFormatOptions.SUPPORTED_NUMBERING_SYSTEMS.stream().sorted().toList();

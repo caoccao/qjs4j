@@ -20,13 +20,18 @@ import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.TemporalError;
+import com.caoccao.qjs4j.core.temporal.TemporalOptions;
 import com.caoccao.qjs4j.core.temporal.TemporalUtils;
 import com.caoccao.qjs4j.core.temporal.calendar.TemporalCalendarId;
+import com.caoccao.qjs4j.core.temporal.iso.IsoString;
+import com.caoccao.qjs4j.core.temporal.iso.IsoStringParser;
 
 /**
  * Implementation of Temporal.PlainYearMonth constructor and static methods.
  */
 public final class TemporalPlainYearMonthConstructor {
+    private static final String METHOD = "Temporal.PlainYearMonth.from";
+
     private TemporalPlainYearMonthConstructor() {
     }
 
@@ -47,19 +52,19 @@ public final class TemporalPlainYearMonthConstructor {
 
     private static JSValue create(JSContext context, int isoYear, int isoMonth, TemporalCalendarId calendarId,
             int referenceDay) {
-        if (!isValidIsoYearMonth(isoYear, isoMonth)) {
+        IsoDate isoDate = new IsoDate(isoYear, isoMonth, referenceDay);
+        if (!isoDate.isReal()) {
             return TemporalError.INVALID_ISO_DATE.undefined(context);
         }
-        if (referenceDay < 1 || referenceDay > IsoDate.daysInMonth(isoYear, isoMonth)) {
-            return TemporalError.INVALID_ISO_DATE.undefined(context);
+        if (!IsoDate.isValidYearMonth(isoYear, isoMonth)) {
+            return TemporalError.YEAR_MONTH_OUT_OF_RANGE.undefined(context);
         }
 
         JSObject resolvedPrototype = TemporalUtils.resolveTemporalPrototype(context, "PlainYearMonth");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        return JSTemporalPlainYearMonth.create(context, new IsoDate(isoYear, isoMonth, referenceDay), calendarId,
-                resolvedPrototype);
+        return JSTemporalPlainYearMonth.create(context, isoDate, calendarId, resolvedPrototype);
     }
 
     /**
@@ -68,23 +73,14 @@ public final class TemporalPlainYearMonthConstructor {
     public static JSValue from(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue item = JSValue.argumentOrUndefined(args, 0);
         JSValue options = JSValue.argumentOrUndefined(args, 1);
-        if (item instanceof JSTemporalPlainYearMonth plainYearMonth) {
-            String overflow = TemporalUtils.getOverflowOption(context, options);
-            if (context.hasPendingException() || overflow == null) {
-                return JSUndefined.INSTANCE;
-            }
-            return JSTemporalPlainYearMonth.create(context, plainYearMonth.getIsoDate(),
-                    plainYearMonth.getCalendarId());
-        }
         return toTemporalYearMonth(context, item, options);
-    }
-
-    static boolean isValidIsoYearMonth(int year, int month) {
-        return IsoDate.isValidYearMonth(year, month);
     }
 
     public static JSValue toTemporalYearMonth(JSContext context, JSValue item, JSValue options) {
         if (item instanceof JSTemporalPlainYearMonth plainYearMonth) {
+            if (TemporalOptions.overflow(context, options, METHOD) == null) {
+                return JSUndefined.INSTANCE;
+            }
             return JSTemporalPlainYearMonth.create(context, plainYearMonth.getIsoDate(),
                     plainYearMonth.getCalendarId());
         }
@@ -92,33 +88,23 @@ public final class TemporalPlainYearMonthConstructor {
             return TemporalCalendarFields.yearMonthFromFields(context, itemObj, options);
         }
         if (item instanceof JSString itemStr) {
-            return TemporalUtils.finishStringConversion(context, yearMonthFromString(context, itemStr.value()),
-                    options);
+            return yearMonthFromString(context, itemStr.value(), options);
         }
-        return TemporalError.INVALID_YEAR_ARGUMENT.undefined(context);
+        return TemporalError.YEAR_MONTH_ARGUMENT.undefined(context);
     }
 
-    static JSValue yearMonthFromString(JSContext context, String input) {
-        IsoDate parsedYearMonthDate = IsoDate.parseYearMonthString(context, input);
-        if (parsedYearMonthDate == null) {
+    private static JSValue yearMonthFromString(JSContext context, String input, JSValue options) {
+        IsoString parsed = IsoStringParser.parseYearMonth(context, input);
+        if (parsed == null || TemporalOptions.overflow(context, options, METHOD) == null) {
             return JSUndefined.INSTANCE;
         }
-
-        TemporalCalendarId calendar = TemporalCalendarId.fromDateAnnotation(context, input);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
+        IsoDate date = parsed.date();
+        if (!IsoDate.isValidYearMonth(date.year(), date.month())) {
+            return TemporalError.YEAR_MONTH_OUT_OF_RANGE.undefined(context);
         }
-        int referenceDay = 1;
-        if (calendar != TemporalCalendarId.ISO8601) {
-            IsoDate parsedDate = IsoDate.parseDateString(context, input);
-            if (parsedDate == null) {
-                return JSUndefined.INSTANCE;
-            }
-            referenceDay = parsedDate.day();
-        }
-
-        return JSTemporalPlainYearMonth.create(context,
-                new IsoDate(parsedYearMonthDate.year(), parsedYearMonthDate.month(), referenceDay), calendar);
+        return parsed.calendar() == TemporalCalendarId.ISO8601
+                ? JSTemporalPlainYearMonth.create(context, new IsoDate(date.year(), date.month(), 1), parsed.calendar())
+                : TemporalCalendarFields.yearMonthOf(context, date, parsed.calendar());
     }
 
 }

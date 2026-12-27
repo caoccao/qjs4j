@@ -46,7 +46,7 @@ final class IntlLocaleList {
             return List.of();
         }
         if (localeValue instanceof JSNull) {
-            context.throwTypeError("Cannot convert null to object");
+            context.throwTypeError("Cannot convert undefined or null to object");
             return List.of();
         }
         if (localeValue instanceof JSString string) {
@@ -55,7 +55,7 @@ final class IntlLocaleList {
         if (localeValue instanceof JSIntlLocale locale) {
             return singletonLocale(context, locale.getTag());
         }
-        List<String> localeTags = new ArrayList<>();
+        LinkedHashSet<String> localeTags = new LinkedHashSet<>();
         // Step 4: Let O be ToObject(locales)
         JSObject localeObject;
         if (localeValue instanceof JSObject obj) {
@@ -63,13 +63,13 @@ final class IntlLocaleList {
         } else {
             localeObject = JSTypeConversions.toObject(context, localeValue);
             if (context.hasPendingException()) {
-                return localeTags;
+                return List.of();
             }
         }
         // Step 5: Let len be ToLength(Get(O, "length"))
         JSValue lengthValue = localeObject.get(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
-            return localeTags;
+            return List.of();
         }
         long length;
         if (JSTypeChecking.isUndefinedOrMissing(lengthValue)) {
@@ -77,7 +77,7 @@ final class IntlLocaleList {
         } else {
             double lenNum = JSTypeConversions.toDouble(context, lengthValue);
             if (context.hasPendingException()) {
-                return localeTags;
+                return List.of();
             }
             if (Double.isNaN(lenNum) || lenNum < 0) {
                 length = 0;
@@ -94,46 +94,34 @@ final class IntlLocaleList {
                 kPresent = localeObject.has(pk);
             } catch (JSException e) {
                 // Proxy has trap may throw
-                return localeTags;
+                return List.of();
             }
             if (context.hasPendingException()) {
-                return localeTags;
+                return List.of();
             }
             if (!kPresent) {
                 continue;
             }
             JSValue element = localeObject.get(pk);
             if (context.hasPendingException()) {
-                return localeTags;
-            }
-            if (JSTypeChecking.isUndefinedOrMissing(element)) {
-                context.throwTypeError("undefined is not a well-formed locale value");
-                return localeTags;
+                return List.of();
             }
             if (!(element instanceof JSString) && !(element instanceof JSObject)) {
-                context.throwTypeError(
-                        JSTypeConversions.toJavaString(context, element) + " is not a well-formed currency value");
-                return localeTags;
+                context.throwTypeError("Language ID should be string or object.");
+                return List.of();
             }
-            // Per ECMA-402, if element has [[InitializedLocale]], use its [[Locale]] tag
-            if (element instanceof JSIntlLocale intlLocale) {
-                localeTags.add(intlLocale.getTag());
-            } else {
-                localeTags.add(JSTypeConversions.toJavaString(context, element));
-            }
-            if (context.hasPendingException()) {
-                return localeTags;
-            }
-        }
-        LinkedHashSet<String> canonicalLocales = new LinkedHashSet<>();
-        for (String localeTag : localeTags) {
-            String canonical = canonicalTag(context, localeTag);
+            // Per ECMA-402, if element has [[InitializedLocale]], use its [[Locale]] tag. Each tag is checked before
+            // the next element is read.
+            String tag = element instanceof JSIntlLocale locale
+                    ? locale.getTag()
+                    : JSTypeConversions.toJavaString(context, element);
+            String canonical = context.hasPendingException() ? null : canonicalTag(context, tag);
             if (canonical == null) {
                 return List.of();
             }
-            canonicalLocales.add(canonical);
+            localeTags.add(canonical);
         }
-        return new ArrayList<>(canonicalLocales);
+        return new ArrayList<>(localeTags);
     }
 
     private static String canonicalTag(JSContext context, String tag) {
@@ -163,7 +151,7 @@ final class IntlLocaleList {
         }
         // Per ECMA-402 CanonicalizeLocaleList: null → TypeError
         if (args[index] instanceof JSNull) {
-            return context.rejectTypeError("Cannot convert null to object");
+            return context.rejectTypeError("Cannot convert undefined or null to object");
         }
         List<String> canonicalLocales = canonicalizeLocaleList(context, args[index]);
         if (context.hasPendingException()) {
@@ -185,7 +173,7 @@ final class IntlLocaleList {
         return AVAILABLE_LOCALE_LANGUAGES.contains(locale.getLanguage().toLowerCase(Locale.ROOT)) ? locale : null;
     }
 
-    static JSValue supportedLocalesOf(JSContext context, JSValue thisArg, JSValue[] args) {
+    static JSValue supportedLocalesOf(JSContext context, JSValue[] args, String service) {
         try {
             List<String> canonicalLocales = List.of();
             if (args.length > 0) {
@@ -194,27 +182,13 @@ final class IntlLocaleList {
                     return JSUndefined.INSTANCE;
                 }
             }
-            // Validate and process options argument per SupportedLocales spec
-            if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
-                JSValue optionsArg = args[1];
-                if (optionsArg instanceof JSNull) {
-                    return context.throwTypeError("Cannot convert null to object");
-                }
-                // ToObject for primitives
-                JSValue optionsObj;
-                if (optionsArg instanceof JSObject) {
-                    optionsObj = optionsArg;
-                } else {
-                    optionsObj = JSTypeConversions.toObject(context, optionsArg);
-                    if (context.hasPendingException()) {
-                        return JSUndefined.INSTANCE;
-                    }
-                }
-                // Validate localeMatcher
-                JSValue matcherError = IntlFormatOptions.localeMatcherError(context, optionsObj, "supportedLocalesOf");
-                if (matcherError != null) {
-                    return matcherError;
-                }
+            IntlOptions options = IntlOptions.coerce(context, JSValue.argumentOrUndefined(args, 1), service);
+            if (options == null) {
+                return JSUndefined.INSTANCE;
+            }
+            options.localeMatcher();
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
             }
             JSArray localesArray = context.createJSArray();
             for (String localeTag : canonicalLocales) {

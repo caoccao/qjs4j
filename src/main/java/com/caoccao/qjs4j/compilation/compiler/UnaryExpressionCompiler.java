@@ -104,7 +104,9 @@ final class UnaryExpressionCompiler {
                 // Annex B: CallExpression as increment/decrement target throws ReferenceError at runtime.
                 compilerContext.compileExpression(operand);
                 emitter.emitOpcode(Opcode.DROP);
-                emitter.emitThrowError("invalid increment/decrement operand", BytecodeOperands.THROW_ERROR_REFERENCE);
+                emitter.emitThrowError(
+                        "Invalid left-hand side expression in " + (isPrefix ? "prefix" : "postfix") + " operation",
+                        BytecodeOperands.THROW_ERROR_REFERENCE);
             } else {
                 throw new JSCompilerException("Invalid operand for increment/decrement operator", operand);
             }

@@ -85,6 +85,9 @@ public final class BytecodeCompiler {
                 program.getModuleEntries().imports().forEach(
                         binding -> compilerContext.captureResolver.resolveCapturedBindingIndex(binding.localName()));
             }
+            if (!compilerContext.evalMode && !program.isModule()) {
+                compilerContext.scriptConstants = program.getGlobalDeclarations().constDeclarations();
+            }
             ProgramCompiler.compile(compilerContext, program);
         } else {
             throw new JSCompilerException("Expected Program node", ast);

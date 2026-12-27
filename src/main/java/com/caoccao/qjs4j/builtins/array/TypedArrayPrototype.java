@@ -17,18 +17,29 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 public final class TypedArrayPrototype {
+    /** The methods whose error for a detached buffer does not mention views that are out of bounds. */
+    private static final Set<String> DETACHED_ONLY = Set.of("%TypedArray%.prototype.keys",
+            "%TypedArray%.prototype.reduce");
+    /** The methods whose error for a wrong receiver names the method; the other methods share one text. */
+    private static final Set<String> NAMED_FOR_RECEIVER = Set.of("%TypedArray%.prototype.at",
+            "%TypedArray%.prototype.join", "%TypedArray%.prototype.slice", "%TypedArray%.prototype.sort",
+            "%TypedArray%.prototype.subarray", "%TypedArray%.prototype.toLocaleString",
+            "%TypedArray%.prototype.toReversed", "%TypedArray%.prototype.toSorted");
+
     private TypedArrayPrototype() {
     }
 
     public static JSValue at(JSContext context, JSValue thisArg, JSValue[] args) {
-        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "TypedArray.prototype.at");
+        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "%TypedArray%.prototype.at");
         return elements == null ? context.getPendingException() : elements.at(args);
     }
 
@@ -48,8 +59,10 @@ public final class TypedArrayPrototype {
             return null;
         }
         if (!(result instanceof JSTypedArray typedArray)) {
-            return context.rejectTypeError("Method %TypedArray%." + methodName + " called on incompatible receiver "
-                    + JSCall.describeValue(result));
+            return BuiltinErrors.rejectReceiver(context, "%TypedArray%." + methodName, result);
+        }
+        if (typedArray.getBuffer().isDetached()) {
+            return context.rejectTypeError(BuiltinErrors.describeInvalidView("%TypedArray%." + methodName));
         }
         if (typedArray.getLength() < length) {
             return context.rejectTypeError("Derived TypedArray constructor created an array which was too small");
@@ -86,7 +99,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue entries(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createIterator(context, thisArg, "TypedArray.prototype.entries", IteratorKind.ENTRIES);
+        return createIterator(context, thisArg, "%TypedArray%.prototype.entries", IteratorKind.ENTRIES);
     }
 
     public static JSValue every(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -98,7 +111,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue filter(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = toTypedArrayForCallback(context, thisArg, args, "TypedArray.prototype.filter");
+        JSTypedArray typedArray = toTypedArrayForCallback(context, thisArg, args, "%TypedArray%.prototype.filter");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -154,12 +167,12 @@ public final class TypedArrayPrototype {
 
     public static JSValue forEach(JSContext context, JSValue thisArg, JSValue[] args) {
         ArrayLikeElements elements = ArrayLikeElements.typedCallback(context, thisArg, args,
-                "TypedArray.prototype.forEach");
+                "%TypedArray%.prototype.forEach");
         return elements == null ? context.getPendingException() : elements.forEach(args);
     }
 
     public static JSValue getBuffer(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = toTypedArray(context, thisArg, "get TypedArray.prototype.buffer");
+        JSTypedArray typedArray = toTypedArray(context, thisArg, "get %TypedArray%.prototype.buffer");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -219,12 +232,12 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue join(JSContext context, JSValue thisArg, JSValue[] args) {
-        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "TypedArray.prototype.join");
+        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "%TypedArray%.prototype.join");
         return elements == null ? context.getPendingException() : ArrayJoin.join(context, elements, args, false);
     }
 
     public static JSValue keys(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createIterator(context, thisArg, "TypedArray.prototype.keys", IteratorKind.KEYS);
+        return createIterator(context, thisArg, "%TypedArray%.prototype.keys", IteratorKind.KEYS);
     }
 
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -232,7 +245,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue map(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = validateTypedArray(context, thisArg, "TypedArray.prototype.map");
+        JSTypedArray typedArray = validateTypedArray(context, thisArg, "%TypedArray%.prototype.map");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -268,7 +281,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue reduce(JSContext context, JSValue thisArg, JSValue[] args) {
-        return reduce(context, thisArg, args, "TypedArray.prototype.reduce", false);
+        return reduce(context, thisArg, args, "%TypedArray%.prototype.reduce", false);
     }
 
     private static JSValue reduce(JSContext context, JSValue thisArg, JSValue[] args, String methodName,
@@ -278,7 +291,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue reduceRight(JSContext context, JSValue thisArg, JSValue[] args) {
-        return reduce(context, thisArg, args, "TypedArray.prototype.reduceRight", true);
+        return reduce(context, thisArg, args, "%TypedArray%.prototype.reduceRight", true);
     }
 
     public static JSValue reverse(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -303,12 +316,12 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue sort(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSTypedArray typedArray = validateTypedArray(context, thisArg, "TypedArray.prototype.sort");
-        if (typedArray == null) {
-            return context.getPendingException();
-        }
         JSValue compareArg = JSValue.argumentOrUndefined(args, 0);
         if (!SortOperations.isComparator(context, compareArg)) {
+            return context.getPendingException();
+        }
+        JSTypedArray typedArray = validateTypedArray(context, thisArg, "%TypedArray%.prototype.sort");
+        if (typedArray == null) {
             return context.getPendingException();
         }
         long length = typedArray.getLength();
@@ -337,7 +350,7 @@ public final class TypedArrayPrototype {
     }
 
     public static JSValue toLocaleString(JSContext context, JSValue thisArg, JSValue[] args) {
-        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "TypedArray.prototype.toLocaleString");
+        ArrayLikeElements elements = ArrayLikeElements.typed(context, thisArg, "%TypedArray%.prototype.toLocaleString");
         return elements == null ? context.getPendingException() : ArrayJoin.join(context, elements, args, true);
     }
 
@@ -352,7 +365,7 @@ public final class TypedArrayPrototype {
             return context.getPendingException();
         }
 
-        JSTypedArray typedArray = validateTypedArray(context, thisArg, "TypedArray.prototype.toSorted");
+        JSTypedArray typedArray = validateTypedArray(context, thisArg, "%TypedArray%.prototype.toSorted");
         if (typedArray == null) {
             return context.getPendingException();
         }
@@ -391,7 +404,9 @@ public final class TypedArrayPrototype {
 
     static JSTypedArray toTypedArray(JSContext context, JSValue thisArg, String methodName) {
         if (!(thisArg instanceof JSTypedArray typedArray)) {
-            return context.rejectTypeError(methodName + " called on non-TypedArray");
+            return methodName.startsWith("get ") || NAMED_FOR_RECEIVER.contains(methodName)
+                    ? BuiltinErrors.rejectReceiver(context, methodName, thisArg)
+                    : context.rejectTypeError("this is not a typed array.");
         }
         return typedArray;
     }
@@ -419,14 +434,15 @@ public final class TypedArrayPrototype {
             return null;
         }
         if (typedArray.isOutOfBounds()) {
-            return context.rejectTypeError(
-                    "Cannot perform " + methodName + " on a typed array backed by a detached or out-of-bounds buffer");
+            return context.rejectTypeError(DETACHED_ONLY.contains(methodName)
+                    ? BuiltinErrors.describeDetached(methodName)
+                    : BuiltinErrors.describeInvalidView(methodName));
         }
         return typedArray;
     }
 
     public static JSValue values(JSContext context, JSValue thisArg, JSValue[] args) {
-        return createIterator(context, thisArg, "TypedArray.prototype.values", IteratorKind.VALUES);
+        return createIterator(context, thisArg, "%TypedArray%.prototype.values", IteratorKind.VALUES);
     }
 
     public static JSValue withMethod(JSContext context, JSValue thisArg, JSValue[] args) {

@@ -70,7 +70,7 @@ public final class JSIntlSegments extends JSObject {
             }
             return JSIterator.IteratorResult.of(context,
                     createSegmentDataObject(context, segmentRanges.get(index[0]++)));
-        });
+        }, JSIterator.SEGMENT_ITERATOR);
     }
 
     private JSObject createSegmentDataObject(JSContext context, SegmentRange range) {

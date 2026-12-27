@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.disposable;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.disposable.*;
 
@@ -61,7 +63,7 @@ enum DisposableStackMethods {
             return type.cast(value);
         }
         String prefix = "disposed".equals(method) ? "get " : "";
-        return context.rejectTypeError(prefix + name + ".prototype." + method + " called on non-" + name);
+        return BuiltinErrors.rejectReceiver(context, prefix + name + ".prototype." + method, value);
     }
 
     JSValue use(JSContext context, JSValue receiver, JSValue[] args) {

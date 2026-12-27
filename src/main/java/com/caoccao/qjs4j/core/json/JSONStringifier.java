@@ -336,10 +336,11 @@ public final class JSONStringifier {
 
         if (args.length > 1) {
             JSValue replacer = args[1];
-            if (JSTypeChecking.isCallable(replacer)) {
-                replacerFunc = replacer;
-            } else if (replacer instanceof JSObject obj && JSTypeChecking.isArray(context, obj) == 1) {
+            // V8 looks for an array first, which only makes a difference for a revoked proxy of a function.
+            if (replacer instanceof JSObject obj && JSTypeChecking.isArray(context, obj) == 1) {
                 propertyList = replacerProperties(obj);
+            } else if (JSTypeChecking.isCallable(replacer)) {
+                replacerFunc = replacer;
             }
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;

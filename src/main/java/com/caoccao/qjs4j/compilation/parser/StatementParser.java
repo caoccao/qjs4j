@@ -45,7 +45,10 @@ final class StatementParser extends GrammarProduction {
     private boolean isLabelStart() {
         // The current token first: reading the next one is only safe once this one is known not to be a slash, whose
         // lexical goal the expression parser has yet to settle.
-        return tokens.current().type().isIdentifierCandidate() && tokens.nextIs(TokenType.COLON);
+        TokenType type = tokens.current().type();
+        boolean isOperator = type == TokenType.YIELD && parserContext.generatorFunctionNesting > 0
+                || type == TokenType.AWAIT && parserContext.isAwaitExpressionAllowed();
+        return type.isIdentifierCandidate() && !isOperator && tokens.nextIs(TokenType.COLON);
     }
 
     /**
@@ -168,7 +171,7 @@ final class StatementParser extends GrammarProduction {
     Statement parseDoWhileStatement() {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.DO);
-        Statement body = parseIterationBody("do-while", null);
+        Statement body = parseIterationBody(null);
         tokens.expect(TokenType.WHILE);
         Expression test = parseParenthesizedExpression();
         tokens.consumeIf(TokenType.SEMICOLON);
@@ -178,13 +181,6 @@ final class StatementParser extends GrammarProduction {
     Statement parseExpressionStatement() {
         SourceLocation location = tokens.getLocation();
         Expression expression = parserContext.expressions.parseExpression();
-        if (expression instanceof Identifier identifier && JSKeyword.AWAIT.equals(identifier.getName())
-                && !tokens.hasNewlineBefore() && !tokens.match(TokenType.SEMICOLON) && !tokens.match(TokenType.RBRACE)
-                && !tokens.match(TokenType.EOF)) {
-            // `await` followed by an operand where it is an identifier: an await expression outside async code.
-            throw new JSSyntaxErrorException(
-                    "await is only valid in async functions and the top level bodies of modules");
-        }
         parserContext.consumeSemicolon();
         return new ExpressionStatement(expression, location);
     }
@@ -230,7 +226,7 @@ final class StatementParser extends GrammarProduction {
                 : parserContext.expressions.parseExpression();
         tokens.expect(TokenType.RPAREN);
         int varStart = parserContext.hoisting.varCount();
-        Statement body = parseIterationBody(kind, left);
+        Statement body = parseIterationBody(left);
         if (left instanceof VariableDeclaration declaration) {
             parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(declaration, varStart);
         }
@@ -307,7 +303,7 @@ final class StatementParser extends GrammarProduction {
         tokens.expect(TokenType.RPAREN);
 
         int varStart = parserContext.hoisting.varCount();
-        Statement body = parseIterationBody("for", init);
+        Statement body = parseIterationBody(init);
         if (init instanceof VariableDeclaration varDecl && varDecl.getKind() != VariableKind.VAR) {
             parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(varDecl, varStart);
         }
@@ -326,11 +322,7 @@ final class StatementParser extends GrammarProduction {
     }
 
     private Statement parseIfBranch() {
-        Statement branch = parseStatement();
-        validateNoLexicalDeclarationInStatementPosition(branch);
-        validateNoUsingDeclarationWithInitializerInStatementPosition(branch);
-        validateNoLabelledFunction(branch);
-        validateFunctionInStatementPosition(branch, "if");
+        Statement branch = parseStatement(StatementPosition.IF_BRANCH);
         parserContext.hoisting.declareBranch(branch);
         return branch;
     }
@@ -348,19 +340,13 @@ final class StatementParser extends GrammarProduction {
     /**
      * Parse a loop body.
      *
-     * @param kind
-     *            the loop, for diagnostics
      * @param head
      *            the declaration or target before {@code in}, {@code of} or the first {@code ;}, or null
      * @return the body
      */
-    private Statement parseIterationBody(String kind, ASTNode head) {
+    private Statement parseIterationBody(ASTNode head) {
         int mark = parserContext.hoisting.mark();
-        Statement body = parseStatement();
-        validateNoLabelledFunction(body);
-        validateNoFunctionDeclaration(body, kind);
-        validateNoLexicalDeclarationInStatementPosition(body);
-        validateNoUsingDeclarationWithInitializerInStatementPosition(body);
+        Statement body = parseStatement(StatementPosition.BODY);
         parserContext.hoisting.exitLoop(mark, head);
         return body;
     }
@@ -375,10 +361,12 @@ final class StatementParser extends GrammarProduction {
     }
 
     /**
-     * Parse a labeled statement: label: statement Following QuickJS js_parse_statement_or_decl label handling. In
-     * non-strict mode, labeled function declarations are allowed (Annex B).
+     * Parse a labeled statement: label: statement Following QuickJS js_parse_statement_or_decl label handling.
+     *
+     * @param functionAllowed
+     *            whether the statement can be a function declaration (Annex B), which strict mode never allows
      */
-    Statement parseLabeledStatement() {
+    private Statement parseLabeledStatement(boolean functionAllowed) {
         SourceLocation location = tokens.getLocation();
         Identifier label = parserContext.parseIdentifier();
         // ES2024 14.13.1: It is a Syntax Error if any source text is matched by
@@ -393,10 +381,7 @@ final class StatementParser extends GrammarProduction {
         currentLabels.add(label.getName());
         parserContext.labelStack.push(currentLabels);
         try {
-            Statement body = parseStatement();
-            validateNoLexicalDeclarationInStatementPosition(body);
-            validateNoUsingDeclarationWithInitializerInStatementPosition(body);
-            validateFunctionInStatementPosition(body, "labelled");
+            Statement body = parseStatement(functionAllowed ? StatementPosition.LABEL : StatementPosition.BODY);
             return new LabeledStatement(label, body, location);
         } finally {
             parserContext.labelStack.pop();
@@ -428,15 +413,17 @@ final class StatementParser extends GrammarProduction {
         return new ReturnStatement(argument, location);
     }
 
-    /** Parse the only statement that another has as its body, where a declaration is not allowed. */
-    private Statement parseStatement() {
-        return parseStatement(false);
-    }
-
-    private Statement parseStatement(boolean listItem) {
+    private Statement parseStatement(StatementPosition position) {
         parserContext.statementNesting++;
         try {
-            VariableKind usingKind = peekUsingDeclarationKind();
+            boolean listItem = position == StatementPosition.LIST_ITEM || position == StatementPosition.CLAUSE_ITEM;
+            if (!listItem) {
+                rejectDeclaration(position);
+            }
+            // `using` is a variable at the top level of a script and directly in a clause of a switch statement.
+            boolean usingAllowed = position == StatementPosition.LIST_ITEM && (parserContext.moduleMode
+                    || parserContext.functionNesting > 0 || parserContext.statementNesting > 1);
+            VariableKind usingKind = usingAllowed ? peekUsingDeclarationKind() : null;
             if (usingKind != null) {
                 return parseVariableDeclaration(usingKind);
             }
@@ -449,7 +436,7 @@ final class StatementParser extends GrammarProduction {
             // Check for labeled statement: identifier followed by ':'
             // Following QuickJS is_label() check
             if (isLabelStart()) {
-                return parseLabeledStatement();
+                return parseLabeledStatement(listItem || position == StatementPosition.LABEL);
             }
             return switch (tokens.current().type()) {
                 case IF -> parseIfStatement();
@@ -464,14 +451,7 @@ final class StatementParser extends GrammarProduction {
                 case SWITCH -> parseSwitchStatement();
                 case LBRACE -> parseBlockStatement();
                 case LET -> {
-                    if (!isLetDeclarationStart(listItem)) {
-                        yield parseExpressionStatement();
-                    }
-                    if (!listItem) {
-                        throw new JSSyntaxErrorException(
-                                "Lexical declaration cannot appear in a single-statement context");
-                    }
-                    yield parseVariableDeclaration();
+                    yield isLetDeclarationStart(listItem) ? parseVariableDeclaration() : parseExpressionStatement();
                 }
                 case VAR, CONST -> parseVariableDeclaration();
                 case ASYNC -> // Async function declaration: async function f() {}
@@ -512,7 +492,7 @@ final class StatementParser extends GrammarProduction {
 
     /** Parse a statement or a declaration. */
     Statement parseStatementListItem() {
-        return parseStatement(true);
+        return parseStatement(StatementPosition.LIST_ITEM);
     }
 
     Statement parseSwitchStatement() {
@@ -543,7 +523,7 @@ final class StatementParser extends GrammarProduction {
             List<Statement> consequent = new ArrayList<>();
             while (!tokens.match(TokenType.CASE) && !tokens.match(TokenType.DEFAULT) && !tokens.match(TokenType.RBRACE)
                     && !tokens.match(TokenType.EOF)) {
-                Statement stmt = parseStatementListItem();
+                Statement stmt = parseStatement(StatementPosition.CLAUSE_ITEM);
                 if (stmt != null) {
                     consequent.add(stmt);
                     hoisting.declareListItem(stmt);
@@ -662,7 +642,7 @@ final class StatementParser extends GrammarProduction {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.WHILE);
         Expression test = parseParenthesizedExpression();
-        Statement body = parseIterationBody("while", null);
+        Statement body = parseIterationBody(null);
 
         return new WhileStatement(test, body, location);
     }
@@ -677,10 +657,7 @@ final class StatementParser extends GrammarProduction {
         }
         tokens.advance(); // consume 'with'
         Expression object = parseParenthesizedExpression();
-        Statement body = parseStatement();
-        validateNoFunctionDeclaration(body, "with");
-        validateNoLabelledFunction(body);
-        validateNoLexicalDeclarationInStatementPosition(body);
+        Statement body = parseStatement(StatementPosition.BODY);
         return new WithStatement(object, body, location);
     }
 
@@ -711,6 +688,40 @@ final class StatementParser extends GrammarProduction {
                 : null;
     }
 
+    /** The early errors for a statement that begins like a declaration where none is allowed. */
+    private void rejectDeclaration(StatementPosition position) {
+        switch (tokens.current().type()) {
+            case CLASS, CONST -> throw tokens.unexpectedToken();
+            case LET -> {
+                if (isLetDeclarationStart(false)) {
+                    throw new JSSyntaxErrorException("Lexical declaration cannot appear in a single-statement context");
+                }
+            }
+            case ASYNC -> {
+                if (tokens.nextOnSameLine(TokenType.FUNCTION)) {
+                    throw new JSSyntaxErrorException(
+                            "Async functions can only be declared at the top level or inside a block.");
+                }
+            }
+            case FUNCTION -> {
+                if (parserContext.strictMode) {
+                    throw new JSSyntaxErrorException(
+                            "In strict mode code, functions can only be declared at top level or inside a block.");
+                }
+                if (position == StatementPosition.BODY) {
+                    throw new JSSyntaxErrorException("In non-strict mode code, functions can only be declared at top "
+                            + "level, inside a block, or as the body of an if statement.");
+                }
+                if (tokens.nextIs(TokenType.MUL)) {
+                    throw new JSSyntaxErrorException(
+                            "Generators can only be declared at the top level or inside a block.");
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
     /** Only {@code of} can follow the target in the head of a {@code for await} loop. */
     private void requireSynchronousFor(boolean isAwait) {
         if (isAwait) {
@@ -733,49 +744,10 @@ final class StatementParser extends GrammarProduction {
     }
 
     private void validateForTarget(Expression left) {
-        if (!parserContext.isValidForInOfTarget(left)) {
+        if (!parserContext.isValidForInOfTarget(left) || left.isPartOfOptionalChain()) {
             throw new JSSyntaxErrorException("Invalid left-hand side in for-loop");
         }
         parserContext.expressions.validateForInOfAssignmentTarget(left);
-    }
-
-    private void validateFunctionInStatementPosition(Statement statement, String position) {
-        if (statement instanceof FunctionDeclaration functionDeclaration) {
-            if (parserContext.strictMode && functionDeclaration.isAnnexBSimpleDeclaration()) {
-                throw new JSSyntaxErrorException(
-                        "In strict mode code, functions can only be declared at top level or inside a block.");
-            }
-            if (!functionDeclaration.isAnnexBSimpleDeclaration()) {
-                throw new JSSyntaxErrorException(
-                        "Function declarations are not allowed in " + position + " statement position");
-            }
-        }
-    }
-
-    static boolean hasUsingInitializer(VariableDeclaration variableDeclaration) {
-        if (variableDeclaration == null) {
-            return false;
-        }
-        VariableKind kind = variableDeclaration.getKind();
-        if (kind != VariableKind.USING && kind != VariableKind.AWAIT_USING) {
-            return false;
-        }
-        for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
-            if (declarator != null && declarator.getInit() != null) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isLabelledFunction(Statement statement) {
-        if (!(statement instanceof LabeledStatement labeledStatement)) {
-            return false;
-        }
-        if (labeledStatement.getBody() instanceof FunctionDeclaration) {
-            return true;
-        }
-        return labeledStatement.getBody() != null && isLabelledFunction(labeledStatement.getBody());
     }
 
     /** The early errors of a target before {@code of} that begins with {@code let} or is {@code async}. */
@@ -790,33 +762,17 @@ final class StatementParser extends GrammarProduction {
         }
     }
 
-    private static void validateNoFunctionDeclaration(Statement statement, String statementKind) {
-        if (statement instanceof FunctionDeclaration) {
-            throw new JSSyntaxErrorException(
-                    "Function declarations are not allowed in " + statementKind + " statement position");
-        }
+    /** Where a statement is, which says whether it can be a declaration. */
+    private enum StatementPosition {
+        /** The body of a loop or a {@code with} statement, which cannot be one. */
+        BODY,
+        /** In a clause of a {@code switch} statement. */
+        CLAUSE_ITEM,
+        /** A branch of an {@code if} statement, which can be a function in sloppy code (Annex B). */
+        IF_BRANCH,
+        /** After a label that is in a list, which can be a function in sloppy code (Annex B). */
+        LABEL,
+        /** Directly in a block, or in the body of a function, a script or a module. */
+        LIST_ITEM
     }
-
-    private static void validateNoLabelledFunction(Statement statement) {
-        if (isLabelledFunction(statement)) {
-            throw new JSSyntaxErrorException("Labelled functions are only allowed at body level");
-        }
-    }
-
-    private static void validateNoLexicalDeclarationInStatementPosition(Statement statement) {
-        if (statement instanceof VariableDeclaration variableDeclaration
-                && variableDeclaration.getKind() != VariableKind.VAR) {
-            throw new JSSyntaxErrorException("Lexical declaration cannot appear in a single-statement context");
-        }
-        if (statement instanceof ClassDeclaration) {
-            throw new JSSyntaxErrorException("Lexical declaration cannot appear in a single-statement context");
-        }
-    }
-
-    private static void validateNoUsingDeclarationWithInitializerInStatementPosition(Statement statement) {
-        if (statement instanceof VariableDeclaration variableDeclaration && hasUsingInitializer(variableDeclaration)) {
-            throw new JSSyntaxErrorException("using declarations are not allowed in this statement position");
-        }
-    }
-
 }

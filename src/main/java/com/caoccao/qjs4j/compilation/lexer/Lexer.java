@@ -277,6 +277,9 @@ public final class Lexer {
                     column = escapeColumn;
                     break;
                 }
+                if (codePoint < 0 && position > escapeStart + 1) {
+                    throw new JSSyntaxErrorException(StringEscapes.describeInvalidUnicode(source, position));
+                }
                 if (codePoint < 0 || !(escapeStart == first
                         ? UnicodeData.isIdentifierStart(codePoint)
                         : UnicodeData.isIdentifierPart(codePoint))) {
@@ -473,7 +476,7 @@ public final class Lexer {
                     case 'x' -> {
                         int digitPair = AsciiHex.read(source, position, 2);
                         if (digitPair < 0) {
-                            throw new JSSyntaxErrorException("Invalid or unexpected token");
+                            throw new JSSyntaxErrorException(StringEscapes.INVALID_HEXADECIMAL_ESCAPE);
                         }
                         value.append((char) digitPair);
                         position += 2;
@@ -482,7 +485,7 @@ public final class Lexer {
                     case 'u' -> {
                         int codePoint = parseUnicodeEscapeSequenceAfterU();
                         if (codePoint < 0) {
-                            throw new JSSyntaxErrorException("Invalid or unexpected token");
+                            throw new JSSyntaxErrorException(StringEscapes.describeInvalidUnicode(source, position));
                         }
                         value.appendCodePoint(codePoint);
                     }

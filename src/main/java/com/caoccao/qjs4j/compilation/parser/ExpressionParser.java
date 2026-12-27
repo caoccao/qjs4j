@@ -42,17 +42,12 @@ final class ExpressionParser extends GrammarProduction {
     }
 
     private ArrowFunctionExpression parseArrowBody(FunctionParams params, boolean async, SourceLocation location) {
-        int enclosingAsyncNesting = parserContext.enterArrowFunction(async);
-        boolean enclosingStaticInit = parserContext.inClassStaticInit;
-        parserContext.inClassStaticInit = false;
-        boolean enclosingAwaitIsIdentifier = parserContext.awaitIsIdentifier;
+        ParserContext.ArrowContext enclosing = parserContext.enterArrowFunction(async);
         ASTNode body;
         try {
             body = readArrowBody();
         } finally {
-            parserContext.awaitIsIdentifier = enclosingAwaitIsIdentifier;
-            parserContext.inClassStaticInit = enclosingStaticInit;
-            parserContext.exitArrowFunction(enclosingAsyncNesting);
+            parserContext.exitArrowFunction(enclosing);
         }
         return finishArrow(params, body, async, location);
     }
@@ -126,7 +121,8 @@ final class ExpressionParser extends GrammarProduction {
         if (tokens.match(TokenType.EXP)) {
             if (isDisallowedExponentiationUnaryBaseToken(firstTokenType)
                     || (left instanceof AwaitExpression && !parserContext.isParenthesizedExpression(left))) {
-                throw new JSSyntaxErrorException("Unary operator used immediately before exponentiation expression");
+                throw new JSSyntaxErrorException("Unary operator used immediately before exponentiation expression. "
+                        + "Parenthesis must be used to disambiguate operator precedence");
             }
             SourceLocation location = tokens.consumeLocation();
             Expression right = parseExponentiationExpression();
@@ -181,7 +177,7 @@ final class ExpressionParser extends GrammarProduction {
         }
 
         if (hasLogicalAnd && tokens.match(TokenType.NULLISH_COALESCING)) {
-            throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
+            throw tokens.unexpectedToken();
         }
 
         return left;
@@ -201,7 +197,7 @@ final class ExpressionParser extends GrammarProduction {
                 left = new BinaryExpression(BinaryOperator.NULLISH_COALESCING, left, right, location);
             } while (tokens.match(TokenType.NULLISH_COALESCING));
             if (tokens.match(TokenType.LOGICAL_OR) || tokens.match(TokenType.LOGICAL_AND)) {
-                throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
+                throw tokens.unexpectedToken();
             }
             return left;
         }
@@ -215,7 +211,7 @@ final class ExpressionParser extends GrammarProduction {
         }
 
         if (hasLogicalOr && tokens.match(TokenType.NULLISH_COALESCING)) {
-            throw new JSSyntaxErrorException("cannot mix '??' with '&&' or '||'");
+            throw tokens.unexpectedToken();
         }
 
         return left;
@@ -265,8 +261,7 @@ final class ExpressionParser extends GrammarProduction {
         if (tokens.match(TokenType.YIELD) && !parserContext.isYieldIdentifierAllowed()) {
             if (parserContext.generatorFunctionNesting > 0) {
                 if (!parserContext.inFunctionBody) {
-                    throw new JSSyntaxErrorException(
-                            "'yield' expression not allowed in formal parameters of a generator function");
+                    throw new JSSyntaxErrorException("Yield expression not allowed in formal parameter");
                 }
                 SourceLocation yieldLocation = tokens.consumeLocation();
 
@@ -344,7 +339,7 @@ final class ExpressionParser extends GrammarProduction {
                 throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
             }
             // OptionalExpression is never a valid assignment target (spec 13.15.1)
-            if (left.containsOptionalChain()) {
+            if (left.isPartOfOptionalChain()) {
                 throw new JSSyntaxErrorException("Invalid left-hand side in assignment");
             }
             if (parserContext.strictMode && left instanceof Identifier identifier) {

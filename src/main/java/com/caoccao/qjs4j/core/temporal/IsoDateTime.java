@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.temporal;
 
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.temporal.timezone.TemporalDisambiguation;
 
 import java.math.BigInteger;
@@ -198,15 +199,6 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         return date.toString() + "T" + time.toString();
     }
 
-    public IsoDateTime withClampedSecondToValidRange() {
-        IsoTime clampedTime = time.clampSecondToValidRange();
-        if (clampedTime == time) {
-            return this;
-        } else {
-            return new IsoDateTime(date, clampedTime);
-        }
-    }
-
     public IsoDateTime withDate(IsoDate isoDate) {
         return new IsoDateTime(isoDate, time);
     }
@@ -222,5 +214,23 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         BigInteger offsetNanoseconds = BigInteger.valueOf(offsetSeconds)
                 .multiply(TemporalConstants.BI_SECOND_NANOSECONDS);
         return createByEpochNs(epochNanoseconds.add(offsetNanoseconds));
+    }
+
+    /**
+     * Whether the date and the time are in the range of Temporal.
+     *
+     * @param context
+     *            the context, which gets a RangeError otherwise
+     * @return whether they are
+     */
+    public boolean requireInRange(JSContext context) {
+        if (!date.isWithinSupportedRange()) {
+            TemporalError.DATE_OUT_OF_RANGE.raise(context);
+        } else if (!date.isWithinPlainDateTimeRange(time)) {
+            TemporalError.DATE_TIME_OUT_OF_RANGE.raise(context);
+        } else {
+            return true;
+        }
+        return false;
     }
 }

@@ -101,7 +101,7 @@ public class AsyncDisposableStackTest extends BaseTest {
                     try {
                         __stack1.defer(() => {});
                     } catch (e) {
-                        throwsOnOld = e instanceof TypeError;
+                        throwsOnOld = e instanceof ReferenceError;
                     }
                     return String(__stack1.disposed === true && __stack2.disposed === true)
                         + "|" + String(throwsOnOld)

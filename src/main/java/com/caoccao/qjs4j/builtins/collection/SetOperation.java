@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.utils.DtoaConverter;
 
@@ -38,7 +39,7 @@ enum SetOperation {
 
     JSValue apply(JSContext context, JSValue receiver, JSValue[] args) {
         if (!(receiver instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype." + method + " called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype." + method, receiver);
         }
         if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject setLike)) {
             return context.throwTypeError("Set.prototype." + method + " argument must be an object");

@@ -57,30 +57,65 @@ deliberate limit.
 
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
 - `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
-  German, Japanese, Chinese and French; component date patterns follow CLDR skeletons on JDK 19+
-  and the date styles on JDK 17/18; the JDK's CLDR version, which dates use, differs from V8's ICU
-  data.
+  German, Japanese, Chinese and French.
+- `Intl`: `DisplayNames` has the names of the JDK, whose CLDR version differs from that of V8, and a few hundred
+  withdrawn codes of languages and regions, such as `RH`, are not replaced by the present ones.
 - `Intl.NumberFormat` does not copy errors of V8: the pattern of a country's own currency for other
   currencies (`US$1,234.50` in `en-DE`), `5%` for 5 `percent-per-hour`, ranges with the digits
   of the locale in spite of `numberingSystem: 'latn'`, and a `TypeError` for a number with more than
   999,999 digits before or after the decimal point.
-- Strings that are calendars or time zones of `Temporal` follow the grammar of the specification. V8
-  accepts `T03:04Z` and rejects `0304+01:00`.
+- The strings of `Temporal` follow the grammar of the specification. V8 accepts `T03:04Z` as a time zone, `P1D1D`,
+  the calendar `islamic` and annotations such as `[foo=a-]`, and rejects `0304+01:00` and `[foo=b]`. Its durations of
+  more than 2^63 days or seconds turn negative.
+- The fields of a `Temporal.Duration` are rounded to the nearest number, as the specification has it, where V8 keeps
+  digits that a number does not have.
+- `Intl.DurationFormat` formats all durations exactly, where V8 stops at 2^63 nanoseconds.
+- Rounding a `Temporal.Duration` or a difference leaves a unit at zero if nothing remains for it, as the specification
+  has it. V8 rounds such a unit up when there is a larger one: exactly one year becomes `P1Y1M` with `halfExpand`.
+- An empty string as the `era` of a date is an error, as the specification has it. V8 ignores it.
+- Without `new`, `Intl.NumberFormat` and `Intl.DateTimeFormat` never return the object they are called on, and
+  `resolvedOptions` and `format` do not look for a formatter in it (the normative optional parts of ECMA-402).
+- Dates of calendars such as `buddhist` before 1582 are in the Gregorian calendar, as in `Temporal`. V8 has them in the
+  Julian calendar. The months of the Chinese and the Korean calendar begin on the day of the new moon as in `Temporal`,
+  where the approximation of V8's `Intl.DateTimeFormat` is a day off now and then.
+- `Intl.DateTimeFormat` has the eras of `Temporal` for years before the Hijra (`23 BH`) and before the Coptic era
+  (`-34 AM`), where V8 has `-22 AH` and no era.
+- `hour12` and `hourCycle` replace the `-u-hc-` of a locale completely, `hour12: true` is `h11` in Japanese, and formats of
+  `Temporal` objects follow both options. V8 ignores them for `Temporal` objects, and `toLocaleTimeString` can have the
+  hours of an earlier call.
+- `Intl.DateTimeFormat` writes Hebrew numerals in Hebrew dates of the Hebrew calendar. The V8 of Chrome and Javet has no
+  data for them and gives texts such as `57790927 12:00 AM`.
+- The time zone data of the JDK decides when a time zone has summer time. V8 has it in Punta Arenas all year round. For
+  dates before 1970, `Date.prototype.toString` names the time that applied, where V8 names that of a similar year.
+- The names of time zones are in Cyrillic letters in `sr-Cyrl-ME`, where V8 has Latin ones.
+- `Intl.Locale.prototype.maximize` replaces `Zzzz` and `ZZ`. V8 misses that when the result is as long as the tag, as for
+  `de-Zzzz-ZZ`.
+- `resolvedOptions` of `Intl.DateTimeFormat` has the year of a Chinese or Korean date, and no fields for letters in the
+  quoted texts of a pattern. V8 leaves the year out, and reports an `hour` for the `h` in such a text.
+- `resolvedOptions` of `Intl.Collator` calls the usual collation of Chinese `default`, as the specification has it, where
+  V8 says `pinyin` or `stroke`, and the `locale` has no `-u-co-` for a collation that comes from the options.
+- `Intl.Collator` does not copy two errors that V8 makes after a common beginning of two texts: a number with digits of
+  another script (`48٣`) counts as two numbers in most languages, and accents after ignored punctuation count. It also
+  reads a mark that stands for two, U+0344, as both of them everywhere.
+- `new ArrayBuffer(length, options)` converts the length before it reads the options, as the specification has it.
+- `Atomics` rejects a `Float16Array`, and `Intl` rejects an invalid language tag wherever it is in a list. V8 looks at
+  no more than it needs.
 - `Array.prototype.sort` and `toSorted` go through all indices of an array-like, as the specification
   has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
 - A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
   array-like, as the specification has it. V8 calls the iterator or reads the length first.
+- The names of the variables in `with (o) { x = f() }` and `({ x } = y)` are looked up before the value is computed, a
+  property key is converted once in `o[key]++`, and the base class is checked before the names of the members are
+  computed, as the specification has it. V8 does all of these later or twice.
+- `Atomics.isLockFree` answers `false` on a JDK without atomic access to byte arrays (JDK 25).
 - `Math` functions other than `sinh`, `cosh` and `tanh` can differ from V8's correctly rounded
   results in the last digit, which the specification leaves open.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `console` string quoting/layout differs from V8's.
-- V8 names what is not callable or iterable by the position in the source at which the script has failed. qjs4j follows
-  its rules, with two exceptions. For a `yield*` inside a larger expression, V8 also prints the rest of that expression:
-  `yield* (intermediate value).y is not iterable` for `(yield* x).y`. And where V8 leaves out a read of a variable
-  because it has just read it, as in `[a] = (o, o)`, it finds a name that qjs4j does not.
-- Many texts of errors for a receiver or an argument of the wrong type differ from V8's, such as `this is not a Date
-  object.` for `Date.prototype.getDate.call({})`. The error types are the same.
+- Error texts are V8's where both engines report the same error. They can still differ for syntax errors, whose text
+  depends on what the parser expected next. V8 replaces the error of a misplaced declaration after a label in a `try`
+  block by `Missing catch or finally after try`.
 - An `await using` disposer that throws without awaiting is called once, as DisposeResources
   specifies. When a null `await using` resource is still to be awaited and a `using` resource
   follows in disposal order, V8 15.9 calls the throwing disposer a second time and throws a

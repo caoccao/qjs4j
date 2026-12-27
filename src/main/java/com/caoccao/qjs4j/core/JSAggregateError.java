@@ -70,6 +70,21 @@ public final class JSAggregateError extends JSError {
         return jsAggregateError;
     }
 
+    /**
+     * The error of {@code Promise.any} when every promise was rejected.
+     *
+     * @param context
+     *            the context of the running code
+     * @param reasons
+     *            the reasons, in the order of the promises
+     * @return the error
+     */
+    public static JSAggregateError createForRejections(JSContext context, JSArray reasons) {
+        JSAggregateError error = context.createJSAggregateError("All promises were rejected");
+        error.defineProperty(JSPropertyKey.ERRORS, reasons, JSPropertyDescriptor.DataState.ConfigurableWritable);
+        return error;
+    }
+
     public static JSObject createPrototype(JSContext context, JSValue... args) {
         return JSErrorType.AggregateError.createPrototype(context);
     }

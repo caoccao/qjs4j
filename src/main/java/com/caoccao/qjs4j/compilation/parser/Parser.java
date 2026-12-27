@@ -153,4 +153,15 @@ public final class Parser {
         parserContext.decoratorsEnabled = decoratorsEnabled;
     }
 
+    /**
+     * Set where the parameters of the source's outermost function end, for a function whose parameters and body are
+     * texts of their own: neither text may close or continue what belongs to the other.
+     *
+     * @param parametersEnd
+     *            the offset of the closing parenthesis
+     */
+    public void setParametersEnd(int parametersEnd) {
+        parserContext.parametersEnd = parametersEnd;
+    }
+
 }

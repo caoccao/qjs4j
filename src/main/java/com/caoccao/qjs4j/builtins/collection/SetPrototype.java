@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of Set.prototype methods. Based on ES2020 Set specification.
@@ -36,7 +37,7 @@ public final class SetPrototype {
      */
     public static JSValue add(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.add called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.add", thisArg);
         }
 
         JSValue value = JSValue.argumentOrUndefined(args, 0);
@@ -49,7 +50,7 @@ public final class SetPrototype {
      */
     public static JSValue clear(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.clear called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.clear", thisArg);
         }
 
         set.setClear();
@@ -62,7 +63,7 @@ public final class SetPrototype {
      */
     public static JSValue delete(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.delete called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.delete", thisArg);
         }
 
         JSValue value = JSValue.argumentOrUndefined(args, 0);
@@ -81,7 +82,7 @@ public final class SetPrototype {
      */
     public static JSValue entries(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.entries called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.entries", thisArg);
         }
 
         return JSIterator.setEntriesIterator(context, set);
@@ -94,7 +95,7 @@ public final class SetPrototype {
      */
     public static JSValue forEach(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.forEach called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.forEach", thisArg);
         }
 
         return set.forEach(context, args);
@@ -105,7 +106,7 @@ public final class SetPrototype {
      */
     public static JSValue getSize(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("get Set.prototype.size called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "get Set.prototype.size", thisArg);
         }
 
         return JSNumber.of(set.size());
@@ -116,7 +117,7 @@ public final class SetPrototype {
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.has called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.has", thisArg);
         }
 
         JSValue value = JSValue.argumentOrUndefined(args, 0);
@@ -178,7 +179,7 @@ public final class SetPrototype {
      */
     public static JSValue values(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSSet set)) {
-            return context.throwTypeError("Set.prototype.values called on non-Set");
+            return BuiltinErrors.incompatibleReceiver(context, "Set.prototype.values", thisArg);
         }
 
         return JSIterator.setValuesIterator(context, set);

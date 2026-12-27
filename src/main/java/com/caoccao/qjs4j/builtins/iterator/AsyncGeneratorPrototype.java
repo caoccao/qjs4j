@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.iterator;
 
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+
 import com.caoccao.qjs4j.core.*;
 
 /**
@@ -116,29 +118,6 @@ public final class AsyncGeneratorPrototype {
         }, context);
     }
 
-    private static String formatIncompatibleReceiver(JSValue receiver) {
-        if (receiver instanceof JSObject objectReceiver) {
-            JSValue constructorValue = objectReceiver.get(JSPropertyKey.CONSTRUCTOR);
-            if (constructorValue instanceof JSFunction constructorFunction) {
-                JSValue nameValue = constructorFunction.get(JSPropertyKey.NAME);
-                if (nameValue instanceof JSString nameString && !nameString.value().isEmpty()) {
-                    return "#<" + nameString.value() + ">";
-                }
-            }
-            return "#<Object>";
-        }
-        if (receiver instanceof JSString stringReceiver) {
-            return "'" + stringReceiver.value() + "'";
-        }
-        if (receiver instanceof JSUndefined) {
-            return "undefined";
-        }
-        if (receiver instanceof JSNull) {
-            return "null";
-        }
-        return receiver.toString();
-    }
-
     /**
      * AsyncGenerator.prototype.next(value) Get the next value from the async generator.
      *
@@ -156,8 +135,8 @@ public final class AsyncGeneratorPrototype {
 
     private static JSValue rejectIncompatibleReceiver(JSContext context, String methodName, JSValue receiver) {
         JSPromise promise = context.createJSPromise();
-        JSValue typeError = context.throwTypeError("Method [AsyncGenerator].prototype." + methodName
-                + " called on incompatible receiver " + formatIncompatibleReceiver(receiver));
+        JSValue typeError = BuiltinErrors.incompatibleReceiver(context, "[AsyncGenerator].prototype." + methodName,
+                receiver);
         context.clearAllPendingExceptions();
         promise.reject(typeError);
         return promise;

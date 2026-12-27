@@ -31,6 +31,7 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
     private RegExpBytecode bytecode;
     private RegExpEngine engine;
     private String flags;
+    private boolean legacyFeatures = true;
     private String pattern;
 
     /**
@@ -43,6 +44,11 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
         // Per spec, lastIndex is an own data property:
         // writable, non-enumerable, non-configurable.
         this.defineProperty(JSPropertyKey.LAST_INDEX, JSNumber.of(0), JSPropertyDescriptor.DataState.Writable);
+    }
+
+    /** Mark an object constructed with another {@code new.target}; see {@link #hasLegacyFeatures()}. */
+    public void disableLegacyFeatures() {
+        legacyFeatures = false;
     }
 
     @Override
@@ -89,6 +95,14 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
         return pattern;
     }
 
+    /**
+     * Whether {@code RegExp.prototype.compile} accepts the object: only one that {@code RegExp} itself constructed, not
+     * a subclass (the proposal for the legacy features of regular expressions, which Test262 follows).
+     */
+    public boolean hasLegacyFeatures() {
+        return legacyFeatures;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;
@@ -133,13 +147,16 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
 
     public static JSValue create(JSContext context, JSValue... args) {
         JSValue[] rawArgs = extractRawArgs(context, args);
-        if (rawArgs == null) {
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            return context.throwTypeError("Invalid RegExp");
-        }
-        return createFromRawArgs(context, rawArgs[0], rawArgs[1]);
+        return rawArgs == null ? JSUndefined.INSTANCE : createFromRawArgs(context, rawArgs[0], rawArgs[1]);
+    }
+
+    /**
+     * {@link #create(JSContext, JSValue...)} for a caller that has asked whether the pattern is a regular expression,
+     * which reads its {@code Symbol.match}.
+     */
+    public static JSValue create(JSContext context, JSValue[] args, boolean patternIsRegExp) {
+        JSValue[] rawArgs = extractRawArgs(context, args, patternIsRegExp);
+        return rawArgs == null ? JSUndefined.INSTANCE : createFromRawArgs(context, rawArgs[0], rawArgs[1]);
     }
 
     /**
@@ -196,15 +213,14 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
      * ToString'd).
      */
     public static JSValue[] extractRawArgs(JSContext context, JSValue[] args) {
+        // ES2024 22.2.3.1 step 1: Always call IsRegExp first (may access @@match).
+        boolean patternIsRegExp = JSTypeChecking.isRegExp(context, JSValue.argumentOrUndefined(args, 0)) == 1;
+        return context.hasPendingException() ? null : extractRawArgs(context, args, patternIsRegExp);
+    }
+
+    private static JSValue[] extractRawArgs(JSContext context, JSValue[] args, boolean patternIsRegExp) {
         JSValue patternArg = JSValue.argumentOrUndefined(args, 0);
         JSValue flagsArg = JSValue.argumentOrUndefined(args, 1);
-
-        // ES2024 22.2.3.1 step 1: Always call IsRegExp first (may access @@match).
-        boolean patternIsRegExp = JSTypeChecking.isRegExp(context, patternArg) == 1;
-        if (context.hasPendingException()) {
-            return null;
-        }
-
         JSValue patternValue;
         JSValue flagsValue;
 

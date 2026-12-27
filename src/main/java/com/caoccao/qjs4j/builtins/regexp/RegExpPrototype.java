@@ -17,6 +17,8 @@
 package com.caoccao.qjs4j.builtins.regexp;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.regexp.RegExpEngine;
 
 /**
@@ -36,12 +38,10 @@ public final class RegExpPrototype {
      */
     public static JSValue compile(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSRegExp regexp)) {
-            return context.throwTypeError("RegExp.prototype.compile called on non-RegExp");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.compile", thisArg);
         }
-        JSValue realmRegExpConstructor = context.getCachedRegExpConstructor();
-        JSValue receiverConstructor = regexp.get(JSPropertyKey.CONSTRUCTOR);
-        if (realmRegExpConstructor != receiverConstructor) {
-            return context.throwTypeError("RegExp.prototype.compile called on incompatible receiver");
+        if (!regexp.hasLegacyFeatures() || regexp.getContext() != context) {
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.compile", thisArg);
         }
 
         String pattern = "";
@@ -56,6 +56,9 @@ public final class RegExpPrototype {
                 flags = existingRegExp.getFlags();
             } else if (!(patternArg instanceof JSUndefined)) {
                 pattern = JSTypeConversions.toJavaString(context, patternArg);
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
             }
             if (args.length > 1 && !(args[1] instanceof JSUndefined) && !(args[0] instanceof JSRegExp)) {
                 flags = JSTypeConversions.toJavaString(context, args[1]);
@@ -70,13 +73,9 @@ public final class RegExpPrototype {
 
         // Spec step 12: Perform ? Set(obj, "lastIndex", 0, true).
         // The 'true' means throw TypeError if the property is non-writable.
-        JSPropertyDescriptor lastIndexDesc = regexp.getOwnPropertyDescriptor(JSPropertyKey.LAST_INDEX);
-        if (lastIndexDesc != null && !lastIndexDesc.isWritable()) {
-            return context.throwTypeError("Cannot assign to read only property 'lastIndex'");
-        }
-        regexp.setLastIndex(0);
-
-        return regexp;
+        return PropertyOperations.setOrThrow(context, regexp, JSPropertyKey.LAST_INDEX, JSNumber.of(0))
+                ? regexp
+                : context.getPendingException();
     }
 
     private static JSValue createIndexPairValue(JSContext context, int[] offsets, int group) {
@@ -185,8 +184,7 @@ public final class RegExpPrototype {
      */
     public static JSValue exec(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSRegExp regexp)) {
-            return context.throwTypeError(
-                    "Method RegExp.prototype.exec called on incompatible receiver " + JSCall.describeValue(thisArg));
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.exec", thisArg);
         }
 
         JSString inputString = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
@@ -222,7 +220,7 @@ public final class RegExpPrototype {
             return JSString.EMPTY;
         }
         if (!(thisArg instanceof JSRegExp regexpObject)) {
-            return context.throwTypeError("RegExp.prototype.flags called on non-RegExp");
+            return throwNotRegExp(context, "flags");
         }
         if (regexpObject.getPrototype() == null) {
             return new JSString(regexpObject.getFlags());
@@ -232,7 +230,8 @@ public final class RegExpPrototype {
 
     public static JSValue getFlagsAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype.flags called on non-object");
+            return context.throwTypeError(
+                    "RegExp.prototype.flags getter called on non-object " + JSCall.describeValue(thisArg));
         }
         if (isRegExpPrototypeObject(context, thisArg)) {
             return JSString.EMPTY;
@@ -282,21 +281,18 @@ public final class RegExpPrototype {
      */
     public static JSValue getSource(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSRegExp regexp)) {
-            return context.throwTypeError("RegExp.prototype.source called on non-RegExp");
+            return throwNotRegExp(context, "source");
         }
 
         return new JSString(escapeRegExpSourcePattern(regexp.getPattern()));
     }
 
     public static JSValue getSourceAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSObject)) {
-            return context.throwTypeError("RegExp.prototype.source called on non-object");
-        }
         if (isRegExpPrototypeObject(context, thisArg)) {
             return new JSString("(?:)");
         }
         if (!(thisArg instanceof JSRegExp regexp)) {
-            return context.throwTypeError("RegExp.prototype.source called on non-RegExp");
+            return throwNotRegExp(context, "source");
         }
         return new JSString(escapeRegExpSourcePattern(regexp.getPattern()));
     }
@@ -396,13 +392,17 @@ public final class RegExpPrototype {
         return RegExpStringOperations.test(context, thisArg, args);
     }
 
+    static JSValue throwNotRegExp(JSContext context, String accessor) {
+        return context.throwTypeError("RegExp.prototype." + accessor + " getter called on non-RegExp object");
+    }
+
     /**
      * RegExp.prototype.toString() ES2024 22.2.5.14 Reads "source" and "flags" properties from the this value (any
      * object).
      */
     public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
-            return context.throwTypeError("RegExp.prototype.toString requires that 'this' be an Object");
+            return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.toString", thisArg);
         }
         JSValue sourceValue = regexpObject.get(JSPropertyKey.fromString("source"));
         if (context.hasPendingException()) {

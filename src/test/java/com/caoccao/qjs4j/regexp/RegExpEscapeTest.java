@@ -203,7 +203,7 @@ public class RegExpEscapeTest extends RegExpTestBase {
         // \- should throw in unicode mode outside character class
         RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
         assertThatThrownBy(() -> compiler.compile("\\-", "u")).isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("invalid escape sequence");
+                .hasMessageContaining("Invalid escape");
     }
 
     @Test
@@ -211,15 +211,15 @@ public class RegExpEscapeTest extends RegExpTestBase {
         // Non-syntax characters should throw in unicode mode
         RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
         assertThatThrownBy(() -> compiler.compile("\\a", "u")).isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("invalid escape sequence");
+                .hasMessageContaining("Invalid escape");
         assertThatThrownBy(() -> compiler.compile("\\e", "u")).isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("invalid escape sequence");
+                .hasMessageContaining("Invalid escape");
         assertThatThrownBy(() -> compiler.compile("\\g", "u")).isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("invalid escape sequence");
+                .hasMessageContaining("Invalid escape");
         assertThatThrownBy(() -> compiler.compile("\\i", "u")).isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("invalid escape sequence");
+                .hasMessageContaining("Invalid escape");
         assertThatThrownBy(() -> compiler.compile("\\z", "u")).isInstanceOf(RegExpCompiler.RegExpSyntaxException.class)
-                .hasMessageContaining("invalid escape sequence");
+                .hasMessageContaining("Invalid escape");
     }
 
     @Test

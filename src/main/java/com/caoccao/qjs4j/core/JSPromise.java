@@ -189,7 +189,7 @@ public final class JSPromise extends JSObject {
         }
 
         if (resolution == this) {
-            JSValue error = context.throwTypeError("promise self resolution");
+            JSValue error = context.throwTypeError("Chaining cycle detected for promise " + JSCall.describeValue(this));
             context.clearPendingException();
             reject(error);
             return;

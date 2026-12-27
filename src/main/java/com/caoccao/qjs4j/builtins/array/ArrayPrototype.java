@@ -20,12 +20,18 @@ import com.caoccao.qjs4j.builtins.object.ObjectPrototype;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
 
+import java.util.Set;
+
 /**
  * Array prototype methods. Implements ECMAScript Array.prototype methods.
  *
  * @see <a href="https://tc39.es/ecma262/#sec-properties-of-the-array-prototype-object">ECMAScript Array.prototype</a>
  */
 public final class ArrayPrototype {
+    /** The methods whose error for a null or undefined receiver names them; the other methods share one text. */
+    private static final Set<String> NAMED_FOR_NULL = Set.of("concat", "every", "filter", "find", "findIndex",
+            "findLast", "findLastIndex", "forEach", "indexOf", "map", "reduce", "reduceRight", "some");
+
     /** A decoded loop must distinguish the original callback from user-defined methods named pop. */
     public static final JSNativeCallback POP = ArrayPrototype::pop;
     /** Appending and popping can cancel only when the dense slot is available and the reader is the original pop. */
@@ -283,7 +289,9 @@ public final class ArrayPrototype {
 
     static JSObject requireArrayLike(JSContext context, JSValue receiver, String method) {
         if (JSTypeChecking.isNullish(receiver)) {
-            return context.rejectTypeError("Array.prototype." + method + " called on null or undefined");
+            return context.rejectTypeError(NAMED_FOR_NULL.contains(method)
+                    ? "Array.prototype." + method + " called on null or undefined"
+                    : "Cannot convert undefined or null to object");
         }
         return JSTypeConversions.toObject(context, receiver);
     }

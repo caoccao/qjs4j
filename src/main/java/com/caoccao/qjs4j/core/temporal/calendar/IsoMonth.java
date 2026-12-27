@@ -23,14 +23,6 @@ import com.caoccao.qjs4j.utils.Ascii;
 import java.util.Locale;
 
 public record IsoMonth(int month, boolean leapMonth) {
-    public static IsoMonth parseByMonthCode(JSContext context, String monthCode, String rangeErrorMessage) {
-        IsoMonth isoMonth = parseByMonthCode(monthCode);
-        if (isoMonth == null) {
-            return context.rejectRangeError(rangeErrorMessage);
-        }
-        return isoMonth;
-    }
-
     public static IsoMonth parseByMonthCode(String monthCode) {
         if (monthCode == null || monthCode.length() < 3 || monthCode.length() > 4) {
             return null;
@@ -42,6 +34,9 @@ public record IsoMonth(int month, boolean leapMonth) {
             return null;
         }
         int monthNumber = Integer.parseInt(monthCode.substring(1, 3));
+        if (monthNumber == 0 && monthCode.length() == 3) {
+            return null;
+        }
         boolean isLeapMonth = false;
         if (monthCode.length() == 4) {
             if (monthCode.charAt(3) != 'L') {
@@ -70,10 +65,11 @@ public record IsoMonth(int month, boolean leapMonth) {
                 return null;
             }
         }
-        if (value instanceof JSString text) {
-            return parseByMonthCode(context, text.value(), TemporalError.MONTH_CODE_OUT_OF_RANGE.message());
+        if (!(value instanceof JSString text)) {
+            return TemporalError.MONTH_CODE_NOT_STRING.reject(context);
         }
-        return context.rejectTypeError("Temporal error: Month code must be string.");
+        IsoMonth isoMonth = parseByMonthCode(text.value());
+        return isoMonth == null ? TemporalError.MONTH_CODE_OUT_OF_RANGE.reject(context) : isoMonth;
     }
 
     public String monthCode() {

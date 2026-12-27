@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of WeakSet.prototype methods. Based on ES2020 WeakSet specification.
@@ -29,7 +30,7 @@ public final class WeakSetPrototype {
      */
     public static JSValue add(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakSet jsWeakSet)) {
-            return context.throwTypeError("Method WeakSet.prototype.add called on incompatible receiver not weakset");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakSet.prototype.add", thisArg);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakSet.isWeakSetValue(value)) {
@@ -45,8 +46,7 @@ public final class WeakSetPrototype {
      */
     public static JSValue delete(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakSet jsWeakSet)) {
-            return context
-                    .throwTypeError("Method WeakSet.prototype.delete called on incompatible receiver not weakset");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakSet.prototype.delete", thisArg);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakSet.isWeakSetValue(value)) {
@@ -60,7 +60,7 @@ public final class WeakSetPrototype {
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSWeakSet jsWeakSet)) {
-            return context.throwTypeError("Method WeakSet.prototype.has called on incompatible receiver not weakset");
+            return BuiltinErrors.incompatibleReceiver(context, "WeakSet.prototype.has", thisArg);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
         if (!JSWeakSet.isWeakSetValue(value)) {

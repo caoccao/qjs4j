@@ -59,7 +59,7 @@ public final class IntlNumberingSystem {
      *            the locale
      * @return the numbering system
      */
-    static String defaultOf(Locale locale) {
+    public static String defaultOf(Locale locale) {
         return LocaleInheritance.find(DEFAULTS, locale);
     }
 
@@ -69,7 +69,16 @@ public final class IntlNumberingSystem {
                 .anyMatch(zero -> character >= zero && character < zero + 10);
     }
 
-    public static String localize(String text, String system, boolean arabicDecimal) {
+    /**
+     * Write a number with the digits of a numbering system.
+     *
+     * @param text
+     *            the text with the digits 0 to 9
+     * @param system
+     *            the numbering system
+     * @return the text with other digits, or the same one if the system has no digits
+     */
+    public static String localize(String text, String system) {
         if (system == null || LATIN.equals(system)) {
             return text;
         }
@@ -85,7 +94,7 @@ public final class IntlNumberingSystem {
                 int digit = c - '0';
                 builder.appendCodePoint(hanidec ? HANIDEC.charAt(digit) : zero + digit);
             } else {
-                builder.append(arabicDecimal && c == '.' ? '٫' : c);
+                builder.append(c);
             }
         }
         return builder.toString();
