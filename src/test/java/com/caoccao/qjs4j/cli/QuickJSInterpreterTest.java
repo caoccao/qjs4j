@@ -86,6 +86,45 @@ public class QuickJSInterpreterTest {
     }
 
     @Test
+    public void testAModuleThatNothingCanCompleteIsReported() throws IOException {
+        // Node's status and wording. Timers run first, as one of them could settle what the module waits for.
+        Path unsettled = writeFile("unsettled.mjs", "await new Promise(() => {});");
+        for (String source : new String[]{"await new Promise(() => {});",
+                "setTimeout(() => console.log('timer'), 5); await new Promise(() => {});",
+                "await import('" + unsettled.toString().replace("\\", "\\\\") + "');",
+                "await Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0).value;"}) {
+            capturedErr.reset();
+            capturedOut.reset();
+            assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", source})).as(source).isEqualTo(13);
+            assertThat(err()).as(source).isEqualTo("qjs4j: Warning: Detected unsettled top-level await in <eval>\n");
+            assertThat(out()).isEqualTo(source.contains("timer") ? "timer\n" : "");
+        }
+        // Other promises that stay pending are none of the host's business, not even the value of the module.
+        for (String source : new String[]{"new Promise(() => {});",
+                "import('" + unsettled.toString().replace("\\", "\\\\") + "').then(() => console.log('never'));"}) {
+            capturedErr.reset();
+            assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", source})).as(source).isZero();
+            assertThat(err()).isEmpty();
+        }
+        assertThat(QuickJSInterpreter.run(new String[]{"-e", "new Promise(() => {});"})).isZero();
+    }
+
+    @Test
+    public void testAModuleWaitsForATimeoutOfAtomics() {
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", """
+                const array = new Int32Array(new SharedArrayBuffer(4));
+                console.log(await Atomics.waitAsync(array, 0, 0, 20).value);
+                setTimeout(() => console.log('later'), 1);
+                console.log(await Atomics.waitAsync(array, 0, 0, 20).value);"""})).isZero();
+        assertThat(out()).isEqualTo("timed-out\nlater\ntimed-out\n");
+        capturedOut.reset();
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", """
+                await Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5).value;
+                throw new Error('late');"""})).isEqualTo(1);
+        assertThat(err()).contains("Error: late");
+    }
+
+    @Test
     public void testAModuleWaitsForATimerItAwaits() throws IOException {
         // Node's order. A top-level await, and the disposal of an await using declaration, wait for a promise that only
         // a timer settles; the module evaluated once the timer has run.

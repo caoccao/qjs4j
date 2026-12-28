@@ -509,7 +509,7 @@ public final class ObjectConstructor {
                 return JSUndefined.INSTANCE;
             }
             if (desc != null) {
-                result.set(key, desc.toDescriptorObject(context));
+                result.createDataProperty(key, desc.toDescriptorObject(context));
             }
         }
 

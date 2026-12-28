@@ -67,8 +67,8 @@ public enum JSTypedArrayKind {
             JSContext::createJSUint8ClampedArray, JSUint8ClampedArray::new, false, false);
 
     /** Global property insertion order is observable through Reflect.ownKeys(globalThis). */
-    public static final List<JSTypedArrayKind> INSTALLATION_ORDER = List.of(INT8, UINT8, UINT8_CLAMPED, INT16, UINT16,
-            INT32, UINT32, FLOAT16, FLOAT32, FLOAT64, BIGINT64, BIGUINT64);
+    public static final List<JSTypedArrayKind> INSTALLATION_ORDER = List.of(UINT8, INT8, UINT16, INT16, UINT32, INT32,
+            BIGUINT64, BIGINT64, UINT8_CLAMPED, FLOAT32, FLOAT64, FLOAT16);
     private final LengthFactory arrays;
     public final boolean atomic;
     private final ViewFactory bufferViews;

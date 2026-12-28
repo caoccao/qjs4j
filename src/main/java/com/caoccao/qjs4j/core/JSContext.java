@@ -198,6 +198,10 @@ public final class JSContext implements AutoCloseable {
         return errorReporter.captureStackTrace(target, skipFunction);
     }
 
+    public void captureStackTraceOfNewError(JSError error, JSObject skipFunction) {
+        errorReporter.captureStackTraceOfNewError(error, skipFunction);
+    }
+
     /** Poll for a host-requested interrupt while executing a native operation in this context. */
     public void checkExecutionInterrupt() {
         virtualMachine.checkExecutionInterruptForNative();
@@ -267,6 +271,9 @@ public final class JSContext implements AutoCloseable {
             return;
         }
         closed = true;
+        // Before the queue is cleared: a wait that another agent notifies enqueues a job here, and one that stayed
+        // would take a notification from a context that is still open.
+        runtime.getAtomicsObject().cancelAsyncWaits(this);
         // Clear all caches
         moduleLoader.clearModuleCache();
         clearCallStack();
@@ -309,7 +316,8 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
-     * The {@code import.meta} object for a module, created on first use and cached per file name.
+     * The {@code import.meta} object of the last module that was loaded under a name. Before there is one, the object
+     * that the next module of the name will have, for the host to add properties to.
      *
      * @param filename
      *            the module's file name
@@ -381,7 +389,7 @@ public final class JSContext implements AutoCloseable {
 
     /**
      * Create a new JSArray taking ownership of a freshly allocated values array. Internal fast path to avoid an extra
-     * defensive copy in hot built-in paths.
+     * defensive copy in hot built-in paths. An array of a subclass of {@link JSValue} is copied all the same.
      */
     public JSArray createJSArray(JSValue[] values, boolean takeOwnership) {
         return valueFactory.initializeArray(new JSArray(this, values, takeOwnership));
@@ -811,6 +819,10 @@ public final class JSContext implements AutoCloseable {
         return valueFactory.initializeArray(new JSArray(this, regExpResultShape, properties, captures));
     }
 
+    void defineStack(JSObject target) {
+        errorReporter.defineStack(target);
+    }
+
     /**
      * Where the code about to be evaluated by {@code eval} is evaluated, for its stack frames.
      *
@@ -1145,6 +1157,11 @@ public final class JSContext implements AutoCloseable {
     /** The shared layout of an array with just its writable, non-enumerable, non-configurable length. */
     JSShape getInitialArrayShape() {
         return initialArrayShape;
+    }
+
+    /** The key of the formatter that {@code Intl.NumberFormat.call(object)} leaves in an object of this realm. */
+    public JSSymbol getIntlFallbackSymbol() {
+        return realmIntrinsics.getIntlFallbackSymbol();
     }
 
     public String getIntrinsicDefaultPrototypeName(JSFunction function) {

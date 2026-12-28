@@ -159,12 +159,17 @@ public final class JSArray extends JSObject {
     /**
      * Create an array from values taking ownership of the provided dense storage. Internal fast path: caller must not
      * reuse or mutate {@code ownedValues}.
+     * <p>
+     * An array of a subclass, such as a {@code JSString[]}, is always copied: it cannot hold the other values that a
+     * script may store later.
      */
     public JSArray(JSContext context, JSValue[] ownedValues, boolean takeOwnership) {
         super(context);
         initializeArray(ownedValues.length);
         if (!storeNumbers(ownedValues, 0, ownedValues.length)) {
-            denseArray = takeOwnership ? ownedValues : ownedValues.clone();
+            denseArray = takeOwnership && ownedValues.getClass() == JSValue[].class
+                    ? ownedValues
+                    : Arrays.copyOf(ownedValues, ownedValues.length, JSValue[].class);
         }
     }
 

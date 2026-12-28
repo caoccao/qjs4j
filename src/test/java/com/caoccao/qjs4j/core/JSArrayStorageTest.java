@@ -34,6 +34,24 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class JSArrayStorageTest extends BaseJavetTest {
     @Test
+    public void testAnArrayOfASubclassIsNoStorage() throws ReflectiveOperationException {
+        for (boolean takeOwnership : new boolean[]{true, false}) {
+            JSString[] strings = {new JSString("a"), new JSString("b")};
+            JSArray array = context.createJSArray(strings, takeOwnership);
+            assertThat(storageOf(array, "denseArray").getClass()).isEqualTo(JSValue[].class);
+            array.set(0, JSNumber.of(1));
+            context.getGlobalObject().set("array", array);
+            assertEvalText("array[1] = null; array.push({}, 2); array.unshift(true); array.join()",
+                    "true,1,,[object Object],2");
+            assertThat(strings[0].value()).isEqualTo("a");
+        }
+        // One of the right type is used as it is when it changes hands, and copied otherwise.
+        JSValue[] values = {new JSString("a")};
+        assertThat(storageOf(context.createJSArray(values, true), "denseArray")).isSameAs(values);
+        assertThat(storageOf(context.createJSArray(values, false), "denseArray")).isNotSameAs(values);
+    }
+
+    @Test
     public void testAppendAtCapacityPreservesHolesAndValues() {
         assertStringWithJavet("""
                 (() => {

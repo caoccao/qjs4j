@@ -131,6 +131,7 @@ com.caoccao.qjs4j/
 │   ├── jvm/               Writer of JVM class files (JvmClass, JvmCode) for the code that the engine generates
 │   ├── regexp/            RegExp engine, with JVM bytecode for hot patterns (RegExpProgramCompiler)
 │   └── unicode/           Unicode data and normalization
+│       └── segmentation/  Graphemes, words and sentences with ICU's rules and dictionaries (data in src/main/resources)
 └── cli/                   ← QuickJSInterpreter (main class), REPL
 ```
 

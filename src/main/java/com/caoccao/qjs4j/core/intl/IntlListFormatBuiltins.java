@@ -60,12 +60,9 @@ final class IntlListFormatBuiltins {
         if (!toParts) {
             return new JSString(listFormat.format(values));
         }
-        List<JSIntlDurationFormat.ListFormatPart> parts = JSIntlDurationFormat.formatListToParts(listFormat, values);
         JSArray result = context.createJSArray();
-        for (int i = 0; i < parts.size(); i++) {
-            JSIntlDurationFormat.ListFormatPart part = parts.get(i);
-            JSObject partObj = createPartObject(context, part.type(), part.value());
-            result.set(i, partObj);
+        for (ListPatterns.Part part : listFormat.formatToParts(values)) {
+            result.push(createPartObject(context, part.element() ? "element" : "literal", part.text()));
         }
         return result;
     }

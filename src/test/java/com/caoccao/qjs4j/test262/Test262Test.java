@@ -35,8 +35,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /**
  * JUnit integration for test262 tests. This allows running test262 tests from IDEs and Gradle.
  * <p>
- * Note: This test is disabled by default as it runs a large suite of tests. Enable it by removing the @Disabled
- * annotation or run via command line: ./gradlew test --tests "Test262Test"
+ * The factory is disabled, as it runs a large suite of tests, and a {@code --tests} filter does not change that: remove
+ * the annotation to run it from an IDE. The {@code test262} tasks of Gradle run the same tests on the command line.
  */
 public class Test262Test {
     private static final Path TEST262_ROOT = Paths.get("../test262");

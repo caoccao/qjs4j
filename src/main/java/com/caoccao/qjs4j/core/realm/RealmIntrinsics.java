@@ -118,6 +118,8 @@ public final class RealmIntrinsics {
     private JSObject generatorFunctionPrototype;
     /** {@code %GeneratorPrototype%.next}, or null before the realm is initialized. */
     private JSValue generatorNextIntrinsic;
+    /** Where {@code Intl} keeps the formatter of an object that a constructor was called on, or null before that. */
+    private JSSymbol intlFallbackSymbol;
     /**
      * The realm's global constructors and namespace objects ({@code %Array%}, {@code %JSON%}, ...) by global name, as
      * the global object held them when the realm finished initializing. Empty until then.
@@ -340,6 +342,14 @@ public final class RealmIntrinsics {
         return generatorFunctionPrototype;
     }
 
+    /** {@code %Intl%.[[FallbackSymbol]]} of ECMA-402, created on first use. */
+    public JSSymbol getIntlFallbackSymbol() {
+        if (intlFallbackSymbol == null) {
+            intlFallbackSymbol = new JSSymbol("IntlLegacyConstructedSymbol");
+        }
+        return intlFallbackSymbol;
+    }
+
     public String getIntrinsicDefaultPrototypeName(JSFunction function) {
         JSConstructorType constructorType = function.getConstructorType();
         if (constructorType != null) {
@@ -556,6 +566,7 @@ public final class RealmIntrinsics {
         defaultLocaleCompareCollator = null;
         defaultLocaleCompareCollatorLocale = null;
         disposeCapabilityPrototype = null;
+        intlFallbackSymbol = null;
         errorPrototypeToString = null;
         functionPrototypeCall = null;
         objectPrototypeToString = null;

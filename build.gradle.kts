@@ -584,6 +584,12 @@ tasks.named("check") {
     dependsOn(tasks.named("jacocoTestCoverageVerification"))
 }
 
+tasks.jar {
+    metaInf {
+        from("LICENSE", "LICENSE-ICU", "LICENSE-UNICODE")
+    }
+}
+
 tasks.register("sourceJar") {
     group = "build"
     description = "Alias task for sourcesJar."

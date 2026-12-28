@@ -2,7 +2,7 @@
 
 This document tracks remaining features, known bugs, and planned enhancements for qjs4j.
 
-**Last Updated**: 2026-10-10
+**Last Updated**: 2026-12-28
 
 ## Not Yet Implemented
 
@@ -56,8 +56,10 @@ Open after the 2026-10 code review; each was checked against V8 and is either de
 deliberate limit.
 
 - An async generator's `return()` at a `yield` can run its `finally` one microtask early.
-- `Intl`: `ListFormat`, and with it `DurationFormat`, joins lists as in English, except in Spanish,
-  German, Japanese, Chinese and French.
+- `Intl.ListFormat` has an `element` part for every element of a list, also for an empty one, as the specification has
+  it. V8 loses the empty ones in `formatToParts`.
+- `Intl.RelativeTimeFormat` has a name such as `yesterday` only for exactly that number, and rounds as
+  `Intl.NumberFormat` does. V8 has the names for all numbers within 1% as well, and rounds halves to the even digit.
 - `Intl.Locale.prototype.getTimeZones` has the current names of time zones, as `Intl.supportedValuesOf('timeZone')` and
   the specification have them, where V8 has older ones such as `Asia/Calcutta`. For the region `001`, V8 adds names that
   are no longer canonical, such as `SystemV/AST4`.
@@ -87,8 +89,11 @@ deliberate limit.
 - Rounding a `Temporal.Duration` or a difference leaves a unit at zero if nothing remains for it, as the specification
   has it. V8 rounds such a unit up when there is a larger one: exactly one year becomes `P1Y1M` with `halfExpand`.
 - An empty string as the `era` of a date is an error, as the specification has it. V8 ignores it.
-- Without `new`, `Intl.NumberFormat` and `Intl.DateTimeFormat` never return the object they are called on, and
-  `resolvedOptions` and `format` do not look for a formatter in it (the normative optional parts of ECMA-402).
+- The symbol of the formatter that `Intl.NumberFormat.call(object)` leaves in an object belongs to the realm, as the
+  specification has it. In V8, all realms share it.
+- `resolvedOptions` of `Intl.PluralRules` has the fraction digits together with the significant ones when
+  `roundingPriority` makes both matter. V8 leaves the fraction digits out, and it finds the category of a number of 2^63
+  or more as if its integer part were zero.
 - Dates of calendars such as `buddhist` before 1582 are in the Gregorian calendar, as in `Temporal`. V8 has them in the
   Julian calendar. The months of the Chinese and the Korean calendar begin on the day of the new moon as in `Temporal`,
   where the approximation of V8's `Intl.DateTimeFormat` is a day off now and then.
@@ -99,8 +104,8 @@ deliberate limit.
   hours of an earlier call.
 - `Intl.DateTimeFormat` writes Hebrew numerals in Hebrew dates of the Hebrew calendar. The V8 of Chrome and Javet has no
   data for them and gives texts such as `57790927 12:00 AM`.
-- The time zone data of the JDK decides when a time zone has summer time. V8 has it in Punta Arenas all year round. For
-  dates before 1970, `Date.prototype.toString` names the time that applied, where V8 names that of a similar year.
+- The time zone data of the JDK decides when a time zone has summer time. For dates before 1970,
+  `Date.prototype.toString` names the time that applied, where V8 names that of a similar year.
 - The names of time zones are in Cyrillic letters in `sr-Cyrl-ME`, where V8 has Latin ones.
 - `Intl.Locale.prototype.maximize` replaces `Zzzz` and `ZZ`. V8 misses that when the result is as long as the tag, as for
   `de-Zzzz-ZZ`.
@@ -114,16 +119,18 @@ deliberate limit.
 - `new ArrayBuffer(length, options)` converts the length before it reads the options, as the specification has it.
 - `Atomics` rejects a `Float16Array`, and `Intl` rejects an invalid language tag wherever it is in a list. V8 looks at
   no more than it needs.
-- `Array.prototype.sort` and `toSorted` go through all indices of an array-like, as the specification
-  has it, however long that takes. V8 throws a `RangeError` for a length of 2^30 or more.
+- `Array.prototype.sort` goes through all indices of an array-like, as the specification has it, however long that
+  takes, and `toSorted` does so up to the greatest length of an array. V8 throws a `RangeError` for a length of 2^30
+  or more.
 - A `TypedArray` constructor reads the prototype of `new.target` before it looks at an iterable or an
   array-like, as the specification has it. V8 calls the iterator or reads the length first.
 - The names of the variables in `with (o) { x = f() }` and `({ x } = y)` are looked up before the value is computed, a
   property key is converted once in `o[key]++`, and the base class is checked before the names of the members are
   computed, as the specification has it. V8 does all of these later or twice.
 - `Atomics.isLockFree` answers `false` on a JDK without atomic access to byte arrays (JDK 25).
-- `Math` functions other than `sinh`, `cosh` and `tanh` can differ from V8's correctly rounded
-  results in the last digit, which the specification leaves open.
+- The trigonometric functions, `Math.cbrt` and `Math.hypot` can differ from V8's results in the last digit, which the
+  specification leaves open. `Math.pow` and `**` have the double nearest to the exact power, where V8 has what the C
+  library of the platform returns.
 - `Function.prototype.caller`/`arguments` keep the specification's `%ThrowTypeError%` accessors
   (test262 checks their identity), where V8 15 uses its own accessor functions.
 - `console` string quoting/layout differs from V8's.

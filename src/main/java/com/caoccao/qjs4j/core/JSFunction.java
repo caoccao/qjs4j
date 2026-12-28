@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
+import com.caoccao.qjs4j.core.module.ImportMeta;
 import com.caoccao.qjs4j.core.property.JSShape;
 
 /**
@@ -79,6 +80,11 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
 
     public JSObject getHomeObject() {
         return homeObject;
+    }
+
+    /** The {@code import.meta} of the module whose code this function belongs to; null outside modules. */
+    public ImportMeta getImportMeta() {
+        return origin.importMeta;
     }
 
     public String getImportMetaFilename() {
@@ -186,23 +192,32 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setEvalEnvironment(JSEvalEnvironment evalEnvironment) {
-        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
+        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.importMeta,
+                origin.pendingEvaluation);
     }
 
     public void setEvalOrigin(String evalOrigin) {
-        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
+        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.importMeta,
+                origin.pendingEvaluation);
     }
 
     public void setHomeObject(JSObject homeObject) {
         this.homeObject = homeObject;
     }
 
+    public void setImportMeta(ImportMeta importMeta) {
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, importMeta,
+                origin.pendingEvaluation);
+    }
+
     public void setImportMetaFilename(String importMetaFilename) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.pendingEvaluation);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.importMeta,
+                origin.pendingEvaluation);
     }
 
     public void setPendingEvaluation(PendingEvaluation pendingEvaluation) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, pendingEvaluation);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.importMeta,
+                pendingEvaluation);
     }
 
     @Override
@@ -215,7 +230,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * script share one of these.
      */
     private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename,
-            PendingEvaluation pendingEvaluation) {
-        static final Origin UNKNOWN = new Origin(null, null, null, null);
+            ImportMeta importMeta, PendingEvaluation pendingEvaluation) {
+        static final Origin UNKNOWN = new Origin(null, null, null, null, null);
     }
 }

@@ -129,14 +129,14 @@ public class JSModuleTemplateTextTest extends ModuleJavetTest {
 
     @Test
     public void testTemplateTextIsNotADeclaration() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 const doc = `
                 import x from 'pkg';
                 export { y } from 'other';
                 export default 1;
                 `;
                 export const lines = doc.trim().split('\\n').length;
-                lines + ':' + doc.includes("from 'pkg'");""", """
+                globalThis.result = lines + ':' + doc.includes("from 'pkg'");""", """
                 const inner = 'v';
                 const text = `first
                 import a from 'nope';
@@ -144,10 +144,10 @@ public class JSModuleTemplateTextTest extends ModuleJavetTest {
                 import b from 'never';
                 `;
                 export const lines = text.split('\\n').length;
-                lines + ':' + text.includes('nested v {}}');""", """
+                globalThis.result = lines + ':' + text.includes('nested v {}}');""", """
                 const escaped = `a \\` b \\${not} import c from 'd'
                 import e from 'f';`;
                 export const length = escaped.length;
-                String(length);""");
+                globalThis.result = String(length);""");
     }
 }

@@ -99,12 +99,14 @@ final class CommandLineHost {
      *            the file name for stack traces
      * @param moduleMode
      *            whether to evaluate the source as a module
+     * @return the promise of a module that waits for a top-level await, or null when the evaluation is complete
      * @throws JSException
      *             when the script, or a {@code queueMicrotask} callback it queued, threw
      */
-    void eval(String source, String sourceName, boolean moduleMode) {
+    JSPromise eval(String source, String sourceName, boolean moduleMode) {
         try {
-            context.eval(source, sourceName, moduleMode);
+            JSValue result = context.eval(source, sourceName, moduleMode);
+            return context.moduleLoader().isCompletion(result) ? (JSPromise) result : null;
         } catch (JSTerminationException e) {
             throw uncaughtMicrotaskError(e);
         }
@@ -231,6 +233,42 @@ final class CommandLineHost {
                 return false;
             }
         }
+    }
+
+    /**
+     * Run timers, and wait for the timeouts of {@code Atomics.waitAsync} that a module can be waiting for, until
+     * nothing is left that could settle its promise.
+     *
+     * @param completion
+     *            the promise of the module, or null when nothing waits for a top-level await
+     * @param continueAfterTurn
+     *            asked after each turn whether to go on
+     * @return false when stopped by {@code continueAfterTurn}
+     * @throws JSException
+     *             when a callback threw
+     */
+    boolean runUntilSettled(JSPromise completion, BooleanSupplier continueAfterTurn) {
+        while (runTimers(continueAfterTurn)) {
+            JSRuntime runtime = context.getRuntime();
+            boolean waiting = runtime.getAtomicsObject().hasTimedAsyncWait(runtime);
+            if (completion == null || completion.getState() != JSPromise.PromiseState.PENDING
+                    || !waiting && !context.getMicrotaskQueue().hasPendingMicrotasks()) {
+                return true;
+            }
+            if (waiting) {
+                try {
+                    TimeUnit.MILLISECONDS.sleep(1);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return true;
+                }
+            }
+            runJobs();
+            if (!continueAfterTurn.getAsBoolean()) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private JSValue setTimer(JSValue[] args, boolean repeat) {

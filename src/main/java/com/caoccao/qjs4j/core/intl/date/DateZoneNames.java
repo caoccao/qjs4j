@@ -77,14 +77,16 @@ public final class DateZoneNames {
     private String groupName(ZonedDateTime dateTime, String zone, String group, String width) {
         String name = texts.name(group, width + 'g');
         // Without summer time in the months around the date, the standard time is the only one.
-        if (!hasDaylightSavings(dateTime.getZone().getRules(), dateTime.toInstant())) {
+        ZoneRules rules = dateTime.getZone().getRules();
+        boolean summerTimeOfGroup = hasSummerTimeOf(rules, group, dateTime.toInstant());
+        if (!summerTimeOfGroup && !hasDaylightSavings(rules, dateTime.toInstant())) {
             String standard = specificName(zone, group, width + 's');
             if (standard != null && !standard.equalsIgnoreCase(name)) {
                 return standard;
             }
         }
         String reference = ZoneGroups.referenceZone(group, DateLocale.region(locale));
-        if (name == null || zone.equals(reference) || hasTimeOf(dateTime, reference)) {
+        if (name == null || zone.equals(reference) || hasTimeOf(dateTime, reference, summerTimeOfGroup)) {
             return name;
         }
         // The time is not the one that people expect from the name.
@@ -125,8 +127,10 @@ public final class DateZoneNames {
         } else if (field == 'z') {
             Instant instant = dateTime.toInstant();
             String zone = ZoneGroups.canonicalId(dateTime.getZone());
-            name = specificName(zone, ZoneGroups.group(zone, instant),
-                    kind + (isDaylightSavings(dateTime.getZone().getRules(), instant) ? 'd' : 's'));
+            String group = ZoneGroups.group(zone, instant);
+            ZoneRules rules = dateTime.getZone().getRules();
+            name = specificName(zone, group,
+                    kind + (isDaylightSavings(rules, instant) || hasSummerTimeOf(rules, group, instant) ? 'd' : 's'));
         }
         return name == null ? offset(seconds, shortName) : name;
     }
@@ -178,7 +182,8 @@ public final class DateZoneNames {
         ZoneRules rules = zone.getRules();
         boolean summer = isDaylightSavings(rules, instant);
         Instant now = Instant.now();
-        String name = names.specificName(id, ZoneGroups.group(id, now), summer ? "ld" : "ls");
+        String group = ZoneGroups.group(id, now);
+        String name = names.specificName(id, group, summer || hasSummerTimeOf(rules, group, instant) ? "ld" : "ls");
         if (name != null) {
             return name;
         }
@@ -210,16 +215,39 @@ public final class DateZoneNames {
                 : isDaylightSavings(rules, time) || isDaylightSavings(rules, time.minusNanos(1));
     }
 
-    /** Whether another time zone has the same standard time and summer time when its clocks show the date. */
-    private static boolean hasTimeOf(ZonedDateTime dateTime, String zone) {
+    /**
+     * Whether the standard time of a time zone is the summer time of its group. The standard time of the group would be
+     * the wrong name then: in Punta Arenas, it is the time of the Chilean summer all year round.
+     */
+    private static boolean hasSummerTimeOf(ZoneRules rules, String group, Instant instant) {
+        if (group == null) {
+            return false;
+        }
+        ZoneRules reference = ZoneId.of(ZoneGroups.referenceZone(group, "001")).getRules();
+        int difference = rules.getStandardOffset(instant).getTotalSeconds()
+                - reference.getStandardOffset(instant).getTotalSeconds();
+        return difference > 0 && difference == reference.getDaylightSavings(nextSummer(reference, instant)).toSeconds();
+    }
+
+    /**
+     * Whether another time zone has the same standard time and summer time when its clocks show the date.
+     *
+     * @param dateTime
+     *            the date
+     * @param zone
+     *            the other time zone
+     * @param summerTime
+     *            whether the standard time of the date's zone counts as summer time, see {@link #hasSummerTimeOf}
+     */
+    private static boolean hasTimeOf(ZonedDateTime dateTime, String zone, boolean summerTime) {
         ZoneRules rules = ZoneId.of(zone).getRules();
         LocalDateTime local = dateTime.toLocalDateTime();
         ZoneOffsetTransition transition = rules.getTransition(local);
         Instant instant = transition == null
                 ? local.toInstant(rules.getOffset(local))
                 : transition.isOverlap() ? transition.getInstant() : transition.getInstant().minusNanos(1);
-        return rules.getOffset(instant).equals(dateTime.getOffset()) && rules.getStandardOffset(instant)
-                .equals(dateTime.getZone().getRules().getStandardOffset(dateTime.toInstant()));
+        return rules.getOffset(instant).equals(dateTime.getOffset()) && (summerTime || rules.getStandardOffset(instant)
+                .equals(dateTime.getZone().getRules().getStandardOffset(dateTime.toInstant())));
     }
 
     /**
@@ -229,6 +257,15 @@ public final class DateZoneNames {
     private static boolean isDaylightSavings(ZoneRules rules, Instant instant) {
         return rules.isDaylightSavings(instant) && (rules.nextTransition(instant) != null
                 || !rules.isDaylightSavings(instant.plus(DAYLIGHT_SAVINGS_RANGE.multipliedBy(200))));
+    }
+
+    /** A date with summer time within a year, or the date itself if there is none. */
+    private static Instant nextSummer(ZoneRules rules, Instant instant) {
+        ZoneOffsetTransition transition = rules.nextTransition(instant);
+        return !rules.isDaylightSavings(instant) && transition != null
+                && Duration.between(instant, transition.getInstant()).toDays() < 366
+                        ? transition.getInstant()
+                        : instant;
     }
 
     /**

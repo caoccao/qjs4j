@@ -280,11 +280,14 @@ public final class JSPropertyDescriptor {
         JSObject descriptorObject = context.createJSObject();
 
         if (isDataDescriptor()) {
-            descriptorObject.set(JSPropertyKey.VALUE, getValue() != null ? getValue() : JSUndefined.INSTANCE);
-            descriptorObject.set(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
+            descriptorObject.createDataProperty(JSPropertyKey.VALUE,
+                    getValue() != null ? getValue() : JSUndefined.INSTANCE);
+            descriptorObject.createDataProperty(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
         } else if (isAccessorDescriptor()) {
-            descriptorObject.set(JSPropertyKey.GET, getGetter() != null ? getGetter() : JSUndefined.INSTANCE);
-            descriptorObject.set(JSPropertyKey.SET, getSetter() != null ? getSetter() : JSUndefined.INSTANCE);
+            descriptorObject.createDataProperty(JSPropertyKey.GET,
+                    getGetter() != null ? getGetter() : JSUndefined.INSTANCE);
+            descriptorObject.createDataProperty(JSPropertyKey.SET,
+                    getSetter() != null ? getSetter() : JSUndefined.INSTANCE);
         }
 
         writeAttributes(descriptorObject, false);
@@ -295,16 +298,16 @@ public final class JSPropertyDescriptor {
     public JSObject toPartialDescriptorObject(JSContext context) {
         JSObject result = context.createJSObject();
         if (hasValue()) {
-            result.set(JSPropertyKey.VALUE, getValue());
+            result.createDataProperty(JSPropertyKey.VALUE, getValue());
         }
         if (hasWritable()) {
-            result.set(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
+            result.createDataProperty(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
         }
         if (hasGetter()) {
-            result.set(JSPropertyKey.GET, getGetter());
+            result.createDataProperty(JSPropertyKey.GET, getGetter());
         }
         if (hasSetter()) {
-            result.set(JSPropertyKey.SET, getSetter());
+            result.createDataProperty(JSPropertyKey.SET, getSetter());
         }
         writeAttributes(result, true);
         return result;
@@ -341,10 +344,10 @@ public final class JSPropertyDescriptor {
 
     private void writeAttributes(JSObject object, boolean partial) {
         if (!partial || hasEnumerable()) {
-            object.set(JSPropertyKey.ENUMERABLE, JSBoolean.valueOf(isEnumerable()));
+            object.createDataProperty(JSPropertyKey.ENUMERABLE, JSBoolean.valueOf(isEnumerable()));
         }
         if (!partial || hasConfigurable()) {
-            object.set(JSPropertyKey.CONFIGURABLE, JSBoolean.valueOf(isConfigurable()));
+            object.createDataProperty(JSPropertyKey.CONFIGURABLE, JSBoolean.valueOf(isConfigurable()));
         }
     }
 

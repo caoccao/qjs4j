@@ -118,4 +118,4 @@ Key technical features:
 
 ## License
 
-Apache License 2.0 - see [LICENSE](LICENSE) file for details.
+Apache License 2.0 - see the [LICENSE](LICENSE) file for details. The data from Unicode and ICU has licenses of its own: [LICENSE-UNICODE](LICENSE-UNICODE) and [LICENSE-ICU](LICENSE-ICU).

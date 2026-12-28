@@ -158,7 +158,7 @@ final class IntlDurationFormatBuiltins {
             JSIntlDurationFormat.FormatPart part = parts.get(i);
             JSObject partObj = createPartObject(context, part.type(), part.value());
             if (part.unit() != null) {
-                partObj.set("unit", new JSString(part.unit()));
+                partObj.createDataProperty(JSPropertyKey.UNIT, new JSString(part.unit()));
             }
             result.set(i, partObj);
         }

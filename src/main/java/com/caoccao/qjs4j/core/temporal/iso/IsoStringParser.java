@@ -38,6 +38,8 @@ public final class IsoStringParser {
     private static final int END = -1;
     private static final int[] FRACTION_SCALE = {100_000_000, 10_000_000, 1_000_000, 100_000, 10_000, 1000, 100, 10, 1};
     private static final int FRACTION_TOO_LONG = -1;
+    /** The largest number that a {@code long} without a sign has. */
+    private static final long MAX_UNSIGNED = -1;
     private String calendar;
     private boolean criticalCalendars;
     private IsoDate date;
@@ -237,10 +239,11 @@ public final class IsoStringParser {
         boolean time = first > 0;
         int previous = -1;
         while (atDigit()) {
+            // The grammar has no limit, but the texts of the errors tell a number of more than 64 bits from others.
             long value = 0;
             while (atDigit()) {
                 int digit = next() - '0';
-                if (value > (Long.MAX_VALUE - digit) / 10) {
+                if (Long.compareUnsigned(value, Long.divideUnsigned(MAX_UNSIGNED - digit, 10)) > 0) {
                     throw new Failure(IsoParseError.DURATION_VALUE);
                 }
                 value = value * 10 + digit;
@@ -256,11 +259,12 @@ public final class IsoStringParser {
             if (component <= previous) {
                 throw new Failure(orderError);
             }
-            if (!time && component < 3 && value > 0xFFFF_FFFFL) {
+            if (!time && component < 3 && Long.compareUnsigned(value, 0xFFFF_FFFFL) > 0) {
                 throw new Failure(IsoParseError.DURATION_VALUE);
             }
             previous = component;
-            components[first + component] = value;
+            // No duration can be as long as 2^63 of any unit, so the exact number does not matter from there on.
+            components[first + component] = value < 0 ? 0x1p63 : value;
             if (fractional) {
                 if (atDigit()) {
                     throw new Failure(IsoParseError.INVALID_END);

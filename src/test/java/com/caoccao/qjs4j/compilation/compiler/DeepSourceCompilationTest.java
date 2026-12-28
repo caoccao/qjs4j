@@ -167,9 +167,8 @@ public class DeepSourceCompilationTest extends BaseJavetTest {
                 () -> resetContext().eval("import * as " + longName + " from './missing.mjs';", "long.mjs", true))
                 .isInstanceOfSatisfying(JSException.class,
                         e -> assertThat(e.getMessage()).isEqualTo("TypeError: Cannot find module './missing.mjs'"));
-        moduleMode = true;
-        assertStringWithJavet("export class " + "A".repeat(200_000) + " {}\nString('ok');",
-                "export function " + "f".repeat(200_000) + "() {}\nString('ok');");
+        assertModuleResultWithJavet("export class " + "A".repeat(200_000) + " {}\nglobalThis.result = 'class';",
+                "export function " + "f".repeat(200_000) + "() {}\nglobalThis.result = 'function';");
     }
 
     @Test

@@ -557,16 +557,8 @@ public final class VirtualMachine {
                 return currentFrame.getFunction().getEvalEnvironment().getVariableObject(context);
 
             case BytecodeOperands.SPECIAL_OBJECT_IMPORT_META :
-                String filename = null;
-                JSFunction activeFunction = currentFrame.getFunction();
-                if (activeFunction != null) {
-                    filename = activeFunction.getImportMetaFilename();
-                }
-                if (filename == null || filename.isEmpty()) {
-                    JSStackFrame scriptFrame = context.getCurrentStackFrame();
-                    filename = scriptFrame != null ? scriptFrame.filename() : null;
-                }
-                return context.createImportMetaObject(filename);
+                // The parser accepts import.meta in the code of a module only.
+                return currentFrame.getFunction().getImportMeta().getObject();
 
             default :
                 throw new JSEngineInvariantException("Unknown special object type: " + objectType);

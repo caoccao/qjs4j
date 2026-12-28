@@ -35,58 +35,61 @@ public class JSModuleDefaultExportExtentTest extends BaseJavetTest {
 
     @Test
     public void testADefaultExportEndedByAutomaticSemicolonInsertion() {
-        assertStringWithJavet("export default 1 +\n  2\nString('ok');");
+        assertModuleResultWithJavet("export default 1 +\n  2\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportOfAConditionalSpanningLines() {
-        assertStringWithJavet("export default true\n  ? 'yes'\n  : 'no';\nString('ok');");
+        assertModuleResultWithJavet("export default true\n  ? 'yes'\n  : 'no';\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportOfAMemberAndCallChainSpanningLines() {
-        assertStringWithJavet("export default [1, 2]\n  .map(x => x * 2)\n  .join('-');\nString('ok');");
+        assertModuleResultWithJavet(
+                "export default [1, 2]\n  .map(x => x * 2)\n  .join('-');\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportOfARegularExpressionContainingAClassDelimiter() {
-        assertStringWithJavet("export default /[/]/;\nString('ok');");
+        assertModuleResultWithJavet("export default /[/]/;\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportOfARegularExpressionContainingAnEscapedDelimiter() {
         // The review's reproduction.
-        assertStringWithJavet("export default /\\(/;\nString('ok');");
+        assertModuleResultWithJavet("export default /\\(/;\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportOfARegularExpressionContainingAQuote() {
-        assertStringWithJavet("export default /\"/;\nString('ok');");
+        assertModuleResultWithJavet("export default /\"/;\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportOfATaggedTemplateSpanningLines() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 const tag = (strings) => strings.raw[0];
                 export default tag`first
                 second`;
-                String('ok');""");
+                globalThis.result = String('ok');""");
     }
 
     @Test
     public void testADefaultExportWithACommentAfterAnOperator() {
-        assertStringWithJavet("export default 1 + // the second term is on the next line\n  2;\nString('ok');");
+        assertModuleResultWithJavet(
+                "export default 1 + // the second term is on the next line\n  2;\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testADefaultExportWithAnOperatorContinuation() {
         // The review's reproduction.
-        assertStringWithJavet("export default 1 +\n  2;\nString('ok');");
+        assertModuleResultWithJavet("export default 1 +\n  2;\nglobalThis.result = String('ok');");
     }
 
     @Test
     public void testCodeAfterADefaultExportOnTheSameLineStillRuns() {
-        assertStringWithJavet("export default 1 + 2; globalThis.__probe = 'ran'; String(globalThis.__probe);");
+        assertModuleResultWithJavet(
+                "export default 1 + 2; globalThis.__probe = 'ran'; globalThis.result = String(globalThis.__probe);");
     }
 
     @Test

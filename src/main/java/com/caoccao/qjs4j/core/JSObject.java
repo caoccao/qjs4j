@@ -2369,7 +2369,8 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
+     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order. A
+     * property that is null has a null value, and one that has no form in Java, such as undefined, is left out. Nested
      * objects convert too, each object once, so cycles and deep nests are safe.
      *
      * @see JavaObjectConverter

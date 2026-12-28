@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.intl.IntlServiceObject;
+import com.caoccao.qjs4j.core.intl.ListPatterns;
 import com.caoccao.qjs4j.core.intl.NumberFormatter;
 import com.caoccao.qjs4j.core.intl.NumberPart;
 import com.caoccao.qjs4j.core.intl.NumberValue;
@@ -230,16 +231,12 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
 
         // Use ListFormat to join and produce final flattened parts
         List<FormatPart> flattened = new ArrayList<>();
-        List<ListFormatPart> listParts = formatListToParts(unitListFormat(), strings);
         int groupIndex = 0;
-        for (ListFormatPart listPart : listParts) {
-            if ("element".equals(listPart.type())) {
-                if (groupIndex < result.size()) {
-                    flattened.addAll(result.get(groupIndex));
-                    groupIndex++;
-                }
+        for (ListPatterns.Part listPart : unitListFormat().formatToParts(strings)) {
+            if (listPart.element()) {
+                flattened.addAll(result.get(groupIndex++));
             } else {
-                flattened.add(new FormatPart(listPart.type(), listPart.value(), null));
+                flattened.add(new FormatPart("literal", listPart.text(), null));
             }
         }
 
@@ -320,26 +317,6 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
     }
 
     /**
-     * Simplified ListFormat.formatToParts that matches our JSIntlListFormat logic. For "unit" type: separators are ", "
-     * (long/short) or " " (narrow), with no conjunction word (unlike "conjunction" type which uses "and"/"or").
-     */
-    public static List<ListFormatPart> formatListToParts(JSIntlListFormat listFormat, List<String> values) {
-        int count = values.size();
-        List<ListFormatPart> parts = new ArrayList<>();
-        if (count > 0) {
-            parts.add(new ListFormatPart("element", values.get(0)));
-            if (count > 1) {
-                JSIntlListFormat.ListPatterns patterns = listFormat.getPatterns();
-                for (int i = 1; i < count; i++) {
-                    parts.add(new ListFormatPart("literal", patterns.separator(i, count)));
-                    parts.add(new ListFormatPart("element", values.get(i)));
-                }
-            }
-        }
-        return parts;
-    }
-
-    /**
      * Returns the digital default style for the given unit index.
      */
     public static String getDigitalDefault(int unitIndex) {
@@ -405,8 +382,5 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
      * Represents a single part in formatToParts output.
      */
     public record FormatPart(String type, String value, String unit) {
-    }
-
-    public record ListFormatPart(String type, String value) {
     }
 }

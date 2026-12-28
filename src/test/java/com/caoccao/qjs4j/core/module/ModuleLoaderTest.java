@@ -15,11 +15,14 @@
  */
 package com.caoccao.qjs4j.core.module;
 
+import com.caoccao.qjs4j.core.IJSModuleLoader;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
+import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUint8Array;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -27,8 +30,10 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -265,6 +270,49 @@ public class ModuleLoaderTest extends ModuleFileTest {
     }
 
     @Test
+    public void testImportMetaBelongsToTheModuleAndNotToItsName() {
+        String name = moduleDirectory.resolve("same.mjs").toString();
+        context.eval("""
+                globalThis.metas = [import.meta];
+                import.meta.x = 42;
+                export const read = () => import.meta;
+                globalThis.read = [read, () => (() => import.meta)()];""", name, true);
+        context.eval("metas.push(import.meta); export const read = () => import.meta; globalThis.later = read;", name,
+                true);
+        assertEvalText("[metas[0] === metas[1], metas[1].x, metas[0].url === metas[1].url].join()", "false,,true");
+        // Closures keep the object of their own module.
+        assertEvalText("[...read.map(f => f() === metas[0]), later() === metas[1]].join()", "true,true,true");
+
+        // A module that has thrown leaves nothing to the next attempt with the same source.
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> context.eval("""
+                    globalThis.attempts ??= [];
+                    attempts.push(import.meta.failed);
+                    import.meta.failed = true;
+                    export const v = 1;
+                    throw new Error('failed');""", name, true)).isInstanceOf(JSException.class);
+        }
+        assertEvalText("attempts.map(String).join()", "undefined,undefined");
+
+        // Modules without a name are no exception.
+        context.eval("globalThis.unnamed = [import.meta]", "<eval>", true);
+        context.eval("unnamed.push(import.meta)", "<eval>", true);
+        assertEvalText("unnamed[0] === unnamed[1]", "false");
+    }
+
+    @Test
+    public void testImportMetaCanBePreparedByTheHost() throws IOException {
+        Path file = writeModule("prepared.mjs", "export default import.meta.dirname + ',' + Object.keys(import.meta);");
+        JSObject prepared = context.createImportMetaObject(file.toString());
+        prepared.set("dirname", new JSString("here"));
+        assertThat(read(importModule("./prepared.mjs", null), "default")).isEqualTo("here,url,dirname");
+        assertThat(context.createImportMetaObject(file.toString())).isSameAs(prepared);
+        context.moduleLoader().clearModuleCache();
+        assertThat(read(importModule("./prepared.mjs", null), "default")).isEqualTo("undefined,url");
+        assertThat(context.createImportMetaObject(file.toString())).isNotSameAs(prepared);
+    }
+
+    @Test
     public void testImportMetaIsOneObjectPerModuleAndCarriesItsUrl() {
         ModuleLoader loader = context.moduleLoader();
         JSObject first = loader.createImportMetaObject("/modules/a.mjs");
@@ -309,6 +357,41 @@ public class ModuleLoaderTest extends ModuleFileTest {
         writeModule("data.txt", "{\"a\": 1}");
         assertThat(importModule("./data.txt", Map.of("type", "json")).get(JSPropertyKey.fromString("default")))
                 .isInstanceOfSatisfying(JSObject.class, value -> assertThat(read(value, "a")).isEqualTo("1"));
+    }
+
+    @Test
+    public void testNamesOfModulesAreOpaque() {
+        // The names are those that a module loader could mistake for the text of another module, and the other way
+        // round.
+        Map<String, String> sources = Map.of("payload", "plain", "payload\0type=text", "export default 42",
+                "data.json\0type=json", "export default 'code'", "data.json", "\"data\"");
+        for (String source : List.of("""
+                import a from 'payload' with { type: 'text' };
+                import b from 'payload\\0type=text';
+                import c from 'data.json' with { type: 'json' };
+                import d from 'data.json\\0type=json';
+                globalThis.values = [a, b, c, d];""", """
+                import d from 'data.json\\0type=json';
+                import c from 'data.json' with { type: 'json' };
+                import b from 'payload\\0type=text';
+                import a from 'payload' with { type: 'text' };
+                globalThis.values = [a, b, c, d];""")) {
+            JSRuntimeOptions options = new JSRuntimeOptions().setModuleLoader(new IJSModuleLoader() {
+                @Override
+                public byte[] load(String key) {
+                    return sources.get(key).getBytes(StandardCharsets.UTF_8);
+                }
+
+                @Override
+                public String resolve(String specifier, String referrer) {
+                    return sources.containsKey(specifier) ? specifier : null;
+                }
+            });
+            try (JSRuntime runtime = new JSRuntime(options); JSContext realm = runtime.createContext()) {
+                realm.eval(source, "main.mjs", true);
+                assertThat(realm.eval("values.join()").toString()).isEqualTo("plain,42,data,code");
+            }
+        }
     }
 
     @Test

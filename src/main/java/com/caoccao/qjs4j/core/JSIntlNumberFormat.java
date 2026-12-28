@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.intl.IntlBuiltins;
 import com.caoccao.qjs4j.core.intl.IntlBoundFunctionObject;
 import com.caoccao.qjs4j.core.intl.IntlNumberOptions;
 import com.caoccao.qjs4j.core.intl.NumberFormatter;
@@ -154,10 +155,8 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
             options.createDataProperty(JSPropertyKey.COMPACT_DISPLAY, new JSString(getCompactDisplay()));
         }
         options.createDataProperty(JSPropertyKey.SIGN_DISPLAY, new JSString(getSignDisplay()));
-        options.createDataProperty(JSPropertyKey.ROUNDING_INCREMENT, JSNumber.of(getRoundingIncrement()));
-        options.createDataProperty(JSPropertyKey.ROUNDING_MODE, new JSString(getRoundingMode()));
-        options.createDataProperty(JSPropertyKey.ROUNDING_PRIORITY, new JSString(getRoundingPriority()));
-        options.createDataProperty(JSPropertyKey.TRAILING_ZERO_DISPLAY, new JSString(getTrailingZeroDisplay()));
+        IntlNumberOptions.defineRounding(options, getRoundingIncrement(), getRoundingMode(), getRoundingPriority(),
+                getTrailingZeroDisplay());
     }
 
     public String format(BigInteger value) {
@@ -361,13 +360,9 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
     private static JSArray toArray(JSContext context, List<NumberPart> parts) {
         JSArray result = context.createJSArray();
         for (NumberPart part : parts) {
-            JSObject object = context.createJSObject();
-            object.set(JSPropertyKey.TYPE, new JSString(part.type()));
-            object.set(JSPropertyKey.VALUE, new JSString(part.text()));
-            if (part.source() != null) {
-                object.set("source", new JSString(part.source()));
-            }
-            result.push(object);
+            result.push(part.source() == null
+                    ? IntlBuiltins.createPartObject(context, part.type(), part.text())
+                    : IntlBuiltins.createPartObject(context, part.type(), part.text(), part.source()));
         }
         return result;
     }

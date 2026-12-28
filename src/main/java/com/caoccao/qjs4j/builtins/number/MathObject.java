@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.utils.Float16;
+import com.caoccao.qjs4j.utils.ExponentialFunctions;
 import com.caoccao.qjs4j.utils.HyperbolicFunctions;
 
 /**
@@ -29,10 +30,15 @@ public final class MathObject {
     // Math constants
     public static final double E = Math.E; // 2.718281828459045
 
-    public static final double LN10 = Math.log(10); // 2.302585092994046
-    public static final double LN2 = Math.log(2); // 0.6931471805599453
-    public static final double LOG10E = Math.log10(Math.E); // 0.4342944819032518
-    public static final double LOG2E = 1.0 / Math.log(2); // 1.4426950408889634
+    public static final double LN10 = 2.302585092994046;
+    public static final double LN2 = 0.6931471805599453;
+    public static final double LOG10E = 0.4342944819032518;
+    public static final double LOG2E = 1.4426950408889634;
+    /**
+     * Where V8 changes the formulas of the inverse hyperbolic functions, as it compares only the first 32 bits. The
+     * last digits depend on the formula.
+     */
+    private static final double MORE_THAN_TWO = 0x1.00001p1;
     public static final double PI = Math.PI; // 3.141592653589793
     public static final JSNativeCallback RANDOM = new JSNativeCallback.Source(Math::random, MathObject::random);
     private static final int SP_LIMB_BITS = 56;
@@ -76,13 +82,13 @@ public final class MathObject {
         }
 
         double result;
-        if (x > 0x1.0p28) {
-            result = Math.log(x) + LN2;
-        } else if (x > 2.0) {
-            result = Math.log(2.0 * x - 1.0 / (x + Math.sqrt(x * x - 1.0)));
+        if (x >= 0x1.0p28) {
+            result = ExponentialFunctions.log(x) + LN2;
+        } else if (x >= MORE_THAN_TWO) {
+            result = ExponentialFunctions.log(2.0 * x - 1.0 / (x + Math.sqrt(x * x - 1.0)));
         } else {
             double delta = x - 1.0;
-            result = Math.log1p(delta + Math.sqrt(2.0 * delta + delta * delta));
+            result = ExponentialFunctions.log1p(delta + Math.sqrt(2.0 * delta + delta * delta));
         }
         return JSNumber.of(result);
     }
@@ -107,14 +113,14 @@ public final class MathObject {
         double resultMagnitude;
         if (absoluteValue < 0x1.0p-28) {
             resultMagnitude = absoluteValue;
-        } else if (absoluteValue > 0x1.0p28) {
-            resultMagnitude = Math.log(absoluteValue) + LN2;
-        } else if (absoluteValue > 2.0) {
-            resultMagnitude = Math
+        } else if (absoluteValue >= 0x1.00001p28) {
+            resultMagnitude = ExponentialFunctions.log(absoluteValue) + LN2;
+        } else if (absoluteValue >= MORE_THAN_TWO) {
+            resultMagnitude = ExponentialFunctions
                     .log(2.0 * absoluteValue + 1.0 / (Math.sqrt(absoluteValue * absoluteValue + 1.0) + absoluteValue));
         } else {
             double squared = absoluteValue * absoluteValue;
-            resultMagnitude = Math.log1p(absoluteValue + squared / (1.0 + Math.sqrt(1.0 + squared)));
+            resultMagnitude = ExponentialFunctions.log1p(absoluteValue + squared / (1.0 + Math.sqrt(1.0 + squared)));
         }
         return JSNumber.of(Math.copySign(resultMagnitude, x));
     }
@@ -159,10 +165,10 @@ public final class MathObject {
         double absoluteValue = Math.abs(x);
         double resultMagnitude;
         if (absoluteValue < 0.5) {
-            resultMagnitude = 0.5
-                    * Math.log1p(2.0 * absoluteValue + 2.0 * absoluteValue * absoluteValue / (1.0 - absoluteValue));
+            resultMagnitude = 0.5 * ExponentialFunctions
+                    .log1p(2.0 * absoluteValue + 2.0 * absoluteValue * absoluteValue / (1.0 - absoluteValue));
         } else {
-            resultMagnitude = 0.5 * Math.log1p((2.0 * absoluteValue) / (1.0 - absoluteValue));
+            resultMagnitude = 0.5 * ExponentialFunctions.log1p((2.0 * absoluteValue) / (1.0 - absoluteValue));
         }
         return JSNumber.of(Math.copySign(resultMagnitude, x));
     }
@@ -217,7 +223,7 @@ public final class MathObject {
         if (x == -1.0) {
             return JSNumber.of(1.0 / E);
         }
-        return JSNumber.of(Math.exp(x));
+        return JSNumber.of(ExponentialFunctions.exp(x));
     }
 
     /**
@@ -306,7 +312,7 @@ public final class MathObject {
     }
 
     /**
-     * Math.log1p(x) ES2020 20.2.2.21 Returns ln(1 + x)
+     * ExponentialFunctions.log1p(x) ES2020 20.2.2.21 Returns ln(1 + x)
      */
     public static JSValue log1p(JSContext context, JSValue thisArg, JSValue[] args) {
         return Unary.LOG1P.call(context, thisArg, args);
@@ -317,7 +323,7 @@ public final class MathObject {
      */
     public static JSValue log2(JSContext context, JSValue thisArg, JSValue[] args) {
         double x = numberArgument(context, args);
-        return JSNumber.of(Math.log(x) / Math.log(2));
+        return JSNumber.of(ExponentialFunctions.log2(x));
     }
 
     /**
@@ -344,7 +350,7 @@ public final class MathObject {
     public static JSValue pow(JSContext context, JSValue thisArg, JSValue[] args) {
         double base = args.length > 0 ? JSTypeConversions.toDouble(context, args[0]) : Double.NaN;
         double exp = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : Double.NaN;
-        return JSNumber.of(Math.pow(base, exp));
+        return JSNumber.of(ExponentialFunctions.pow(base, exp));
     }
 
     /**
@@ -684,11 +690,11 @@ public final class MathObject {
                 case CEIL -> Math.ceil(value);
                 case COS -> Math.cos(value);
                 case COSH -> HyperbolicFunctions.cosh(value);
-                case EXPM1 -> Math.expm1(value);
+                case EXPM1 -> ExponentialFunctions.expm1(value);
                 case FLOOR -> Math.floor(value);
-                case LOG -> Math.log(value);
-                case LOG10 -> Math.log10(value);
-                case LOG1P -> Math.log1p(value);
+                case LOG -> ExponentialFunctions.log(value);
+                case LOG10 -> ExponentialFunctions.log10(value);
+                case LOG1P -> ExponentialFunctions.log1p(value);
                 case SIGN -> Math.signum(value);
                 case SIN -> Math.sin(value);
                 case SINH -> HyperbolicFunctions.sinh(value);

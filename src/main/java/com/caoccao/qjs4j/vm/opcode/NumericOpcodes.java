@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.utils.ExponentialFunctions;
 import com.caoccao.qjs4j.vm.CallStack;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -450,7 +451,7 @@ public final class NumericOpcodes {
         if (sp >= 2 && stack[sp - 2] instanceof JSNumber base && stack[sp - 1] instanceof JSNumber exponent
                 && frame.virtualMachine.pendingException == null
                 && !frame.virtualMachine.context.hasPendingException()) {
-            stack[sp - 2] = JSNumber.of(Math.pow(base.value(), exponent.value()));
+            stack[sp - 2] = JSNumber.of(ExponentialFunctions.pow(base.value(), exponent.value()));
             frame.sp = sp - 1;
             frame.pc++;
             return;
@@ -582,7 +583,7 @@ public final class NumericOpcodes {
                     case SUB -> x - y;
                     case DIV -> x / y;
                     case MOD -> x % y;
-                    case POW -> Math.pow(x, y);
+                    case POW -> ExponentialFunctions.pow(x, y);
                     default -> throw new IllegalArgumentException("Unexpected arithmetic opcode " + op);
                 });
             }

@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
+import com.caoccao.qjs4j.builtins.number.NumberPrototype;
+import com.caoccao.qjs4j.builtins.text.JoinBuilder;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
@@ -294,6 +296,45 @@ public final class IteratorPrototype {
         return method;
     }
 
+    /**
+     * Iterator.prototype.includes(searchElement [, skippedElements]) Tells whether a value comes after the given number
+     * of elements.
+     */
+    public static JSValue includes(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject iterator = requireObject(context, thisArg, "Iterator.prototype.includes");
+        if (iterator == null) {
+            return context.getPendingException();
+        }
+        JSValue skippedElements = JSValue.argumentOrUndefined(args, 1);
+        double skipped = 0;
+        if (!(skippedElements instanceof JSUndefined)) {
+            skipped = skippedElements instanceof JSNumber number ? number.value() : Double.NaN;
+            if (skipped != Math.rint(skipped)) {
+                context.throwTypeError("skippedElements argument must be undefined or an integer");
+            } else if (skipped < 0 || skipped > NumberPrototype.MAX_SAFE_INTEGER && !Double.isInfinite(skipped)) {
+                context.throwRangeError(JSCall.describeValue(skippedElements) + " must be positive");
+            }
+            if (context.hasPendingException()) {
+                JSIteratorHelper.closeAfterThrow(context, iterator);
+                return context.getPendingException();
+            }
+        }
+        JSIteratorHelper.IteratorRecord iterated = JSIteratorHelper.getIteratorDirect(context, iterator);
+        if (iterated == null) {
+            return context.getPendingException();
+        }
+        JSValue searchElement = JSValue.argumentOrUndefined(args, 0);
+        double index = 0;
+        while (iterated.advance(context)) {
+            if (index < skipped) {
+                index++;
+            } else if (JSTypeConversions.sameValueZero(iterated.value(), searchElement)) {
+                return iterated.close(context) ? JSBoolean.TRUE : context.getPendingException();
+            }
+        }
+        return context.hasPendingException() ? context.getPendingException() : JSBoolean.FALSE;
+    }
+
     private static boolean isIteratorInstance(JSContext context, JSObject object) {
         // OrdinaryHasInstance(%Iterator%, O); %Iterator%.prototype is non-writable and non-configurable.
         JSObject iteratorPrototypeObject = context.getIntrinsicPrototypeByName(JSIterator.NAME);
@@ -312,6 +353,49 @@ public final class IteratorPrototype {
         JSObject result = new JSIteratorResultObject(context, actualValue, doneValue);
         context.transferPrototype(result, JSObject.NAME);
         return result;
+    }
+
+    /**
+     * Iterator.prototype.join(separator) Concatenates the elements, as Array.prototype.join does.
+     */
+    public static JSValue join(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSObject iterator = requireObject(context, thisArg, "Iterator.prototype.join");
+        if (iterator == null) {
+            return context.getPendingException();
+        }
+        JSValue separatorValue = JSValue.argumentOrUndefined(args, 0);
+        JSString separator = separatorValue instanceof JSUndefined
+                ? JoinBuilder.COMMA
+                : JSTypeConversions.toString(context, separatorValue);
+        if (context.hasPendingException()) {
+            JSIteratorHelper.closeAfterThrow(context, iterator);
+            return context.getPendingException();
+        }
+        JSIteratorHelper.IteratorRecord iterated = JSIteratorHelper.getIteratorDirect(context, iterator);
+        if (iterated == null) {
+            return context.getPendingException();
+        }
+        JoinBuilder result = new JoinBuilder(context);
+        boolean first = true;
+        while (iterated.advance(context)) {
+            // As in V8, a result that is too long does not close the iterator.
+            if (!first && !result.append(separator)) {
+                return context.getPendingException();
+            }
+            first = false;
+            JSValue value = iterated.value();
+            if (!value.isNullOrUndefined()) {
+                JSString text = JSTypeConversions.toString(context, value);
+                if (context.hasPendingException()) {
+                    iterated.closeAfterThrow(context);
+                    return context.getPendingException();
+                }
+                if (!result.append(text)) {
+                    return context.getPendingException();
+                }
+            }
+        }
+        return context.hasPendingException() ? context.getPendingException() : result.finish();
     }
 
     /**

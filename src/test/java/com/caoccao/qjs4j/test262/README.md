@@ -9,37 +9,25 @@ runner allows qjs4j to validate its ECMAScript compliance against thousands of o
 
 ## Setup
 
-1. Clone the test262 repository alongside qjs4j:
+Clone the test262 repository alongside qjs4j, at `../test262` relative to the project root, and check out the revision
+that `test262-revision.txt` pins:
 
 ```bash
-cd ..
-git clone https://github.com/tc39/test262.git
-cd qjs4j
+git clone https://github.com/tc39/test262.git ../test262
+git -C ../test262 checkout "$(cat test262-revision.txt)"
 ```
 
-The test262 source code should be at `../test262` relative to the qjs4j project root.
+The runner refuses any other revision and a checkout with local changes, because a count of passed tests means something
+only for a known suite. Pass `-Ptest262AllowAnyRevision=true` to run against another one deliberately.
 
 ## Running Tests
 
-### Command Line Runner
-
-Run all test262 tests:
-
-```bash
-./gradlew test262
-```
-
-Run a quick subset of tests for validation:
-
-```bash
-./gradlew test262Quick
-```
-
-Run only language tests:
-
-```bash
-./gradlew test262Language
-```
+| Task | Tests |
+|---|---|
+| `./gradlew test262` | all tests |
+| `./gradlew test262Quick` | all but the slow ones: `RegExp`, `decodeURI`, `encodeURI` and `staging/sm/Date` |
+| `./gradlew test262LongRunning` | the slow ones that the quick subset leaves out |
+| `./gradlew test262Language` | all tests in `test/language` |
 
 Run a single test file (useful for profiling/hotspot analysis):
 
@@ -55,25 +43,18 @@ Override worker threads:
 
 ### JUnit Integration
 
-Run test262 tests via JUnit (runs a limited subset):
-
-```bash
-./gradlew test --tests "Test262Test"
-```
-
-Or run from your IDE by executing the `Test262Test` class.
+`Test262Test` offers the quick subset as dynamic JUnit tests, for a debugger in an IDE. Its factory is `@Disabled`, so
+neither `./gradlew test` nor a `--tests` filter runs it. Remove the annotation locally to use it.
 
 ## Configuration
 
-The test runner automatically skips tests for unsupported features:
+[Test262Config.java](Test262Config.java) decides what runs:
 
-- Intl (Internationalization API)
-- top-level-await
-- import.meta
-- hashbang
-- And other features not yet implemented
-
-See [Test262Config.java](Test262Config.java) for the complete list.
+- **Unsupported features**: tests that need one of them are skipped and counted as such. `source-phase-imports` is the
+  only one.
+- **Path patterns**: files that a task does not select are not discovered, so no count includes them. All tasks leave out
+  the `_FIXTURE.js` files, which are the modules that tests import.
+- **Limits**: the time for asynchronous tests and the number of worker threads.
 
 ## Components
 
@@ -95,25 +76,27 @@ The runner handles all test262 features:
 - **Negative tests**: Validates expected errors
 - **Harness files**: Loads assert.js, sta.js, and other helpers
 
+A file without flags runs twice, in sloppy and in strict mode, so there are more executions than files.
+
 ## Results
 
 After execution, you'll see:
 
 ```
-======================================================================
+========================================
 Test262 Results Summary
-======================================================================
+========================================
 Total tests:   1000
 Executed:      800
 Passed:        640 (80.0%)
 Failed:        150 (18.8%)
 Timeout:       10 (1.2%)
 Skipped:       200
-======================================================================
 ```
 
 Failed tests are listed with their error messages to help identify issues.
 
 ## Documentation
 
-For detailed implementation information, see [docs/migration/TEST262.md](../../docs/migration/TEST262.md).
+The design of the runner is described in
+[docs/migration/TEST262_PLAN.md](../../../../../../../docs/migration/TEST262_PLAN.md).

@@ -121,6 +121,7 @@ public final class JSPropertyKey {
     public static final JSPropertyKey SET = fromString(JSKeyword.SET);
     public static final JSPropertyKey SIGN_DISPLAY = fromString("signDisplay");
     public static final JSPropertyKey SIZE = fromString("size");
+    public static final JSPropertyKey SOURCE = fromString("source");
     public static final JSPropertyKey STACK = fromString("stack");
     public static final JSPropertyKey STATUS = fromString("status");
     public static final JSPropertyKey STYLE = fromString("style");
@@ -156,6 +157,7 @@ public final class JSPropertyKey {
     public static final JSPropertyKey USE_GROUPING = fromString("useGrouping");
     public static final JSPropertyKey VALUE = fromString("value");
     public static final JSPropertyKey VALUE_OF = fromString("valueOf");
+    public static final JSPropertyKey VALUES = fromString("values");
     public static final JSPropertyKey VARIANTS = fromString("variants");
     public static final JSPropertyKey WEEKDAY = fromString("weekday");
     public static final JSPropertyKey WEEKEND = fromString("weekend");

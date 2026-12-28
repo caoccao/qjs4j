@@ -241,10 +241,9 @@ public class JSArgumentsTest extends BaseJavetTest {
                 (function () { with ({ arguments: 1 }) { return '' + (() => arguments)(); } })()""", """
                 (() => typeof arguments)()""", """
                 (function () { return class extends (() => arguments.length ? Object : Array)() {}; })(1).name""");
-        moduleMode = true;
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 export {};
-                (() => typeof arguments)()""");
+                globalThis.result = (() => typeof arguments)();""");
     }
 
     @Test

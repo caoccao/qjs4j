@@ -26,11 +26,52 @@ final class ParameterEarlyErrors {
     private ParameterEarlyErrors() {
     }
 
-    private static void checkStrictBindingName(ParserContext parserContext, String name) {
+    /**
+     * Check the names of the parameters after a directive in the body has made the code strict. As in V8, a name that
+     * is short for a property is left out, and so is {@code eval} or {@code arguments} with a default value: the error
+     * is then that such parameters do not allow the directive.
+     */
+    private static void checkNamesForDirective(FunctionParams functionParams) {
+        List<Pattern> params = functionParams.params();
+        List<Expression> defaults = functionParams.defaults();
+        for (int i = 0; i < params.size(); i++) {
+            boolean hasDefault = defaults != null && i < defaults.size() && defaults.get(i) != null;
+            checkNamesForDirective(params.get(i), hasDefault);
+        }
+        if (functionParams.restParameter() != null) {
+            checkNamesForDirective(functionParams.restParameter().getArgument(), false);
+        }
+    }
+
+    private static void checkNamesForDirective(Pattern pattern, boolean hasDefault) {
+        if (pattern instanceof Identifier identifier) {
+            String name = identifier.getName();
+            if (!hasDefault || !JSKeyword.EVAL.equals(name) && !JSKeyword.ARGUMENTS.equals(name)) {
+                checkStrictBindingName(name);
+            }
+        } else if (pattern instanceof AssignmentPattern assignment) {
+            checkNamesForDirective(assignment.getLeft(), true);
+        } else if (pattern instanceof RestElement rest) {
+            checkNamesForDirective(rest.getArgument(), false);
+        } else if (pattern instanceof ArrayPattern array) {
+            for (Pattern element : array.getElements()) {
+                checkNamesForDirective(element, false);
+            }
+        } else if (pattern instanceof ObjectPattern object) {
+            for (ObjectPatternProperty property : object.getProperties()) {
+                if (!property.isShorthand()) {
+                    checkNamesForDirective(property.getValue(), false);
+                }
+            }
+            checkNamesForDirective(object.getRestElement(), false);
+        }
+    }
+
+    private static void checkStrictBindingName(String name) {
         if (JSKeyword.EVAL.equals(name) || JSKeyword.ARGUMENTS.equals(name)) {
             throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
         }
-        if (parserContext.isStrictReservedIdentifier(name)) {
+        if (ParserContext.isStrictReservedIdentifierName(name)) {
             throw new JSSyntaxErrorException("Unexpected strict mode reserved word");
         }
     }
@@ -55,14 +96,14 @@ final class ParameterEarlyErrors {
             throw new JSSyntaxErrorException("Illegal await-expression in formal parameters of async function");
         }
         boolean bodyHasUseStrict = body instanceof BlockStatement blockBody && blockBody.hasUseStrictDirective();
-        boolean strictParameters = parserContext.strictMode || bodyHasUseStrict;
-        Set<String> seen = new HashSet<>();
-        functionParams.forEachBoundName(name -> {
-            requireNewName(seen, name);
-            if (strictParameters && (JSKeyword.EVAL.equals(name) || JSKeyword.ARGUMENTS.equals(name))) {
-                throw new JSSyntaxErrorException("Unexpected eval or arguments in strict mode");
-            }
-        });
+        if (parserContext.strictMode) {
+            functionParams.forEachBoundName(ParameterEarlyErrors::checkStrictBindingName);
+        }
+        rejectDuplicates(functionParams);
+        if (bodyHasUseStrict && !parserContext.strictMode) {
+            // The directive reserves names that were not reserved when the parameters were read.
+            checkNamesForDirective(functionParams);
+        }
         if (bodyHasUseStrict && functionParams.hasNonSimpleParameters()) {
             throw new JSSyntaxErrorException(
                     "Illegal 'use strict' directive in function with non-simple parameter list");
@@ -86,9 +127,9 @@ final class ParameterEarlyErrors {
 
     static void validateStrict(ParserContext context, FunctionParams params, Identifier name) {
         if (name != null) {
-            checkStrictBindingName(context, name.getName());
+            checkStrictBindingName(name.getName());
         }
-        params.forEachBoundName(bound -> checkStrictBindingName(context, bound));
+        params.forEachBoundName(ParameterEarlyErrors::checkStrictBindingName);
         rejectDuplicates(params);
     }
 }

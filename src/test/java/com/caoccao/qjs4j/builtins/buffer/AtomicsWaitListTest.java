@@ -241,7 +241,8 @@ public class AtomicsWaitListTest extends BaseTest {
         });
         notifier.join();
         assertThat(notified).as("the notification waits for the registration").hasValue(1);
-        assertThat(registration.waitList().await(registration.waiter(), -1)).isEqualTo("ok");
+        assertThat(registration.waitList().await(registration.waiter(), -1, () -> {
+        })).isEqualTo("ok");
     }
 
     @Test

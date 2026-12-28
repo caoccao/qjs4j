@@ -55,6 +55,15 @@ public final class IntlNumberOptions {
                 JSNumber.of(maximum));
     }
 
+    /** Define the options that tell how numbers are rounded, which {@code resolvedOptions} has at the end. */
+    public static void defineRounding(JSObject options, int increment, String mode, String priority,
+            String trailingZeroDisplay) {
+        options.createDataProperty(JSPropertyKey.ROUNDING_INCREMENT, JSNumber.of(increment));
+        options.createDataProperty(JSPropertyKey.ROUNDING_MODE, new JSString(mode));
+        options.createDataProperty(JSPropertyKey.ROUNDING_PRIORITY, new JSString(priority));
+        options.createDataProperty(JSPropertyKey.TRAILING_ZERO_DISPLAY, new JSString(trailingZeroDisplay));
+    }
+
     /**
      * SetNumberFormatDigitOptions (ECMA-402 16.1.3): how a number is rounded and which digits are shown. The digit
      * options are read together, and converted only when they are used.
@@ -140,14 +149,17 @@ public final class IntlNumberOptions {
         return options.choice(JSPropertyKey.NOTATION, "standard", NOTATION_VALUES);
     }
 
-    record DigitRange(Integer minimum, Integer maximum) {
+    /** The least and the greatest number of digits; null when the other kind of digits is used. */
+    public record DigitRange(Integer minimum, Integer maximum) {
     }
 
-    record NumberDigits(int minimumIntegerDigits, DigitRange fraction, boolean usesSignificant, DigitRange significant,
-            RoundingOptions rounding) {
+    /** All settings for the digits of numbers. */
+    public record NumberDigits(int minimumIntegerDigits, DigitRange fraction, boolean usesSignificant,
+            DigitRange significant, RoundingOptions rounding) {
     }
 
-    record RoundingOptions(int roundingIncrement, String roundingMode, String roundingPriority,
+    /** The options for rounding, as {@code resolvedOptions} has them. */
+    public record RoundingOptions(int roundingIncrement, String roundingMode, String roundingPriority,
             String trailingZeroDisplay) {
     }
 }

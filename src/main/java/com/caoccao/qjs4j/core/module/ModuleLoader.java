@@ -24,7 +24,6 @@ import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPromise;
-import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
@@ -52,12 +51,14 @@ public final class ModuleLoader {
     private static final String JSON_SUFFIX = ".json";
     private final JSContext context;
     private final ModuleEvaluator evaluator;
-    private final Map<String, JSObject> importMetaObjects = new HashMap<>();
+    /** The promise that the host got for the last module it evaluated that waited for a top-level await. */
+    private JSPromise hostCompletion;
+    /** By name, what the last module of that name has, or the next one will have. */
+    private final Map<String, ImportMeta> importMetas = new HashMap<>();
     /** Modules whose code the host has ended. The jobs that are left can still complete one with a top-level await. */
     private final Set<SourceTextModule> interrupted = new HashSet<>();
     private final ModuleLinker linker;
-    /** The modules by key, with that of the kind of payload for those that are not JavaScript. */
-    private final Map<String, ModuleRecord> modules = new HashMap<>();
+    private final Map<ModuleKey, ModuleRecord> modules = new HashMap<>();
     /** The modules that cannot complete, as {@link #findUnfinished} has found when the last import began. */
     private Set<SourceTextModule> unfinished = Set.of();
 
@@ -79,7 +80,8 @@ public final class ModuleLoader {
         modules.clear();
         interrupted.clear();
         unfinished = Set.of();
-        importMetaObjects.clear();
+        importMetas.clear();
+        hostCompletion = null;
     }
 
     /** Compile a module that another names, whose errors are JavaScript errors in its own source. */
@@ -100,18 +102,27 @@ public final class ModuleLoader {
         return new JSException(error);
     }
 
-    public JSObject createImportMetaObject(String filename) {
-        String cacheKey = filename != null ? filename : "";
-        JSObject importMetaObject = importMetaObjects.get(cacheKey);
-        if (importMetaObject == null) {
-            importMetaObject = new JSObject(context);
-            importMetaObject.setPrototype(null);
-            if (filename != null && !filename.isEmpty() && !filename.startsWith("<")) {
-                importMetaObject.set(JSPropertyKey.fromString("url"), new JSString(filename));
-            }
-            importMetaObjects.put(cacheKey, importMetaObject);
+    /** The {@code import.meta} of a module that has just been compiled: what the host has prepared, or a new one. */
+    ImportMeta createImportMeta(String filename) {
+        ImportMeta importMeta = getImportMeta(filename);
+        if (!importMeta.acquire()) {
+            importMeta = new ImportMeta(context, filename);
+            importMeta.acquire();
+            importMetas.put(getImportMetaKey(filename), importMeta);
         }
-        return importMetaObject;
+        return importMeta;
+    }
+
+    /**
+     * The {@code import.meta} object of the last module that was loaded under a name. Before there is one, the object
+     * that the next module of the name will have, for the host to add properties to.
+     *
+     * @param filename
+     *            the name of the module, or null for one without a name
+     * @return the object
+     */
+    public JSObject createImportMetaObject(String filename) {
+        return getImportMeta(filename).getObject();
     }
 
     /**
@@ -137,7 +148,8 @@ public final class ModuleLoader {
         findUnfinished();
         boolean named = filename != null && !filename.isEmpty() && !filename.startsWith("<");
         String key = named ? resolveHostName(filename) : filename;
-        ModuleRecord previous = find(key);
+        ModuleKey moduleKey = ModuleKey.ofJavaScript(key);
+        ModuleRecord previous = find(moduleKey);
         SourceTextModule module = previous instanceof SourceTextModule known && known.source.equals(source)
                 && known.entries.hasExportDeclaration() && known.getRoot().getError() == null
                         ? known
@@ -148,7 +160,7 @@ public final class ModuleLoader {
         }
         module.requestedByHost = true;
         if (named) {
-            modules.put(key, module);
+            modules.put(moduleKey, module);
         }
         try {
             load(module);
@@ -157,14 +169,18 @@ public final class ModuleLoader {
             runJobs.run();
         } finally {
             boolean failed = module.status == SourceTextModule.Status.UNLINKED || module.getRoot().getError() != null;
-            if (failed && modules.remove(key, module) && previous != null && previous != module) {
-                modules.put(key, previous);
+            if (failed && modules.remove(moduleKey, module) && previous != null && previous != module) {
+                modules.put(moduleKey, previous);
             }
         }
         if (module.getRoot().getError() != null) {
             throw new JSException(module.getRoot().getError());
         }
-        return module.getRoot().isEvaluated() ? module.getCompletionValue() : module.getCompletion();
+        if (module.getRoot().isEvaluated()) {
+            return module.getCompletionValue();
+        }
+        hostCompletion = module.getCompletion();
+        return hostCompletion;
     }
 
     /** Evaluate a module whose deferred namespace is used. */
@@ -175,8 +191,8 @@ public final class ModuleLoader {
     /**
      * The module of a key that an import can be of, or null. One that cannot complete is not: the import loads it anew.
      */
-    private ModuleRecord find(String cacheKey) {
-        ModuleRecord module = modules.get(cacheKey);
+    private ModuleRecord find(ModuleKey key) {
+        ModuleRecord module = modules.get(key);
         return module instanceof SourceTextModule sourceModule
                 && (unfinished.contains(sourceModule) || unfinished.contains(sourceModule.getRoot())) ? null : module;
     }
@@ -216,6 +232,10 @@ public final class ModuleLoader {
             interrupted.clear();
             unfinished = Set.of();
         }
+    }
+
+    private ImportMeta getImportMeta(String filename) {
+        return importMetas.computeIfAbsent(getImportMetaKey(filename), key -> new ImportMeta(context, filename));
     }
 
     /**
@@ -266,8 +286,8 @@ public final class ModuleLoader {
         if (key == null) {
             throw createException(context.throwTypeError("Cannot find module '" + specifier + "'"));
         }
-        if (promise == null && !interrupted.isEmpty()
-                && (context.getVirtualMachine().getCurrentFrame() == null || isWaiting(modules.get(key)))) {
+        if (promise == null && !interrupted.isEmpty() && (context.getVirtualMachine().getCurrentFrame() == null
+                || isWaiting(modules.get(ModuleKey.ofJavaScript(key))))) {
             // The jobs that are left can complete a module that the host has interrupted.
             context.processMicrotasks();
         }
@@ -306,6 +326,18 @@ public final class ModuleLoader {
         }
         settleWhenComplete(promise, pending, namespace);
         return null;
+    }
+
+    /**
+     * Whether what {@link #evaluate} has returned last is the promise of a module that waits for a top-level await. The
+     * value of a module's last statement can be a promise as well, which says nothing about the module.
+     *
+     * @param result
+     *            the result of the evaluation
+     * @return true when the promise settles with the module
+     */
+    public boolean isCompletion(JSValue result) {
+        return result != null && result == hostCompletion;
     }
 
     /**
@@ -387,32 +419,27 @@ public final class ModuleLoader {
      *             when the module cannot be read, or is JSON and not imported as such
      */
     private ModuleRecord read(String key, Map<String, String> attributes) throws UnreadableModuleException {
-        String type = attributes.get("type");
-        boolean json = "json".equals(type);
-        if (key.endsWith(JSON_SUFFIX) && !json && !"text".equals(type) && !"bytes".equals(type)) {
+        Payload payload = Payload.of(attributes.get("type"));
+        if (payload == Payload.JAVASCRIPT && key.endsWith(JSON_SUFFIX)) {
             throw new UnreadableModuleException("Import attribute type must be 'json'");
         }
-        String cacheKey = getCacheKey(key, json || "text".equals(type) || "bytes".equals(type) ? type : null);
-        ModuleRecord module = find(cacheKey);
+        ModuleKey moduleKey = new ModuleKey(key, payload);
+        ModuleRecord module = find(moduleKey);
         if (module == null) {
-            if ("bytes".equals(type)) {
-                byte[] bytes = readBytes(key);
-                JSArrayBuffer buffer = new JSArrayBuffer(context, bytes);
-                context.transferPrototype(buffer, JSArrayBuffer.NAME);
-                buffer.setImmutable(true);
-                module = new SyntheticModule(context, key, "Bytes",
-                        context.createJSUint8Array(buffer, 0, bytes.length));
-            } else {
-                String text = readText(key);
-                if ("text".equals(type)) {
-                    module = new SyntheticModule(context, key, "Text", new JSString(text));
-                } else if (json) {
-                    module = new SyntheticModule(context, key, "JSON", parseJson(text));
-                } else {
-                    module = compile(key, text);
+            module = switch (payload) {
+                case BYTES -> {
+                    byte[] bytes = readBytes(key);
+                    JSArrayBuffer buffer = new JSArrayBuffer(context, bytes);
+                    context.transferPrototype(buffer, JSArrayBuffer.NAME);
+                    buffer.setImmutable(true);
+                    yield new SyntheticModule(context, key, "Bytes",
+                            context.createJSUint8Array(buffer, 0, bytes.length));
                 }
-            }
-            modules.put(cacheKey, module);
+                case JAVASCRIPT -> compile(key, readText(key));
+                case JSON -> new SyntheticModule(context, key, "JSON", parseJson(readText(key)));
+                case TEXT -> new SyntheticModule(context, key, "Text", new JSString(readText(key)));
+            };
+            modules.put(moduleKey, module);
         }
         return module;
     }
@@ -454,7 +481,7 @@ public final class ModuleLoader {
 
     /** The key of source that the host evaluates under a name, by which imports find it. */
     private String resolveHostName(String filename) {
-        if (modules.containsKey(filename)) {
+        if (modules.containsKey(ModuleKey.ofJavaScript(filename))) {
             // Keys are opaque: a virtual one can have forward slashes on Windows, or not be a path at all.
             return filename;
         }
@@ -498,14 +525,43 @@ public final class ModuleLoader {
         }
     }
 
-    /** The key of the payload that a module is made of: the same file can be imported as several kinds. */
-    private static String getCacheKey(String key, String type) {
-        return type == null ? key : key + "\u0000type=" + type;
+    private static String getImportMetaKey(String filename) {
+        return filename == null ? "" : filename;
     }
 
     private static boolean isWaiting(ModuleRecord module) {
         return module instanceof SourceTextModule sourceModule && sourceModule.hasBegun()
                 && !sourceModule.getRoot().isEvaluated();
+    }
+
+    /**
+     * What a module is found by. The same file can be imported as several kinds of payload, and the name is one that
+     * the host has chosen, so it can be any string.
+     */
+    private record ModuleKey(String name, Payload payload) {
+        static ModuleKey ofJavaScript(String name) {
+            return new ModuleKey(name, Payload.JAVASCRIPT);
+        }
+    }
+
+    /** What the text or the bytes of a module are. */
+    private enum Payload {
+        BYTES,
+        JAVASCRIPT,
+        JSON,
+        TEXT;
+
+        static Payload of(String type) {
+            if (type == null) {
+                return JAVASCRIPT;
+            }
+            return switch (type) {
+                case "bytes" -> BYTES;
+                case "json" -> JSON;
+                case "text" -> TEXT;
+                default -> JAVASCRIPT;
+            };
+        }
     }
 
     /** A module cannot be read, for a reason that the message tells. */

@@ -41,7 +41,8 @@ import java.util.function.Consumer;
  * <p>
  * The script's own name and any trailing arguments are exposed to the script as {@code globalThis.scriptArgs}. An
  * uncaught error, or a promise rejection that nothing handled by the time every job has run, is reported on standard
- * error and exits with status 1.
+ * error and exits with status 1. A module that still waits for a top-level await when nothing is left to run exits with
+ * status 13, as in Node.
  */
 public final class QuickJSInterpreter {
     /**
@@ -50,6 +51,10 @@ public final class QuickJSInterpreter {
      */
     private static final long CLI_THREAD_STACK_SIZE = 256L * 1024 * 1024;
     private static final int EXIT_FAILURE = 1;
+    /**
+     * A module still waits for a top-level await although nothing is left to run. Node has the same status for it.
+     */
+    private static final int EXIT_UNSETTLED_AWAIT = 13;
     private static final int EXIT_USAGE = 2;
 
     /**
@@ -218,15 +223,19 @@ public final class QuickJSInterpreter {
             });
             // The filename is passed through: without it, stack traces have no source name and
             // module detection never triggers.
-            host.eval(source, sourceName, moduleMode);
+            JSPromise completion = host.eval(source, sourceName, moduleMode);
             // Host jobs, then promise reactions: the original code called only runtime.runJobs(),
             // which never settled a promise — it happened to work because eval() drains microtasks
             // internally. Then the timers, each turn followed by its jobs. A rejection still unhandled
             // when a turn ends is reported then, as node does, rather than after every timer has run.
             host.runJobs();
             if (reportUnhandledRejections(unhandledRejections)
-                    || !host.runTimers(() -> !reportUnhandledRejections(unhandledRejections))) {
+                    || !host.runUntilSettled(completion, () -> !reportUnhandledRejections(unhandledRejections))) {
                 return EXIT_FAILURE;
+            }
+            if (completion != null && completion.getState() == JSPromise.PromiseState.PENDING) {
+                System.err.println("qjs4j: Warning: Detected unsettled top-level await in " + sourceName);
+                return EXIT_UNSETTLED_AWAIT;
             }
             return 0;
         } catch (JSException e) {

@@ -18,15 +18,17 @@ package com.caoccao.qjs4j.builtins.buffer;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -40,28 +42,35 @@ import java.util.logging.Logger;
  * (runtime), not shared globally across the JVM.
  */
 public final class AtomicsObject implements AutoCloseable {
+    private static final double NANOS_PER_MILLISECOND = 1_000_000;
     /**
-     * How long {@link #close()} waits for the {@code waitAsync} executor to stop.
+     * The timeout of a wait that only a notification ends.
      */
-    private static final long WAIT_EXECUTOR_SHUTDOWN_TIMEOUT_MS = 5_000L;
+    private static final long NO_TIMEOUT = -1;
     /**
-     * In-flight {@code Atomics.waitAsync} operations, grouped by the runtime that started them, so closing a runtime
-     * can end its own waits and no others. The map holds runtimes weakly: a shared {@code AtomicsObject} outlives any
-     * one member of its agent cluster.
+     * How long an idle timer thread stays.
      */
-    private final Map<JSRuntime, Set<AsyncWaitRegistration>> asyncWaits = Collections
-            .synchronizedMap(new WeakHashMap<>());
+    private static final long TIMER_KEEP_ALIVE_SECONDS = 60;
+    /**
+     * How long {@link #close()} waits for the timer thread to stop.
+     */
+    private static final long TIMER_SHUTDOWN_TIMEOUT_MS = 5_000L;
+    /**
+     * The {@code Atomics.waitAsync} operations in flight, of all runtimes that share this object. Each knows the
+     * context whose script started it, so closing a context or a runtime can end its own waits and no others.
+     */
+    private final Set<AsyncWait> asyncWaits = ConcurrentHashMap.newKeySet();
     // Atomic access to the backing byte[] goes through ByteArrayAtomics, which keeps the lock-free
     // VarHandle path where the JDK offers it and falls back to a striped lock where it does not.
     // Calling byteArrayViewVarHandle directly from here would break every 16-, 32- and 64-bit
     // Atomics operation on JDK 25, where those view handles support no atomic mode.
-    // Shared thread pool for Atomics.waitAsync() — reuses threads instead of creating one per call.
-    // Cached pool: idle threads are terminated after 60s, new threads created on demand.
-    private final ExecutorService waitAsyncExecutor = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "qjs4j-atomics-waitAsync");
-        t.setDaemon(true);
-        return t;
-    });
+    private volatile boolean closed;
+    /**
+     * Ends the {@code Atomics.waitAsync} operations whose timeout has passed. A wait needs no thread of its own: it is
+     * a node in the queue of its location, which a notification, this timer or a cancellation takes out. The one thread
+     * starts with the first finite timeout.
+     */
+    private final ScheduledThreadPoolExecutor timer;
     /**
      * Wait lists, keyed by the identity of the data block and then by the byte offset within it.
      * <p>
@@ -72,6 +81,18 @@ public final class AtomicsObject implements AutoCloseable {
      * so a collected buffer takes its wait lists with it.
      */
     private final Map<byte[], Map<Integer, WaitList>> waitLists = Collections.synchronizedMap(new WeakHashMap<>());
+
+    public AtomicsObject() {
+        timer = new ScheduledThreadPoolExecutor(1, task -> {
+            Thread thread = new Thread(task, "qjs4j-atomics-timer");
+            thread.setDaemon(true);
+            return thread;
+        });
+        timer.setKeepAliveTime(TIMER_KEEP_ALIVE_SECONDS, TimeUnit.SECONDS);
+        timer.allowCoreThreadTimeOut(true);
+        // A wait that was notified leaves nothing behind, however long its timeout was.
+        timer.setRemoveOnCancelPolicy(true);
+    }
 
     /**
      * Atomics.add(typedArray, index, value) ES2017 24.4.3 Atomically adds value to the element at index and returns the
@@ -89,63 +110,64 @@ public final class AtomicsObject implements AutoCloseable {
     }
 
     /**
+     * End the {@code Atomics.waitAsync} operations that a context started.
+     * <p>
+     * Called from {@link JSContext#close()}. The promises cannot settle in a closed context, and a waiter that stayed
+     * in the queue of a location would take a notification that another context is waiting for. Once this returns, no
+     * wait of the context enqueues a job any more.
+     *
+     * @param context
+     *            the closing context
+     * @return how many waits were cancelled
+     */
+    public int cancelAsyncWaits(JSContext context) {
+        return cancelAsyncWaits(wait -> wait.context == context);
+    }
+
+    /**
      * End every {@code Atomics.waitAsync} a runtime started, without touching any other runtime's.
      * <p>
-     * Called from {@link JSRuntime#close()}. A cancelled wait settles as {@code "timed-out"} if its promise is still
-     * worth settling, and is dropped otherwise, so an infinite wait does not pin a daemon thread, a promise and a
-     * closed context for the life of the process.
+     * Called from {@link JSRuntime#close()}. The promises of cancelled waits stay pending: the contexts that they
+     * belong to are about to close.
      *
      * @param runtime
      *            the closing runtime
      * @return how many waits were cancelled
      */
     public int cancelAsyncWaits(JSRuntime runtime) {
-        Set<AsyncWaitRegistration> registrations = asyncWaits.remove(runtime);
-        if (registrations == null) {
-            return 0;
+        return cancelAsyncWaits(wait -> wait.context.getRuntime() == runtime);
+    }
+
+    private int cancelAsyncWaits(Predicate<AsyncWait> filter) {
+        int count = 0;
+        for (AsyncWait wait : asyncWaits) {
+            if (filter.test(wait) && endAsyncWait(wait, WaitList.Waiter.State.CANCELLED)) {
+                count++;
+            }
         }
-        List<AsyncWaitRegistration> snapshot;
-        synchronized (registrations) {
-            snapshot = new ArrayList<>(registrations);
-        }
-        for (AsyncWaitRegistration registration : snapshot) {
-            registration.cancel();
-        }
-        return snapshot.size();
+        return count;
     }
 
     /**
-     * Release this object's own resources: cancel every wait it is holding and stop its executor.
+     * Release this object's own resources: cancel every wait it is holding and stop its timer.
      * <p>
-     * Deliberately <em>not</em> called by {@link JSRuntime#close()}, which cancels only its own waits: an
-     * {@code AtomicsObject} can be shared by a whole agent cluster through
-     * {@link JSRuntimeOptions#setAtomicsObject(AtomicsObject)}, so the first runtime to close is not entitled to shut
-     * it down. An embedder that owns one exclusively calls this.
+     * {@link JSRuntime#close()} calls this only for an object that the runtime made for itself. One that was injected
+     * through {@link JSRuntimeOptions#setAtomicsObject(AtomicsObject)} can be shared by a whole agent cluster, so the
+     * first runtime to close is not entitled to shut it down: the embedder that owns it calls this.
      */
     @Override
     public void close() {
-        List<Set<AsyncWaitRegistration>> allRegistrations;
-        synchronized (asyncWaits) {
-            allRegistrations = new ArrayList<>(asyncWaits.values());
-            asyncWaits.clear();
-        }
-        for (Set<AsyncWaitRegistration> registrations : allRegistrations) {
-            List<AsyncWaitRegistration> snapshot;
-            synchronized (registrations) {
-                snapshot = new ArrayList<>(registrations);
-            }
-            for (AsyncWaitRegistration registration : snapshot) {
-                registration.cancel();
-            }
-        }
-        waitAsyncExecutor.shutdownNow();
-        // Every waiter has been cancelled, so the tasks unwind immediately; waiting makes close a
-        // point after which the object holds no thread, rather than a request that it stop soon.
+        // From here on, a waitAsync that has just joined a queue ends itself.
+        closed = true;
+        cancelAsyncWaits(wait -> true);
+        timer.shutdownNow();
+        // The timer runs nothing that blocks; waiting makes close a point after which the object
+        // holds no thread, rather than a request that it stop soon.
         try {
-            if (!waitAsyncExecutor.awaitTermination(WAIT_EXECUTOR_SHUTDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
-                // The threads are daemons, so a wait that will not unwind cannot outlive the JVM.
+            if (!timer.awaitTermination(TIMER_SHUTDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                // The thread is a daemon, so it cannot outlive the JVM.
                 Logger.getLogger(AtomicsObject.class.getName()).log(Level.WARNING,
-                        "Atomics waitAsync executor did not stop within " + WAIT_EXECUTOR_SHUTDOWN_TIMEOUT_MS + " ms");
+                        "The Atomics timer did not stop within " + TIMER_SHUTDOWN_TIMEOUT_MS + " ms");
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -160,48 +182,21 @@ public final class AtomicsObject implements AutoCloseable {
         return AtomicOperation.COMPARE_EXCHANGE.apply(context, args);
     }
 
-    private JSValue enqueueWait(JSContext context, WaitRegistration waitRegistration, long timeoutMillis) {
-        JSPromise promise = context.createJSPromise();
-        JSObject result = context.createJSObject();
-        result.set(JSPropertyKey.ASYNC, JSBoolean.TRUE);
-        result.set(JSPropertyKey.VALUE, promise);
-        JSRuntime owningRuntime = context.getRuntime();
-        AsyncWaitRegistration registration = new AsyncWaitRegistration(waitRegistration.waitList(),
-                waitRegistration.waiter());
-        Set<AsyncWaitRegistration> registrations = asyncWaits.computeIfAbsent(owningRuntime,
-                key -> Collections.synchronizedSet(new LinkedHashSet<>()));
-        registrations.add(registration);
-        try {
-            waitAsyncExecutor.execute(() -> {
-                String waitResult;
-                try {
-                    waitResult = waitRegistration.waitList().await(waitRegistration.waiter(), timeoutMillis);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    waitResult = "timed-out";
-                } finally {
-                    registrations.remove(registration);
-                    releaseWaitList(waitRegistration);
-                }
-                // A wait cancelled because its runtime closed must not touch that runtime's
-                // promise: the context it belongs to is gone.
-                if (!registration.isCancelled()) {
-                    // EnqueueResolveInAgentJob: the promise is settled by a job on the context's own
-                    // thread, never here. Enqueueing is the one cross-thread operation the engine
-                    // supports, so the promise needs no lock of its own.
-                    // Closing the context clears its queue, so a job enqueued for a closing runtime
-                    // is dropped rather than run.
-                    String settledResult = waitResult;
-                    context.enqueueMicrotask(() -> promise.fulfill(new JSString(settledResult)));
-                }
-            });
-        } catch (RejectedExecutionException e) {
-            registrations.remove(registration);
-            waitRegistration.waitList().cancel(waitRegistration.waiter());
-            releaseWaitList(waitRegistration);
-            promise.fulfill(new JSString("timed-out"));
-        }
-        return result;
+    /**
+     * Take a wait that nothing has notified out of its queue.
+     *
+     * @param wait
+     *            the wait
+     * @param state
+     *            what ends it: its timeout, which settles the promise, or a cancellation, which does not
+     * @return false when the wait had ended already
+     */
+    private boolean endAsyncWait(AsyncWait wait, WaitList.Waiter.State state) {
+        WaitRegistration registration = wait.registration;
+        boolean ended = registration.waitList().end(registration.waiter(), state);
+        releaseWaitList(registration);
+        forgetAsyncWait(wait);
+        return ended;
     }
 
     /**
@@ -226,6 +221,14 @@ public final class AtomicsObject implements AutoCloseable {
         return byOffset == null ? null : byOffset.get(AtomicOperation.byteOffset(typedArray, index));
     }
 
+    private void forgetAsyncWait(AsyncWait wait) {
+        asyncWaits.remove(wait);
+        Future<?> timeout = wait.timeout;
+        if (timeout != null) {
+            timeout.cancel(false);
+        }
+    }
+
     /**
      * How many {@code Atomics.waitAsync} operations a runtime still has in flight.
      *
@@ -234,13 +237,7 @@ public final class AtomicsObject implements AutoCloseable {
      * @return the count
      */
     public int getPendingAsyncWaitCount(JSRuntime runtime) {
-        Set<AsyncWaitRegistration> registrations = asyncWaits.get(runtime);
-        if (registrations == null) {
-            return 0;
-        }
-        synchronized (registrations) {
-            return registrations.size();
-        }
+        return (int) asyncWaits.stream().filter(wait -> wait.context.getRuntime() == runtime).count();
     }
 
     /**
@@ -255,6 +252,18 @@ public final class AtomicsObject implements AutoCloseable {
     int getWaiterCount(JSTypedArray typedArray, long index) {
         WaitList waitList = findWaitList(typedArray, index);
         return waitList == null ? 0 : waitList.size();
+    }
+
+    /**
+     * Whether a runtime has an {@code Atomics.waitAsync} in flight that ends by itself, as it has a timeout. For a host
+     * that has nothing else left to run and would exit.
+     *
+     * @param runtime
+     *            the runtime
+     * @return true when one of its promises is about to settle
+     */
+    public boolean hasTimedAsyncWait(JSRuntime runtime) {
+        return asyncWaits.stream().anyMatch(wait -> wait.timeout != null && wait.context.getRuntime() == runtime);
     }
 
     /**
@@ -284,12 +293,12 @@ public final class AtomicsObject implements AutoCloseable {
     }
 
     /**
-     * Whether the {@code waitAsync} executor has stopped.
+     * Whether the timer of {@code Atomics.waitAsync} has stopped.
      *
-     * @return true when no wait thread remains
+     * @return true when this object has been closed and no thread of it remains
      */
     public boolean isWaitExecutorTerminated() {
-        return waitAsyncExecutor.isTerminated();
+        return timer.isTerminated();
     }
 
     /**
@@ -331,6 +340,8 @@ public final class AtomicsObject implements AutoCloseable {
             }
 
             int notified = waitList.notifyWaiters(count);
+            releaseWaitList(new WaitRegistration(waitList, null, AtomicOperation.requireAtomicArray(typedArray, index),
+                    AtomicOperation.byteOffset(typedArray, index)));
             return JSNumber.of(notified);
         } catch (JSErrorException e) {
             return context.throwError(e);
@@ -383,12 +394,17 @@ public final class AtomicsObject implements AutoCloseable {
      * @return the caller's registration, or {@code null} when the condition does not hold
      */
     WaitRegistration registerWaiter(JSTypedArray typedArray, long index, BooleanSupplier condition) {
+        return registerWaiter(typedArray, index, condition, null);
+    }
+
+    private WaitRegistration registerWaiter(JSTypedArray typedArray, long index, BooleanSupplier condition,
+            AsyncWait asyncWait) {
         byte[] block = AtomicOperation.requireAtomicArray(typedArray, index);
         int offset = AtomicOperation.byteOffset(typedArray, index);
         while (true) {
             Map<Integer, WaitList> byOffset = waitLists.computeIfAbsent(block, key -> new ConcurrentHashMap<>());
             WaitList waitList = byOffset.computeIfAbsent(offset, key -> new WaitList());
-            WaitList.Waiter waiter = waitList.registerIf(condition);
+            WaitList.Waiter waiter = waitList.registerIf(condition, asyncWait);
             WaitRegistration registration = new WaitRegistration(waitList, waiter, block, offset);
             if (waiter != null) {
                 return registration;
@@ -446,6 +462,40 @@ public final class AtomicsObject implements AutoCloseable {
     }
 
     /**
+     * Start waiting without blocking.
+     * <p>
+     * The result and its promise exist before the wait can be seen, so nothing that fails afterwards leaves a waiter
+     * behind that takes notifications.
+     */
+    private JSValue waitAsync(JSContext context, JSTypedArray typedArray, long index, BooleanSupplier isExpected,
+            long timeoutNanos) {
+        JSPromise promise = context.createJSPromise();
+        JSObject result = createWaitAsyncResult(context, true, promise);
+        AsyncWait wait = new AsyncWait(context, promise, this::forgetAsyncWait);
+        WaitRegistration registration = registerWaiter(typedArray, index, isExpected, wait);
+        if (registration == null) {
+            return createWaitAsyncResult(context, false, new JSString("not-equal"));
+        }
+        wait.registration = registration;
+        asyncWaits.add(wait);
+        try {
+            if (timeoutNanos != NO_TIMEOUT) {
+                wait.timeout = timer.schedule(() -> endAsyncWait(wait, WaitList.Waiter.State.TIMED_OUT), timeoutNanos,
+                        TimeUnit.NANOSECONDS);
+            }
+        } catch (RejectedExecutionException e) {
+            // Closed: the check below ends the wait.
+        }
+        if (closed) {
+            endAsyncWait(wait, WaitList.Waiter.State.TIMED_OUT);
+        } else if (!registration.waitList().isWaiting(registration.waiter())) {
+            // Another agent's notification came before the wait was recorded here.
+            forgetAsyncWait(wait);
+        }
+        return result;
+    }
+
+    /**
      * Atomics.waitAsync(typedArray, index, value, timeout) ES2024 Proposal Async version of wait that returns a result
      * object with async property. Returns {async: false, value: "not-equal"} if value doesn't match, or {async: true,
      * value: Promise} if waiting.
@@ -476,7 +526,7 @@ public final class AtomicsObject implements AutoCloseable {
             }
             // Converting the timeout can run script that changes the element, so the element is read afterwards.
             // An agent that must not wait gets its error whatever the element is.
-            double timeoutDouble = getAtomicsWaitTimeout(context, args, 3);
+            long timeoutNanos = getAtomicsWaitTimeout(context, args, 3);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
@@ -489,26 +539,27 @@ public final class AtomicsObject implements AutoCloseable {
             BooleanSupplier isExpected = () -> expected == (int32
                     ? ByteArrayAtomics.getVolatileInt(bytes, offset)
                     : ByteArrayAtomics.getVolatileLong(bytes, offset));
-            WaitRegistration registration = timeoutDouble > 0 ? registerWaiter(typedArray, index, isExpected) : null;
-            if (registration == null) {
-                String result = timeoutDouble > 0 || !isExpected.getAsBoolean() ? "not-equal" : "timed-out";
-                return async ? createWaitAsyncSyncResult(context, result) : new JSString(result);
+            if (timeoutNanos == 0) {
+                JSString result = new JSString(isExpected.getAsBoolean() ? "timed-out" : "not-equal");
+                return async ? createWaitAsyncResult(context, false, result) : result;
             }
-
-            long timeout = Double.isInfinite(timeoutDouble) ? -1L : (long) timeoutDouble;
             if (async) {
-                return enqueueWait(context, registration, timeout);
+                return waitAsync(context, typedArray, index, isExpected, timeoutNanos);
             }
-            String result;
+            WaitRegistration registration = registerWaiter(typedArray, index, isExpected);
+            if (registration == null) {
+                return new JSString("not-equal");
+            }
             try {
-                result = registration.waitList().await(registration.waiter(), timeout);
+                return new JSString(registration.waitList().await(registration.waiter(), timeoutNanos,
+                        context.getVirtualMachine()::checkExecutionInterrupt));
             } finally {
                 releaseWaitList(registration);
             }
-            return new JSString(result);
         } catch (InterruptedException e) {
+            // The host has interrupted the thread, which is no timeout: it wants the evaluation to end.
             Thread.currentThread().interrupt();
-            return new JSString("timed-out");
+            throw new JSTerminationException("execution interrupted");
         } catch (JSErrorException e) {
             return context.throwError(e);
         }
@@ -521,112 +572,160 @@ public final class AtomicsObject implements AutoCloseable {
         return AtomicOperation.XOR.apply(context, args);
     }
 
-    private static JSObject createWaitAsyncSyncResult(JSContext context, String value) {
+    private static JSObject createWaitAsyncResult(JSContext context, boolean async, JSValue value) {
         JSObject result = context.createJSObject();
-        result.set(JSPropertyKey.ASYNC, JSBoolean.FALSE);
-        result.set(JSPropertyKey.VALUE, new JSString(value));
+        result.createDataProperty(JSPropertyKey.ASYNC, JSBoolean.valueOf(async));
+        result.createDataProperty(JSPropertyKey.VALUE, value);
         return result;
     }
 
-    private static double getAtomicsWaitTimeout(JSContext context, JSValue[] args, int timeoutArgIndex) {
-        JSValue timeoutValue = args.length > timeoutArgIndex ? args[timeoutArgIndex] : JSUndefined.INSTANCE;
-        double timeoutNumber = JSTypeConversions.toDouble(context, timeoutValue);
-        if (Double.isNaN(timeoutNumber)) {
-            return Double.POSITIVE_INFINITY;
-        }
-        return Math.max(timeoutNumber, 0.0);
+    /**
+     * The timeout in nanoseconds, or {@link #NO_TIMEOUT}. As in V8, a fraction of a nanosecond is dropped, so that a
+     * shorter timeout is none at all, and one of more than 292 years never ends.
+     */
+    private static long getAtomicsWaitTimeout(JSContext context, JSValue[] args, int timeoutArgIndex) {
+        double nanos = JSTypeConversions.toDouble(context, JSValue.argumentOrUndefined(args, timeoutArgIndex))
+                * NANOS_PER_MILLISECOND;
+        return Double.isNaN(nanos) || nanos >= Long.MAX_VALUE ? NO_TIMEOUT : (long) Math.max(nanos, 0);
     }
 
     /**
-     * An {@code Atomics.waitAsync} in flight, owned by the runtime whose script started it.
-     * <p>
-     * Registration is what lets {@link #cancelAsyncWaits(JSRuntime)} end an unbounded wait when its runtime closes.
-     * Without it, {@code Atomics.waitAsync(i, 0, 0)} with no timeout held a daemon thread, a promise and that promise's
-     * context for the life of the JVM, and closing the runtime changed nothing.
+     * An {@code Atomics.waitAsync} in flight, owned by the context whose script started it.
      */
-    private static final class AsyncWaitRegistration {
-        private final AtomicBoolean cancelled = new AtomicBoolean();
-        private final WaitList.Waiter waiter;
-        private final WaitList waitList;
+    private static final class AsyncWait {
+        private final JSContext context;
+        private final Consumer<AsyncWait> onSettled;
+        private final JSPromise promise;
+        private WaitRegistration registration;
+        private volatile Future<?> timeout;
 
-        private AsyncWaitRegistration(WaitList waitList, WaitList.Waiter waiter) {
-            this.waitList = waitList;
-            this.waiter = waiter;
+        private AsyncWait(JSContext context, JSPromise promise, Consumer<AsyncWait> onSettled) {
+            this.context = context;
+            this.promise = promise;
+            this.onSettled = onSettled;
         }
 
-        private void cancel() {
-            if (cancelled.compareAndSet(false, true)) {
-                waitList.cancel(waiter);
-            }
-        }
-
-        private boolean isCancelled() {
-            return cancelled.get();
+        /**
+         * EnqueueResolveInAgentJob: a job on the context's own thread settles the promise, never the agent that
+         * notifies. Enqueueing is the one cross-thread operation the engine supports, so the promise needs no lock of
+         * its own.
+         */
+        private void settle(String result) {
+            context.enqueueMicrotask(() -> promise.fulfill(new JSString(result)));
+            onSettled.accept(this);
         }
     }
 
     /**
      * The agents waiting on one {@code SharedArrayBuffer} location.
      * <p>
-     * Each wait is its own queued node with its own {@link Condition}, so {@code Atomics.notify} wakes exactly the
-     * waiters it selected. The previous design counted notifications in a shared {@code pendingSignals} field, which
-     * made a notification a token any waiter could spend: after {@code notifyWaiters} signalled an existing waiter and
-     * released the lock, a waiter that arrived in between could take the lock first, see the token, consume it and
-     * return {@code "ok"} — leaving the agent the notification was actually meant for still blocked.
+     * Each wait is its own queued node, so {@code Atomics.notify} ends exactly the waits it selected, oldest first. A
+     * count of notifications that any waiter could spend would let one that arrives after the notification take it from
+     * the agent that it was meant for. A blocked agent waits for the {@link Condition} of its node; the node of an
+     * {@code Atomics.waitAsync} has the promise to settle instead.
      */
     static final class WaitList {
+        /**
+         * The longest that a blocked agent goes without asking whether the host wants the evaluation to stop. The host
+         * has no way to wake the thread, so this bounds how late an interrupt or a deadline is noticed.
+         */
+        private static final long INTERRUPT_POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
         private final Lock lock = new ReentrantLock();
         private boolean retired;
-        private final List<Waiter> waiters = new ArrayList<>();
+        private final Set<Waiter> waiters = new LinkedHashSet<>();
 
         /**
-         * Block on a node until it is notified, cancelled, or the timeout expires.
-         *
-         * @param waiter
-         *            the node from {@link #register()}
-         * @param timeoutMs
-         *            the timeout, or a negative value to wait forever
-         * @return {@code "ok"} or {@code "timed-out"}
-         * @throws InterruptedException
-         *             if the waiting thread is interrupted
+         * Leave the queue without a result. A notification that has just come in goes to the next waiter: the agent
+         * that sent it counts on having woken one that goes on.
          */
-        String await(Waiter waiter, long timeoutMs) throws InterruptedException {
+        private void abandon(Waiter waiter) {
             lock.lock();
             try {
-                if (timeoutMs < 0) {
-                    while (waiter.state == Waiter.State.WAITING) {
-                        waiter.condition.await();
-                    }
-                } else {
-                    long remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs);
-                    while (waiter.state == Waiter.State.WAITING) {
-                        if (remainingNanos <= 0) {
-                            break;
-                        }
-                        remainingNanos = waiter.condition.awaitNanos(remainingNanos);
-                    }
-                }
-                return waiter.state == Waiter.State.NOTIFIED ? "ok" : "timed-out";
-            } finally {
                 waiters.remove(waiter);
+                if (waiter.state == Waiter.State.NOTIFIED) {
+                    notifyWaiters(1);
+                }
+            } finally {
                 lock.unlock();
             }
         }
 
         /**
-         * Wake a node without notifying it, so its wait ends as a timeout. Used when the owning runtime closes.
+         * Block on a node until it is notified, cancelled, or the timeout expires.
+         *
+         * @param waiter
+         *            the node from {@link #registerIf}
+         * @param timeoutNanos
+         *            the timeout, or {@link #NO_TIMEOUT}
+         * @param interruptCheck
+         *            called again and again while the agent is blocked, without the lock; what it throws ends the wait
+         * @return {@code "ok"} or {@code "timed-out"}
+         * @throws InterruptedException
+         *             if the waiting thread is interrupted
+         */
+        String await(Waiter waiter, long timeoutNanos, Runnable interruptCheck) throws InterruptedException {
+            long startNanos = System.nanoTime();
+            boolean completed = false;
+            try {
+                while (true) {
+                    lock.lock();
+                    try {
+                        long remainingNanos = timeoutNanos == NO_TIMEOUT
+                                ? INTERRUPT_POLL_NANOS
+                                : timeoutNanos - (System.nanoTime() - startNanos);
+                        if (waiter.state == Waiter.State.WAITING && remainingNanos <= 0) {
+                            waiter.state = Waiter.State.TIMED_OUT;
+                        }
+                        if (waiter.state != Waiter.State.WAITING) {
+                            waiters.remove(waiter);
+                            completed = true;
+                            return waiter.state == Waiter.State.NOTIFIED ? "ok" : "timed-out";
+                        }
+                        waiter.condition.awaitNanos(Math.min(remainingNanos, INTERRUPT_POLL_NANOS));
+                        if (waiter.state != Waiter.State.WAITING) {
+                            continue;
+                        }
+                    } finally {
+                        lock.unlock();
+                    }
+                    interruptCheck.run();
+                }
+            } finally {
+                if (!completed) {
+                    abandon(waiter);
+                }
+            }
+        }
+
+        /**
+         * Wake a node without notifying it, so its wait ends as a timeout.
          *
          * @param waiter
          *            the node to cancel
          */
         void cancel(Waiter waiter) {
+            end(waiter, Waiter.State.CANCELLED);
+        }
+
+        /**
+         * End a wait that nothing has notified.
+         *
+         * @param waiter
+         *            the node
+         * @param state
+         *            why it ends
+         * @return false when it had ended already
+         */
+        private boolean end(Waiter waiter, Waiter.State state) {
             lock.lock();
             try {
-                if (waiter.state == Waiter.State.WAITING) {
-                    waiter.state = Waiter.State.CANCELLED;
-                    waiter.condition.signal();
+                boolean waiting = waiter.state == Waiter.State.WAITING;
+                if (waiting) {
+                    waiter.state = state;
+                    waiter.wake();
                 }
                 waiters.remove(waiter);
+                return waiting;
             } finally {
                 lock.unlock();
             }
@@ -637,6 +736,15 @@ public final class AtomicsObject implements AutoCloseable {
             lock.lock();
             try {
                 return retired;
+            } finally {
+                lock.unlock();
+            }
+        }
+
+        private boolean isWaiting(Waiter waiter) {
+            lock.lock();
+            try {
+                return waiter.state == Waiter.State.WAITING;
             } finally {
                 lock.unlock();
             }
@@ -653,14 +761,17 @@ public final class AtomicsObject implements AutoCloseable {
             lock.lock();
             try {
                 int notified = 0;
-                for (Waiter waiter : waiters) {
-                    if (notified >= count) {
-                        break;
-                    }
+                Iterator<Waiter> iterator = waiters.iterator();
+                while (notified < count && iterator.hasNext()) {
+                    Waiter waiter = iterator.next();
                     if (waiter.state == Waiter.State.WAITING) {
                         waiter.state = Waiter.State.NOTIFIED;
-                        waiter.condition.signal();
+                        waiter.wake();
                         notified++;
+                        if (waiter.asyncWait != null) {
+                            // Nobody comes back for this node; a blocked agent takes its own out.
+                            iterator.remove();
+                        }
                     }
                 }
                 return notified;
@@ -683,12 +794,16 @@ public final class AtomicsObject implements AutoCloseable {
          *         {@linkplain #isRetired retired} and the caller must take the one that replaced it
          */
         Waiter registerIf(BooleanSupplier condition) {
+            return registerIf(condition, null);
+        }
+
+        private Waiter registerIf(BooleanSupplier condition, AsyncWait asyncWait) {
             lock.lock();
             try {
                 if (retired || !condition.getAsBoolean()) {
                     return null;
                 }
-                Waiter waiter = new Waiter(lock.newCondition());
+                Waiter waiter = new Waiter(asyncWait == null ? lock.newCondition() : null, asyncWait);
                 waiters.add(waiter);
                 return waiter;
             } finally {
@@ -738,16 +853,28 @@ public final class AtomicsObject implements AutoCloseable {
          * One agent's place in the queue.
          */
         static final class Waiter {
+            private final AsyncWait asyncWait;
             private final Condition condition;
             private State state = State.WAITING;
 
-            private Waiter(Condition condition) {
+            private Waiter(Condition condition, AsyncWait asyncWait) {
                 this.condition = condition;
+                this.asyncWait = asyncWait;
+            }
+
+            /** Let the agent know that the state has changed. The caller holds the lock of the list. */
+            private void wake() {
+                if (asyncWait == null) {
+                    condition.signal();
+                } else if (state != State.CANCELLED) {
+                    asyncWait.settle(state == State.NOTIFIED ? "ok" : "timed-out");
+                }
             }
 
             private enum State {
                 CANCELLED,
                 NOTIFIED,
+                TIMED_OUT,
                 WAITING
             }
         }

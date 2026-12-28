@@ -246,7 +246,7 @@ public record TemporalOptions(JSContext context, IntlOptions options) {
         if (value instanceof JSString) {
             JSObject object = context.createJSObject();
             object.setPrototype(null);
-            object.set(key, value);
+            object.createDataProperty(key, value);
             return new TemporalOptions(context, new IntlOptions(context, object, method));
         }
         return value instanceof JSObject || invalid == null ? require(context, value, method) : invalid.reject(context);

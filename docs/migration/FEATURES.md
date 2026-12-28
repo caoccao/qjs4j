@@ -208,9 +208,11 @@ This document provides a comprehensive list of all JavaScript features implement
 - **Intl.DateTimeFormat**: constructor, `format()`, `formatToParts()`, `formatRange()`, `formatRangeToParts()`, `resolvedOptions()`, `supportedLocalesOf()`, with the patterns, names and eras of CLDR for all languages and calendars
 - **Intl.NumberFormat**: constructor, `format()`, `formatToParts()`, `formatRange()`, `formatRangeToParts()`, `resolvedOptions()`, `supportedLocalesOf()`
 - **Intl.Collator**: constructor, `compare()`, `resolvedOptions()`, `supportedLocalesOf()`, with the Unicode Collation Algorithm and the rules of CLDR for all languages
-- **Intl.PluralRules**: constructor, `select()`, `resolvedOptions()`, `supportedLocalesOf()`
-- **Intl.RelativeTimeFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`
-- **Intl.ListFormat**: constructor, `format()`, `resolvedOptions()`, `supportedLocalesOf()`
+- **Legacy constructors**: `Intl.NumberFormat.call(object)` and `Intl.DateTimeFormat.call(object)` initialize an object that inherits from their prototypes
+- **Intl.PluralRules**: constructor, `select()`, `selectRange()`, `resolvedOptions()`, `supportedLocalesOf()`
+- **Intl.RelativeTimeFormat**: constructor, `format()`, `formatToParts()`, `resolvedOptions()`, `supportedLocalesOf()`, with the texts of CLDR for all languages
+- **Intl.ListFormat**: constructor, `format()`, `formatToParts()`, `resolvedOptions()`, `supportedLocalesOf()`, with the patterns of CLDR for all languages
+- **Intl.Segmenter**: constructor, `segment()`, `resolvedOptions()`, `supportedLocalesOf()`, with the rules of Unicode and CLDR, and dictionaries for Chinese, Japanese, Thai, Lao, Khmer and Burmese
 - **Intl.Locale**: constructor (`new`), `toString()`, `maximize()`, `minimize()`, `baseName`, `language`, `script`, `region`, and `getCalendars()`, `getCollations()`, `getHourCycles()`, `getNumberingSystems()`, `getTextInfo()`, `getTimeZones()` and `getWeekInfo()` with the data of CLDR for all languages and regions
 
 ### RegExp
@@ -514,7 +516,14 @@ This document provides a comprehensive list of all JavaScript features implement
 
 ## Not Yet Implemented ⏳
 
-### Miscellaneous
+### Not planned
+
+Two names that V8 has are missing on purpose, so that code which looks for them finds out that they do not work:
+
+- **WebAssembly**: V8's compiler and runtime for it are not part of ECMAScript or QuickJS. The global object
+  has no property for it.
+- **`Intl.v8BreakIterator`**: V8's own predecessor of `Intl.Segmenter`, which no specification has and Node.js removes. Use
+  `Intl.Segmenter`.
 
 ## Summary Statistics
 

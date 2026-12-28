@@ -19,7 +19,6 @@ package com.caoccao.qjs4j.core.global;
 import com.caoccao.qjs4j.builtins.buffer.*;
 import com.caoccao.qjs4j.builtins.collection.*;
 import com.caoccao.qjs4j.builtins.disposable.*;
-import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.builtins.object.*;
 import com.caoccao.qjs4j.core.JSArrayBuffer;
 import com.caoccao.qjs4j.core.JSAsyncDisposableStack;
@@ -74,31 +73,18 @@ enum GlobalConstructor {
             }, null),
     MAP(JSMap.NAME, 0, JSConstructorType.MAP, MapConstructor::call, prototype -> {
         IntrinsicFunctions.MAP_PROTOTYPE.install(prototype);
-        JSNativeFunction entriesFunction = new JSNativeFunction(prototype.getContext(), "entries", 0,
-                IteratorPrototype::mapEntriesIterator);
-        defineBuiltin(prototype, "entries", entriesFunction);
-        defineMethod(prototype, "keys", 0, IteratorPrototype::mapKeysIterator);
-        defineMethod(prototype, "values", 0, IteratorPrototype::mapValuesIterator);
-        prototype.defineProperty(JSPropertyKey.SYMBOL_ITERATOR, entriesFunction,
+        defineToStringTag(prototype, JSMap.NAME);
+        prototype.defineProperty(JSPropertyKey.SYMBOL_ITERATOR, prototype.get(JSPropertyKey.fromString("entries")),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
-
-        defineGetter(prototype, "size", MapPrototype::getSize);
     }, constructor -> {
         defineMethod(constructor, "groupBy", 2, MapConstructor::groupBy);
         defineSpeciesGetter(constructor, MapConstructor::getSpecies);
     }),
     SET(JSSet.NAME, 0, JSConstructorType.SET, SetConstructor::call, prototype -> {
         IntrinsicFunctions.SET_PROTOTYPE.install(prototype);
-
-        JSNativeFunction valuesFunction = new JSNativeFunction(prototype.getContext(), "values", 0,
-                SetPrototype::values);
-        defineBuiltin(prototype, "values", valuesFunction);
-        prototype.defineProperty(JSPropertyKey.KEYS, valuesFunction,
+        defineToStringTag(prototype, JSSet.NAME);
+        prototype.defineProperty(JSPropertyKey.SYMBOL_ITERATOR, prototype.get(JSPropertyKey.VALUES),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
-        prototype.defineProperty(JSPropertyKey.SYMBOL_ITERATOR, valuesFunction,
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
-
-        defineGetter(prototype, "size", SetPrototype::getSize);
     }, constructor -> {
         defineMethod(constructor, "groupBy", 2, SetConstructor::groupBy);
         defineSpeciesGetter(constructor, SetConstructor::getSpecies);
@@ -141,10 +127,12 @@ enum GlobalConstructor {
     void install(JSObject global) {
         JSContext context = global.getContext();
         JSObject prototype = context.createJSObject();
-        prototypeProperties.accept(prototype);
-        defineToStringTag(prototype, name);
         JSNativeFunction constructor = new JSNativeFunction(context, name, length, call, true, true);
         linkConstructor(constructor, prototype, type);
+        prototypeProperties.accept(prototype);
+        if (!prototype.hasOwnProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG)) {
+            defineToStringTag(prototype, name);
+        }
         if (type == null) {
             constructor.markSelfConstructing();
             constructor.markCallerTransparent();
@@ -158,14 +146,14 @@ enum GlobalConstructor {
     private static void installDisposable(JSObject prototype, String name, JSPropertyKey alias, JSNativeCallback adopt,
             JSNativeCallback defer, JSNativeCallback dispose, JSNativeCallback move, JSNativeCallback use,
             JSNativeCallback disposed) {
-        defineMethod(prototype, "adopt", 2, adopt);
-        defineMethod(prototype, "defer", 1, defer);
+        defineMethod(prototype, "use", 1, use);
         JSNativeFunction function = new JSNativeFunction(prototype.getContext(), name, 0, dispose);
         defineBuiltin(prototype, name, function);
+        defineMethod(prototype, "adopt", 2, adopt);
+        defineMethod(prototype, "defer", 1, defer);
         defineMethod(prototype, "move", 0, move);
-        defineMethod(prototype, "use", 1, use);
-        prototype.defineProperty(alias, function, JSPropertyDescriptor.DataState.ConfigurableWritable);
         defineGetter(prototype, "disposed", disposed);
+        prototype.defineProperty(alias, function, JSPropertyDescriptor.DataState.ConfigurableWritable);
         markCallerTransparent(prototype, "adopt", "defer", "move", "use");
         function.markCallerTransparent();
     }

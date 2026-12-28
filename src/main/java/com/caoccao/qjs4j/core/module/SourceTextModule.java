@@ -110,6 +110,7 @@ final class SourceTextModule extends ModuleRecord {
         function = result.function().copyProgram(imports == null ? null : new VarRef[imports.length]);
         function.initializePrototypeChain(context);
         function.setImportMetaFilename(filename);
+        function.setImportMeta(context.moduleLoader().createImportMeta(filename));
         evaluation = hasTopLevelAwait ? new Evaluation(this) : null;
         function.setPendingEvaluation(evaluation);
     }

@@ -70,6 +70,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         super(context);
         this.errorName = errorName;
         this.sourceLocation = sourceLocation;
+        context.defineStack(this);
         if (message != null && !message.isEmpty()) {
             addOwnDataProperty(JSPropertyKey.MESSAGE, new JSString(message), JSShape.WRITABLE | JSShape.CONFIGURABLE);
         }
@@ -196,9 +197,9 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      * @param error
      *            the error just constructed
      */
-    static void captureStackTraceBelowNewTarget(JSContext context, JSObject error) {
+    static void captureStackTraceBelowNewTarget(JSContext context, JSError error) {
         if (context.getNativeConstructorNewTarget() instanceof JSBytecodeFunction newTarget) {
-            context.captureStackTrace(error, newTarget);
+            context.captureStackTraceOfNewError(error, newTarget);
         }
     }
 
@@ -229,34 +230,27 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
 
     public static JSObject createNativeErrorPrototype(JSContext context, String name, int length,
             JSNativeCallback constructor) {
-        JSObject errorPrototype = newErrorPrototype(context, name, NAME);
+        JSObject errorPrototype = new JSObject(context);
+        context.transferPrototype(errorPrototype, NAME);
         JSNativeFunction errorConstructor = new JSNativeFunction(context, name, length, constructor, true);
-        errorConstructor.defineProperty(JSPropertyKey.PROTOTYPE, errorPrototype, JSPropertyDescriptor.DataState.None);
-        errorPrototype.defineProperty(JSPropertyKey.CONSTRUCTOR, errorConstructor,
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
-
+        linkConstructor(errorConstructor, errorPrototype, name);
         return errorConstructor;
     }
 
     public static JSObject createPrototype(JSContext context, JSValue... args) {
-        JSObject errorPrototype = newErrorPrototype(context, NAME, JSObject.NAME);
-        defineTransparentMethod(errorPrototype, "toString", 0, JSError::errorToString);
-
         // Standard Error(message, options) — length = 1
         JSNativeFunction errorConstructor = new JSNativeFunction(context, NAME, 1,
                 (childContext, thisObj, childArgs) -> create(childContext, childArgs), true);
-        errorConstructor.defineProperty(JSPropertyKey.PROTOTYPE, errorPrototype, JSPropertyDescriptor.DataState.None);
-
-        // Error.isError static method (ES2024)
-        defineTransparentMethod(errorConstructor, "isError", 1, JSError::isError);
+        JSObject errorPrototype = new JSObject(context);
+        context.transferPrototype(errorPrototype, JSObject.NAME);
+        linkConstructor(errorConstructor, errorPrototype, NAME);
+        defineTransparentMethod(errorPrototype, "toString", 0, JSError::errorToString);
 
         // V8 extensions: Error.captureStackTrace and Error.stackTraceLimit
         defineTransparentMethod(errorConstructor, "captureStackTrace", 2, JSError::captureStackTrace);
+        // Error.isError static method (ES2024)
+        defineTransparentMethod(errorConstructor, "isError", 1, JSError::isError);
         errorConstructor.createDataProperty(STACK_TRACE_LIMIT, JSNumber.of(DEFAULT_STACK_TRACE_LIMIT));
-
-        // Constructor property on prototype (writable, non-enumerable, configurable)
-        errorPrototype.defineProperty(JSPropertyKey.CONSTRUCTOR, errorConstructor,
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
 
         return errorConstructor;
     }
@@ -360,15 +354,15 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         return JSBoolean.valueOf(arg instanceof JSError);
     }
 
-    private static JSObject newErrorPrototype(JSContext context, String name, String parent) {
-        JSObject errorPrototype = new JSObject(context);
-        context.transferPrototype(errorPrototype, parent);
-
+    /** Link a constructor and its prototype, and give the prototype the properties that all errors inherit. */
+    private static void linkConstructor(JSObject errorConstructor, JSObject errorPrototype, String name) {
+        errorConstructor.defineProperty(JSPropertyKey.PROTOTYPE, errorPrototype, JSPropertyDescriptor.DataState.None);
+        errorPrototype.defineProperty(JSPropertyKey.CONSTRUCTOR, errorConstructor,
+                JSPropertyDescriptor.DataState.ConfigurableWritable);
         errorPrototype.defineProperty(JSPropertyKey.NAME, new JSString(name),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
         errorPrototype.defineProperty(JSPropertyKey.MESSAGE, JSString.EMPTY,
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
-        return errorPrototype;
     }
 
     static String readMessage(JSContext context, JSValue[] args, int index) {

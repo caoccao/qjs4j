@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.compilation.ast.UnaryExpression.UnaryOperator;
 import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.utils.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.utils.DtoaConverter;
+import com.caoccao.qjs4j.utils.ExponentialFunctions;
 import com.caoccao.qjs4j.vm.bytecode.CallSites;
 
 import java.math.BigInteger;
@@ -419,7 +420,7 @@ final class CallPrinter {
             case MUL -> a * b;
             case DIV -> a / b;
             case MOD -> a % b;
-            case EXP -> Math.pow(a, b);
+            case EXP -> ExponentialFunctions.pow(a, b);
             case BIT_AND -> (double) (JSTypeConversions.toInt32(a) & JSTypeConversions.toInt32(b));
             case BIT_OR -> (double) (JSTypeConversions.toInt32(a) | JSTypeConversions.toInt32(b));
             case BIT_XOR -> (double) (JSTypeConversions.toInt32(a) ^ JSTypeConversions.toInt32(b));

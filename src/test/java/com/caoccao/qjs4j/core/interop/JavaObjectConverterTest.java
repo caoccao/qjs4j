@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.interop;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;
@@ -33,9 +34,45 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Conversion of nested JavaScript values to Java collections, including shared references and cycles. */
 public class JavaObjectConverterTest extends BaseJavetTest {
+    @Test
+    public void testAnErrorEndsTheConversion() {
+        for (String source : List.of("Object.defineProperty([1, 2], 0, { get() { throw 42; } })",
+                "Object.defineProperty([, 2], 1, { get() { throw 42; } })", """
+                        Object.setPrototypeOf([1, , 3], new Proxy([], { get() { throw 42; } }))""", """
+                        [[Object.defineProperty([1], 0, { get() { throw 42; } })]]""", """
+                        ({ list: Object.defineProperty([1], 0, { get() { throw 42; } }) })""", """
+                        new Map([[Object.defineProperty([1], 0, { get() { throw 42; } }), 1]])""")) {
+            JSValue value = context.eval(source);
+            assertThatThrownBy(value::toJavaObject).as(source).isInstanceOf(JSException.class).hasMessage("42");
+            assertThat(context.hasPendingException()).as(source).isFalse();
+            assertThat(context.eval("1 + 1").toJavaObject()).isEqualTo(2.0);
+        }
+        // What comes after the failing getter is not read.
+        assertThatThrownBy(() -> context
+                .eval("""
+                        globalThis.reads = '';
+                        Object.defineProperties([1, 2, 3], {
+                          0: { get() { reads += 'a'; return 1; } }, 1: { get() { reads += 'b'; throw 42; } }, 2: { get() { reads += 'c'; } },
+                        })""")
+                .toJavaObject()).isInstanceOf(JSException.class);
+        assertThat(context.eval("reads").toJavaObject()).isEqualTo("ab");
+    }
+
+    @Test
+    public void testPropertiesOfAnObject() {
+        // As with Javet, a property that is null is there, and one that is undefined or has a symbol is not.
+        Map<?, ?> map = (Map<?, ?>) context
+                .eval("""
+                        Object.defineProperty({ a: null, b: undefined, 5: 1, [Symbol('s')]: 2, 'Symbol(s)': 3 }, 'hidden', { value: 4 })""")
+                .toJavaObject();
+        assertThat(new ArrayList<>(map.keySet())).isEqualTo(List.of("5", "a", "Symbol(s)", "hidden"));
+        assertThat(new ArrayList<>(map.values())).isEqualTo(Arrays.asList(1.0, null, 3.0, 4.0));
+    }
+
     @Test
     public void testToJavaObjectBoxesArrayNumbersByRange() {
         // Integer when it fits, Long beyond int, Double beyond long or when not integral, -0 included.
@@ -44,6 +81,9 @@ public class JavaObjectConverterTest extends BaseJavetTest {
                 .toJavaObject();
         assertThat(list).containsExactly(1, 1099511627776L, -1099511627776L, 1e20, -1e20, -0.0, 1.5,
                 Double.POSITIVE_INFINITY, Double.NaN);
+        // The first number beyond long, the last one of it, and the least one.
+        assertThat((List<?>) context.eval("[2 ** 63, 2 ** 63 - 1024, -(2 ** 63), -(2 ** 63) - 2048]").toJavaObject())
+                .isEqualTo(List.of(0x1p63, Long.MAX_VALUE - 1023, Long.MIN_VALUE, -0x1p63 - 2048));
     }
 
     @Test
@@ -77,7 +117,9 @@ public class JavaObjectConverterTest extends BaseJavetTest {
         // properties keep their long-standing Double.
         assertObjectWithJavet("({ a: 1.5, b: 'x', c: [1, 2.5, 'y', null], d: { e: true } })",
                 "new Map([['k', 1], ['n', { deep: [1] }]])", "new Set([1, 'two', 3])",
-                "[new Map([['a', 2]]), new Set()]", "new Date(0)", "[new Date(1700000000000)]");
+                "[new Map([['a', 2]]), new Set()]", "new Date(0)", "[new Date(1700000000000)]",
+                "({ a: null, b: undefined, c: { d: null }, [Symbol('s')]: 1 })", "({ max: Math.max, n: null })",
+                "[2 ** 63, -0]");
         JSValue values = context.eval("""
                 [new Date(0), /x\\/y/gi, new Map([[{ k: 1 }, new Set([[1]])]]), 1n, new Date(NaN),
                   function f() {}, Symbol('s'), new Number(5), new String('s')]""");
@@ -111,11 +153,10 @@ public class JavaObjectConverterTest extends BaseJavetTest {
         JSValue shared = context.eval("var leaf = { v: 1 }; [leaf, { inner: leaf }]");
         List<?> sharedList = (List<?>) shared.toJavaObject();
         assertThat(((Map<?, ?>) sharedList.get(1)).get("inner")).isSameAs(sharedList.get(0));
-        // A leaf met twice converts once; a property that converts to null is left out.
+        // A leaf met twice converts once.
         List<?> leaves = (List<?>) context.eval("var day = new Date(0); [day, { day, gone: null, missing: undefined }]")
                 .toJavaObject();
         assertThat(((Map<?, ?>) leaves.get(1)).get("day")).isSameAs(leaves.get(0));
-        assertThat(((Map<?, ?>) leaves.get(1)).keySet()).isEqualTo(Set.of("day"));
 
         JSValue deep = context.eval("var d = []; for (var i = 0; i < 200000; i++) d = [d]; d");
         Object deepList = deep.toJavaObject();

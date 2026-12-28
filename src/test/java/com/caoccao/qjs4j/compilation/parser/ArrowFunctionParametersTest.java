@@ -39,6 +39,23 @@ public class ArrowFunctionParametersTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDirectiveInTheBodyReservesParameterNames() {
+        assertErrorWithJavet("(implements) => { 'use strict' }", "yield => { 'use strict' }",
+                "async (private) => { 'use strict' }", "async static => { 'use strict' }", "(let) => { 'use strict' }",
+                "eval => { 'use strict' }", "(a, arguments) => { 'use strict' }", "(...package) => { 'use strict' }",
+                "([interface]) => { 'use strict' }", "({ x: public }) => { 'use strict' }");
+        // V8 blames the directive for these, as the parameters do not allow it.
+        assertErrorWithJavet("({ implements }) => { 'use strict' }", "(eval = 1) => { 'use strict' }",
+                "({ a }) => { 'use strict' }");
+        assertErrorWithJavet("(implements, implements) => { 'use strict' }", "(eval, { eval }) => { 'use strict' }");
+        assertStringWithJavet(
+                """
+                        Function('return [(implements) => implements, (let) => { "not strict"; return let; }, (a) => { "use strict"; return a; }]')()
+                          .map(f => f(1)).join()""",
+                "Function('return (implements, { yield: y = implements }) => y')()(1, {}) + ''");
+    }
+
+    @Test
     public void testEarlyErrorsAfterAPattern() {
         assertErrorWithJavet("([a], ...a) => 0", "([a, a], ...r) => 0", "({ a }, a,) => 0", "([a], ...r) => { let r }",
                 "([a], b,) => { const b = 1 }", "([a], ...r) => { 'use strict' }", "([a],) => { 'use strict' }",

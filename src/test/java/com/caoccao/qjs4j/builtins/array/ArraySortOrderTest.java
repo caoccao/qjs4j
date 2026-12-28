@@ -175,6 +175,13 @@ public class ArraySortOrderTest extends BaseJavetTest {
     }
 
     @Test
+    public void testLengthsThatNoArrayHas() {
+        assertErrorWithJavet("Array.prototype.toSorted.call({ length: 2 ** 32, get 0() { throw 'read'; } })",
+                "Array.prototype.toSorted.call({ length: 2 ** 32 - 1, get 0() { throw 'read'; } })",
+                "Array.prototype.toSorted.call({ length: 2 ** 31, get 0() { throw 'read'; } })");
+    }
+
+    @Test
     public void testMergesThatEndAfterOneStepFollowV8() {
         // Two natural runs of 32 that overlap in one or three elements once their ends are trimmed: the merge of a
         // one-element run ends at its first step.
@@ -211,5 +218,57 @@ public class ArraySortOrderTest extends BaseJavetTest {
                         var t = new Float64Array([3, -0, 0, NaN, -1]);
                         var u = new Int8Array(10).map((v, i) => (i * 7) % 10 - 5);
                         [Array.from(t.toSorted()).map(v => Object.is(v, -0) ? '-0' : v).join(), u.sort((a, b) => b - a).join()].join(' | ')""");
+    }
+
+    @Test
+    public void testTypedArraysAreSortedByMerging() {
+        assertStringWithJavet(
+                """
+                        (() => {
+                          const log = method => {
+                            const calls = [];
+                            const lines = [];
+                            for (let n = 0; n <= 12; n++) {
+                              for (const make of [i => i, i => n - i, i => (i * 7) % 5]) {
+                                calls.length = 0;
+                                const sorted = Int8Array.from({ length: n }, (_, i) => make(i))[method]((x, y) => { calls.push(x + ':' + y); return x - y; });
+                                lines.push(sorted + ' ' + calls);
+                              }
+                            }
+                            return lines.join('\n');
+                          };
+                          return log('sort') + '\n' + log('toSorted');
+                        })()""",
+                """
+                        (() => {
+                          // Comparison functions that are no order: always the same answer, booleans, fractions, NaN and objects.
+                          const array = Float64Array.from({ length: 40 }, (_, i) => (i * 17) % 23 - 5);
+                          return [() => 1, () => -1, () => 0, (x, y) => x > y, (x, y) => (x - y) / 100, () => NaN, () => ({ valueOf: () => 1 })]
+                            .map(compare => array.toSorted(compare).join()).join('\n');
+                        })()""",
+                """
+                        (() => {
+                          const array = new Uint8Array([3, 1, 2]);
+                          const throwing = (x, y) => { if (x === 1 && y === 2) throw 7; return x - y; };
+                          const results = [];
+                          for (const method of ['sort', 'toSorted']) {
+                            try { results.push(array[method](throwing).join()); } catch (e) { results.push('threw ' + e); }
+                          }
+                          return results.join() + array;
+                        })()""",
+                """
+                        (() => {
+                          const results = [];
+                          for (const resize of [b => b.resize(8), b => b.resize(0), b => b.transfer(), b => b.resize(24)]) {
+                            const buffer = new ArrayBuffer(16, { maxByteLength: 32 });
+                            const array = new Int32Array(buffer);
+                            array.set([4, 3, 2, 1]);
+                            let calls = 0;
+                            array.sort((x, y) => { if (++calls === 2) resize(buffer); return x - y; });
+                            results.push(calls + ' ' + array);
+                          }
+                          return results.join('|');
+                        })()""",
+                "BigInt64Array.of(3n, -1n, 2n, 1n, -5n).sort((x, y) => (x < y ? 1 : -1)).join()");
     }
 }

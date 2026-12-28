@@ -158,7 +158,7 @@ public final class JSValueFactory {
 
     public <T extends JSError> T initializeError(T error) {
         context.transferPrototype(error, error.getErrorName());
-        context.captureStackTrace(error, null);
+        context.captureStackTraceOfNewError(error, null);
         return error;
     }
 

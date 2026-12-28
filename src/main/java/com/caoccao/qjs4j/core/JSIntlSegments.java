@@ -16,28 +16,24 @@
 
 package com.caoccao.qjs4j.core;
 
-import java.text.BreakIterator;
+import com.caoccao.qjs4j.utils.unicode.segmentation.TextSegmenter;
+
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Lazy segmentation with shared boundary caching and logarithmic containing lookups. */
 public final class JSIntlSegments extends JSObject {
-    // Java's extended grapheme matcher implements UAX #29, including GB11's pictographic ZWJ rule.
-    private static final Pattern GRAPHEME = Pattern.compile("\\X");
-    private BreakIterator breakIterator;
     private int cursor;
-    private int graphemeEnd;
-    private Matcher graphemes;
     private final JSIntlSegmenter segmenter;
     private final List<SegmentRange> segmentRanges = new ArrayList<>();
     private final String text;
+    private final TextSegmenter textSegmenter;
 
     public JSIntlSegments(JSContext context, JSIntlSegmenter segmenter, String text) {
         super(context);
         this.segmenter = segmenter;
         this.text = text;
+        textSegmenter = segmenter.createTextSegmenter(text);
     }
 
     public JSValue containing(JSContext context, JSValue indexValue) {
@@ -86,46 +82,12 @@ public final class JSIntlSegments extends JSObject {
     }
 
     private boolean scanNext() {
-        if (cursor == text.length()) {
+        context.checkExecutionInterrupt();
+        int end = textSegmenter.next();
+        if (end < 0) {
             return false;
         }
-        context.checkExecutionInterrupt();
-        if (graphemes == null) {
-            graphemes = GRAPHEME.matcher(text);
-            if (!"grapheme".equals(segmenter.getGranularity())) {
-                breakIterator = segmenter.createBreakIterator();
-                breakIterator.setText(text);
-                breakIterator.first();
-            }
-        }
-        int end;
-        if (breakIterator == null) {
-            graphemes.find();
-            end = graphemes.end();
-        } else {
-            end = breakIterator.next();
-            if (segmenter.isWordGranularity()) {
-                // A word boundary must not split a grapheme (notably an emoji ZWJ sequence).
-                while (true) {
-                    while (graphemeEnd < end && graphemes.find()) {
-                        graphemeEnd = graphemes.end();
-                    }
-                    if (graphemeEnd <= end) {
-                        break;
-                    }
-                    end = breakIterator.next();
-                }
-            }
-        }
-        boolean wordLike = false;
-        if (segmenter.isWordGranularity()) {
-            for (int offset = cursor; offset < end;) {
-                int codePoint = text.codePointAt(offset);
-                wordLike |= Character.isLetterOrDigit(codePoint);
-                offset += Character.charCount(codePoint);
-            }
-        }
-        segmentRanges.add(new SegmentRange(cursor, end, wordLike));
+        segmentRanges.add(new SegmentRange(cursor, end, textSegmenter.isWordLike()));
         cursor = end;
         return true;
     }

@@ -45,6 +45,11 @@ final class BuiltinFunctionList {
     void install(JSObject target) {
         JSContext context = target.getContext();
         for (Entry entry : entries) {
+            if (entry.original != null) {
+                target.defineProperty(entry.key, target.get(entry.original),
+                        JSPropertyDescriptor.DataState.ConfigurableWritable);
+                continue;
+            }
             JSNativeFunction function = new JSNativeFunction(context, entry.name, entry.length, entry.callback);
             if (entry.transparent) {
                 function.markCallerTransparent();
@@ -60,16 +65,31 @@ final class BuiltinFunctionList {
     static final class Builder {
         private final List<Entry> entries = new ArrayList<>();
 
+        /** Another name for a function that comes earlier in the list. */
+        void alias(String name, String original) {
+            entries.add(new Entry(JSPropertyKey.fromString(name), name, 0, null, false, false,
+                    JSPropertyKey.fromString(original)));
+        }
+
         void getter(String name, JSNativeCallback callback) {
-            entries.add(new Entry(JSPropertyKey.fromString(name), "get " + name, 0, callback, true, false));
+            entries.add(new Entry(JSPropertyKey.fromString(name), "get " + name, 0, callback, true, false, null));
         }
 
         void method(Method method, JSNativeCallback callback) {
-            entries.add(new Entry(method.key, method.key.asString(), method.length, callback, false, false));
+            entries.add(new Entry(method.key, method.key.asString(), method.length, callback, false, false, null));
         }
 
         void method(String name, int length, JSNativeCallback callback) {
-            entries.add(new Entry(JSPropertyKey.fromString(name), name, length, callback, false, false));
+            entries.add(new Entry(JSPropertyKey.fromString(name), name, length, callback, false, false, null));
+        }
+
+        /** Bring the properties into an order. One that is not named comes last. */
+        void order(String... names) {
+            List<String> order = List.of(names);
+            entries.sort(Comparator.comparingInt(entry -> {
+                int position = order.indexOf(entry.key.asString());
+                return position < 0 ? order.size() : position;
+            }));
         }
 
         /** A callback that is pure on a receiver of the given type and primitive arguments. */
@@ -80,13 +100,6 @@ final class BuiltinFunctionList {
         /** A callback that is pure on a receiver of the given type and primitive arguments. */
         void pure(Class<? extends JSValue> receiver, String name, int length, JSNativeCallback callback) {
             method(name, length, new JSNativeCallback.Primitive(callback, receiver));
-        }
-
-        /** Merge getter groups into the lexicographic order specified for Temporal prototypes. */
-        void sortedGetters(Consumer<Builder> define) {
-            int first = entries.size();
-            define.accept(this);
-            entries.subList(first, entries.size()).sort(Comparator.comparing(entry -> entry.key.asString()));
         }
 
         /** Mark all functions of the list as {@linkplain JSNativeFunction#isCallerTransparent() transparent}. */
@@ -102,9 +115,9 @@ final class BuiltinFunctionList {
     }
 
     private record Entry(JSPropertyKey key, String name, int length, JSNativeCallback callback, boolean getter,
-            boolean transparent) {
+            boolean transparent, JSPropertyKey original) {
         private Entry asTransparent() {
-            return new Entry(key, name, length, callback, getter, true);
+            return new Entry(key, name, length, callback, getter, true, original);
         }
     }
 

@@ -19,6 +19,9 @@ package com.caoccao.qjs4j.builtins.promise;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import static com.caoccao.qjs4j.builtins.promise.PromiseConstructor.*;
 
 /** Shared iterator and dictionary algorithms for the Promise combinators. */
@@ -68,7 +71,7 @@ enum PromiseCombinator {
             return promiseCapability.rejectPending(context);
         }
         // Race passes the capability functions through and never collects element values.
-        CombinatorResults results = this == RACE ? null : new CombinatorResults(context, this, promiseCapability);
+        CombinatorResults results = this == RACE ? null : new CombinatorResults(context, this, promiseCapability, null);
         int index = 0;
         while (true) {
             if (!iterator.advance(context)) {
@@ -118,62 +121,40 @@ enum PromiseCombinator {
             return promiseCapability.rejectPending(context);
         }
 
-        JSObject resultObject = context.createJSObject();
-        JSPropertyKey[] propertyKeys = dictionaryObject.enumerableKeys();
-        if (context.hasPendingException()) {
-            return promiseCapability.rejectPending(context);
-        }
-
-        int[] remainingCount = {propertyKeys.length};
-
-        if (propertyKeys.length == 0) {
-            callCallable(context, promiseCapability.resolve(), JSUndefined.INSTANCE, new JSValue[]{resultObject});
-            return promiseCapability.promise();
-        }
-
-        for (JSPropertyKey key : propertyKeys) {
-            JSPropertyKey resultKey = JSPropertyKey.fromString(key.toString());
-            JSValue value = dictionaryObject.get(resultKey);
+        List<JSPropertyKey> keys = new ArrayList<>();
+        CombinatorResults results = new CombinatorResults(context, this, promiseCapability, keys);
+        for (JSPropertyKey key : dictionaryObject.getOwnPropertyKeys()) {
+            JSPropertyDescriptor descriptor = dictionaryObject.getOwnPropertyDescriptor(key);
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);
             }
+            if (descriptor == null || !descriptor.isEnumerable()) {
+                continue;
+            }
+            JSValue value = dictionaryObject.get(key);
+            if (context.hasPendingException()) {
+                return promiseCapability.rejectPending(context);
+            }
+            int index = keys.size();
+            keys.add(key);
+            results.values.set(index, JSUndefined.INSTANCE);
             JSValue nextPromise = callCallable(context, promiseResolve, thisArg, new JSValue[]{value});
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);
             }
-
-            JSNativeFunction onFulfilled = keyedElementHandler(context, promiseCapability, resultObject, resultKey,
-                    remainingCount, true);
-            JSNativeFunction onRejected = keyedElementHandler(context, promiseCapability, resultObject, resultKey,
-                    remainingCount, false);
-
-            JSValue thenFn = callGet(context, nextPromise, JSPropertyKey.THEN);
-            if (context.hasPendingException()) {
+            JSValue thenMethod = readThen(context, nextPromise);
+            if (thenMethod == null) {
                 return promiseCapability.rejectPending(context);
             }
-            callCallable(context, thenFn, nextPromise, new JSValue[]{onFulfilled, onRejected});
+            callCallable(context, thenMethod, nextPromise, results.handlers(context, index));
             if (context.hasPendingException()) {
                 return promiseCapability.rejectPending(context);
             }
         }
-
-        return promiseCapability.promise();
-    }
-
-    private JSNativeFunction keyedElementHandler(JSContext context, PromiseCapability capability, JSObject result,
-            JSPropertyKey key, int[] remaining, boolean fulfilled) {
-        return createBuiltinFunction(context, "", 1, (childContext, thisArg, args) -> {
-            JSValue value = JSValue.argumentOrUndefined(args, 0);
-            if (!fulfilled && this == ALL_KEYED) {
-                callCallable(childContext, capability.reject(), JSUndefined.INSTANCE, new JSValue[]{value});
-            } else {
-                result.set(key, this == ALL_SETTLED_KEYED ? settledResult(childContext, value, fulfilled) : value);
-                if (--remaining[0] == 0) {
-                    callCallable(childContext, capability.resolve(), JSUndefined.INSTANCE, new JSValue[]{result});
-                }
-            }
-            return JSUndefined.INSTANCE;
-        });
+        if (context.hasPendingException()) {
+            return promiseCapability.rejectPending(context);
+        }
+        return --results.remaining == 0 ? results.finish(context, false) : promiseCapability.promise();
     }
 
     private static JSValue closeIteratorAndRejectAbruptPromise(JSContext context,
@@ -201,22 +182,26 @@ enum PromiseCombinator {
 
     private static JSObject settledResult(JSContext context, JSValue value, boolean fulfilled) {
         JSObject result = context.createJSObject();
-        result.set(JSPropertyKey.STATUS, new JSString(fulfilled ? "fulfilled" : "rejected"));
-        result.set(fulfilled ? JSPropertyKey.VALUE : JSPropertyKey.REASON, value);
+        result.createDataProperty(JSPropertyKey.STATUS, new JSString(fulfilled ? "fulfilled" : "rejected"));
+        result.createDataProperty(fulfilled ? JSPropertyKey.VALUE : JSPropertyKey.REASON, value);
         return result;
     }
 
-    /** Result slots and outstanding reactions shared by all, allSettled and any. */
+    /** Result slots and outstanding reactions shared by all, allSettled, any and the methods for keyed promises. */
     private static final class CombinatorResults {
         private final PromiseCapability capability;
+        /** The names of the values, or null when the result is an array. */
+        private final List<JSPropertyKey> keys;
         private final PromiseCombinator mode;
         // One extra element keeps synchronous thenables from settling before iteration finishes.
         private int remaining = 1;
         private boolean settled;
         private final JSArray values;
 
-        CombinatorResults(JSContext context, PromiseCombinator mode, PromiseCapability capability) {
+        CombinatorResults(JSContext context, PromiseCombinator mode, PromiseCapability capability,
+                List<JSPropertyKey> keys) {
             this.capability = capability;
+            this.keys = keys;
             this.mode = mode;
             values = context.createJSArray();
         }
@@ -226,7 +211,10 @@ enum PromiseCombinator {
                 if (!called[0]) {
                     called[0] = true;
                     JSValue value = JSValue.argumentOrUndefined(args, 0);
-                    values.set(index, mode == ALL_SETTLED ? settledResult(childContext, value, fulfilled) : value);
+                    values.set(index,
+                            mode == ALL_SETTLED || mode == ALL_SETTLED_KEYED
+                                    ? settledResult(childContext, value, fulfilled)
+                                    : value);
                     if (!childContext.hasPendingException() && --remaining == 0) {
                         finish(childContext, mode == ANY);
                     }
@@ -244,7 +232,8 @@ enum PromiseCombinator {
                 callCallable(context, capability.reject(), JSUndefined.INSTANCE,
                         new JSValue[]{JSAggregateError.createForRejections(context, values)});
             } else {
-                callCallable(context, capability.resolve(), JSUndefined.INSTANCE, new JSValue[]{values});
+                callCallable(context, capability.resolve(), JSUndefined.INSTANCE,
+                        new JSValue[]{keys == null ? values : keyedResult(context)});
             }
             if (context.hasPendingException()) {
                 if (fromAnyRejectHandler) {
@@ -258,9 +247,21 @@ enum PromiseCombinator {
         JSValue[] handlers(JSContext context, int index) {
             boolean[] called = {false};
             JSValue resolve = mode == ANY ? capability.resolve() : elementHandler(context, index, called, true);
-            JSValue reject = mode == ALL ? capability.reject() : elementHandler(context, index, called, false);
+            JSValue reject = mode == ALL || mode == ALL_KEYED
+                    ? capability.reject()
+                    : elementHandler(context, index, called, false);
             remaining++;
             return new JSValue[]{resolve, reject};
+        }
+
+        /** The values by their names, in the order of the argument's properties, whichever settled first. */
+        private JSObject keyedResult(JSContext context) {
+            JSObject result = context.createJSObject();
+            result.setPrototype(null);
+            for (int i = 0; i < keys.size(); i++) {
+                result.createDataProperty(keys.get(i), values.get(i));
+            }
+            return result;
         }
     }
 }

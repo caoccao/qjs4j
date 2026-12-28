@@ -168,13 +168,17 @@ final class IteratorZip {
         return false;
     }
 
+    /**
+     * The names of the results' properties, or null when their order is not the one of the properties: symbols come
+     * last, and array indices come first in ascending order, whichever way a proxy lists them.
+     */
     private static JSValue[] cacheKeyStrings(JSPropertyKey[] keys) {
         if (keys == null) {
             return null;
         }
         JSValue[] strings = new JSValue[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            if (!keys[i].isString()) {
+            if (!keys[i].isString() || keys[i].toArrayIndex() >= 0) {
                 return null;
             }
             strings[i] = new JSString(keys[i].asString());

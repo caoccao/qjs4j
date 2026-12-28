@@ -94,8 +94,8 @@ public final class Uint8ArrayBase64Hex {
             return context.throwSyntaxError(result.error);
         }
         JSObject counts = context.createJSObject();
-        counts.set(JSPropertyKey.fromString("read"), JSNumber.of(result.read));
-        counts.set(JSPropertyKey.fromString("written"), JSNumber.of(result.bytes.length));
+        counts.createDataProperty(JSPropertyKey.fromString("read"), JSNumber.of(result.read));
+        counts.createDataProperty(JSPropertyKey.fromString("written"), JSNumber.of(result.bytes.length));
         return counts;
     }
 

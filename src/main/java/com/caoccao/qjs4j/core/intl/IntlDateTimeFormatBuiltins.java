@@ -244,10 +244,13 @@ final class IntlDateTimeFormatBuiltins {
     }
 
     static JSValue dateTimeFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlDateTimeFormat dateTimeFormat)) {
-            return BuiltinErrors.incompatibleReceiver(context,
-                    thisArg instanceof JSObject ? "UnwrapDateTimeFormat" : "get Intl.DateTimeFormat.prototype.format",
-                    thisArg);
+        if (!(thisArg instanceof JSObject receiver)) {
+            return BuiltinErrors.incompatibleReceiver(context, "get Intl.DateTimeFormat.prototype.format", thisArg);
+        }
+        JSIntlDateTimeFormat dateTimeFormat = IntlLegacyConstructor.unwrap(context, receiver,
+                JSIntlDateTimeFormat.class, "DateTimeFormat");
+        if (dateTimeFormat == null) {
+            return context.getPendingException();
         }
         return dateTimeFormat.getOrCreateBoundFunction(context, 1, IntlDateTimeFormatBuiltins::dateTimeFormatFormat);
     }

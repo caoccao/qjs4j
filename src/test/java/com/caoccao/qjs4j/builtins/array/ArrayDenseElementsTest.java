@@ -333,12 +333,14 @@ public class ArrayDenseElementsTest extends BaseJavetTest {
         assertThat(((JSArray) context
                 .eval("var o = Object.create(Array.prototype); o[0] = 1; delete o[0]; Object.setPrototypeOf([1], o)"))
                 .hasFastElements()).isTrue();
-        // A shape built in bulk counts its index keys too: an Iterator.zipKeyed row keyed by "1". V8 has no
-        // Iterator.zipKeyed yet, so this one is checked on qjs4j alone.
-        assertEvalText("""
+        // A shape built in bulk counts its index keys too: an Iterator.zipKeyed row keyed by "1".
+        assertStringWithJavet("""
                 var row = Iterator.zipKeyed({ 1: ['from row'].values(), b: [6].values() }).next().value;
                 var a = Object.setPrototypeOf([0, , 2], row);
-                [Array.prototype.pop.call(a), Array.prototype.pop.call(a), a.length].join()""", "2,from row,1");
-        assertThat(((JSArray) context.eval("Object.setPrototypeOf([1, , 3], row)")).hasFastElements()).isFalse();
+                [Array.prototype.pop.call(a), Array.prototype.pop.call(a), a.length].join()""");
+        assertThat(((JSArray) context
+                .eval("""
+                        Object.setPrototypeOf([1, , 3], Iterator.zipKeyed({ 1: ['from row'].values(), b: [6].values() }).next().value)"""))
+                .hasFastElements()).isFalse();
     }
 }

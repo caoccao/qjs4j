@@ -35,17 +35,18 @@ public class JSModuleAutomaticSemicolonInsertionTest extends BaseJavetTest {
 
     @Test
     public void testBlockBeforeAnExportIsSplitSafely() {
-        assertStringWithJavet("{ globalThis.__probe = 1; } export const v = 2; String(v);");
+        assertModuleResultWithJavet("{ globalThis.__probe = 1; } export const v = 2; globalThis.result = String(v);");
     }
 
     @Test
     public void testClassDeclarationBeforeAnExportIsSplitSafely() {
-        assertStringWithJavet("class K { m() { return 'k'; } } export const v = new K().m(); v;");
+        assertModuleResultWithJavet(
+                "class K { m() { return 'k'; } } export const v = new K().m(); globalThis.result = v;");
     }
 
     @Test
     public void testExplicitSemicolonBeforeAnExportIsSplitSafely() {
-        assertStringWithJavet("const t = 'first'; export const v = 'second'; t + ',' + v;");
+        assertModuleResultWithJavet("const t = 'first'; export const v = 'second'; globalThis.result = t + ',' + v;");
     }
 
     @Test
@@ -57,19 +58,19 @@ public class JSModuleAutomaticSemicolonInsertionTest extends BaseJavetTest {
 
     @Test
     public void testExportSeparatedByALineTerminatorStaysValid() {
-        assertStringWithJavet("export {}\nlet x = 'kept';\nx;");
+        assertModuleResultWithJavet("export {}\nlet x = 'kept';\nglobalThis.result = x;");
     }
 
     @Test
     public void testExportSeparatedByASemicolonStaysValid() {
-        assertStringWithJavet("export {}; let x = 'kept'; x;");
+        assertModuleResultWithJavet("export {}; let x = 'kept'; globalThis.result = x;");
     }
 
     @Test
     public void testFunctionDeclarationBeforeAnExportIsSplitSafely() {
         // A function body's closing brace terminates the declaration without a semicolon, so a
         // break in front of the export cannot change the parse.
-        assertStringWithJavet("function f() { return 'called'; } export const v = f(); v;");
+        assertModuleResultWithJavet("function f() { return 'called'; } export const v = f(); globalThis.result = v;");
     }
 
     @Test
@@ -97,7 +98,8 @@ public class JSModuleAutomaticSemicolonInsertionTest extends BaseJavetTest {
 
     @Test
     public void testSeveralExportDeclarationsOnOneLineStayValid() {
-        assertStringWithJavet("export function a() { return 1; } export function b() { return 2; } String(a() + b());");
+        assertModuleResultWithJavet(
+                "export function a() { return 1; } export function b() { return 2; } globalThis.result = String(a() + b());");
     }
 
     @Test

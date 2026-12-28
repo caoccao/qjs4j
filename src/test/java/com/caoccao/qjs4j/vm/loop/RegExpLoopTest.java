@@ -274,7 +274,9 @@ public class RegExpLoopTest extends BaseJavetTest {
     @Test
     public void testStackOverflow() throws InterruptedException {
         String[] result = new String[1];
-        // The limit of the call depth would come first on a larger stack.
+        // The limit of the call depth would come first on a larger stack. The loop runs at every depth until it has
+        // room
+        // for the pattern, which takes a different number of frames when they are compiled.
         Thread thread = new Thread(null, () -> {
             try (JSRuntime runtime = createRuntime(); JSContext context = runtime.createContext()) {
                 result[0] = context
@@ -289,7 +291,7 @@ public class RegExpLoopTest extends BaseJavetTest {
                                         };
                                         hot();
                                         let depths = 0;
-                                        const down = () => { try { down(); } catch (e) { results.add(hot()); if (++depths < 200) throw e; } };
+                                        const down = () => { try { down(); } catch (e) { results.add(hot()); if (++depths < 200 || !results.has(3000)) throw e; } };
                                         try { down(); } catch (e) { results.add('escaped ' + e.name); }
                                 [...results].sort().join()""")
                         .toString();

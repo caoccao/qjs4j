@@ -54,7 +54,7 @@ public final class ProxyConstructor {
 
         // Create result object with proxy and revoke function
         JSObject result = context.createJSObject();
-        result.set("proxy", proxy);
+        result.createDataProperty(JSPropertyKey.fromString("proxy"), proxy);
 
         // Create revoke function that invalidates the proxy
         JSNativeFunction revokeFunc = new JSNativeFunction(context, "", 0, (childContext, thisValue, funcArgs) -> {
@@ -63,7 +63,7 @@ public final class ProxyConstructor {
             return JSUndefined.INSTANCE;
         });
         revokeFunc.initializePrototypeChain(context);
-        result.set("revoke", revokeFunc);
+        result.createDataProperty(JSPropertyKey.fromString("revoke"), revokeFunc);
 
         return result;
     }

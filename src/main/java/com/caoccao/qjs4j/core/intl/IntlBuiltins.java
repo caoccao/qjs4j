@@ -246,16 +246,23 @@ public abstract class IntlBuiltins {
         return IntlNumberFormatBuiltins.createNumberFormat(context, prototype, args, service);
     }
 
-    static JSObject createPartObject(JSContext context, String type, String value) {
+    /**
+     * Create one of the objects of a {@code formatToParts} method.
+     */
+    public static JSObject createPartObject(JSContext context, String type, String value) {
         JSObject part = context.createJSObject();
-        part.set("type", new JSString(type));
-        part.set("value", new JSString(value));
+        part.createDataProperty(JSPropertyKey.TYPE, new JSString(type));
+        part.createDataProperty(JSPropertyKey.VALUE, new JSString(value));
         return part;
     }
 
-    static JSObject createPartObject(JSContext context, String type, String value, String source) {
+    /**
+     * Create one of the objects of a {@code formatRangeToParts} method, which tells the end of the range that the part
+     * belongs to.
+     */
+    public static JSObject createPartObject(JSContext context, String type, String value, String source) {
         JSObject part = createPartObject(context, type, value);
-        part.set("source", new JSString(source));
+        part.createDataProperty(JSPropertyKey.SOURCE, new JSString(source));
         return part;
     }
 

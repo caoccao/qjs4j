@@ -36,14 +36,18 @@ public abstract class IntlServiceObject extends IntlLocaleObject {
 
     static JSValue resolvedOptions(JSContext context, JSValue receiver, Class<? extends IntlServiceObject> type,
             String name) {
-        if (!type.isInstance(receiver)) {
-            // The two constructors that can also be called on an existing object have V8 look for it in a helper.
-            boolean unwraps = receiver instanceof JSObject
-                    && ("DateTimeFormat".equals(name) || "NumberFormat".equals(name));
-            return BuiltinErrors.incompatibleReceiver(context,
-                    unwraps ? "Unwrap" + name : "Intl." + name + ".prototype.resolvedOptions", receiver);
+        IntlServiceObject service;
+        if (type.isInstance(receiver)) {
+            service = type.cast(receiver);
+        } else if (receiver instanceof JSObject object
+                && ("DateTimeFormat".equals(name) || "NumberFormat".equals(name))) {
+            service = IntlLegacyConstructor.unwrap(context, object, type, name);
+            if (service == null) {
+                return context.getPendingException();
+            }
+        } else {
+            return BuiltinErrors.incompatibleReceiver(context, "Intl." + name + ".prototype.resolvedOptions", receiver);
         }
-        IntlServiceObject service = type.cast(receiver);
         JSObject options = context.createJSObject();
         options.createDataProperty(JSPropertyKey.LOCALE, new JSString(service.resolvedLocaleTag()));
         service.defineResolvedOptions(options);

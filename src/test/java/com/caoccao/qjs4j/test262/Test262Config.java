@@ -157,12 +157,12 @@ public class Test262Config {
         return !matchesInclude;
     }
 
+    /** All tests of the language itself, without those of the built-in objects. */
     public static Test262Config forLanguageTests() {
         Test262Config config = loadDefault();
         config.includePatterns.clear();
         config.addIncludePatterns(Pattern.compile(".*/test/language/.*\\.js$"));
-        config.maxTests = 200;
-        // Unlimited: this subset is short enough that the whole machine is the right amount of it.
+        // Unlimited, as for the quick subset: none of these tests needs much memory.
         config.maxThreadCount = UNLIMITED_THREAD_COUNT;
         return config;
     }
@@ -175,7 +175,6 @@ public class Test262Config {
                 Pattern.compile(".*/test/built-ins/encodeURI.*/.*\\.js$"),
                 Pattern.compile(".*/test/staging/sm/Date/.*\\.js$"),
                 Pattern.compile(".*/test/built-ins/RegExp/.*\\.js$"));
-        // config.maxTests = 600;
         return config;
     }
 
@@ -187,7 +186,6 @@ public class Test262Config {
                 Pattern.compile(".*/test/built-ins/encodeURI.*/.*\\.js$"),
                 Pattern.compile(".*/test/staging/sm/Date/.*\\.js$"),
                 Pattern.compile(".*/test/built-ins/RegExp/.*\\.js$"));
-        // config.maxTests = 400 * 100;
         // Unlimited: the quick subset is the one that gates CI, so it runs as wide as the machine
         // allows.
         config.maxThreadCount = UNLIMITED_THREAD_COUNT;

@@ -18,15 +18,25 @@ package com.caoccao.qjs4j.test262;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The Test262 configurations must carry the thread ceiling each suite is meant to run under.
+ * The Test262 configurations must select all the files of their suites and carry the thread ceiling each suite is meant
+ * to run under.
  * <p>
  * The full suite holds a runtime and a context per worker and includes tests that build strings and backtrack stacks in
  * the tens of megabytes, so it is capped; the short subsets are not, and take the machine's core count.
  */
 public class Test262ConfigTest {
+
+    @Test
+    public void testConfigurationsSelectAllMatchingFiles() {
+        assertThat(List.of(Test262Config.loadDefault(), Test262Config.forLanguageTests(),
+                Test262Config.forLongRunningTest(), Test262Config.forQuickTest()))
+                .allSatisfy(config -> assertThat(config.getMaxTests()).isEqualTo(Integer.MAX_VALUE));
+    }
 
     @Test
     public void testDefaultConfigurationCapsThreads() {

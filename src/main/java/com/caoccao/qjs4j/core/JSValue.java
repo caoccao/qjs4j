@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 
 import java.util.Optional;
@@ -418,6 +419,12 @@ public abstract sealed class JSValue extends JSStackValue
 
     /**
      * Convert to Java object representation.
+     * <p>
+     * The conversion is for convenience and can lose what Java does not tell apart: undefined converts to null, and a
+     * {@code Map} or {@code Set} with keys that are equal by value in Java has fewer entries.
+     * {@link JavaObjectConverter} lists the types.
+     *
+     * @return the Java object, null for null and undefined
      */
     public abstract Object toJavaObject();
 

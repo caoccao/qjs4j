@@ -17,8 +17,8 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.intl.IntlServiceObject;
+import com.caoccao.qjs4j.utils.unicode.segmentation.TextSegmenter;
 
-import java.text.BreakIterator;
 import java.util.Locale;
 
 /**
@@ -35,20 +35,21 @@ public final class JSIntlSegmenter extends IntlServiceObject {
         this.segmentsPrototype = segmentsPrototype;
     }
 
-    public BreakIterator createBreakIterator() {
-        return switch (granularity) {
-            case "word" -> BreakIterator.getWordInstance(locale);
-            case "sentence" -> BreakIterator.getSentenceInstance(locale);
-            default -> BreakIterator.getCharacterInstance(locale);
-        };
-    }
-
     public JSIntlSegments createSegments(String input) {
         JSIntlSegments segments = new JSIntlSegments(context, this, input);
         if (segmentsPrototype != null) {
             segments.setPrototype(segmentsPrototype);
         }
         return segments;
+    }
+
+    TextSegmenter createTextSegmenter(String text) {
+        TextSegmenter.Kind kind = switch (granularity) {
+            case "word" -> TextSegmenter.Kind.WORD;
+            case "sentence" -> TextSegmenter.Kind.SENTENCE;
+            default -> TextSegmenter.Kind.GRAPHEME;
+        };
+        return new TextSegmenter(kind, locale.getLanguage(), text, context::checkExecutionInterrupt);
     }
 
     @Override

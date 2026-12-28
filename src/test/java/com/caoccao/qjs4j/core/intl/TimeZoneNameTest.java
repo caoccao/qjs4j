@@ -86,4 +86,15 @@ public class TimeZoneNameTest extends BaseJavetTest {
                         }
                         lines.join('\\n');""");
     }
+
+    @Test
+    public void testZonesWithTheSummerTimeOfTheirGroup() {
+        // Since 2016, the standard time of Punta Arenas is the summer time of the rest of Chile.
+        assertStringWithJavet(
+                """
+                        [2010, 2016, 2017, 2020, 2026].flatMap(year => [0, 5, 11].flatMap(month =>
+                          ['America/Punta_Arenas', 'America/Santiago', 'America/Asuncion'].flatMap(timeZone => ['long', 'longGeneric', 'short', 'longOffset']
+                            .map(timeZoneName => new Intl.DateTimeFormat('en', { timeZone, timeZoneName }).formatToParts(Date.UTC(year, month, 15))
+                              .find(part => part.type === 'timeZoneName').value)))).join()""");
+    }
 }
