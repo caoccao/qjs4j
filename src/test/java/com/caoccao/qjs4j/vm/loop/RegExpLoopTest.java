@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
@@ -40,7 +41,11 @@ public class RegExpLoopTest extends BaseJavetTest {
 
     private ValueLoop plan(String source) {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("(" + source + ")");
-        loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000), context.eval("['a1', 'b', '22', 'c33']"));
+        // JDK 21 profiles 512 polls before installing a call loop.
+        int iterations = "21".equals(System.getProperty("java.specification.version"))
+                ? 512 * Interpreter.BACKWARD_JUMPS_PER_POLL + 1
+                : 5000;
+        loop.call(context, JSUndefined.INSTANCE, JSNumber.of(iterations), context.eval("['a1', 'b', '22', 'c33']"));
         return planOf(loop);
     }
 
@@ -274,9 +279,10 @@ public class RegExpLoopTest extends BaseJavetTest {
     @Test
     public void testStackOverflow() throws InterruptedException {
         String[] result = new String[1];
-        // The limit of the call depth would come first on a larger stack.
         Thread thread = new Thread(null, () -> {
             try (JSRuntime runtime = createRuntime(); JSContext context = runtime.createContext()) {
+                // Reach the JVM stack boundary even when compiled callers fit in very small frames.
+                context.setMaxCallDepth(Integer.MAX_VALUE);
                 result[0] = context
                         .eval("""
                                         const n = 800, deep = new RegExp('(?='.repeat(n) + 'a' + ')'.repeat(n)), list = [/a/, deep], results = new Set();
@@ -288,12 +294,11 @@ public class RegExpLoopTest extends BaseJavetTest {
                                           } catch (e) { return e.name; }
                                         };
                                         hot();
-                                        let depths = 0;
-                                        // Warm JVM frames can release less stack per level than cold frames.
+                                        // Only count errors from matching, never the recursion used to fill the stack.
                                         const down = () => {
                                           try { down(); } catch (e) {
                                             results.add(hot());
-                                            if (results.size < 2 && ++depths < 1000) throw e;
+                                            if (!results.has(3000)) throw e;
                                           }
                                         };
                                         try { down(); } catch (e) { results.add('escaped ' + e.name); }
