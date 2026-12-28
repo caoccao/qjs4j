@@ -154,6 +154,11 @@ public abstract sealed class NumericLoop {
         return promotion == null ? null : promotion.values;
     }
 
+    /** Whether generated code has completed iterations of the last batch. */
+    public boolean hasGeneratedCode() {
+        return promotion != null && promotion.hasRun();
+    }
+
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
     public static JSValue receiver(StackFrame frame, int source) {
         if (source >= 0) {
@@ -1227,6 +1232,11 @@ public abstract sealed class NumericLoop {
                 return frame.pollAfter(2, count);
             }
             return count;
+        }
+
+        @Override
+        public boolean hasGeneratedCode() {
+            return values != null && values.compiled != null;
         }
 
         public static NumericLoop of(Bytecode code, int header, int jump) {

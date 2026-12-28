@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.iterator.AsyncFromSyncIterator;
 import com.caoccao.qjs4j.core.iterator.AsyncIteratorLoop;
+import com.caoccao.qjs4j.core.promise.HandlerReaction;
 
 /**
  * Represents an async iterator in JavaScript. Based on ES2018 async iteration protocol.
@@ -155,9 +156,8 @@ public class JSAsyncIterator extends JSObject {
     public static JSPromise awaitIteratorValue(JSContext context, JSPromise promise) {
         JSPromise resultPromise = context.createJSPromise();
         JSNativeFunction onFulfilled = resultHandler(context, "onFulfilled", resultPromise, false);
-        promise.addReactions(new JSPromise.ReactionRecord(onFulfilled, resultPromise, context),
-                new JSPromise.ReactionRecord(resultPromise.rejectHandler(context, "onRejected"), resultPromise,
-                        context));
+        promise.addReaction(new HandlerReaction(context, onFulfilled,
+                resultPromise.rejectHandler(context, "onRejected"), resultPromise));
         return resultPromise;
     }
 
@@ -399,12 +399,11 @@ public class JSAsyncIterator extends JSObject {
             JSPromise resolved = context.createJSPromise();
             resolved.fulfill(JSUndefined.INSTANCE);
             return resolved;
-        }).addReactions(new JSPromise.ReactionRecord(
+        }).addReaction(new HandlerReaction(context,
                 new JSNativeFunction(context, "onComplete", 1, (childContext, thisArg, args) -> {
                     resultPromise.fulfill(array);
                     return JSUndefined.INSTANCE;
-                }), resultPromise, context),
-                new JSPromise.ReactionRecord(resultPromise.rejectHandler(context, "onError"), resultPromise, context));
+                }), resultPromise.rejectHandler(context, "onError"), resultPromise));
 
         return resultPromise;
     }

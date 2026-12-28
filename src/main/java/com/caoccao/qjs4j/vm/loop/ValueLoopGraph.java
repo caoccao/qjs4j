@@ -331,7 +331,7 @@ final class ValueLoopGraph {
                 operation.callee, arity, operation.site, stable, operation.unboxed, operation.expected,
                 result.number || result.unboxed, result.value && !result.unboxed,
                 operation.atom == UNASSIGNED ? null : operation.caches.getFieldReadCache(operation.atom),
-                operation.intrinsic, operation.cost, operation.records));
+                operation.intrinsic, operation.cost, operation.contract));
         if (result.unboxed && result.value) {
             steps.add(ValueLoop.Step.move(ValueLoop.BOX, operation.output, operation.output, operation.cost));
         }
@@ -400,7 +400,8 @@ final class ValueLoopGraph {
         int[] arguments = store.arguments;
         int first = arguments.length > 0 ? arguments[0] : undefined;
         int second = arguments.length > 1 ? arguments[1] : undefined;
-        if (store.opcode == GeneralValueLoop.PUT_ELEMENT) {
+        if (store.right != UNASSIGNED) {
+            // The index of an element, or the object to link.
             second = first;
             first = store.right;
         }
@@ -610,7 +611,8 @@ final class ValueLoopGraph {
         }
         // A path need not test a value without which the plan does not start.
         operations.removeIf(operation -> operation.opcode == BranchingValueLoop.REQUIRE && isRequired(operation.left));
-        stores = operations.stream().anyMatch(operation -> operation.isStore() || operation.records);
+        stores = operations.stream().anyMatch(
+                operation -> operation.isStore() || operation.contract == JSNativeCallback.Contract.RECORDING);
         coalesce();
         ArrayList<Operation> invariants = takeInvariants(carried);
         ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
@@ -709,7 +711,7 @@ final class ValueLoopGraph {
     }
 
     /**
-     * Have a path into the end make its stores right after the last operation that can fail.
+     * Have a path into the end make its stores right after the last of them and the last operation that can fail.
      *
      * @return the position of the new operation, or -1 when the path leaves the plan, has a guard at its very end or
      *         has nothing to store
@@ -719,8 +721,12 @@ final class ValueLoopGraph {
             return UNASSIGNED;
         }
         int position = jump;
-        while (position > 0 && operations.get(position - 1).block == edge.block
-                && operations.get(position - 1).opcode != Operation.LABEL && !operations.get(position - 1).canFail()) {
+        while (position > 0) {
+            Operation before = operations.get(position - 1);
+            if (before.block != edge.block || before.opcode == Operation.LABEL || before.canFail()
+                    || before.isStore()) {
+                break;
+            }
             position--;
         }
         operations.add(position,
@@ -927,6 +933,8 @@ final class ValueLoopGraph {
         /** The caches of the function that the operation belongs to. */
         FunctionCaches caches;
         int callee = UNASSIGNED;
+        /** What the plan does for a call. */
+        JSNativeCallback.Contract contract = JSNativeCallback.Contract.PURE;
         private final int cost;
         /** What the operation creates, or null. */
         Creation creation;
@@ -943,8 +951,6 @@ final class ValueLoopGraph {
         private int opcode;
         /** Where the result goes, which can be a merged register that takes the place of {@link #result}. */
         private int output;
-        /** Whether a call replaces the last match of the realm. */
-        boolean records;
         /** The register that knows which forms of the result its readers need. */
         private final int result;
         private int right;
@@ -996,8 +1002,8 @@ final class ValueLoopGraph {
 
         /** Whether the operation is a store into an object, which the end of the iteration makes. */
         private boolean isStore() {
-            return opcode == GeneralValueLoop.PUT_ELEMENT || opcode == GeneralValueLoop.PUT_ITEM
-                    || opcode == GeneralValueLoop.PUT_VALUE;
+            return opcode == GeneralValueLoop.LINK || opcode == GeneralValueLoop.PUT_ELEMENT
+                    || opcode == GeneralValueLoop.PUT_ITEM || opcode == GeneralValueLoop.PUT_VALUE;
         }
 
         /** Take all arguments as numbers if that is possible and all of them are, and as references otherwise. */
@@ -1034,7 +1040,7 @@ final class ValueLoopGraph {
                         first.value = true;
                     }
                 }
-                case GeneralValueLoop.DISTINCT -> {
+                case GeneralValueLoop.DISTINCT, GeneralValueLoop.LINK -> {
                     first.value = true;
                     graph.get(right).value = true;
                 }

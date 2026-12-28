@@ -163,6 +163,7 @@ public class GeneratorLoopTest extends BaseJavetTest {
             int pc = state.getSuspendedProgramCounter();
             int entry = 1 + (function.getBytecode().getLength() - pc) / Interpreter.CODE_BYTES_PER_COUNT;
             YieldResult first = state.getLastYieldResult();
+            pollLate(sum);
             generator.set(JSPropertyKey.SYMBOL_ITERATOR,
                     new JSNativeFunction(context, "values", 0, (context, self, args) -> {
                         // Each step owes FOR_OF_NEXT, generator entry, YIELD and the consumer's back edge.

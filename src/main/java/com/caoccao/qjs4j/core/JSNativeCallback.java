@@ -35,6 +35,18 @@ public interface JSNativeCallback {
         return CallingConvention.CALLBACK;
     }
 
+    /** What a caller has to do that runs a {@link Pure} callback ahead of the script. */
+    enum Contract {
+        /**
+         * Register the object that the callback has created, once the call is certain to happen; see {@link Linking}.
+         */
+        LINKING,
+        /** Nothing. */
+        PURE,
+        /** Put back the last match if the call does not happen; see {@link Recording}. */
+        RECORDING
+    }
+
     /**
      * Optional calling convention for callbacks with a non-reentrant implementation. A direct call must check its
      * operands before polling and cannot run script or depend on a native call frame. Return null before any effect to
@@ -73,6 +85,42 @@ public interface JSNativeCallback {
         @Override
         default CallingConvention convention() {
             return CallingConvention.FORWARD;
+        }
+    }
+
+    /** An object that a {@link Linking} method has created. */
+    interface Linked {
+        /**
+         * Register the object with the receiver of the call that has created it. That succeeds and runs no script, but
+         * scripts can see it, so it takes place once for each call, in the order of the calls.
+         */
+        void link(JSValue receiver);
+    }
+
+    /**
+     * A method that creates an object and registers it with its receiver, as {@code then} does with a promise. The two
+     * parts are apart here: {@link #evaluate} only creates the object, which is {@link Linked}. A caller that runs
+     * ahead drops the object if the call does not happen, and links it otherwise.
+     */
+    interface Linking extends Pure {
+        @Override
+        default Contract contract() {
+            return Contract.LINKING;
+        }
+
+        /** The new object is like the receiver. */
+        @Override
+        default JSValue sample(JSContext context, JSValue receiver, JSValue first, JSValue second) {
+            return receiver;
+        }
+
+        @Override
+        default JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            JSValue result = Pure.super.tryCall(context, receiver, arity, first, second);
+            if (result != null) {
+                ((Linked) result).link(receiver);
+            }
+            return result;
         }
     }
 
@@ -140,6 +188,10 @@ public interface JSNativeCallback {
      * because no script can tell a repeated call from a slower one.
      */
     interface Pure extends Direct {
+        default Contract contract() {
+            return Contract.PURE;
+        }
+
         /**
          * The same function for number arguments. An implementation that needs no boxed argument overrides this. The
          * operand of a missing argument has no meaning.
@@ -157,6 +209,16 @@ public interface JSNativeCallback {
          * @return null to request the ordinary call with the same operands
          */
         JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second);
+
+        /**
+         * A value like the ones that calls with such operands return, from which a plan learns about what it does with
+         * the result.
+         *
+         * @return null when it would take a call to find out
+         */
+        default JSValue sample(JSContext context, JSValue receiver, JSValue first, JSValue second) {
+            return null;
+        }
 
         @Override
         default JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
@@ -208,6 +270,10 @@ public interface JSNativeCallback {
      * one.
      */
     interface Recording extends Pure {
+        @Override
+        default Contract contract() {
+            return Contract.RECORDING;
+        }
     }
 
     /** Sample a fresh value for each call. The boxed form may cache the representation of the current value. */

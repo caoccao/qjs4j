@@ -101,6 +101,11 @@ public non-sealed class JSObject extends JSValue {
         }
 
         @Override
+        protected JSObject getter(JSObject object, int offset) {
+            return object.getterAt(offset);
+        }
+
+        @Override
         protected int offset(JSObject object, JSPropertyKey key) {
             return object.getOwnPropertyOffset(key);
         }

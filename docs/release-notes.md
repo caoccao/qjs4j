@@ -6,7 +6,8 @@
 
 - **New:** `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop or a regular expression does before it gets JVM bytecode of its own. Pass a negative number where classes cannot be defined at run time, for example in a GraalVM native image.
 - **New:** `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(boolean)` turns on the TC39 proposal "Non-extensible Applies to Private". It is off by default.
-- **Changed:** Getters, setters, targets of bound functions and handlers of promises can be any callable object, such as a proxy of a function. `JSPropertyDescriptor.getGetter()` and `getSetter()`, `JSBoundFunction.getTarget()` and `JSPromise.ReactionRecord.handler()` return `JSObject` instead of `JSFunction`.
+- **Changed:** Getters, setters and targets of bound functions can be any callable object, such as a proxy of a function. `JSPropertyDescriptor.getGetter()` and `getSetter()` and `JSBoundFunction.getTarget()` return `JSObject` instead of `JSFunction`.
+- **Changed:** `JSPromise.addReaction(PromiseReaction)` replaces `addReactions(...)`, and `core.promise.HandlerReaction` replaces `JSPromise.ReactionRecord`. `JSPromise.observe(...)` still takes two functions, either of which can be `null`.
 - **Changed:** `JSPropertyDescriptor.readDefinition(...)` takes only the context and the object that describes the property.
 - **Changed:** `TemporalDuration.microseconds()`, `nanoseconds()` and `toComponents()` use `double`, because a duration can have more of them than fit into a `long`.
 - **Changed:** `toJavaObject()` throws a `JSException` when a getter or a proxy trap of the object throws. The map of an object has its `null` properties, and none that are `undefined` or have a symbol as the key.

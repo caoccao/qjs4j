@@ -1224,6 +1224,11 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.getIntrinsicPrototypeByName(constructorName);
     }
 
+    /** The realm's intrinsic {@code %Promise.prototype.then%}, or null outside of the lifetime of the realm. */
+    public JSValue getIntrinsicThen() {
+        return realmIntrinsics.getIntrinsicThen();
+    }
+
     public JSObject getIteratorPrototype(String tag) {
         return realmIntrinsics.getIteratorPrototype(tag);
     }
@@ -1440,9 +1445,32 @@ public final class JSContext implements AutoCloseable {
         return globalLexicalScope.hasLexicalBinding(name);
     }
 
+    /**
+     * Whether a promise finds the {@code %Promise%} of this realm under the name {@code constructor}, without running
+     * script.
+     */
+    public boolean hasIntrinsicConstructor(JSPromise promise) {
+        return realmIntrinsics.hasIntrinsicConstructor(promise);
+    }
+
     /** Whether a match of the regular expression would run this realm's original RegExp.prototype.exec. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
         return realmIntrinsics.hasIntrinsicRegExpExec(regexp);
+    }
+
+    /** Whether the species of an array is the {@code %Array%} of this realm, and no script runs to find out. */
+    public boolean hasIntrinsicSpecies(JSArray array) {
+        return realmIntrinsics.hasIntrinsicSpecies(array);
+    }
+
+    /** Whether the species of a promise is the {@code %Promise%} of this realm, and no script runs to find out. */
+    public boolean hasIntrinsicSpecies(JSPromise promise) {
+        return realmIntrinsics.hasIntrinsicSpecies(promise);
+    }
+
+    /** Whether a promise has the {@code then} of this realm, and no script runs to find out. */
+    public boolean hasIntrinsicThen(JSPromise promise) {
+        return realmIntrinsics.hasIntrinsicThen(promise);
     }
 
     /**

@@ -179,28 +179,19 @@ public class JSMemoryAccountingTest extends BaseTest {
         assertThat(owner).as("the owner stays reachable so nothing reclaims it mid-test").isNotNull();
     }
 
-    /** The JVM has no reason of its own to collect a few buffers, but the limit counts them until it does. */
+    /**
+     * The JVM has no reason of its own to collect a few buffers, but the limit counts them until it does. The script
+     * creates 16 MB of them, so it needs one collection. Where that takes long, a second one would have to wait.
+     */
     @Test
     public void testReservationAsksForCollection() {
-        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxDataBlockBytes(1 << 20))) {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxDataBlockBytes(12 << 20))) {
             assertThat(evalToString(runtime, """
                     let total = 0;
                     for (let i = 0; i < 1000; i++) {
                       total += new Float64Array(1000).map((v, k) => k)[9];
                     }
                     String(total)""")).isEqualTo("9000");
-            // Buffers in use stay, and refusing the next one again and again does not take a collection each time.
-            assertThat(evalToString(runtime, """
-                    const kept = [];
-                    let refused = 0;
-                    for (let i = 0; i < 10000; i++) {
-                      try {
-                        kept.push(new ArrayBuffer(100000));
-                      } catch (e) {
-                        refused += e instanceof RangeError ? 1 : 0;
-                      }
-                    }
-                    kept.length + ',' + refused""")).isEqualTo("10,9990");
         }
     }
 
@@ -270,6 +261,24 @@ public class JSMemoryAccountingTest extends BaseTest {
         // the runtime's whole life.
         assertThatThrownBy(() -> accounting.reserve(null, 16)).isInstanceOf(IllegalArgumentException.class);
         assertThat(accounting.getReservedBytes()).isZero();
+    }
+
+    /** Buffers in use stay, and refusing the next one again and again does not take a collection each time. */
+    @Test
+    public void testReservationsInUseAreNotCollected() {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxDataBlockBytes(1 << 20))) {
+            assertThat(evalToString(runtime, """
+                    const kept = [];
+                    let refused = 0;
+                    for (let i = 0; i < 10000; i++) {
+                      try {
+                        kept.push(new ArrayBuffer(100000));
+                      } catch (e) {
+                        refused += e instanceof RangeError ? 1 : 0;
+                      }
+                    }
+                    kept.length + ',' + refused""")).isEqualTo("10,9990");
+        }
     }
 
     @Test

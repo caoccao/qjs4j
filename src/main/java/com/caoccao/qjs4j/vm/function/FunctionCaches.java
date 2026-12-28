@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
@@ -46,8 +47,13 @@ import java.util.BitSet;
  * instruction executes.
  */
 public final class FunctionCaches {
+    /** The backward jumps after which an activation polls that expects to go on in a plan. */
+    private static final int EARLY_JUMPS = 2;
+    private static final int MAX_LOOP_BALANCE = 8;
     /** DUP, GET_FIELD name, PUT_LOC local. */
     public static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
+    /** The iterations that take the interpreter longer than a plan with everything around it. */
+    private static final int WORTHWHILE_ITERATIONS = 8;
     private final Bytecode bytecode;
     /** The loops of built-ins that call a function with this code, or null. */
     private CallbackLoop callbackLoops;
@@ -57,10 +63,14 @@ public final class FunctionCaches {
     /** A {@link ConstructorBody}, FALSE for code that has none, or null before the first construction. */
     private Object constructorBody;
     private JSPropertyCache[] defineFieldCaches;
+    /** The backward jumps before the first poll of an activation. */
+    private int firstPoll = Interpreter.BACKWARD_JUMPS_PER_POLL;
     /** The sampled loops whose only plan is a {@link GeneralValueLoop}. A function has few of them. */
     private GeneralLoop generalLoops;
     private JSPropertyCache[] getFieldCaches;
     private GlobalVariableCache[] globalVariableCaches;
+    /** Positive as long as the plans of the loops do well. */
+    private int loopBalance;
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
     private Object[] siteData;
@@ -271,6 +281,15 @@ public final class FunctionCaches {
     }
 
     /**
+     * The backward jumps that an activation makes before its first poll, at which a loop can go on in its plan. If the
+     * plans have done well lately, that is soon. Every activation asks. The methods that start one are so large that C2
+     * reacts to each line in them, so this has to be no more than a field.
+     */
+    public int getFirstPoll() {
+        return firstPoll;
+    }
+
+    /**
      * The inline cache of a name the code looks up in the global scope.
      *
      * @param atomIndex
@@ -388,6 +407,28 @@ public final class FunctionCaches {
         return concatenations != null && concatenations.get(pc);
     }
 
+    /**
+     * Note how far a plan has gone, which tells whether the next activation should start one soon. That is good for
+     * generated code and for loops that are shorter than a poll interval. A longer loop in another plan gains little
+     * from it. It gets no early start, because the short batches that come with it can lead HotSpot to compile parts of
+     * the plan on their own, which C2 does not inline any more.
+     *
+     * @param count
+     *            the number of iterations, or a negative number if there is no plan or it did not apply
+     * @param generated
+     *            whether the plan has generated code
+     */
+    public void observeLoop(int count, boolean generated) {
+        if (count >= Interpreter.BACKWARD_JUMPS_PER_POLL && !generated) {
+            loopBalance = -MAX_LOOP_BALANCE;
+        } else if (count >= WORTHWHILE_ITERATIONS) {
+            loopBalance = Math.min(loopBalance + 2, MAX_LOOP_BALANCE);
+        } else {
+            loopBalance = Math.max(loopBalance - 1, -MAX_LOOP_BALANCE);
+        }
+        firstPoll = loopBalance > 0 ? EARLY_JUMPS : Interpreter.BACKWARD_JUMPS_PER_POLL;
+    }
+
     /** Remember that an addition concatenates strings, as V8 collects feedback for its compilers. */
     public void recordConcatenation(int pc) {
         if (concatenations == null) {
@@ -444,6 +485,22 @@ public final class FunctionCaches {
             siteData = new Object[bytecode.getLength()];
         }
         return siteData;
+    }
+
+    /**
+     * Have the next activation poll early. A function whose loops are always shorter than a poll interval would never
+     * get to a plan otherwise. The VM asks for this now and then for the function that is running, which is likely to
+     * be a hot one. A function with long loops gets to a poll without it, and one whose plans do not help has to be
+     * found running several times.
+     */
+    public void tryEarlyPoll() {
+        if (loopBalance <= -MAX_LOOP_BALANCE / 2) {
+            loopBalance++;
+        } else {
+            // Enough for the two polls that it takes to decode a plan.
+            loopBalance = Math.max(loopBalance, 2);
+            firstPoll = EARLY_JUMPS;
+        }
     }
 
     /** A sampled loop of any form. Unlike site data, it takes no space for the rest of the function's code. */

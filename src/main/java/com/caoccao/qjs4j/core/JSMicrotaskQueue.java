@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.promise.HandlerReaction;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 import java.util.ArrayDeque;
@@ -27,20 +28,35 @@ import java.util.ArrayDeque;
  * Microtasks are executed after the current script completes and before returning to the event loop. This ensures
  * promise handlers run at the right time.
  * <p>
- * The queue is synchronized because some host integrations (for example, Atomics.waitAsync) can enqueue microtasks from
- * helper threads. <strong>Enqueueing is the only cross-thread operation that is safe</strong>:
- * {@link #processMicrotasks()} runs the microtasks, which touch unsynchronised engine state, so it must run on the
- * context's own thread. See {@link JSRuntime} for the full threading contract.
+ * Some host integrations (for example, Atomics.waitAsync) enqueue microtasks from helper threads. <strong>Enqueueing is
+ * the only cross-thread operation that is safe</strong>: {@link #processMicrotasks()} runs the microtasks, which touch
+ * unsynchronised engine state, so it must run on the context's own thread. See {@link JSRuntime} for the full threading
+ * contract.
+ * <p>
+ * Nearly all microtasks come from other microtasks. The thread that runs them adds those to a queue of its own, for
+ * which it needs no lock. All others arrive in a second queue with a lock. They move over to the first one before
+ * anything else happens there, so the microtasks run in the order in which they were added.
  */
 public final class JSMicrotaskQueue {
     /**
      * How many microtasks to run between interrupt checks.
      */
     private static final int INTERRUPT_CHECK_INTERVAL = 1024;
+    private final Object arrivalLock;
+    /** Microtasks from outside of the drain, guarded by {@link #arrivalLock}. */
+    private final ArrayDeque<Microtask> arrivals;
     private final JSContext context;
-    private boolean executing;
+    /** Whether {@link #arrivals} has any microtask. */
+    private volatile boolean hasArrivals;
+    /**
+     * The thread that runs the microtasks, or null. Another thread can read an outdated value, but never finds itself:
+     * a thread that ends a drain sees that it has done so.
+     */
+    private Thread processor;
+    /** The next microtasks to run. Only the thread that runs them uses this queue. */
     private final ArrayDeque<Microtask> queue;
-    private final Object queueLock;
+    /** What runs the jobs of promises that call the same handler, or null before the first one. */
+    private ReactionJobs reactionJobs;
 
     /**
      * Create a new microtask queue.
@@ -50,17 +66,19 @@ public final class JSMicrotaskQueue {
      */
     public JSMicrotaskQueue(JSContext context) {
         this.context = context;
-        this.queueLock = new Object();
-        this.queue = new ArrayDeque<>();
-        this.executing = false;
+        arrivalLock = new Object();
+        arrivals = new ArrayDeque<>();
+        queue = new ArrayDeque<>();
     }
 
     /**
      * Clear all pending microtasks. This is used for cleanup or testing.
      */
     public void clear() {
-        synchronized (queueLock) {
-            queue.clear();
+        queue.clear();
+        synchronized (arrivalLock) {
+            arrivals.clear();
+            hasArrivals = false;
         }
     }
 
@@ -71,8 +89,16 @@ public final class JSMicrotaskQueue {
      *            The microtask to enqueue
      */
     public void enqueue(Microtask microtask) {
-        synchronized (queueLock) {
+        if (processor == Thread.currentThread()) {
+            if (hasArrivals) {
+                moveArrivals();
+            }
             queue.offer(microtask);
+            return;
+        }
+        synchronized (arrivalLock) {
+            arrivals.offer(microtask);
+            hasArrivals = true;
         }
     }
 
@@ -104,9 +130,7 @@ public final class JSMicrotaskQueue {
      * @return true if the queue is not empty
      */
     public boolean hasPendingMicrotasks() {
-        synchronized (queueLock) {
-            return !queue.isEmpty();
-        }
+        return !queue.isEmpty() || hasArrivals;
     }
 
     /**
@@ -115,8 +139,15 @@ public final class JSMicrotaskQueue {
      * @return true when {@link #processMicrotasks()} is running
      */
     public boolean isProcessing() {
-        synchronized (queueLock) {
-            return executing;
+        return processor != null;
+    }
+
+    /** Take over the microtasks from outside. */
+    private void moveArrivals() {
+        synchronized (arrivalLock) {
+            queue.addAll(arrivals);
+            arrivals.clear();
+            hasArrivals = false;
         }
     }
 
@@ -133,12 +164,10 @@ public final class JSMicrotaskQueue {
      * drained by the time the outer call returns. Use {@link #isProcessing()} to tell the two situations apart.
      */
     public void processMicrotasks() {
-        synchronized (queueLock) {
-            if (executing) {
-                return;
-            }
-            executing = true;
+        if (processor != null) {
+            return;
         }
+        processor = Thread.currentThread();
         // The jobs are this realm's code: a getter or a proxy trap a job reaches leaves its error in this context.
         JSRuntime runtime = context.getRuntime();
         JSContext previousExecutingContext = runtime.getCurrentExecutingContext();
@@ -147,20 +176,24 @@ public final class JSMicrotaskQueue {
         PendingEvaluation previousEvaluation = runtime.getPendingEvaluation();
         runtime.setPendingEvaluation(null);
         try {
-            Microtask microtask;
             int processedCount = 0;
             while (true) {
-                if (processedCount == INTERRUPT_CHECK_INTERVAL && hasPendingMicrotasks()) {
+                if (hasArrivals) {
+                    moveArrivals();
+                }
+                Microtask microtask = queue.peek();
+                if (microtask == null) {
+                    break;
+                }
+                if (processedCount >= INTERRUPT_CHECK_INTERVAL) {
                     // The jobs in the queue stay there for the next drain.
                     processedCount = 0;
                     context.getVirtualMachine().checkExecutionInterrupt();
                 }
-                synchronized (queueLock) {
-                    microtask = queue.poll();
-                    if (microtask == null) {
-                        break;
-                    }
+                if (microtask instanceof HandlerReaction reaction && runReactions(reaction)) {
+                    continue;
                 }
+                queue.poll();
                 processedCount++;
                 try {
                     microtask.execute();
@@ -171,9 +204,27 @@ public final class JSMicrotaskQueue {
         } finally {
             runtime.setCurrentExecutingContext(previousExecutingContext);
             runtime.setPendingEvaluation(previousEvaluation);
-            synchronized (queueLock) {
-                executing = false;
+            processor = null;
+            if (reactionJobs != null) {
+                reactionJobs.release();
             }
+        }
+    }
+
+    /**
+     * Run the next jobs in a loop of their own, if they call the same handler. The loop looks for interrupts itself.
+     *
+     * @return false if the next job has to run in the ordinary way
+     */
+    private boolean runReactions(HandlerReaction reaction) {
+        if (reactionJobs == null) {
+            reactionJobs = new ReactionJobs(context, queue);
+        }
+        try {
+            return reactionJobs.run(reaction) > 0;
+        } catch (StackOverflowError e) {
+            // The drain has started near the end of the stack. A job that needs as much reports that itself.
+            return queue.peek() != reaction;
         }
     }
 
@@ -183,8 +234,8 @@ public final class JSMicrotaskQueue {
      * @return The queue size
      */
     public int size() {
-        synchronized (queueLock) {
-            return queue.size();
+        synchronized (arrivalLock) {
+            return queue.size() + arrivals.size();
         }
     }
 

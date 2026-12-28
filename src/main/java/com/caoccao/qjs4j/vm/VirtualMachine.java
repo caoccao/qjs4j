@@ -364,6 +364,17 @@ public final class VirtualMachine {
     }
 
     /**
+     * Check for an interrupt once the counter has run out. The function that is running then is likely to be a hot one,
+     * so it is also the moment to find out if its loops could run in plans.
+     */
+    void checkExecutionInterruptOfInterval() {
+        checkExecutionInterrupt();
+        if (currentFrame != null) {
+            currentFrame.caches.tryEarlyPoll();
+        }
+    }
+
+    /**
      * Clear the pending exception in the VM. This is needed when an async function catches an exception.
      */
     public void clearPendingException() {

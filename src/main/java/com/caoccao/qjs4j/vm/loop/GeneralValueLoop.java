@@ -51,6 +51,8 @@ public final class GeneralValueLoop extends ValueLoop {
      * same object.
      */
     public static final int DISTINCT = 37;
+    /** Register an object that a call has created with the receiver of the call. */
+    public static final int LINK = 41;
     /** The next value of the iterator, or the first element of a pair. */
     public static final int NEXT = 33;
     /** The second element of a pair. */
@@ -93,7 +95,7 @@ public final class GeneralValueLoop extends ValueLoop {
             if (step.opcode() == NEXT || step.opcode() == NEXT_SECOND) {
                 numeric = step.opcode() == NEXT && step.toNumber() && !step.toValue();
             }
-            records |= step.records();
+            records |= step.contract() == JSNativeCallback.Contract.RECORDING;
             stores += step.opcode() >= PUT_ELEMENT ? 1 : 0;
         }
         iteratesNumbers = numeric;
@@ -122,6 +124,7 @@ public final class GeneralValueLoop extends ValueLoop {
                         putElement(receiver, key, values[store.second()]);
                     }
                 }
+                case LINK -> link(receiver, values[store.right()]);
                 case PUT_VALUE -> store.field().replace((JSObject) receiver, slots[i],
                         store.unboxed() ? JSNumber.of(numbers[store.right()]) : values[store.right()]);
                 default ->
@@ -375,6 +378,9 @@ public final class GeneralValueLoop extends ValueLoop {
                                 break iteration;
                             }
                             continue;
+                        case LINK :
+                            stores[pending++] = step;
+                            continue;
                         case PUT_ELEMENT :
                             if (!acceptsElement(values[step.left()], numbers[step.right()],
                                     step.unboxed() ? null : values[step.second()], source)) {
@@ -550,6 +556,11 @@ public final class GeneralValueLoop extends ValueLoop {
             JSValue receiver) {
         return field.get(context, receiver) instanceof JSNativeFunction function
                 && function.canCallDirect(context, write);
+    }
+
+    /** Register an object that a call of a {@link JSNativeCallback.Linking} method has created. */
+    public static void link(JSValue receiver, JSValue created) {
+        ((JSNativeCallback.Linked) created).link(receiver);
     }
 
     /** Store an element that {@link #acceptsElement} has allowed. */

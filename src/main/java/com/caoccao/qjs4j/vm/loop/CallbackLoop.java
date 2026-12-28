@@ -62,6 +62,10 @@ public final class CallbackLoop {
     private static final int INDEX = 3;
     /** The most iterations of a plan at a time. The code around a loop costs as much as many short iterations. */
     private static final int INTERVAL = ValueLoop.MAX_BATCH;
+    /** The method of {@link Jobs} that gives what the next job calls the function with. */
+    public static final String JOB_ARGUMENT = "%JobArgument%";
+    /** The method of {@link Jobs} that gives the function that the next job calls. */
+    public static final String JOB_HANDLER = "%JobHandler%";
     private static final int LIMIT = 4;
     private static final int LOCAL_COUNT = 8;
     private static final int MAX_BALANCE = 8 * ValueLoop.MIN_PROGRESS;
@@ -69,6 +73,8 @@ public final class CallbackLoop {
     private static final int MIN_LENGTH = 2;
     private static final int RECEIVER = 5;
     private static final int RESULT = 6;
+    /** The method of {@link Jobs} that settles the promise of the next job. */
+    public static final String SETTLE_JOB = "%SettleJob%";
     private static final int SOURCE = 7;
 
     /**
@@ -119,7 +125,7 @@ public final class CallbackLoop {
     }
 
     private Code createCode() {
-        return isIteration() ? createIterationCode() : createCountedCode();
+        return runsJobs() ? createJobCode() : isIteration() ? createIterationCode() : createCountedCode();
     }
 
     private Code createCountedCode() {
@@ -177,6 +183,31 @@ public final class CallbackLoop {
         int jump = emitter.currentOffset();
         emitter.patchJump(emitter.emitJump(Opcode.GOTO), 0);
         emitter.patchJump(exit, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.RETURN_UNDEF);
+        return new Code(new FunctionTemplate(emitter.build(LOCAL_COUNT)), null, jump);
+    }
+
+    /**
+     * The loop {@code for (;;) jobs.settle(callback(jobs.argument()))}, where {@code jobs.handler()} can stand for the
+     * callback.
+     */
+    private Code createJobCode() {
+        BytecodeEmitter emitter = new BytecodeEmitter();
+        emitMethod(emitter, SETTLE_JOB);
+        if (form == Form.CLOSURE_JOBS) {
+            emitMethod(emitter, JOB_HANDLER);
+            emitter.emitIntOperand(Opcode.CALL, 0);
+            emitter.emitOpcode(Opcode.UNDEFINED);
+        } else {
+            emitCallee(emitter);
+        }
+        emitMethod(emitter, JOB_ARGUMENT);
+        emitter.emitIntOperand(Opcode.CALL, 0);
+        emitter.emitIntOperand(Opcode.CALL, 1);
+        emitter.emitIntOperand(Opcode.CALL, 1);
+        emitter.emitOpcode(Opcode.DROP);
+        int jump = emitter.currentOffset();
+        emitter.patchJump(emitter.emitJump(Opcode.GOTO), 0);
         emitter.emitOpcode(Opcode.RETURN_UNDEF);
         return new Code(new FunctionTemplate(emitter.build(LOCAL_COUNT)), null, jump);
     }
@@ -253,6 +284,13 @@ public final class CallbackLoop {
         }
     }
 
+    /** Emit the first part of a call of a method of the source. */
+    private void emitMethod(BytecodeEmitter emitter, String name) {
+        emitter.emitGetLocal(SOURCE);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD2, name);
+        emitter.emitOpcode(Opcode.SWAP);
+    }
+
     /**
      * Execute iterations of the plan.
      *
@@ -265,10 +303,12 @@ public final class CallbackLoop {
     private int execute(StackFrame frame, JSIterator iterator, int most) {
         stopped = true;
         if (!decoded || doubts.addFrom(plan)) {
-            plan = iterator == null
-                    ? ValueLoopDecoder.decode(frame, code.header, code.end, doubts)
-                    : ValueLoopDecoder.decodeIteration(frame, 0, code.end, doubts, form == Form.VISIT_ENTRIES,
-                            iterator.peek(1));
+            plan = switch (form) {
+                case COLLECT_STEPS, VISIT_ENTRIES -> ValueLoopDecoder.decodeIteration(frame, 0, code.end, doubts,
+                        form == Form.VISIT_ENTRIES, iterator.peek(1));
+                case CLOSURE_JOBS, JOBS -> ValueLoopDecoder.decodeGeneral(frame, 0, code.end, doubts);
+                default -> ValueLoopDecoder.decode(frame, code.header, code.end, doubts);
+            };
             decoded = true;
         }
         if (plan == null) {
@@ -281,7 +321,9 @@ public final class CallbackLoop {
         plan.pollEarly(virtualMachine, limit);
         boolean waits = plan.skip > 0;
         int count = plan.execute(frame, virtualMachine.valueStack.stackTop, limit, interprets);
-        stopped = count < limit && !(count > 0 && plan.warmsUp());
+        // The jobs of one handler come to an end without a stop.
+        stopped = count < limit
+                && !(count > 0 && (plan.warmsUp() || runsJobs() && !((Jobs) frame.locals[SOURCE]).hasNext()));
         if (!waits) {
             balance = Math.min(balance + count, MAX_BALANCE) - (stopped ? ValueLoop.MIN_PROGRESS : 0);
             if (balance > 0) {
@@ -305,6 +347,20 @@ public final class CallbackLoop {
                 && this.numeric == numeric;
     }
 
+    /** Whether the loop runs jobs. */
+    private boolean runsJobs() {
+        return form == Form.CLOSURE_JOBS || form == Form.JOBS;
+    }
+
+    /**
+     * Whether a loop can have the code of a function. If no script calls the built-in, a function that belongs to an
+     * evaluation has to tell it when the host ends the call. That takes an activation of its own.
+     */
+    private static boolean canRun(JSContext context, JSValue callback) {
+        return callback instanceof JSBytecodeFunction function
+                && (function.getPendingEvaluation() == null || context.getVirtualMachine().getCurrentFrame() != null);
+    }
+
     private static Traversal start(JSContext context, Form form, JSObject source, JSIterator iterator, int length,
             boolean reverse, boolean numeric, JSBytecodeFunction callback, JSValue receiver) {
         FunctionTemplate template = callback.getTemplate();
@@ -315,8 +371,9 @@ public final class CallbackLoop {
 
     private static Traversal start(JSContext context, Form form, JSObject source, JSIterator iterator, JSValue callback,
             JSValue receiver) {
-        return callback instanceof JSBytecodeFunction function
-                ? start(context, form, source, iterator, Integer.MAX_VALUE, false, false, function, receiver)
+        return canRun(context, callback)
+                ? start(context, form, source, iterator, Integer.MAX_VALUE, false, false, (JSBytecodeFunction) callback,
+                        receiver)
                 : null;
     }
 
@@ -337,7 +394,7 @@ public final class CallbackLoop {
      */
     public static Traversal start(JSContext context, Form form, JSObject source, long length, boolean reverse,
             JSValue callback, JSValue receiver) {
-        if (length < MIN_LENGTH || length > Integer.MAX_VALUE || !(callback instanceof JSBytecodeFunction function)) {
+        if (length < MIN_LENGTH || length > Integer.MAX_VALUE || !canRun(context, callback)) {
             return null;
         }
         boolean numeric;
@@ -348,7 +405,8 @@ public final class CallbackLoop {
         } else {
             return null;
         }
-        return start(context, form, source, null, (int) length, reverse, numeric, function, receiver);
+        return start(context, form, source, null, (int) length, reverse, numeric, (JSBytecodeFunction) callback,
+                receiver);
     }
 
     /**
@@ -364,6 +422,25 @@ public final class CallbackLoop {
     public static Traversal startEntries(JSContext context, JSObject source, JSIterator entries, JSValue callback,
             JSValue receiver) {
         return start(context, Form.VISIT_ENTRIES, source, entries, callback, receiver);
+    }
+
+    /**
+     * Begin to run jobs that call the same function and settle a promise with what it returns.
+     *
+     * @param <T>
+     *            the type of the object with the jobs
+     * @param jobs
+     *            the jobs, with the methods {@link #JOB_ARGUMENT}, {@link #JOB_HANDLER} and {@link #SETTLE_JOB}
+     * @param callback
+     *            the function
+     * @param closures
+     *            whether each job can call another closure of the same code
+     * @return the traversal, whose {@link Traversal#runJobs()} replaces the other methods
+     */
+    public static <T extends JSObject & Jobs> Traversal startJobs(JSContext context, T jobs,
+            JSBytecodeFunction callback, boolean closures) {
+        return start(context, closures ? Form.CLOSURE_JOBS : Form.JOBS, jobs, null, Integer.MAX_VALUE, false, false,
+                callback, JSUndefined.INSTANCE);
     }
 
     /**
@@ -385,6 +462,8 @@ public final class CallbackLoop {
 
     /** What a built-in does with the results of its callback. */
     public enum Form {
+        /** Settle the promise of a job with each one, like {@link #JOBS}. The jobs have closures of the same code. */
+        CLOSURE_JOBS,
         /** Keep them all. The built-in gets them from {@link Traversal#getResults()}. */
         COLLECT,
         /** Keep them all like {@link #COLLECT}. An iterator gives the elements. */
@@ -393,6 +472,8 @@ public final class CallbackLoop {
         FIND,
         /** Stop at the first one that is false. */
         FIND_FAILURE,
+        /** Settle the promise of a job with each one. {@link Jobs} give the elements. */
+        JOBS,
         /** Pass each one to the next call. */
         REDUCE,
         /** Keep the elements for which they are true. */
@@ -403,6 +484,12 @@ public final class CallbackLoop {
         VISIT,
         /** Nothing. An iterator gives the elements, which are pairs of a key and a value. */
         VISIT_ENTRIES
+    }
+
+    /** The source of a loop that runs jobs. */
+    public interface Jobs {
+        /** Whether there is another job right now that calls the function of the loop. */
+        boolean hasNext();
     }
 
     /** One run of a loop. */
@@ -552,6 +639,38 @@ public final class CallbackLoop {
                 return index;
             }
             return execute(index, most);
+        }
+
+        /**
+         * Run the next jobs as far as the plan goes. An interrupt or a deadline ends the first job that is left.
+         *
+         * @return the number of jobs. If it is 0, the next one has to run in the ordinary way.
+         */
+        public int runJobs() {
+            if (pause > 0) {
+                pause--;
+                return 0;
+            }
+            CallbackLoop loop = this.loop;
+            if (!isHot()) {
+                loop.work += loop.weight;
+                return 0;
+            }
+            if (virtualMachine.pendingException != null || virtualMachine.context.hasPendingException()) {
+                return 0;
+            }
+            if (frame == null) {
+                frame = createFrame();
+            }
+            virtualMachine.checkExecutionInterrupt();
+            int count = loop.execute(frame, null, INTERVAL);
+            if (loop.stopped) {
+                // The next job is one that the plan does not cover. It may cover those after it.
+                pause = loop.plan == null || loop.balance <= 0
+                        ? Interpreter.BACKWARD_JUMPS_PER_POLL - 1
+                        : count > 0 ? 1 : 0;
+            }
+            return count;
         }
 
         /** Give {@link Form#REDUCE} what the first call gets, or {@link Form#STORE} the array to store into. */

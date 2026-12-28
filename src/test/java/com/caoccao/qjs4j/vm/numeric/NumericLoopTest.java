@@ -44,10 +44,12 @@ public class NumericLoopTest extends BaseJavetTest {
         // Two handlers per iteration plus five complete blocks of backward jumps.
         int cost = entry + 2 * iterations + 5 * interval;
         try {
+            pollLate(function);
             virtualMachine.interruptCounter = cost + 1;
             assertNumberValue(function.call(context, JSUndefined.INSTANCE, JSNumber.of(iterations)),
                     iterations * amount);
             assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            pollLate(function);
             virtualMachine.interruptCounter = entry + 3 * interval * 3 + 17;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> function.call(context, JSUndefined.INSTANCE, JSNumber.of(iterations)))
@@ -556,6 +558,7 @@ public class NumericLoopTest extends BaseJavetTest {
 
             int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
             // After three complete batches the next callee must poll before executing its body.
+            pollLate(loop);
             virtualMachine.interruptCounter = entry + 3 * interval * (charge + 1) + charge;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
@@ -699,6 +702,7 @@ public class NumericLoopTest extends BaseJavetTest {
             int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
             int completed = 3 * interval;
             object.set("x", JSNumber.of(0));
+            pollLate(loop);
             virtualMachine.interruptCounter = entry + completed * (charge + 1) + charge;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
@@ -889,6 +893,7 @@ public class NumericLoopTest extends BaseJavetTest {
             assertNumberValue(sum.call(context, JSUndefined.INSTANCE, fixture.get("values")), 1301);
             assertThat(virtualMachine.interruptCounter).isEqualTo(1);
             JSIterator iterator = (JSIterator) fixture.get("it");
+            pollLate(sum);
             // Arm the interrupt after the native iterator factory's entry check, just before the first step.
             iterator.set(JSPropertyKey.SYMBOL_ITERATOR,
                     new JSNativeFunction(context, "values", 0, (context, self, args) -> {
@@ -1195,6 +1200,7 @@ public class NumericLoopTest extends BaseJavetTest {
 
             // Once the outer cache learns a data property, use its regular read without a call charge.
             JSArray data = (JSArray) context.eval("[{value: 4}, {value: 8}]");
+            pollLate(loop);
             virtualMachine.interruptCounter = 60000;
             assertNumberValue(loop.call(context, JSUndefined.INSTANCE, data, JSNumber.of(2048)), 12288);
             // After 16 misses the cache retries every 64 reads. The short final proxy batch advanced that
@@ -1386,6 +1392,7 @@ public class NumericLoopTest extends BaseJavetTest {
         int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
         int first = 3 * interval;
         try {
+            pollLate(loop);
             // A dense read and a backward jump per write, including the decoded batches.
             virtualMachine.interruptCounter = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT + 2 * first;
             context.getRuntime().requestInterrupt();
@@ -2354,6 +2361,7 @@ public class NumericLoopTest extends BaseJavetTest {
             assertNumberValue(value.call(context, object), warm + interval);
 
             int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+            pollLate(loop);
             virtualMachine.interruptCounter = entry + 3 * interval * (charge + 1) + charge;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))

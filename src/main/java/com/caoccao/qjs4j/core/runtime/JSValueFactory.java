@@ -129,6 +129,10 @@ public final class JSValueFactory {
             return JSUndefined.INSTANCE;
         }
 
+        if (originalArray instanceof JSArray array && context.hasIntrinsicSpecies(array)) {
+            return JSUndefined.INSTANCE;
+        }
+
         // Step 4: Let C be ? Get(originalArray, "constructor")
         JSValue constructor = originalArray.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {

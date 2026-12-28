@@ -82,6 +82,7 @@ final class LoopPromotion {
         }
         frame.refundJumps();
         if (loop == null && !NumericLoop.Iteration.appliesTo(frame, sp, false)) {
+            previous = 0;
             return plan.executeNumbers(frame, sp);
         }
         ValueLoop values = this.values;
@@ -91,6 +92,7 @@ final class LoopPromotion {
             decoded = true;
         }
         if (values == null) {
+            previous = 0;
             doubts.observe(false);
             return plan.executeNumbers(frame, sp);
         }
@@ -114,6 +116,11 @@ final class LoopPromotion {
         }
         int completed = count + rest;
         return completed > Interpreter.BACKWARD_JUMPS_PER_POLL ? chargeRest(frame, completed) : completed;
+    }
+
+    /** Whether the register plan has completed iterations of the last batch. */
+    boolean hasRun() {
+        return previous > 0;
     }
 
     /**

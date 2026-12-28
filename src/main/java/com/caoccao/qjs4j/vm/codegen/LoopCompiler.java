@@ -139,6 +139,8 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member LENGTH_OF = JvmClass.Member.staticMethod(ValueLoop.class, "lengthOf",
             long.class, JSValue.class);
     private static final JvmClass.Member LIMIT = JvmClass.Member.field(ValueLoop.Batch.class, "limit", int.class);
+    private static final JvmClass.Member LINK = JvmClass.Member.staticMethod(GeneralValueLoop.class, "link", void.class,
+            JSValue.class, JSValue.class);
     /** HotSpot does not compile a method with more bytes than this. */
     private static final int MAX_CODE_SIZE = 8000;
     /**
@@ -171,9 +173,8 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member RESOLVE_CALLEE = JvmClass.Member.staticMethod(LoopCompiler.class, "resolve",
             JSNativeCallback.Pure.class, JSContext.class, JSValue.class);
     private static final JvmClass.Member RESOLVE_METHOD = JvmClass.Member.staticMethod(LoopCompiler.class, "resolve",
-            JSNativeCallback.Pure.class, JSContext.class, JSPropertyCache.class, JSValue.class);
-    private static final JvmClass.Member RESOLVE_RECORDING = JvmClass.Member.staticMethod(LoopCompiler.class,
-            "resolveRecording", JSNativeCallback.Pure.class, JSContext.class, JSPropertyCache.class, JSValue.class);
+            JSNativeCallback.Pure.class, JSContext.class, JSPropertyCache.class, JSValue.class,
+            JSNativeCallback.Contract.class);
     private static final JvmClass.Member RUN = JvmClass.Member.method(CompiledLoop.class, "run", boolean.class,
             ValueLoop.Batch.class);
     private static final JvmClass.Member RUNS_HOST_CODE = JvmClass.Member.staticMethod(BranchingValueLoop.class,
@@ -471,6 +472,9 @@ final class LoopCompiler implements StepOperands {
                 code.invoke(REPLACE);
             } else if (store.opcode() == GeneralValueLoop.PUT_ELEMENT) {
                 putElement(store, flow.isAlone(i));
+            } else if (store.opcode() == GeneralValueLoop.LINK) {
+                value(store.left());
+                value(store.right()).invoke(LINK);
             } else if (flow.isAlone(i)) {
                 code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
@@ -712,7 +716,7 @@ final class LoopCompiler implements StepOperands {
         code.load(JSContext.class, context);
         if (step.callee() < 0) {
             code.push(step.field(), JSPropertyCache.class);
-            return value(step.left()).invoke(step.records() ? RESOLVE_RECORDING : RESOLVE_METHOD);
+            return value(step.left()).push(step.contract(), JSNativeCallback.Contract.class).invoke(RESOLVE_METHOD);
         }
         return value(step.callee()).invoke(RESOLVE_CALLEE);
     }
@@ -1259,6 +1263,7 @@ final class LoopCompiler implements StepOperands {
                 }
                 code.push(1).store(int.class, pending[index]);
             }
+            case GeneralValueLoop.LINK -> code.push(1).store(int.class, pending[index]);
             case GeneralValueLoop.PUT_ITEM -> {
                 mark(index);
                 JSNativeCallback.Write write = general().writes[step.site()];
@@ -1428,20 +1433,16 @@ final class LoopCompiler implements StepOperands {
                 : dividend % divisor;
     }
 
-    /** The method that a call finds, or null when it is not one that a plan can run. */
-    static JSNativeCallback.Pure resolve(JSContext context, JSPropertyCache field, JSValue receiver) {
-        return resolve(context, field.get(context, receiver));
+    /** The method that a call finds, or null when it is not one that the plan can run under the contract. */
+    static JSNativeCallback.Pure resolve(JSContext context, JSPropertyCache field, JSValue receiver,
+            JSNativeCallback.Contract contract) {
+        return field.get(context, receiver) instanceof JSNativeFunction function
+                ? function.getPureCallback(context, contract)
+                : null;
     }
 
     static JSNativeCallback.Pure resolve(JSContext context, JSValue callee) {
         return callee instanceof JSNativeFunction function ? function.getPureCallback(context) : null;
-    }
-
-    /** The method that a call finds, or null when it is not one that records a match. */
-    static JSNativeCallback.Pure resolveRecording(JSContext context, JSPropertyCache field, JSValue receiver) {
-        return field.get(context, receiver) instanceof JSNativeFunction function
-                ? function.getRecordingCallback(context)
-                : null;
     }
 
     private static Class<?> widest(Class<?> first, Class<?> second) {
@@ -1493,7 +1494,8 @@ final class LoopCompiler implements StepOperands {
                         certain = new BitSet();
                         possible = certain;
                     }
-                    case GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM, GeneralValueLoop.PUT_VALUE -> {
+                    case GeneralValueLoop.LINK, GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM,
+                            GeneralValueLoop.PUT_VALUE -> {
                         certain = (BitSet) certain.clone();
                         possible = (BitSet) possible.clone();
                         certain.set(i);

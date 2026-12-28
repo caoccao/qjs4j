@@ -102,7 +102,7 @@ public final class PromiseConstructor {
     static JSNativeFunction createBuiltinFunction(JSContext context, String functionName, int length,
             JSNativeCallback callback) {
         JSNativeFunction function = new JSNativeFunction(context, functionName, length, callback);
-        context.transferPrototype(function, JSFunction.NAME);
+        function.setPrototype(context.getFunctionPrototype());
         return function;
     }
 
@@ -145,7 +145,9 @@ public final class PromiseConstructor {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
 
         if (value instanceof JSPromise jsPromise) {
-            JSValue constructor = jsPromise.get(JSPropertyKey.CONSTRUCTOR);
+            JSValue constructor = context.hasIntrinsicConstructor(jsPromise)
+                    ? context.getIntrinsicPromiseConstructor()
+                    : jsPromise.get(JSPropertyKey.CONSTRUCTOR);
             if (constructor == thisArg) {
                 return jsPromise;
             }

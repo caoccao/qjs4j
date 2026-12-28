@@ -61,7 +61,7 @@ public final class JSMemoryAccounting {
     /** The part of the limit that has to be reserved anew before another collection is worth its cost. */
     private static final int COLLECTION_SHARE = 4;
     /** How long to wait for the JVM to hand over the next collected buffer. It does so after the collection. */
-    private static final long ENQUEUE_TIMEOUT_MILLIS = 50;
+    private static final long ENQUEUE_TIMEOUT_MILLIS = 200;
     /**
      * Sentinel for "no limit".
      */

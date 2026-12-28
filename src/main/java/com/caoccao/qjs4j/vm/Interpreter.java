@@ -73,6 +73,8 @@ public final class Interpreter {
     /**
      * Backward jumps an activation takes between decrements of the VM's interrupt counter, each by this amount, so a
      * loop polls at the cadence it would by decrementing the counter on every jump, without a memory write per jump.
+     * The first poll of an activation can come earlier to start a plan. It charges as much, so such a function checks
+     * for interrupts more often than others, which costs next to nothing.
      */
     public static final int BACKWARD_JUMPS_PER_POLL = 256;
     /** GET_LOC, GET_LOC, a one-byte binary operator and RETURN. */
@@ -261,7 +263,7 @@ public final class Interpreter {
         virtualMachine.interruptCounter -= count;
         if (virtualMachine.interruptCounter <= 0) {
             virtualMachine.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
-            virtualMachine.checkExecutionInterrupt();
+            virtualMachine.checkExecutionInterruptOfInterval();
         }
     }
 
@@ -359,7 +361,7 @@ public final class Interpreter {
         JSStackValue[] stack = valueStack.stack;
         int sp = frame.sp;
         int pc = frame.pc;
-        int backwardJumps = BACKWARD_JUMPS_PER_POLL;
+        int backwardJumps = frame.caches.getFirstPoll();
         pollInterrupt(1 + (code.length - pc) / CODE_BYTES_PER_COUNT);
         activation : while (true) {
             if (virtualMachine.pendingException != null) {
@@ -797,9 +799,12 @@ public final class Interpreter {
     private int runHotLoop(StackFrame frame, int header, int jump, int sp) {
         pollInterrupt(BACKWARD_JUMPS_PER_POLL);
         NumericLoop plan = frame.caches.sampleLoop(header, jump);
-        if (plan != null) {
+        if (plan == null) {
+            frame.caches.observeLoop(-1, false);
+        } else {
             while (true) {
                 int completed = plan.execute(frame, sp);
+                frame.caches.observeLoop(completed, plan.hasGeneratedCode());
                 if (completed < 0) {
                     frame.caches.deferLoop(jump);
                     break;

@@ -16,9 +16,8 @@
 
 package com.caoccao.qjs4j.builtins.promise;
 
-import com.caoccao.qjs4j.core.error.BuiltinErrors;
-
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.error.BuiltinErrors;
 
 /**
  * Implementation of Promise.prototype methods. Based on ES2020 Promise specification (simplified).
@@ -29,13 +28,16 @@ public final class PromisePrototype {
      * Promise.prototype.catch(onRejected) ES2020 25.6.5.1 Returns a new Promise, and attaches a callback for rejection
      * only.
      */
-    public static JSValue catchMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    private static JSValue catchMethod(JSContext context, JSValue thisArg, JSValue[] args) {
         // catch is just then(undefined, onRejected)
         if (thisArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'then')");
         }
-        JSValue[] thenArgs = new JSValue[]{JSUndefined.INSTANCE, JSValue.argumentOrUndefined(args, 0)};
-        return invokeThen(context, thisArg, thenArgs);
+        JSValue onRejected = JSValue.argumentOrUndefined(args, 0);
+        if (thisArg instanceof JSPromise promise && context.hasIntrinsicThen(promise)) {
+            return then(context, promise, JSUndefined.INSTANCE, onRejected);
+        }
+        return invokeThen(context, thisArg, new JSValue[]{JSUndefined.INSTANCE, onRejected});
     }
 
     private static JSNativeFunction finallyHandler(JSContext context, JSValue constructor, JSValue onFinally,
@@ -95,27 +97,63 @@ public final class PromisePrototype {
         return PromiseConstructor.callCallable(context, thenMethod, target, thenArgs);
     }
 
+    private static JSValue then(JSContext context, JSPromise promise, JSValue onFulfilled, JSValue onRejected) {
+        if (context.hasIntrinsicSpecies(promise)) {
+            JSPromise chained = JSPromise.createChained(context, toHandler(onFulfilled), toHandler(onRejected));
+            chained.link(promise);
+            return chained;
+        }
+        JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicPromiseConstructor());
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        PromiseCapability capability = PromiseCapability.create(context, constructor);
+        if (capability == null) {
+            return JSUndefined.INSTANCE;
+        }
+        promise.addReaction(capability.reaction(context, toHandler(onFulfilled), toHandler(onRejected)));
+        return capability.promise();
+    }
+
     /**
      * Promise.prototype.then(onFulfilled, onRejected) ES2020 25.6.5.4 Returns a new Promise, and attaches callbacks for
      * fulfillment and/or rejection.
      */
-    public static JSValue then(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSPromise promise)) {
-            return BuiltinErrors.incompatibleReceiver(context, "Promise.prototype.then", thisArg);
+    private static JSValue then(JSContext context, JSValue thisArg, JSValue[] args) {
+        return thisArg instanceof JSPromise promise
+                ? then(context, promise, JSValue.argumentOrUndefined(args, 0), JSValue.argumentOrUndefined(args, 1))
+                : BuiltinErrors.incompatibleReceiver(context, "Promise.prototype.then", thisArg);
+    }
+
+    /** The function or proxy to call, or null for a value that is not callable. */
+    private static JSObject toHandler(JSValue value) {
+        return value instanceof JSObject object && JSTypeChecking.isCallable(object) ? object : null;
+    }
+
+    /** The methods that create another promise and add a reaction. */
+    public enum Chaining implements JSNativeCallback.Linking {
+        CATCH,
+        THEN;
+
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return this == THEN ? then(context, thisArg, args) : catchMethod(context, thisArg, args);
         }
 
-        JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
+        /**
+         * @return the new promise, or null if a script or the host can learn of the call in another way than by the
+         *         reaction
+         */
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!(receiver instanceof JSPromise promise) || !context.hasIntrinsicSpecies(promise)
+                    || promise.isHandledLate()) {
+                return null;
+            }
+            if (this == THEN) {
+                return JSPromise.createChained(context, toHandler(first), toHandler(second));
+            }
+            return context.hasIntrinsicThen(promise) ? JSPromise.createChained(context, null, toHandler(first)) : null;
         }
-        PromiseCapability promiseCapability = PromiseCapability.create(context, constructor);
-        if (promiseCapability == null) {
-            return JSUndefined.INSTANCE;
-        }
-
-        promise.addReactions(promiseCapability.reaction(context, JSValue.argumentOrUndefined(args, 0)),
-                promiseCapability.reaction(context, JSValue.argumentOrUndefined(args, 1)));
-
-        return promiseCapability.promise();
     }
 }

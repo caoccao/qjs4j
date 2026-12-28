@@ -1007,17 +1007,17 @@ public class ValueLoop {
      *            what a call without a function object runs, or null
      * @param cost
      *            the most handler dispatches of an iteration up to this step
-     * @param records
-     *            whether a call replaces the last match of the realm
+     * @param contract
+     *            what the plan does for a call of a method
      */
     public record Step(int opcode, int left, int right, int second, int output, int callee, int arity, int site,
             boolean stable, boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
-            JSNativeCallback.Pure intrinsic, int cost, boolean records) {
+            JSNativeCallback.Pure intrinsic, int cost, JSNativeCallback.Contract contract) {
         Step(int opcode, int left, int right, int second, int output, int callee, int arity, int site, boolean stable,
                 boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
                 JSNativeCallback.Pure intrinsic, int cost) {
             this(opcode, left, right, second, output, callee, arity, site, stable, unboxed, expected, toNumber, toValue,
-                    field, intrinsic, cost, false);
+                    field, intrinsic, cost, JSNativeCallback.Contract.PURE);
         }
 
         /** Whether this is a call of something else than a method, such as a concatenation. */
@@ -1034,13 +1034,13 @@ public class ValueLoop {
             if (!(target instanceof JSNativeFunction function)) {
                 return null;
             }
-            return records ? function.getRecordingCallback(context) : function.getPureCallback(context);
+            return function.getPureCallback(context, contract);
         }
 
         /** The same jump or branch with its target known. The loop steps past the position it finds here. */
         Step to(int target) {
             return new Step(opcode, left, right, second, target - 1, callee, arity, site, stable, unboxed, expected,
-                    toNumber, toValue, field, intrinsic, cost, records);
+                    toNumber, toValue, field, intrinsic, cost, contract);
         }
 
         static Step jump(int opcode, int left, int right, boolean expected, int target, int cost) {

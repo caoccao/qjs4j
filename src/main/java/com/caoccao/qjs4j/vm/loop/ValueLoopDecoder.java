@@ -825,29 +825,47 @@ public final class ValueLoopDecoder {
         }
         cost++;
         int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
-        boolean records = method != null && callee instanceof JSNativeFunction function
-                && function.getRecordingCallback(frame.virtualMachine.context) != null;
+        JSNativeCallback.Contract contract = JSNativeCallback.Contract.PURE;
+        JSNativeCallback.Direct direct = callee instanceof JSNativeFunction function
+                ? function.getDirectCallback(frame.virtualMachine.context)
+                : null;
         if (method != null) {
             looked.add(code.getAtom(method.atom));
-            if (callee instanceof JSNativeFunction function && function
-                    .getDirectCallback(frame.virtualMachine.context) instanceof JSNativeCallback.Write write) {
+            if (direct instanceof JSNativeCallback.Write write) {
                 return putItem(method, write, base, arguments);
             }
-            if (records) {
+            if (direct instanceof JSNativeCallback.Pure pure) {
+                contract = pure.contract();
+            }
+            if (contract != JSNativeCallback.Contract.PURE) {
                 if (!general) {
                     return needGeneralPlan();
                 }
-                // The function can look this up in the prototype. A store there that waits for the end of the iteration
-                // would come too late. The plan has none into the regular expression itself.
-                looked.add(JSPropertyKey.EXEC.asString());
+                // The function can look these up in the prototype. A store there would come too late, because it waits
+                // for the end of the iteration. The plan has none into the regular expression or the promise itself.
+                looked.addAll(contract == JSNativeCallback.Contract.RECORDING
+                        ? List.of(JSPropertyKey.EXEC.asString())
+                        : List.of(JSPropertyKey.CONSTRUCTOR.asString(), JSPropertyKey.THEN.asString()));
             }
         }
         sp = base;
-        ValueLoopGraph.Operation call = emitCall(receiver, ValueLoopGraph.Kind.ANY, arguments);
+        ValueLoopGraph.Operation call = emitCall(receiver,
+                contract == JSNativeCallback.Contract.LINKING ? ValueLoopGraph.Kind.OTHER : ValueLoopGraph.Kind.ANY,
+                arguments);
         call.expected = stores.items();
         call.atom = method != null ? method.atom : UNASSIGNED;
         call.callee = method != null ? UNASSIGNED : target;
-        call.records = records;
+        call.contract = contract;
+        int result = stack[sp - 1];
+        if (direct instanceof JSNativeCallback.Pure pure && sample(receiver) != null) {
+            JSValue first = arguments.length > 0 ? sample(arguments[0]) : null;
+            JSValue second = arguments.length > 1 ? sample(arguments[1]) : null;
+            setSample(result, pure.sample(frame.virtualMachine.context, sample(receiver), first, second));
+        }
+        if (contract == JSNativeCallback.Contract.LINKING) {
+            graph.get(result).uniform = true;
+            store(GeneralValueLoop.LINK, receiver, result);
+        }
         return true;
     }
 
