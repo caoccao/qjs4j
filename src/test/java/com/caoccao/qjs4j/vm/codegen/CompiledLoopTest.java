@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm.codegen;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.utils.jvm.JvmMembers;
+import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.CallLoopTest;
 import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
 import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
@@ -41,6 +42,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 /** Loops whose plans get generated code at the first opportunity. Compared with V8. */
 public class CompiledLoopTest extends BaseJavetTest {
@@ -321,6 +323,58 @@ public class CompiledLoopTest extends BaseJavetTest {
                 .hasToString(Integer.toString(750 * 44 * ('a' + 'b' + 'c' + 'd')));
     }
 
+    /** After a while, a batch is longer than a poll interval. It has to end where the loop does, and to be paid for. */
+    @Test
+    public void testLongBatches() {
+        assertStringWithJavet(
+                """
+                        (() => {
+                          const log = [], a = Array.from({ length: 5000 }, (_, i) => i), q = [0, 0, 0, 0, 0, 0, 0, 0], o = { n: 0 };
+                          const loops = [
+                            (n) => { let s = 0; for (let i = 0; i < n; i++) s = (s + i) | 0; return s; },
+                            (n) => { let s = 0; for (let i = 0; i < n; i++) s += a[i & 4095]; return s; },
+                            (n) => { let s = 0.5; for (let i = n; i > 0; i--) s += i & 7; return s; },
+                            (n) => { for (let i = 0; i < n; i++) q[i & 7] = i; return q.join(); },
+                            (n) => { let c = 0; for (let i = 0; i < n; i++) { if (i % 3 === 0) c++; o.n = c; } return c + o.n; },
+                            (n) => { let i = 0, s = 0; while (i < n) { s = (s ^ i) | 0; q[s & 7] = i; i += 2; } return s + q.join(); },
+                            (n) => { let s = 0; for (let i = 0; i < n; i++) { if (i === n - 700) break; s = (s + 'abc'.length * i) | 0; } return s; },
+                            (n) => { let s = 0; for (let i = 0; i < n; i++) { if (i % 1500 === 1400) { s += Number(new Date(i)); continue; } s += i; } return s; },
+                            (n) => { let x = 1, y = 2; for (let i = 0; i < n; i++) [x, y] = [y, x + (i & 1)]; return x + ':' + y; },
+                            (n) => { let s = 0; for (let k = 0; k * 1000 < n; k++) for (const v of a) s = (s + v) | 0; return s; },
+                            (n) => { let s = 2 ** 51 - 5; for (let i = 0; i < n; i++) s += 2147483647; return s; },
+                            (n) => { let s = 0; for (let i = 0; i < n; i++) s = (s + (() => i)()) | 0; return s; }];
+                          for (const loop of loops) {
+                            loop(600000);
+                            for (const n of [0, 1, 255, 256, 257, 1023, 1024, 1025, 1279, 1280, 1281, 2047, 2049, 5001, 70001]) log.push(loop(n));
+                          }
+                          return log.join('|');
+                        })()""");
+    }
+
+    @Test
+    public void testLongBatchesOweAsMuch() {
+        for (String source : new String[]{
+                "(n) => { let s = 0; for (let i = 0; i < n; i++) s = (s + i) | 0; return s; }",
+                "(n) => { const q = [1, 2]; for (let i = 0; i < n; i++) q[i & 1] = i; return q[0]; }",
+                "(n) => { let s = 0; for (let i = 0; i < n; i++) s += 'abc'.slice(i & 1).length; return s; }",
+                "(n) => { let s = 0, i = 0; while (i < n) { s += i & 3; i += 1; } return s; }"}) {
+            int[] owed = new int[2];
+            for (int mode = 0; mode < 2; mode++) {
+                try (JSRuntime runtime = createCompilingRuntime(mode - 1);
+                        JSContext context = runtime.createContext()) {
+                    JSFunction loop = (JSFunction) context.eval(source);
+                    loop.call(context, JSUndefined.INSTANCE, JSNumber.of(600_000));
+                    VirtualMachine virtualMachine = context.getVirtualMachine();
+                    virtualMachine.interruptCounter = 60_000;
+                    loop.call(context, JSUndefined.INSTANCE, JSNumber.of(10_240));
+                    owed[mode] = 60_000 - virtualMachine.interruptCounter;
+                }
+            }
+            assertThat(owed[1]).as(source).isCloseTo(owed[0], within(600));
+            assertThat(owed[1]).as(source).isGreaterThan(10_000);
+        }
+    }
+
     @Test
     public void testMembers() throws Exception {
         List<String> checked = JvmMembers.assertMembers(LoopCompiler.class);
@@ -372,6 +426,27 @@ public class CompiledLoopTest extends BaseJavetTest {
                         const keep = (n, s) => { for (let i = 0; i < n; i++) { if (i > 1e6) s = (s + 'a'.length) | 0; } return s; };
                         [Object.is(keep(5000, -0), -0), Object.is(keep(5000, 0), 0), keep(5000, 7)].join()
                         """);
+    }
+
+    /** Where some numbers have a fraction, the code is generated once more, without integers, and then stays. */
+    @Test
+    public void testNumbersWithFractions() {
+        JSObject values = (JSObject) context
+                .eval("Array.from({ length: 20000 }, (_, i) => i % 25 === 24 ? i + 0.5 : i % 9)");
+        for (String source : new String[]{
+                "(a) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; }",
+                "(a, n) => { let s = 0; for (let i = 0; i < n; i++) s += a[i]; return s; }",
+                "(a) => { let s = 0; for (const v of a) s += v; return s; }"}) {
+            JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
+            JSValue sum = loop.call(context, JSUndefined.INSTANCE, values, JSNumber.of(20_000));
+            CompiledLoop compiled = null;
+            for (int i = 1; i <= 60; i++) {
+                assertThat(loop.call(context, JSUndefined.INSTANCE, values, JSNumber.of(20_000))).isEqualTo(sum);
+                compiled = i == 30 ? LoopPlans.find(loop).compiled : compiled;
+            }
+            assertThat(compiled).as(source).isNotNull();
+            assertThat(LoopPlans.find(loop).compiled).as(source).isSameAs(compiled);
+        }
     }
 
     /** What one path has found out about an object does not hold for another path. */

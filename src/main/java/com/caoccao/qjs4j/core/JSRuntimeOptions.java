@@ -367,6 +367,10 @@ public class JSRuntimeOptions {
      * sandboxed V8 length limit (32 GiB - 1) and commits pages on first write. Accounting charges logical capacity,
      * including unmaterialized pages, so sparse allocation does not bypass the host policy.
      * <p>
+     * A buffer that no script can reach any more counts until the JVM has collected it. If a new one would exceed the
+     * ceiling, the engine therefore asks for a collection with {@link System#gc()} before it refuses the buffer. It
+     * does not repeat a slow collection soon. {@code -XX:+DisableExplicitGC} turns the request off.
+     * <p>
      * The limit is fixed when a {@link JSRuntime} is constructed; changing it on an options object afterwards has no
      * effect on runtimes already created from it.
      *

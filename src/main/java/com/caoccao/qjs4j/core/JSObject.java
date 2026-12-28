@@ -2472,8 +2472,8 @@ public non-sealed class JSObject extends JSValue {
                 }
                 yield Double.doubleToRawLongBits(xValue) == Double.doubleToRawLongBits(yValue);
             }
-            case STRING -> (x instanceof JSString xString && y instanceof JSString yString)
-                    && xString.value().equals(yString.value());
+            case STRING ->
+                (x instanceof JSString xString && y instanceof JSString yString) && xString.hasSameText(yString);
             case BOOLEAN -> (x instanceof JSBoolean xBoolean && y instanceof JSBoolean yBoolean)
                     && xBoolean.value() == yBoolean.value();
             case BIGINT -> (x instanceof JSBigInt xBigInt && y instanceof JSBigInt yBigInt)

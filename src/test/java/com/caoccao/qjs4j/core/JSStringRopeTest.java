@@ -94,6 +94,68 @@ public class JSStringRopeTest extends BaseJavetTest {
     }
 
     @Test
+    public void testEqualityOfDifferentLengthsFlattensNothing() {
+        JSString half = new JSString("z".repeat(JSString.ROPE_MIN_LENGTH));
+        JSString rope = JSString.concat(half, half);
+        JSString longer = JSString.concat(rope, half);
+        assertThat(rope).isNotEqualTo(longer);
+        assertThat(JSTypeConversions.strictEquals(rope, longer)).isFalse();
+        assertThat(JSTypeConversions.strictEquals(half, rope)).isFalse();
+        assertThat(JSObject.sameValue(longer, rope)).isFalse();
+        assertThat(rope.isRope()).isTrue();
+        assertThat(longer.isRope()).isTrue();
+
+        JSString other = JSString.concat(half, new JSString("y".repeat(JSString.ROPE_MIN_LENGTH)));
+        assertThat(JSTypeConversions.strictEquals(rope, other)).isFalse();
+        assertThat(JSTypeConversions.strictEquals(rope, JSString.concat(half, new JSString(half.value())))).isTrue();
+    }
+
+    @Test
+    public void testEqualityOfStringsWithOtherValues() {
+        assertStringWithJavet(
+                """
+                        const values = ['', 'a', 'ab', 'ba', 'é', 'é\\u0100', '1', '\\ud83d\\ude00', 'x'.repeat(300), 'x'.repeat(299) + 'y',
+                            1, 0, NaN, -0, true, false, null, undefined, 1n, {}, [], ['a'], Symbol.iterator, new String('a')];
+                        const copies = values.map((value) => typeof value === 'string' ? value.slice(0, 1) + value.slice(1) : value);
+                        let result = '';
+                        for (let round = 0; round < 300; round++) {
+                            result = '';
+                            for (const left of values) {
+                                for (const right of copies) {
+                                    result += (left === right ? 1 : 0) + (left == right ? 2 : 0) + (Object.is(left, right) ? 4 : 0);
+                                }
+                            }
+                        }
+                        result;""",
+                """
+                        const words = ['red', 'green', 'blue', 'cyan', 'magenta', '', 'gree', 'greens', 'r' + 'ed', 5, null];
+                        const count = (n) => {
+                            let sum = 0;
+                            for (let i = 0; i < n; i++) {
+                                switch (words[i % words.length]) {
+                                    case 'red':
+                                        sum += 1;
+                                        break;
+                                    case 'green':
+                                        sum += 10;
+                                        break;
+                                    case '':
+                                        sum += 100;
+                                        break;
+                                    default:
+                                        sum += 1000;
+                                }
+                            }
+                            return sum;
+                        };
+                        let total = 0;
+                        for (let i = 0; i < 20; i++) {
+                            total += count(10000);
+                        }
+                        String(total);""");
+    }
+
+    @Test
     public void testIndexedCharactersPreserveUtf16CodeUnits() {
         for (char unit : new char[]{0, 127, 128, 'é', Character.MIN_HIGH_SURROGATE, Character.MAX_LOW_SURROGATE}) {
             JSString character = JSString.of(unit);

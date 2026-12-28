@@ -455,7 +455,19 @@ public final class JSContext implements AutoCloseable {
      * @return the new array-like object, or null if an exception was set on context
      */
     public JSValue createJSArraySpecies(JSObject originalArray, long length) {
-        return valueFactory.createJSArraySpecies(originalArray, length);
+        JSValue constructor = findArraySpecies(originalArray);
+        return constructor == null ? null : createJSArraySpecies(constructor, length);
+    }
+
+    /**
+     * The second half of ArraySpeciesCreate.
+     *
+     * @param constructor
+     *            what {@link #findArraySpecies} has found
+     * @return the new array-like object, or null if an exception was set on context
+     */
+    public JSValue createJSArraySpecies(JSValue constructor, long length) {
+        return valueFactory.createJSArraySpecies(constructor, length);
     }
 
     public JSBigInt64Array createJSBigInt64Array(IJSArrayBuffer buffer, long byteOffset, long length) {
@@ -946,6 +958,16 @@ public final class JSContext implements AutoCloseable {
      */
     public void exitStrictMode() {
         this.strictMode = false;
+    }
+
+    /**
+     * The first half of ArraySpeciesCreate, which can run script.
+     *
+     * @return the constructor, undefined for an ordinary array that no script has seen yet, or null if an exception was
+     *         set on context
+     */
+    public JSValue findArraySpecies(JSObject originalArray) {
+        return valueFactory.findArraySpecies(originalArray);
     }
 
     /**

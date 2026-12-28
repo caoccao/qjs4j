@@ -135,7 +135,7 @@ public class LoopPromotionTest extends BaseJavetTest {
             try {
                 virtualMachine.interruptCounter = 100_000;
                 for (int i = 0; i < 3; i++) {
-                    assertThat(plan.executeCompiled(frame, 0)).as(testCase[0])
+                    assertThat(plan.executeCompiled(frame, 0, Interpreter.BACKWARD_JUMPS_PER_POLL)).as(testCase[0])
                             .isEqualTo(Interpreter.BACKWARD_JUMPS_PER_POLL);
                 }
             } finally {

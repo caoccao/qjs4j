@@ -186,6 +186,26 @@ public final class StackFrame {
     }
 
     /**
+     * Create a frame that holds the variables of a loop which only a register plan runs. The code never becomes an
+     * activation, so the frame has no function and is not on the call stack.
+     */
+    public StackFrame(VirtualMachine virtualMachine, FunctionTemplate template, JSValue[] locals) {
+        this.virtualMachine = virtualMachine;
+        this.locals = locals;
+        function = null;
+        newTarget = JSUndefined.INSTANCE;
+        thisArg = JSUndefined.INSTANCE;
+        arguments = JSValue.NO_ARGS;
+        stackBase = virtualMachine.valueStack.stackTop;
+        frameDepth = virtualMachine.currentFrame == null ? 0 : virtualMachine.currentFrame.frameDepth;
+        bytecode = template.bytecode;
+        caches = template.caches;
+        instructions = bytecode.getInstructions();
+        varRefs = EMPTY_VAR_REFS;
+        readsClosedLocals = false;
+    }
+
+    /**
      * Begin an activation of this frame: its first, or the resumption of a suspended generator.
      *
      * @param virtualMachine

@@ -17,8 +17,7 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.vm.numeric.NumericAccumulator;
-import com.caoccao.qjs4j.vm.numeric.NumericCallback;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 
 /** Indexed reads shared by Array and TypedArray methods, using the length captured on entry. */
 final class ArrayLikeElements {
@@ -45,25 +44,19 @@ final class ArrayLikeElements {
     JSValue forEach(JSValue[] args) {
         JSValue callback = args[0];
         JSValue callbackThis = JSValue.argumentOrUndefined(args, 1);
-        int warmup = NumericCallback.warmupCount(callback);
-        NumericAccumulator accumulator = null;
-        long calls = 0;
+        CallbackLoop.Traversal traversal = CallbackLoop.start(context, CallbackLoop.Form.VISIT, object, length, false,
+                callback, callbackThis);
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
+            i = traverse(traversal, i);
+            if (i == length) {
+                break;
+            }
             JSValue element = getPresent(i);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (element == null) {
-                continue;
-            }
-            if (calls++ == warmup) {
-                accumulator = NumericAccumulator.prepare(context, callback, callbackThis);
-                if (accumulator != null && warmup > 0) {
-                    NumericCallback.recordWarmup(callback);
-                }
-            }
-            if (accumulator != null && accumulator.tryUpdate(element, i)) {
                 continue;
             }
             callElement(context, callback, callbackThis, element, i, object);
@@ -97,13 +90,20 @@ final class ArrayLikeElements {
     JSValue reduce(JSValue[] args, boolean reverse) {
         JSValue callback = args[0];
         JSValue accumulator = args.length >= 2 ? args[1] : null;
-        int warmup = NumericCallback.warmupCount(callback);
-        long calls = 0;
-        NumericCallback numeric = null;
         long step = reverse ? -1 : 1;
         long end = reverse ? -1 : length;
+        CallbackLoop.Traversal traversal = CallbackLoop.start(context, CallbackLoop.Form.REDUCE, object, length,
+                reverse, callback, JSUndefined.INSTANCE);
         for (long i = reverse ? length - 1 : 0; i != end; i += step) {
             context.checkExecutionInterrupt();
+            if (traversal != null && accumulator != null) {
+                traversal.setResult(accumulator);
+                i = traverse(traversal, i);
+                accumulator = traversal.getResult();
+                if (i == end) {
+                    break;
+                }
+            }
             JSValue element = getPresent(i);
             if (context.hasPendingException()) {
                 return context.getPendingException();
@@ -114,19 +114,6 @@ final class ArrayLikeElements {
             if (accumulator == null) {
                 accumulator = element;
             } else {
-                if (calls++ == warmup) {
-                    numeric = NumericCallback.prepare(context, callback, JSUndefined.INSTANCE);
-                    if (numeric != null && warmup > 0) {
-                        NumericCallback.recordWarmup(callback);
-                    }
-                }
-                if (numeric != null) {
-                    JSValue result = numeric.tryReduce(accumulator, element);
-                    if (result != null) {
-                        accumulator = result;
-                        continue;
-                    }
-                }
                 accumulator = JSCall.call(context, callback, JSUndefined.INSTANCE, accumulator, element, JSNumber.of(i),
                         object);
                 if (context.hasPendingException()) {
@@ -230,6 +217,17 @@ final class ArrayLikeElements {
 
     static ArrayLikeElements ordinary(JSContext context, JSValue receiver, String method) {
         return capture(context, ArrayPrototype.requireArrayLike(context, receiver, method));
+    }
+
+    /** Handle elements from an index on as far as a register plan goes. Return the first one that is left. */
+    static long traverse(CallbackLoop.Traversal traversal, long index) {
+        if (traversal == null) {
+            return index;
+        }
+        for (long next; (next = traversal.run(index)) != index; index = next) {
+            // The plan continues after each interval.
+        }
+        return index;
     }
 
     static ArrayLikeElements typed(JSContext context, JSValue receiver, String method) {

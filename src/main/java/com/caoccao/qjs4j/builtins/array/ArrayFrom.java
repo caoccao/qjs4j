@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
+import com.caoccao.qjs4j.builtins.iterator.ElementCallback;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.property.PropertyOperations;
@@ -117,8 +118,21 @@ final class ArrayFrom {
             long k = mapFunction == null && targetArray instanceof JSArray list && list.getLength() == 0
                     ? iterator.appendTo(list)
                     : 0;
+            // A constructor of a script can have kept the array for the callback to see.
+            ElementCallback callback = mapFunction != null
+                    && (thisArg == context.getIntrinsicGlobal(JSArray.NAME) || !JSTypeChecking.isConstructor(thisArg))
+                            ? new ElementCallback(context, mapFunction, mapThisArg)
+                            : null;
             while (true) {
                 context.checkExecutionInterrupt();
+                int ahead = callback == null ? 0 : callback.callAhead(iterator, k);
+                if (ahead > 0) {
+                    if (!ArraySpecies.define(context, targetArray, k, callback.getResults(), ahead)) {
+                        return context.getPendingException();
+                    }
+                    k += ahead;
+                    continue;
+                }
                 if (!iterator.advance(context)) {
                     if (context.hasPendingException()) {
                         return context.getPendingException();

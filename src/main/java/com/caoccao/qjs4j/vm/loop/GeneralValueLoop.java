@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
+import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
 import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
 
 /**
@@ -75,10 +76,11 @@ public final class GeneralValueLoop extends ValueLoop {
     private int window = Interpreter.BACKWARD_JUMPS_PER_POLL;
     public final JSNativeCallback.Write[] writes;
 
-    GeneralValueLoop(int stackSpace, int handlerCost, int calls, double[] numbers, JSValue[] literals, Input[] inputs,
-            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates, Creation[] creations,
-            JSNativeCallback.Write[] writes) {
-        super(null, stackSpace, handlerCost, calls, false, numbers, literals, inputs, steps, new Move[0], outputs);
+    GeneralValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
+            double[] numbers, JSValue[] literals, Input[] inputs, Step[] invariants, Step[] steps, Output[] outputs,
+            boolean iterates, Creation[] creations, JSNativeCallback.Write[] writes) {
+        super(loop, stackSpace, handlerCost, calls, counterValue, numbers, literals, inputs, steps, new Move[0],
+                outputs);
         this.invariants = invariants;
         this.iterates = iterates;
         this.creations = creations;
@@ -159,6 +161,9 @@ public final class GeneralValueLoop extends ValueLoop {
         if (batch.iterator != null) {
             batch.iterator.skip(batch.count);
         }
+        if (loop != null) {
+            super.finish(frame, batch);
+        }
     }
 
     @Override
@@ -180,8 +185,11 @@ public final class GeneralValueLoop extends ValueLoop {
         int position = 0;
         int budget = virtualMachine.interruptCounter;
         try {
-            iteration : while (count < limit) {
+            iteration : while (count < limit && (loop == null || isInRange(numbers))) {
                 budget = virtualMachine.interruptCounter;
+                if (counterValue) {
+                    values[loop.counter()] = JSNumber.of(numbers[loop.counter()]);
+                }
                 for (position = 0; position < steps.length; position++) {
                     Step step = steps[position];
                     JSValue result;
@@ -414,9 +422,12 @@ public final class GeneralValueLoop extends ValueLoop {
                         values[step.output()] = result;
                     }
                 }
+                if (loop != null) {
+                    numbers[loop.counter()] += loop.increment();
+                }
                 count++;
             }
-            if (count < limit) {
+            if (count < limit && (loop == null || isInRange(numbers))) {
                 // The interpreter repeats this iteration and charges all of it.
                 virtualMachine.interruptCounter = budget;
             }
@@ -426,9 +437,23 @@ public final class GeneralValueLoop extends ValueLoop {
         }
     }
 
+    /** Whether a variable belongs to the test of a counted loop, which needs it as a number in any case. */
+    private boolean isHeader(Input input) {
+        return loop != null && (input.register() == loop.counter() || input.register() == loop.limit());
+    }
+
+    /** Whether the test of a counted loop holds. */
+    private boolean isInRange(double[] numbers) {
+        return Interpreter.compare(loop.comparison(), numbers[loop.counter()], numbers[loop.limit()]);
+    }
+
     @Override
     void settle(Batch batch) {
         int count = batch.count;
+        if (loop != null && !isInRange(batch.numbers)) {
+            finished = true;
+            return;
+        }
         if (count == batch.limit) {
             if (iterates && count < window) {
                 // Without another value the loop is over, unless the next one takes script to read.
@@ -461,7 +486,7 @@ public final class GeneralValueLoop extends ValueLoop {
         for (Input input : inputs) {
             // A path that needs a value the plan could not load finds no reference in its register.
             if (!input.load(frame, batch.numbers, batch.values) && input.required()) {
-                mismatch = input.explain(frame);
+                mismatch = isHeader(input) ? null : input.explain(frame);
                 return false;
             }
         }

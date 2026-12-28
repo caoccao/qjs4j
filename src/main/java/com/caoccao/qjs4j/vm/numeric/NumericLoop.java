@@ -692,7 +692,7 @@ public abstract sealed class NumericLoop {
                         initial.length + operation.output);
             }
             // The result may be a parameter, even when the callee has no arithmetic of its own.
-            int value = slot(callee, callee.left());
+            int value = slot(callee, callee.output());
             for (int i = call.position; i < operations.length; i++) {
                 Binary operation = operations[i];
                 body[next++] = new Binary(operation.opcode, operation.left == call.output ? value : operation.left,
@@ -713,7 +713,7 @@ public abstract sealed class NumericLoop {
                 return null;
             }
             NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
-            if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
+            if (callee == null || callee.parameters() == 2 && call.second < 0
                     || !NumericCallback.canCall(virtualMachine.context, function, callee.parameters())
                     || frame.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()
                     || virtualMachine.context.hasPendingException()) {

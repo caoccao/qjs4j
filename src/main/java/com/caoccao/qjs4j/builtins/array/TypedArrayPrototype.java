@@ -17,12 +17,11 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 
 public final class TypedArrayPrototype {
@@ -120,9 +119,19 @@ public final class TypedArrayPrototype {
         long length = typedArray.getLength();
 
         // Collect kept elements
-        List<JSValue> kept = new ArrayList<>();
+        JSArray kept = context.createJSArray();
+        CallbackLoop.Traversal traversal = CallbackLoop.start(context, CallbackLoop.Form.SELECT, typedArray, length,
+                false, callbackFunction, callbackThisArg);
         for (long k = 0; k < length; k++) {
             context.checkExecutionInterrupt();
+            if (traversal != null) {
+                for (long next; (next = traversal.run(k)) != k; k = next) {
+                    ArraySpecies.define(context, kept, kept.getLength(), traversal.getResults(), traversal.getCount());
+                }
+                if (k == length) {
+                    break;
+                }
+            }
             JSValue element = typedArray.getElementOrUndefined(k);
             JSValue selected = ArrayLikeElements.callElement(context, callbackFunction, callbackThisArg, element, k,
                     typedArray);
@@ -130,18 +139,18 @@ public final class TypedArrayPrototype {
                 return context.getPendingException();
             }
             if (JSTypeConversions.toBoolean(selected) == JSBoolean.TRUE) {
-                kept.add(element);
+                kept.push(element);
             }
         }
 
         // TypedArraySpeciesCreate (includes validation)
-        JSTypedArray resultArray = speciesOfLength(context, typedArray, kept.size(), "filter");
+        JSTypedArray resultArray = speciesOfLength(context, typedArray, kept.getLength(), "filter");
         if (resultArray == null) {
             return context.getPendingException();
         }
-        for (long i = 0; i < kept.size(); i++) {
+        for (long i = 0; i < kept.getLength(); i++) {
             context.checkExecutionInterrupt();
-            resultArray.set(JSPropertyKey.fromIndex(i), kept.get((int) i));
+            resultArray.set(JSPropertyKey.fromIndex(i), kept.getDenseElement((int) i));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -263,9 +272,17 @@ public final class TypedArrayPrototype {
             return context.getPendingException();
         }
 
+        CallbackLoop.Traversal traversal = CallbackLoop.start(context, CallbackLoop.Form.STORE, typedArray, length,
+                false, callbackFunction, callbackThisArg);
+        if (traversal != null) {
+            traversal.setResult(resultArray);
+        }
         for (long k = 0; k < length; k++) {
-
             context.checkExecutionInterrupt();
+            k = ArrayLikeElements.traverse(traversal, k);
+            if (k == length) {
+                break;
+            }
             JSValue element = typedArray.getElementOrUndefined(k);
             JSValue mappedValue = ArrayLikeElements.callElement(context, callbackFunction, callbackThisArg, element, k,
                     typedArray);

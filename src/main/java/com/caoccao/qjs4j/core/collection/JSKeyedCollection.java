@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 
 /** Ordered strong collections visit live entries, including insertions made by a callback. */
 public abstract class JSKeyedCollection extends JSObject {
@@ -32,14 +33,23 @@ public abstract class JSKeyedCollection extends JSObject {
         }
         JSValue callback = args[0];
         JSValue receiver = JSValue.argumentOrUndefined(args, 1);
-        var cursor = data.cursor();
+        JSIterator entries = this instanceof JSMap map
+                ? JSIterator.mapEntriesIterator(context, map)
+                : JSIterator.setEntriesIterator(context, (JSSet) this);
+        CallbackLoop.Traversal traversal = CallbackLoop.startEntries(context, this, entries, callback, receiver);
         while (true) {
             context.checkExecutionInterrupt();
-            var entry = cursor.nextEntry();
-            if (entry == null) {
+            if (traversal != null) {
+                while (traversal.step(0, CallbackLoop.Traversal.MAX_STEPS) > 0) {
+                    // The plan continues after each interval.
+                }
+            }
+            JSIterator.Ahead entry = entries.peek(1);
+            if (entry.count() == 0) {
                 return JSUndefined.INSTANCE;
             }
-            JSCall.call(context, callback, receiver, new JSValue[]{entry.value(), entry.key(), this});
+            entries.skip(1);
+            JSCall.call(context, callback, receiver, new JSValue[]{entry.seconds()[0], entry.values()[0], this});
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }

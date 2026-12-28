@@ -122,7 +122,8 @@ com.caoccao.qjs4j/
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
 │   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
 │   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers. LoopPromotion takes a hot loop to loop/
-│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects
+│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects.
+│   │                      CallbackLoop: the loops of built-ins that take a callback, such as `reduce`
 │   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,

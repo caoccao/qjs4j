@@ -68,7 +68,10 @@ final class LoopPromotion {
                 : ValueLoopDecoder.decode(frame, loop, end - OpcodeCodes.SIZE_U8, doubts);
     }
 
-    /** Execute at most one poll interval like {@link NumericLoop#execute}. */
+    /**
+     * Execute at least one iteration like {@link NumericLoop#execute}. The generated code runs up to four poll
+     * intervals at a time, because everything around a short loop costs as much as many of its iterations.
+     */
     int execute(NumericLoop plan, StackFrame frame, int sp) {
         if (work / HEAD_START < frame.virtualMachine.loopCompilationThreshold) {
             int count = plan.executeNumbers(frame, sp);
@@ -91,14 +94,15 @@ final class LoopPromotion {
             doubts.observe(false);
             return plan.executeNumbers(frame, sp);
         }
-        values.pollEarly(frame.virtualMachine);
+        int limit = values.limitBatch(ValueLoop.MAX_BATCH);
+        values.pollEarly(frame.virtualMachine, limit);
         boolean waits = values.skip > 0;
-        int count = values.executeCompiled(frame, sp);
+        int count = values.executeCompiled(frame, sp, limit);
         doubts.observe(!waits && values.skip == 0);
         int recent = previous + count;
         previous = count;
-        if (count == Interpreter.BACKWARD_JUMPS_PER_POLL) {
-            return count;
+        if (count >= Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            return chargeRest(frame, count);
         }
         if (values.isFinished()) {
             // An outer loop is likely to start this one again, right after a jump of its own.
@@ -109,12 +113,15 @@ final class LoopPromotion {
             return count == 0 ? rest : values.returnsSoon() ? frame.pollAfter(1, count) : count;
         }
         int completed = count + rest;
-        if (completed > Interpreter.BACKWARD_JUMPS_PER_POLL) {
-            // The interval ends here. Charge the jumps that it does not cover.
-            frame.virtualMachine.interruptCounter -= completed - Interpreter.BACKWARD_JUMPS_PER_POLL;
-            return Interpreter.BACKWARD_JUMPS_PER_POLL;
-        }
-        return completed;
+        return completed > Interpreter.BACKWARD_JUMPS_PER_POLL ? chargeRest(frame, completed) : completed;
+    }
+
+    /**
+     * End an interval that has been longer than one of the interpreter. Charge the jumps that it does not know about.
+     */
+    private static int chargeRest(StackFrame frame, int completed) {
+        frame.virtualMachine.interruptCounter -= completed - Interpreter.BACKWARD_JUMPS_PER_POLL;
+        return Interpreter.BACKWARD_JUMPS_PER_POLL;
     }
 
     /** What promotes the loop that a jump leads back to, or null for a form that only the numeric plan knows. */

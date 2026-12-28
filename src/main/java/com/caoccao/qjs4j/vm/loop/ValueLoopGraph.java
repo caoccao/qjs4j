@@ -61,6 +61,8 @@ final class ValueLoopGraph {
     /** Variables that have stopped a plan of this loop before. */
     private final ValueLoop.Doubts doubts;
     private final Merge end = new Merge();
+    /** Whether the plan is a {@link GeneralValueLoop}. */
+    private final boolean general;
     /** The variable that each of the first registers holds. */
     private final List<ValueLoop.Variable> homes;
     final ArrayList<ValueLoop.Input> inputs = new ArrayList<>();
@@ -84,10 +86,11 @@ final class ValueLoopGraph {
      * @param others
      *            the variables with a home that do not hold a number now
      */
-    ValueLoopGraph(NumericLoopDecoder.Header loop, boolean iterates, List<ValueLoop.Variable> homes,
+    ValueLoopGraph(NumericLoopDecoder.Header loop, boolean general, boolean iterates, List<ValueLoop.Variable> homes,
             Set<ValueLoop.Variable> others, ValueLoop.Doubts doubts) {
         this.doubts = doubts;
         this.loop = loop;
+        this.general = general;
         this.iterates = iterates;
         this.homes = homes;
         merges.add(end);
@@ -325,8 +328,9 @@ final class ValueLoopGraph {
             steps.add(ValueLoop.Step.jump(BranchingValueLoop.EXIT, 0, 0, false, 0, operation.cost));
         }
         steps.add(new ValueLoop.Step(operation.opcode, operation.left, right, second, operation.output,
-                operation.callee, arity, operation.site, stable, operation.unboxed, operation.expected, result.number,
-                result.value, operation.atom == UNASSIGNED ? null : operation.caches.getFieldReadCache(operation.atom),
+                operation.callee, arity, operation.site, stable, operation.unboxed, operation.expected,
+                result.number || result.unboxed, result.value && !result.unboxed,
+                operation.atom == UNASSIGNED ? null : operation.caches.getFieldReadCache(operation.atom),
                 operation.intrinsic, operation.cost, operation.records));
         if (result.unboxed && result.value) {
             steps.add(ValueLoop.Step.move(ValueLoop.BOX, operation.output, operation.output, operation.cost));
@@ -645,12 +649,12 @@ final class ValueLoopGraph {
         cost = Math.min(cost, MAX_COST);
         ValueLoop.Input[] loads = inputs.toArray(ValueLoop.Input[]::new);
         ValueLoop.Output[] results = outputs.toArray(ValueLoop.Output[]::new);
-        if (loop == null) {
-            return new GeneralValueLoop(space, cost, calls, numbers, literals, loads,
+        boolean counterValue = loop != null && get(loop.counter()).value;
+        if (general) {
+            return new GeneralValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads,
                     prologue.toArray(ValueLoop.Step[]::new), steps, results, iterates,
                     creations.toArray(Creation[]::new), writes.toArray(JSNativeCallback.Write[]::new));
         }
-        boolean counterValue = get(loop.counter()).value;
         int straight = steps.length;
         while (straight > 0 && ValueLoop.Move.of(steps[straight - 1]) != null) {
             straight--;
@@ -774,11 +778,11 @@ final class ValueLoopGraph {
      * one. The length of an array that a loop test reads is one, unless the body stores elements. Only the operations
      * before the first condition run in every iteration.
      * <p>
-     * Only the plan of a loop that is not counted does this. The others need no step for the loop test.
+     * Only a {@link GeneralValueLoop} does this. The others need no step for the loop test.
      */
     private ArrayList<Operation> takeInvariants(BitSet carried) {
         ArrayList<Operation> invariants = new ArrayList<>();
-        if (loop != null) {
+        if (!general) {
             return invariants;
         }
         BitSet constant = new BitSet();

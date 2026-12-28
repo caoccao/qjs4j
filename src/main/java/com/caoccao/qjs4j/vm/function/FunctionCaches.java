@@ -27,10 +27,10 @@ import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
-import com.caoccao.qjs4j.vm.numeric.NumericAccumulator;
 import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
@@ -49,6 +49,8 @@ public final class FunctionCaches {
     /** DUP, GET_FIELD name, PUT_LOC local. */
     public static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
     private final Bytecode bytecode;
+    /** The loops of built-ins that call a function with this code, or null. */
+    private CallbackLoop callbackLoops;
     private int concatenationCount;
     /** The additions that have concatenated strings, by instruction position, or null before the first one. */
     private BitSet concatenations;
@@ -138,6 +140,23 @@ public final class FunctionCaches {
 
     public JSPropertyCache.Bindings findObjectBindings(int pc) {
         return siteData != null && siteData[pc] instanceof JSPropertyCache.Bindings bindings ? bindings : null;
+    }
+
+    /**
+     * The loop of a built-in that calls a function with this code.
+     *
+     * @param template
+     *            the template that has these caches
+     */
+    public CallbackLoop getCallbackLoop(CallbackLoop.Form form, boolean reverse, boolean hasReceiver, boolean numeric,
+            FunctionTemplate template) {
+        for (CallbackLoop loop = callbackLoops; loop != null; loop = loop.next) {
+            if (loop.isLike(form, reverse, hasReceiver, numeric)) {
+                return loop;
+            }
+        }
+        callbackLoops = new CallbackLoop(form, reverse, hasReceiver, numeric, template, callbackLoops);
+        return callbackLoops;
     }
 
     /**
@@ -279,21 +298,6 @@ public final class FunctionCaches {
         InstanceOfCache cache = new InstanceOfCache(context);
         sites[pc] = cache;
         return cache;
-    }
-
-    /** A final RETURN_UNDEF has no other site data. Remember unsupported bodies as well as successful decodes. */
-    public NumericAccumulator.Plan getNumericAccumulator() {
-        if (!NumericLoopDecoder.isAccumulatorCandidate(bytecode)) {
-            return null;
-        }
-        int pc = bytecode.getLength() - 1;
-        Object[] sites = siteData();
-        if (sites[pc] == null) {
-            NumericAccumulator.Plan plan = NumericLoopDecoder.decodeAccumulator(bytecode);
-            sites[pc] = plan == null ? Boolean.FALSE : plan;
-            return plan;
-        }
-        return sites[pc] instanceof NumericAccumulator.Plan plan ? plan : null;
     }
 
     /** A final RETURN has no other site data. Remember unsupported bodies as well as successful decodes. */

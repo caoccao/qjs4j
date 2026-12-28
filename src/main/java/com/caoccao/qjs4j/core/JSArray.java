@@ -340,6 +340,47 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * CreateDataProperty for consecutive elements, which another array begins with. As in
+     * {@link #tryDefineDenseDataProperty}, only the initial shape guarantees ordinary elements.
+     *
+     * @param index
+     *            the index of the first element, at most the length of this array
+     * @param source
+     *            an array without holes, which is not this one
+     * @param count
+     *            the number of elements
+     * @return false when the caller must define the elements one by one
+     */
+    public boolean defineDenseElements(long index, JSArray source, int count) {
+        long end = index + count;
+        if (index > length || index > denseCapacity() || end > MAX_DENSE_CAPACITY
+                || shape != context.getInitialArrayShape() || (objectFlags & NOT_EXTENSIBLE) != 0
+                || sparseProperties != null) {
+            return false;
+        }
+        int start = (int) index;
+        JSValue[] references = source.denseArray;
+        if (doubleArray != null && references != null && count > 0 && !(references[0] instanceof JSNumber)) {
+            boxDenseStorage(Math.max(doubleArray.length, (int) end));
+        }
+        ensureDenseCapacity((int) end);
+        if (doubleArray != null && references == null) {
+            System.arraycopy(source.doubleArray, 0, doubleArray, start, count);
+        } else if (doubleArray == null && references != null) {
+            System.arraycopy(references, 0, denseArray, start, count);
+        } else {
+            for (int i = 0; i < count; i++) {
+                setDenseValue(start + i, source.denseValue(i));
+            }
+        }
+        if (end > length) {
+            length = end;
+            updateLengthProperty();
+        }
+        return true;
+    }
+
+    /**
      * Define {@code count} elements of {@code source}, starting at {@code start}, as this array's elements from index
      * 0, skipping holes: the element loop of {@code Array.prototype.slice} and {@code splice} when the source keeps its
      * elements in dense storage and this array can take plain data elements directly.
@@ -2034,6 +2075,22 @@ public final class JSArray extends JSObject {
         }
 
         return array;
+    }
+
+    /**
+     * Create an array that only the engine uses, as a place for values. It has no holes, so each of its elements can be
+     * replaced directly.
+     *
+     * @param unboxed
+     *            whether to begin with storage for numbers
+     */
+    public static JSArray createBuffer(JSContext context, int length, boolean unboxed) {
+        if (unboxed) {
+            return new JSArray(context, new double[length]);
+        }
+        JSValue[] values = new JSValue[length];
+        Arrays.fill(values, JSUndefined.INSTANCE);
+        return new JSArray(context, values, true);
     }
 
     /** The value of a number that {@link #getDenseNumber} has found, or null if it has not found any. */

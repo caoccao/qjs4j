@@ -38,6 +38,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * accurate than waiting for a background thread to have run and free of one — this object belongs to a single runtime,
  * and so does everything it reclaims.
  * <p>
+ * The JVM collects garbage when its own heap fills up, which can be long after the unreachable buffers of a script have
+ * reached the limit. So a reservation that does not fit asks for a collection before it is refused, as V8 does for the
+ * memory outside of its heap. A script whose buffers are all in use cannot make that happen again and again: it takes a
+ * share of the limit in new reservations before the next collection. Where a collection takes long, because the host
+ * has a large heap, the next one also has to wait for a multiple of that time, and reservations are refused until then.
+ * <p>
  * <strong>What this does not bound.</strong> It is not a heap limit and does not pretend to be one. Objects, arrays,
  * strings, shapes, bytecode and the engine's own working memory are ordinary Java allocations governed by {@code -Xmx};
  * a script that builds ten million small objects is bounded by the JVM, not by this. Data blocks are singled out
@@ -48,14 +54,27 @@ import java.util.concurrent.atomic.AtomicLong;
  * that created it.
  */
 public final class JSMemoryAccounting {
+    /** A collection that takes this long at most can be repeated at once. */
+    private static final long COLLECTION_NANOS = 50_000_000;
+    /** The multiple of the time of a longer collection that has to pass before the next one. */
+    private static final int COLLECTION_PAUSE = 10;
+    /** The part of the limit that has to be reserved anew before another collection is worth its cost. */
+    private static final int COLLECTION_SHARE = 4;
+    /** How long to wait for the JVM to hand over the next collected buffer. It does so after the collection. */
+    private static final long ENQUEUE_TIMEOUT_MILLIS = 50;
     /**
      * Sentinel for "no limit".
      */
     public static final long UNLIMITED = 0L;
+    /** The bytes that have been charged since the last collection that this object has asked for. */
+    private final AtomicLong chargedBytes = new AtomicLong();
     /**
      * The buffers whose data blocks have been collected, so their bytes can be given back.
      */
     private final ReferenceQueue<Object> collectedOwners = new ReferenceQueue<>();
+    /** When the last collection has ended, and how long the next one has to wait after that. */
+    private long collectionEnd;
+    private long collectionPause;
     private final long limit;
     /**
      * The reservations still outstanding.
@@ -120,11 +139,48 @@ public final class JSMemoryAccounting {
             long current = reservedBytes.get();
             long headroom = headroomFrom(current);
             if (bytes > headroom) {
+                if (collectGarbage(bytes)) {
+                    continue;
+                }
                 return false;
             }
             if (reservedBytes.compareAndSet(current, current + bytes)) {
+                chargedBytes.addAndGet(bytes);
                 return true;
             }
+        }
+    }
+
+    /**
+     * Have the JVM collect unreachable buffers, unless that has just happened.
+     *
+     * @param bytes
+     *            the number of bytes that do not fit under the limit
+     * @return true when they fit now
+     */
+    private synchronized boolean collectGarbage(long bytes) {
+        long start = System.nanoTime();
+        if (limit == UNLIMITED || bytes > limit || chargedBytes.get() < limit / COLLECTION_SHARE
+                || collectionPause > 0 && start - collectionEnd < collectionPause) {
+            return false;
+        }
+        chargedBytes.set(0);
+        System.gc();
+        collectionEnd = System.nanoTime();
+        long duration = collectionEnd - start;
+        collectionPause = duration > COLLECTION_NANOS ? COLLECTION_PAUSE * duration : 0;
+        try {
+            while (bytes > headroomFrom(reservedBytes.get())) {
+                Reference<?> collected = collectedOwners.remove(ENQUEUE_TIMEOUT_MILLIS);
+                if (collected == null) {
+                    return false;
+                }
+                ((Reservation) collected).release();
+            }
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -266,7 +322,7 @@ public final class JSMemoryAccounting {
             throw new IllegalArgumentException("Cannot reserve a negative number of bytes: " + bytes);
         }
         releaseCollectedReservations();
-        return bytes > headroomFrom(reservedBytes.get());
+        return bytes > headroomFrom(reservedBytes.get()) && !collectGarbage(bytes);
     }
 
     /**
