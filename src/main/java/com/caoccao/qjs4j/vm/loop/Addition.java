@@ -30,8 +30,8 @@ enum Addition implements JSNativeCallback.Pure {
     PREPEND;
 
     @Override
-    public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-        return evaluate(context, receiver, 1, JSValue.argumentOrUndefined(arguments, 0), JSUndefined.INSTANCE);
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+        return evaluate(context, thisArg, 1, JSValue.argumentOrUndefined(args, 0), JSUndefined.INSTANCE);
     }
 
     @Override
@@ -46,8 +46,8 @@ enum Addition implements JSNativeCallback.Pure {
     public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
         JSValue left = this == APPEND ? receiver : first;
         JSValue right = this == APPEND ? first : receiver;
-        if (left instanceof JSNumber a && right instanceof JSNumber b) {
-            return JSNumber.of(a.value() + b.value());
+        if (left instanceof JSNumber leftNumber && right instanceof JSNumber rightNumber) {
+            return JSNumber.of(leftNumber.value() + rightNumber.value());
         }
         return JSString.tryConcat(left, right);
     }

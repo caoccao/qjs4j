@@ -42,16 +42,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code scriptArgs}, and exit 0 after printing a Java stack trace for an uncaught error.
  */
 public class QuickJSInterpreterTest {
-    private ByteArrayOutputStream capturedErr;
+    private ByteArrayOutputStream capturedErrorStream;
 
     private ByteArrayOutputStream capturedOut;
-    private PrintStream originalErr;
+    private PrintStream originalErrorStream;
     private PrintStream originalOut;
     @TempDir
     Path workingDirectory;
 
     private String err() {
-        return captured(capturedErr);
+        return captured(capturedErrorStream);
     }
 
     private String out() {
@@ -61,17 +61,17 @@ public class QuickJSInterpreterTest {
     @BeforeEach
     public void setUp() {
         originalOut = System.out;
-        originalErr = System.err;
+        originalErrorStream = System.err;
         capturedOut = new ByteArrayOutputStream();
-        capturedErr = new ByteArrayOutputStream();
+        capturedErrorStream = new ByteArrayOutputStream();
         System.setOut(new PrintStream(capturedOut, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(capturedErr, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(capturedErrorStream, true, StandardCharsets.UTF_8));
     }
 
     @AfterEach
     public void tearDown() {
         System.setOut(originalOut);
-        System.setErr(originalErr);
+        System.setErr(originalErrorStream);
     }
 
     @Test
@@ -83,6 +83,45 @@ public class QuickJSInterpreterTest {
                 console.log('done');"""})).isZero();
         assertThat(out()).contains("done");
         assertThat(err()).doesNotContain("Uncaught");
+    }
+
+    @Test
+    public void testAModuleThatNothingCanCompleteIsReported() throws IOException {
+        // Node's status and wording. Timers run first, as one of them could settle what the module waits for.
+        Path unsettled = writeFile("unsettled.mjs", "await new Promise(() => {});");
+        for (String source : new String[]{"await new Promise(() => {});",
+                "setTimeout(() => console.log('timer'), 5); await new Promise(() => {});",
+                "await import('" + unsettled.toString().replace("\\", "\\\\") + "');",
+                "await Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0).value;"}) {
+            capturedErrorStream.reset();
+            capturedOut.reset();
+            assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", source})).as(source).isEqualTo(13);
+            assertThat(err()).as(source).isEqualTo("qjs4j: Warning: Detected unsettled top-level await in <eval>\n");
+            assertThat(out()).isEqualTo(source.contains("timer") ? "timer\n" : "");
+        }
+        // Other promises that stay pending are none of the host's business, not even the value of the module.
+        for (String source : new String[]{"new Promise(() => {});",
+                "import('" + unsettled.toString().replace("\\", "\\\\") + "').then(() => console.log('never'));"}) {
+            capturedErrorStream.reset();
+            assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", source})).as(source).isZero();
+            assertThat(err()).isEmpty();
+        }
+        assertThat(QuickJSInterpreter.run(new String[]{"-e", "new Promise(() => {});"})).isZero();
+    }
+
+    @Test
+    public void testAModuleWaitsForATimeoutOfAtomics() {
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", """
+                const array = new Int32Array(new SharedArrayBuffer(4));
+                console.log(await Atomics.waitAsync(array, 0, 0, 20).value);
+                setTimeout(() => console.log('later'), 1);
+                console.log(await Atomics.waitAsync(array, 0, 0, 20).value);"""})).isZero();
+        assertThat(out()).isEqualTo("timed-out\nlater\ntimed-out\n");
+        capturedOut.reset();
+        assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", """
+                await Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5).value;
+                throw new Error('late');"""})).isEqualTo(1);
+        assertThat(err()).contains("Error: late");
     }
 
     @Test
@@ -345,7 +384,7 @@ public class QuickJSInterpreterTest {
                 "setTimeout(queueMicrotask, 1); setTimeout(() => console.log('never'), 50)",
                 "setTimeout(() => Promise.reject(new Error('late')), 1); setTimeout(() => console.log('never'), 30)"}) {
             capturedOut.reset();
-            capturedErr.reset();
+            capturedErrorStream.reset();
             assertThat(QuickJSInterpreter.run(new String[]{"-e", code})).as(code).isEqualTo(1);
             assertThat(out()).as(code).doesNotContain("never");
         }
@@ -383,7 +422,7 @@ public class QuickJSInterpreterTest {
         try {
             for (String[] run : runs) {
                 capturedOut.reset();
-                capturedErr.reset();
+                capturedErrorStream.reset();
                 assertThat(QuickJSInterpreter.run(run,
                         runtime -> watchdog.schedule(runtime::requestInterrupt, 60, TimeUnit.SECONDS))).as(run[1])
                         .isEqualTo(1);

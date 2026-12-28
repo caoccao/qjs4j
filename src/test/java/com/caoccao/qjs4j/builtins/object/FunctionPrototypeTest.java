@@ -31,8 +31,8 @@ public class FunctionPrototypeTest extends BaseJavetTest {
         return new JSNativeFunction(context, "sum", 2, (childContext, thisArg, args) -> {
             double sum = 0;
             for (JSValue arg : args) {
-                if (arg instanceof JSNumber num) {
-                    sum += num.value();
+                if (arg instanceof JSNumber number) {
+                    sum += number.value();
                 }
             }
             return new JSNumber(sum);
@@ -41,12 +41,12 @@ public class FunctionPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testApply() {
-        JSFunction testFunc = sumFunction();
+        JSFunction testFunction = sumFunction();
 
         // Normal case: apply with array of arguments
         JSArray argsArray = nativeArray(1, 2, 3);
 
-        BuiltinAssertions apply = builtin(FunctionPrototype::apply, testFunc);
+        BuiltinAssertions apply = builtin(FunctionPrototype::apply, testFunction);
         apply.expectNumber(6.0, JSUndefined.INSTANCE, // thisArg
                 argsArray);
 
@@ -70,7 +70,7 @@ public class FunctionPrototypeTest extends BaseJavetTest {
 
         // Edge case: apply with non-array arguments
         var applyMethod = nativeMethod(FunctionPrototype::apply);
-        assertTypeError(applyMethod.call(testFunc, JSUndefined.INSTANCE, "not an array"));
+        assertTypeError(applyMethod.call(testFunction, JSUndefined.INSTANCE, "not an array"));
         assertThat(context.getPendingException()).isNotNull();
 
         // Edge case: called on non-function
@@ -81,14 +81,14 @@ public class FunctionPrototypeTest extends BaseJavetTest {
     @Test
     public void testBind() {
         // Create a test function that returns this.value + sum of arguments
-        JSFunction testFunc = new JSNativeFunction(context, "addToThis", 2, (childContext, thisArg, args) -> {
+        JSFunction testFunction = new JSNativeFunction(context, "addToThis", 2, (childContext, thisArg, args) -> {
             double sum = 0;
-            if (thisArg instanceof JSObject obj && obj.get("value") instanceof JSNumber num) {
-                sum += num.value();
+            if (thisArg instanceof JSObject object && object.get("value") instanceof JSNumber number) {
+                sum += number.value();
             }
             for (JSValue arg : args) {
-                if (arg instanceof JSNumber num) {
-                    sum += num.value();
+                if (arg instanceof JSNumber number) {
+                    sum += number.value();
                 }
             }
             return new JSNumber(sum);
@@ -98,12 +98,12 @@ public class FunctionPrototypeTest extends BaseJavetTest {
         JSObject boundThis = new JSObject(context);
         boundThis.set("value", new JSNumber(10));
 
-        var bindMethod = builtin(FunctionPrototype::bind, testFunc);
+        var bindMethod = builtin(FunctionPrototype::bind, testFunction);
         JSValue result = bindMethod.call(boundThis, 1, 2);
-        JSBoundFunction boundFunc = result.asBoundFunction().orElseThrow();
+        JSBoundFunction boundFunction = result.asBoundFunction().orElseThrow();
 
         // Call the bound function
-        assertNumberValue(boundFunc.call(context, JSUndefined.INSTANCE, nativeArguments(3)), 16.0); // 10
+        assertNumberValue(boundFunction.call(context, JSUndefined.INSTANCE, nativeArguments(3)), 16.0); // 10
         // +
         // 1
         // +
@@ -113,9 +113,9 @@ public class FunctionPrototypeTest extends BaseJavetTest {
 
         // Normal case: bind with no pre-bound arguments
         result = bindMethod.call(boundThis);
-        boundFunc = result.asBoundFunction().orElseThrow();
+        boundFunction = result.asBoundFunction().orElseThrow();
 
-        assertNumberValue(boundFunc.call(context, JSUndefined.INSTANCE, nativeArguments(5)), 15.0); // 10
+        assertNumberValue(boundFunction.call(context, JSUndefined.INSTANCE, nativeArguments(5)), 15.0); // 10
         // +
         // 5
 
@@ -127,10 +127,10 @@ public class FunctionPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testCall() {
-        JSFunction testFunc = sumFunction();
+        JSFunction testFunction = sumFunction();
 
         // Normal case: call with arguments
-        BuiltinAssertions call = builtin(FunctionPrototype::call, testFunc);
+        BuiltinAssertions call = builtin(FunctionPrototype::call, testFunction);
         call.expectNumber(6.0, JSUndefined.INSTANCE, // thisArg
                 1, 2, 3);
 
@@ -305,29 +305,29 @@ public class FunctionPrototypeTest extends BaseJavetTest {
         // Normal case: function with parameters and body
         var functionConstructor = builtin(FunctionConstructor::call);
         JSValue result = functionConstructor.call("a", "b", "return a + b;");
-        assertThat(result).isInstanceOfSatisfying(JSFunction.class, func -> {
-            JSValue callResult = func.call(context, JSUndefined.INSTANCE, nativeArguments(2, 3));
+        assertThat(result).isInstanceOfSatisfying(JSFunction.class, function -> {
+            JSValue callResult = function.call(context, JSUndefined.INSTANCE, nativeArguments(2, 3));
             assertNumberValue(callResult, 5.0);
         });
 
         // Normal case: function with only body (no parameters)
         result = functionConstructor.call("return 42;");
-        assertThat(result).isInstanceOfSatisfying(JSFunction.class, func -> {
-            JSValue callResult = func.call(context, JSUndefined.INSTANCE);
+        assertThat(result).isInstanceOfSatisfying(JSFunction.class, function -> {
+            JSValue callResult = function.call(context, JSUndefined.INSTANCE);
             assertNumberValue(callResult, 42.0);
         });
 
         // Normal case: function with empty body
         result = functionConstructor.call();
-        assertThat(result).isInstanceOfSatisfying(JSFunction.class, func -> {
-            JSValue callResult = func.call(context, JSUndefined.INSTANCE);
+        assertThat(result).isInstanceOfSatisfying(JSFunction.class, function -> {
+            JSValue callResult = function.call(context, JSUndefined.INSTANCE);
             assertThat(callResult).isEqualTo(JSUndefined.INSTANCE);
         });
 
         // Normal case: function with multiple parameters
         result = functionConstructor.call("x", "y", "z", "return x * y + z;");
-        assertThat(result).isInstanceOfSatisfying(JSFunction.class, func -> {
-            JSValue callResult = func.call(context, JSUndefined.INSTANCE, nativeArguments(3, 4, 5));
+        assertThat(result).isInstanceOfSatisfying(JSFunction.class, function -> {
+            JSValue callResult = function.call(context, JSUndefined.INSTANCE, nativeArguments(3, 4, 5));
             assertNumberValue(callResult, 17.0);
         });
 
@@ -418,15 +418,15 @@ public class FunctionPrototypeTest extends BaseJavetTest {
     @Test
     public void testGetLength() {
         // Normal case: function with length
-        JSFunction testFunc = new JSNativeFunction(context, "test", 3,
+        JSFunction testFunction = new JSNativeFunction(context, "test", 3,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
         var getLength = nativeMethod(FunctionPrototype::getLength);
-        assertNumberValue(getLength.call(testFunc), 3.0);
+        assertNumberValue(getLength.call(testFunction), 3.0);
 
         // Normal case: function with zero length
-        JSFunction zeroFunc = new JSNativeFunction(context, "zero", 0,
+        JSFunction zeroFunction = new JSNativeFunction(context, "zero", 0,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
-        assertNumberValue(getLength.call(zeroFunc), 0.0);
+        assertNumberValue(getLength.call(zeroFunction), 0.0);
 
         // Edge case: called on non-function
         assertTypeError(getLength.call("not a function"));
@@ -436,15 +436,15 @@ public class FunctionPrototypeTest extends BaseJavetTest {
     @Test
     public void testGetName() {
         // Normal case: function with name
-        JSFunction testFunc = new JSNativeFunction(context, "myFunction", 1,
+        JSFunction testFunction = new JSNativeFunction(context, "myFunction", 1,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
         var getName = nativeMethod(FunctionPrototype::getName);
-        assertStringValue(getName.call(testFunc), "myFunction");
+        assertStringValue(getName.call(testFunction), "myFunction");
 
         // Normal case: function without name
-        JSFunction anonFunc = new JSNativeFunction(context, "", 1,
+        JSFunction anonymousFunction = new JSNativeFunction(context, "", 1,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
-        assertStringValue(getName.call(anonFunc), "");
+        assertStringValue(getName.call(anonymousFunction), "");
 
         // Edge case: called on non-function
         assertTypeError(getName.call("not a function"));
@@ -523,15 +523,15 @@ public class FunctionPrototypeTest extends BaseJavetTest {
     @Test
     public void testToString() {
         // Normal case: function with name (QuickJS format)
-        JSFunction testFunc = new JSNativeFunction(context, "testFunction", 1,
+        JSFunction testFunction = new JSNativeFunction(context, "testFunction", 1,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
         var toString_ = nativeMethod(FunctionPrototype::toString_);
-        assertStringValue(toString_.call(testFunc), "function testFunction() { [native code] }");
+        assertStringValue(toString_.call(testFunction), "function testFunction() { [native code] }");
 
         // Normal case: function without name
-        JSFunction anonFunc = new JSNativeFunction(context, "", 1,
+        JSFunction anonymousFunction = new JSNativeFunction(context, "", 1,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
-        assertStringValue(toString_.call(anonFunc), "function () { [native code] }");
+        assertStringValue(toString_.call(anonymousFunction), "function () { [native code] }");
 
         // Edge case: called on non-function
         assertTypeError(toString_.call("not a function"));

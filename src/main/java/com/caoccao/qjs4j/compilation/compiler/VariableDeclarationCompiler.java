@@ -29,16 +29,16 @@ final class VariableDeclarationCompiler {
     private VariableDeclarationCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, VariableDeclaration varDecl) {
-        boolean isUsingDeclaration = varDecl.getKind().isUsing();
-        boolean isAwaitUsingDeclaration = varDecl.getKind() == VariableKind.AWAIT_USING;
-        if ((varDecl.getKind() == VariableKind.CONST || varDecl.getKind() == VariableKind.LET || isUsingDeclaration)
-                && !compilerContext.inGlobalScope) {
-            for (VariableDeclarator declarator : varDecl.getDeclarations()) {
+    static void compile(CompilerContext compilerContext, VariableDeclaration variableDeclaration) {
+        boolean isUsingDeclaration = variableDeclaration.getKind().isUsing();
+        boolean isAwaitUsingDeclaration = variableDeclaration.getKind() == VariableKind.AWAIT_USING;
+        if ((variableDeclaration.getKind() == VariableKind.CONST || variableDeclaration.getKind() == VariableKind.LET
+                || isUsingDeclaration) && !compilerContext.inGlobalScope) {
+            for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
                 Set<String> bindingNames = new HashSet<>();
                 declarator.collectBoundNames(bindingNames);
                 for (String bindingName : bindingNames) {
-                    if (varDecl.getKind() == VariableKind.CONST || isUsingDeclaration) {
+                    if (variableDeclaration.getKind() == VariableKind.CONST || isUsingDeclaration) {
                         compilerContext.scopeManager.currentScope().declareConstLocal(bindingName);
                     } else {
                         compilerContext.scopeManager.currentScope().declareLocal(bindingName);
@@ -47,10 +47,10 @@ final class VariableDeclarationCompiler {
             }
         }
         boolean global = compilerContext.inGlobalScope
-                || compilerContext.isGlobalProgram && varDecl.getKind() == VariableKind.VAR;
-        for (VariableDeclarator declarator : varDecl.getDeclarations()) {
+                || compilerContext.isGlobalProgram && variableDeclaration.getKind() == VariableKind.VAR;
+        for (VariableDeclarator declarator : variableDeclaration.getDeclarations()) {
             if (isUsingDeclaration) {
-                ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
+                ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInitializer());
                 int usingStackLocalIndex = UsingScopeCompiler.ensureUsingStackLocal(compilerContext,
                         isAwaitUsingDeclaration);
                 UsingScopeCompiler.emitRegisterResource(compilerContext, usingStackLocalIndex, isAwaitUsingDeclaration);
@@ -60,7 +60,7 @@ final class VariableDeclarationCompiler {
 
             // var declarations without an initializer are handled during declaration
             // instantiation (binding remains unchanged if already initialized).
-            if (varDecl.getKind() == VariableKind.VAR && declarator.getInit() == null) {
+            if (variableDeclaration.getKind() == VariableKind.VAR && declarator.getInitializer() == null) {
                 if (declarator.getId() instanceof Identifier identifier
                         && compilerContext.scopeManager.isLocalBindingFunctionName(identifier.getName())) {
                     // Named function expressions create an immutable name binding in an outer
@@ -72,26 +72,28 @@ final class VariableDeclarationCompiler {
                 continue;
             }
 
-            if (declarator.getInit() != null) {
-                compilerContext.callSiteNames.setStatementPosition(declarator.getInitLocation());
+            if (declarator.getInitializer() != null) {
+                compilerContext.callSiteNames.setStatementPosition(declarator.getInitializerLocation());
             }
-            if (varDecl.getKind() == VariableKind.VAR && declarator.getId() instanceof Identifier identifier) {
+            if (variableDeclaration.getKind() == VariableKind.VAR
+                    && declarator.getId() instanceof Identifier identifier) {
                 WithReference reference = WithReference.find(compilerContext, identifier.getName());
                 if (reference != null) {
                     // Resolve binding before evaluating initializer (ES VariableDeclaration semantics).
                     reference.emit();
-                    ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
+                    ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(),
+                            declarator.getInitializer());
                     reference.emitWrite(false);
                     continue;
                 }
             }
 
             // Compile the initializer. Of a let without one, which the parser allows for a name only, it is undefined.
-            if (declarator.getInit() != null && declarator.getId() instanceof ArrayPattern) {
-                compilerContext.callSiteNames.compileIterable(compilerContext, declarator.getInit(),
+            if (declarator.getInitializer() != null && declarator.getId() instanceof ArrayPattern) {
+                compilerContext.callSiteNames.compileIterable(compilerContext, declarator.getInitializer(),
                         CallSiteNames.Role.ITERATION);
-            } else if (declarator.getInit() != null) {
-                ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInit());
+            } else if (declarator.getInitializer() != null) {
+                ExpressionCompiler.compileInitializer(compilerContext, declarator.getId(), declarator.getInitializer());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
@@ -101,9 +103,9 @@ final class VariableDeclarationCompiler {
                         declarator);
             } else if (declarator.getId() instanceof ObjectPattern) {
                 compilerContext.objectPatternSource = new CallSiteNames.PatternSource(
-                        CallPrinter.print(declarator.getInit()), null, false);
+                        CallPrinter.print(declarator.getInitializer()), null, false);
             }
-            if (varDecl.getKind() == VariableKind.VAR) {
+            if (variableDeclaration.getKind() == VariableKind.VAR) {
                 PatternCompiler.compileVarPatternAssignment(compilerContext, declarator.getId());
             } else {
                 compilerContext.compilePattern(declarator.getId());

@@ -76,11 +76,11 @@ public final class CommonOperationsBenchmark {
     private static String camelCase(String option) {
         StringBuilder builder = new StringBuilder();
         boolean upper = false;
-        for (char c : option.toCharArray()) {
-            if (c == '-') {
+        for (char character : option.toCharArray()) {
+            if (character == '-') {
                 upper = true;
             } else {
-                builder.append(upper ? Character.toUpperCase(c) : c);
+                builder.append(upper ? Character.toUpperCase(character) : character);
                 upper = false;
             }
         }
@@ -91,9 +91,11 @@ public final class CommonOperationsBenchmark {
         EngineRun first = runs.get(0);
         List<Measurement> measurements = new ArrayList<>();
         for (Result result : first.results()) {
-            double[] medians = runs.stream().mapToDouble(run -> run.find(result).medianNs()).sorted().toArray();
-            double[] sampleSpreads = runs.stream().map(run -> run.find(result))
-                    .mapToDouble(r -> (r.maxNs() - r.minNs()) / r.medianNs()).sorted().toArray();
+            double[] medians = runs.stream().mapToDouble(run -> run.find(result).medianNanoseconds()).sorted()
+                    .toArray();
+            double[] sampleSpreads = runs.stream().map(run -> run.find(result)).mapToDouble(
+                    measured -> (measured.maxNanoseconds() - measured.minNanoseconds()) / measured.medianNanoseconds())
+                    .sorted().toArray();
             measurements.add(new Measurement(result.group(), result.name(), result.code(), median(medians),
                     median(sampleSpreads), medians[medians.length - 1] / medians[0] - 1));
         }
@@ -119,11 +121,11 @@ public final class CommonOperationsBenchmark {
     }
 
     private static String cpuDescription() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        if (os.contains("mac")) {
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (osName.contains("mac")) {
             return commandOutput("sysctl", "-n", "machdep.cpu.brand_string");
         }
-        if (os.contains("linux")) {
+        if (osName.contains("linux")) {
             try {
                 for (String line : Files.readAllLines(Path.of("/proc/cpuinfo"))) {
                     if (line.startsWith("model name")) {
@@ -138,7 +140,7 @@ public final class CommonOperationsBenchmark {
     }
 
     private static String environment(Map<String, String> options, List<EngineSummary> summaries) {
-        OperatingSystemMXBean os = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
+        OperatingSystemMXBean operatingSystem = (OperatingSystemMXBean) ManagementFactory.getOperatingSystemMXBean();
         String commit = commandOutput("git", "rev-parse", "--short", "HEAD");
         String dirty = commandOutput("git", "status", "--porcelain", "--untracked-files=no").isEmpty()
                 ? ""
@@ -149,7 +151,7 @@ public final class CommonOperationsBenchmark {
                 .append(ZonedDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm z"))).append(" |\n");
         builder.append("| CPU | ").append(cpuDescription()).append(", ")
                 .append(Runtime.getRuntime().availableProcessors()).append(" logical processors |\n");
-        builder.append("| Memory | ").append(os.getTotalMemorySize() >> 30).append(" GB |\n");
+        builder.append("| Memory | ").append(operatingSystem.getTotalMemorySize() >> 30).append(" GB |\n");
         builder.append("| OS | ").append(System.getProperty("os.name")).append(' ')
                 .append(System.getProperty("os.version")).append(" (").append(System.getProperty("os.arch"))
                 .append(") |\n");
@@ -363,10 +365,12 @@ public final class CommonOperationsBenchmark {
             builder.append("| ").append(measurement.name()).append(" | ").append(escapeCode(measurement.code()))
                     .append(" |");
             for (EngineSummary summary : summaries) {
-                builder.append(' ').append(formatNanoseconds(summary.find(measurement).medianNs())).append(" |");
+                builder.append(' ').append(formatNanoseconds(summary.find(measurement).medianNanoseconds()))
+                        .append(" |");
             }
             for (EngineSummary[] pair : columnPairs) {
-                double ratio = pair[0].find(measurement).medianNs() / pair[1].find(measurement).medianNs();
+                double ratio = pair[0].find(measurement).medianNanoseconds()
+                        / pair[1].find(measurement).medianNanoseconds();
                 builder.append(' ').append(formatRatio(ratio)).append(" |");
             }
             builder.append('\n');
@@ -473,7 +477,7 @@ public final class CommonOperationsBenchmark {
             double maximum = 0;
             int faster = 0;
             for (Measurement measurement : pair[0].results()) {
-                double ratio = measurement.medianNs() / pair[1].find(measurement).medianNs();
+                double ratio = measurement.medianNanoseconds() / pair[1].find(measurement).medianNanoseconds();
                 logSum += Math.log(ratio);
                 minimum = Math.min(minimum, ratio);
                 maximum = Math.max(maximum, ratio);
@@ -561,12 +565,12 @@ public final class CommonOperationsBenchmark {
      * One operation over all runs of one engine: the median of the per-run medians, the median spread of the samples
      * within a run, and how far the per-run medians lie apart.
      */
-    private record Measurement(String group, String name, String code, double medianNs, double sampleSpread,
+    private record Measurement(String group, String name, String code, double medianNanoseconds, double sampleSpread,
             double runSpread) {
     }
 
     /** One operation in one run: the median, fastest and slowest sample in nanoseconds, and the checksum. */
-    private record Result(String group, String name, String code, double medianNs, double minNs, double maxNs,
-            String checksum) {
+    private record Result(String group, String name, String code, double medianNanoseconds, double minNanoseconds,
+            double maxNanoseconds, String checksum) {
     }
 }

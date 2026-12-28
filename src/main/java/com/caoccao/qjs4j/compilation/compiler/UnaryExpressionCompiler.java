@@ -30,37 +30,37 @@ final class UnaryExpressionCompiler {
     private UnaryExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, UnaryExpression unaryExpr) {
+    static void compile(CompilerContext compilerContext, UnaryExpression unaryExpression) {
         BytecodeEmitter emitter = compilerContext.emitter;
         // DELETE operator needs special handling - it doesn't evaluate the operand,
         // but instead emits object and property separately
-        if (unaryExpr.getOperator() == UnaryExpression.UnaryOperator.DELETE) {
-            Expression operand = unaryExpr.getOperand();
+        if (unaryExpression.getOperator() == UnaryExpression.UnaryOperator.DELETE) {
+            Expression operand = unaryExpression.getOperand();
 
-            if (operand instanceof MemberExpression memberExpr) {
-                if (memberExpr.getObject().isSuperIdentifier()) {
+            if (operand instanceof MemberExpression memberExpression) {
+                if (memberExpression.getObject().isSuperIdentifier()) {
                     // delete super.prop / delete super[expr]
                     // Per spec, the property expression must be evaluated for side effects,
                     // then a ReferenceError is thrown. Following QuickJS: emit super setup +
                     // property key evaluation, then THROW_ERROR instead of GET_SUPER_VALUE.
                     emitter.emitOpcode(Opcode.PUSH_THIS);
                     emitter.emitSuperBase();
-                    MemberReferenceCompiler.emitSuperPropertyKey(compilerContext, memberExpr);
+                    MemberReferenceCompiler.emitSuperPropertyKey(compilerContext, memberExpression);
                     emitter.emitThrowError("", BytecodeOperands.THROW_ERROR_DELETE_SUPER);
                 } else {
-                    if (memberExpr.isPartOfOptionalChain()) {
-                        compileDeleteOptionalMemberExpression(compilerContext, memberExpr);
+                    if (memberExpression.isPartOfOptionalChain()) {
+                        compileDeleteOptionalMemberExpression(compilerContext, memberExpression);
                         return;
                     }
                     // delete obj.prop or delete obj[expr]
-                    compilerContext.compileExpression(memberExpr.getObject());
+                    compilerContext.compileExpression(memberExpression.getObject());
 
-                    if (memberExpr.isComputed()) {
+                    if (memberExpression.isComputed()) {
                         // obj[expr]
-                        compilerContext.compileExpression(memberExpr.getProperty());
-                    } else if (memberExpr.getProperty() instanceof Identifier propId) {
+                        compilerContext.compileExpression(memberExpression.getProperty());
+                    } else if (memberExpression.getProperty() instanceof Identifier propertyId) {
                         // obj.prop
-                        emitter.emitPushConstant(new JSString(propId.getName()));
+                        emitter.emitPushConstant(new JSString(propertyId.getName()));
                     }
 
                     emitter.emitOpcode(Opcode.DELETE);
@@ -89,11 +89,11 @@ final class UnaryExpressionCompiler {
         // 1. Compile get_lvalue (loads current value)
         // 2. Apply INC/DEC (prefix) or POST_INC/POST_DEC (postfix)
         // 3. Apply put_lvalue (stores with appropriate stack manipulation)
-        if (unaryExpr.getOperator() == UnaryExpression.UnaryOperator.INC
-                || unaryExpr.getOperator() == UnaryExpression.UnaryOperator.DEC) {
-            Expression operand = unaryExpr.getOperand();
-            boolean isInc = unaryExpr.getOperator() == UnaryExpression.UnaryOperator.INC;
-            boolean isPrefix = unaryExpr.isPrefix();
+        if (unaryExpression.getOperator() == UnaryExpression.UnaryOperator.INC
+                || unaryExpression.getOperator() == UnaryExpression.UnaryOperator.DEC) {
+            Expression operand = unaryExpression.getOperand();
+            boolean isInc = unaryExpression.getOperator() == UnaryExpression.UnaryOperator.INC;
+            boolean isPrefix = unaryExpression.isPrefix();
 
             Opcode update = isPrefix ? (isInc ? Opcode.INC : Opcode.DEC) : (isInc ? Opcode.POST_INC : Opcode.POST_DEC);
             if (operand instanceof Identifier id) {
@@ -113,16 +113,16 @@ final class UnaryExpressionCompiler {
             return;
         }
 
-        if (unaryExpr.getOperator() == UnaryExpression.UnaryOperator.TYPEOF
-                && unaryExpr.getOperand() instanceof Identifier id) {
+        if (unaryExpression.getOperator() == UnaryExpression.UnaryOperator.TYPEOF
+                && unaryExpression.getOperand() instanceof Identifier id) {
             IdentifierCompiler.compile(compilerContext, id, WithBindingCompiler.TYPEOF);
             emitter.emitOpcode(Opcode.TYPEOF);
             return;
         }
 
-        compilerContext.compileExpression(unaryExpr.getOperand());
+        compilerContext.compileExpression(unaryExpression.getOperand());
 
-        Opcode op = switch (unaryExpr.getOperator()) {
+        Opcode opcode = switch (unaryExpression.getOperator()) {
             case BIT_NOT -> Opcode.NOT;
             case MINUS -> Opcode.NEG;
             case NOT -> Opcode.LNOT;
@@ -132,11 +132,12 @@ final class UnaryExpressionCompiler {
                 emitter.emitOpcode(Opcode.DROP);
                 yield Opcode.UNDEFINED;
             }
-            default -> throw new JSCompilerException("Unknown unary operator: " + unaryExpr.getOperator(), unaryExpr);
+            default -> throw new JSCompilerException("Unknown unary operator: " + unaryExpression.getOperator(),
+                    unaryExpression);
         };
 
-        compilerContext.callSiteNames.nameOperation(unaryExpr);
-        emitter.emitOpcode(op);
+        compilerContext.callSiteNames.nameOperation(unaryExpression);
+        emitter.emitOpcode(opcode);
     }
 
     private static void compileDeleteOptionalMemberExpression(CompilerContext compilerContext,
@@ -173,10 +174,10 @@ final class UnaryExpressionCompiler {
      * @return true when compiled; false when the expression is not an update of a variable that can change, for the
      *         caller to compile it and drop its value
      */
-    static boolean compileUpdateForEffect(CompilerContext compilerContext, UnaryExpression unaryExpr) {
-        UnaryExpression.UnaryOperator operator = unaryExpr.getOperator();
+    static boolean compileUpdateForEffect(CompilerContext compilerContext, UnaryExpression unaryExpression) {
+        UnaryExpression.UnaryOperator operator = unaryExpression.getOperator();
         if (operator != UnaryExpression.UnaryOperator.INC && operator != UnaryExpression.UnaryOperator.DEC
-                || !(unaryExpr.getOperand() instanceof Identifier id)
+                || !(unaryExpression.getOperand() instanceof Identifier id)
                 || WithBindingCompiler.hasNearerObject(compilerContext, id.getName())) {
             return false;
         }

@@ -67,13 +67,14 @@ public final class InstancePlan {
     }
 
     /** Whether the activations would get past their checks, have room for their operands and not poll the host. */
-    private boolean canRun(VirtualMachine vm) {
-        StackFrame frame = vm.currentFrame;
+    private boolean canRun(VirtualMachine virtualMachine) {
+        StackFrame frame = virtualMachine.currentFrame;
         int depth = frame == null ? 0 : frame.getFrameDepth();
         int levels = parents.length + 1;
-        return constructor.getRealmContext() == vm.context && vm.interruptCounter > charge
-                && depth + levels <= vm.context.getMaxCallDepth() && vm.pendingException == null
-                && !vm.context.hasPendingException() && vm.valueStack.reserve(levels * ConstructorBody.MAX_STACK);
+        return constructor.getRealmContext() == virtualMachine.context && virtualMachine.interruptCounter > charge
+                && depth + levels <= virtualMachine.context.getMaxCallDepth() && virtualMachine.pendingException == null
+                && !virtualMachine.context.hasPendingException()
+                && virtualMachine.valueStack.reserve(levels * ConstructorBody.MAX_STACK);
     }
 
     private JSObject create(JSContext context, JSObject prototype, JSStackValue[] arguments, int first, int count) {
@@ -133,7 +134,8 @@ public final class InstancePlan {
      *
      * @return the plan, or null to run the constructor
      */
-    private static InstancePlan prepare(VirtualMachine vm, JSBytecodeFunction constructor, JSBytecodeFunction target) {
+    private static InstancePlan prepare(VirtualMachine virtualMachine, JSBytecodeFunction constructor,
+            JSBytecodeFunction target) {
         if (constructor.getTemplate().caches.getConstructorBody(constructor) == null) {
             return null;
         }
@@ -155,11 +157,11 @@ public final class InstancePlan {
         }
         plan.untried = false;
         JSObject prototype = target.getInstancePrototype();
-        if (prototype == null || target.getRealmContext() != vm.context) {
+        if (prototype == null || target.getRealmContext() != virtualMachine.context) {
             plan.fail();
             return null;
         }
-        plan.link(vm.context, prototype);
+        plan.link(virtualMachine.context, prototype);
         return plan.layout == null ? null : plan;
     }
 
@@ -172,19 +174,19 @@ public final class InstancePlan {
      *            the index of the first argument
      * @return the instance, or null to run the constructor, with nothing changed
      */
-    public static JSObject tryConstruct(VirtualMachine vm, JSBytecodeFunction constructor, JSValue newTarget,
-            JSStackValue[] arguments, int first, int count) {
+    public static JSObject tryConstruct(VirtualMachine virtualMachine, JSBytecodeFunction constructor,
+            JSValue newTarget, JSStackValue[] arguments, int first, int count) {
         if (!(newTarget instanceof JSBytecodeFunction target)) {
             return null;
         }
         InstancePlan plan = target.getInstancePlan();
         if (plan == null || plan.constructor != constructor || plan.layout == null) {
-            plan = prepare(vm, constructor, target);
+            plan = prepare(virtualMachine, constructor, target);
             if (plan == null) {
                 return null;
             }
         }
-        if (!plan.canRun(vm)) {
+        if (!plan.canRun(virtualMachine)) {
             return null;
         }
         JSObject prototype = target.getInstancePrototype();
@@ -192,8 +194,8 @@ public final class InstancePlan {
             plan.fail();
             return null;
         }
-        vm.interruptCounter -= plan.charge;
-        return plan.create(vm.context, prototype, arguments, first, count);
+        virtualMachine.interruptCounter -= plan.charge;
+        return plan.create(virtualMachine.context, prototype, arguments, first, count);
     }
 
     /** One constructor of the chain. */

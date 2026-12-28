@@ -280,11 +280,14 @@ public final class JSPropertyDescriptor {
         JSObject descriptorObject = context.createJSObject();
 
         if (isDataDescriptor()) {
-            descriptorObject.set(JSPropertyKey.VALUE, getValue() != null ? getValue() : JSUndefined.INSTANCE);
-            descriptorObject.set(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
+            descriptorObject.createDataProperty(JSPropertyKey.VALUE,
+                    getValue() != null ? getValue() : JSUndefined.INSTANCE);
+            descriptorObject.createDataProperty(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
         } else if (isAccessorDescriptor()) {
-            descriptorObject.set(JSPropertyKey.GET, getGetter() != null ? getGetter() : JSUndefined.INSTANCE);
-            descriptorObject.set(JSPropertyKey.SET, getSetter() != null ? getSetter() : JSUndefined.INSTANCE);
+            descriptorObject.createDataProperty(JSPropertyKey.GET,
+                    getGetter() != null ? getGetter() : JSUndefined.INSTANCE);
+            descriptorObject.createDataProperty(JSPropertyKey.SET,
+                    getSetter() != null ? getSetter() : JSUndefined.INSTANCE);
         }
 
         writeAttributes(descriptorObject, false);
@@ -295,16 +298,16 @@ public final class JSPropertyDescriptor {
     public JSObject toPartialDescriptorObject(JSContext context) {
         JSObject result = context.createJSObject();
         if (hasValue()) {
-            result.set(JSPropertyKey.VALUE, getValue());
+            result.createDataProperty(JSPropertyKey.VALUE, getValue());
         }
         if (hasWritable()) {
-            result.set(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
+            result.createDataProperty(JSPropertyKey.WRITABLE, JSBoolean.valueOf(isWritable()));
         }
         if (hasGetter()) {
-            result.set(JSPropertyKey.GET, getGetter());
+            result.createDataProperty(JSPropertyKey.GET, getGetter());
         }
         if (hasSetter()) {
-            result.set(JSPropertyKey.SET, getSetter());
+            result.createDataProperty(JSPropertyKey.SET, getSetter());
         }
         writeAttributes(result, true);
         return result;
@@ -312,39 +315,39 @@ public final class JSPropertyDescriptor {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder(TO_STRING_PREFIX);
+        StringBuilder builder = new StringBuilder(TO_STRING_PREFIX);
         if (hasValue()) {
-            sb.append("value=").append(getValue()).append(", ");
+            builder.append("value=").append(getValue()).append(", ");
         }
         if (hasWritable()) {
-            sb.append("writable=").append(isWritable()).append(", ");
+            builder.append("writable=").append(isWritable()).append(", ");
         }
         if (hasEnumerable()) {
-            sb.append("enumerable=").append(isEnumerable()).append(", ");
+            builder.append("enumerable=").append(isEnumerable()).append(", ");
         }
         if (hasConfigurable()) {
-            sb.append("configurable=").append(isConfigurable()).append(", ");
+            builder.append("configurable=").append(isConfigurable()).append(", ");
         }
         if (hasGetter()) {
-            sb.append("get=").append(getter != null ? "function" : "undefined").append(", ");
+            builder.append("get=").append(getter != null ? "function" : "undefined").append(", ");
         }
         if (hasSetter()) {
-            sb.append("set=").append(setter != null ? "function" : "undefined").append(", ");
+            builder.append("set=").append(setter != null ? "function" : "undefined").append(", ");
         }
-        if (sb.length() > TO_STRING_PREFIX.length()) {
+        if (builder.length() > TO_STRING_PREFIX.length()) {
             // Remove the trailing ", ".
-            sb.setLength(sb.length() - 2);
+            builder.setLength(builder.length() - 2);
         }
-        sb.append("}");
-        return sb.toString();
+        builder.append("}");
+        return builder.toString();
     }
 
     private void writeAttributes(JSObject object, boolean partial) {
         if (!partial || hasEnumerable()) {
-            object.set(JSPropertyKey.ENUMERABLE, JSBoolean.valueOf(isEnumerable()));
+            object.createDataProperty(JSPropertyKey.ENUMERABLE, JSBoolean.valueOf(isEnumerable()));
         }
         if (!partial || hasConfigurable()) {
-            object.set(JSPropertyKey.CONFIGURABLE, JSBoolean.valueOf(isConfigurable()));
+            object.createDataProperty(JSPropertyKey.CONFIGURABLE, JSBoolean.valueOf(isConfigurable()));
         }
     }
 
@@ -352,28 +355,28 @@ public final class JSPropertyDescriptor {
      * Create an accessor descriptor.
      */
     public static JSPropertyDescriptor accessorDescriptor(JSObject getter, JSObject setter, AccessorState state) {
-        JSPropertyDescriptor desc = new JSPropertyDescriptor();
+        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
         if (getter != null) {
-            desc.setGetter(getter);
+            descriptor.setGetter(getter);
         }
         if (setter != null) {
-            desc.setSetter(setter);
+            descriptor.setSetter(setter);
         }
-        desc.setEnumerable(state.isEnumerable());
-        desc.setConfigurable(state.isConfigurable());
-        return desc;
+        descriptor.setEnumerable(state.isEnumerable());
+        descriptor.setConfigurable(state.isConfigurable());
+        return descriptor;
     }
 
     /**
      * Create a data descriptor.
      */
     public static JSPropertyDescriptor dataDescriptor(JSValue value, DataState state) {
-        JSPropertyDescriptor desc = new JSPropertyDescriptor();
-        desc.setValue(value);
-        desc.setWritable(state.isWritable());
-        desc.setEnumerable(state.isEnumerable());
-        desc.setConfigurable(state.isConfigurable());
-        return desc;
+        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
+        descriptor.setValue(value);
+        descriptor.setWritable(state.isWritable());
+        descriptor.setEnumerable(state.isEnumerable());
+        descriptor.setConfigurable(state.isConfigurable());
+        return descriptor;
     }
 
     /**

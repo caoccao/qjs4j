@@ -208,20 +208,20 @@ public final class TemporalTimeZone {
     /**
      * Gets the next timezone transition after the given instant. Returns null if no further transition.
      */
-    public static BigInteger getNextTransition(BigInteger epochNs, String timeZoneId) {
-        return getTransition(epochNs, timeZoneId, true);
+    public static BigInteger getNextTransition(BigInteger epochNanoseconds, String timeZoneId) {
+        return getTransition(epochNanoseconds, timeZoneId, true);
     }
 
     /**
      * Gets the offset in seconds for the given instant and timezone.
      */
-    public static int getOffsetSecondsFor(BigInteger epochNs, String timeZoneId) {
+    public static int getOffsetSecondsFor(BigInteger epochNanoseconds, String timeZoneId) {
         Integer fixedOffsetSeconds = parseFixedOffsetSeconds(timeZoneId);
         if (fixedOffsetSeconds != null) {
             return fixedOffsetSeconds;
         }
         ZoneId zone = resolveTimeZone(timeZoneId);
-        Instant javaInstant = toJavaInstant(epochNs);
+        Instant javaInstant = toJavaInstant(epochNanoseconds);
         ZoneOffset offset = zone.getRules().getOffset(javaInstant);
         return offset.getTotalSeconds();
     }
@@ -229,17 +229,17 @@ public final class TemporalTimeZone {
     /**
      * Gets the previous timezone transition before the given instant. Returns null if no previous transition.
      */
-    public static BigInteger getPreviousTransition(BigInteger epochNs, String timeZoneId) {
-        return getTransition(epochNs, timeZoneId, false);
+    public static BigInteger getPreviousTransition(BigInteger epochNanoseconds, String timeZoneId) {
+        return getTransition(epochNanoseconds, timeZoneId, false);
     }
 
-    private static BigInteger getTransition(BigInteger epochNs, String timeZoneId, boolean next) {
+    private static BigInteger getTransition(BigInteger epochNanoseconds, String timeZoneId, boolean next) {
         Integer fixedOffsetSeconds = parseFixedOffsetSeconds(timeZoneId);
         if (fixedOffsetSeconds != null) {
             return null;
         }
         ZoneId zone = resolveTimeZone(timeZoneId);
-        Instant javaInstant = toJavaInstant(epochNs);
+        Instant javaInstant = toJavaInstant(epochNanoseconds);
         ZoneOffsetTransition transition = next
                 ? zone.getRules().nextTransition(javaInstant)
                 : zone.getRules().previousTransition(javaInstant);
@@ -349,10 +349,10 @@ public final class TemporalTimeZone {
     /**
      * Returns epoch nanoseconds for the first instant of the given date in the specified timezone.
      */
-    public static BigInteger startOfDayToEpochNs(IsoDate isoDate, String timeZoneId) {
+    public static BigInteger startOfDayToEpochNanoseconds(IsoDate isoDate, String timeZoneId) {
         Integer fixedOffsetSeconds = parseFixedOffsetSeconds(timeZoneId);
         if (fixedOffsetSeconds != null) {
-            return utcDateTimeToEpochNs(isoDate, IsoTime.MIDNIGHT, fixedOffsetSeconds);
+            return utcDateTimeToEpochNanoseconds(isoDate, IsoTime.MIDNIGHT, fixedOffsetSeconds);
         }
         ZoneId zoneId = resolveTimeZone(timeZoneId);
         LocalDate localDate = LocalDate.of(isoDate.year(), isoDate.month(), isoDate.day());
@@ -361,15 +361,15 @@ public final class TemporalTimeZone {
                 .add(BigInteger.valueOf(instant.getNano()));
     }
 
-    public static Instant toJavaInstant(BigInteger epochNs) {
-        BigInteger[] secAndNano = epochNs.divideAndRemainder(BILLION);
-        long seconds = secAndNano[0].longValueExact();
-        int nanoAdjust = secAndNano[1].intValue();
-        if (nanoAdjust < 0) {
+    public static Instant toJavaInstant(BigInteger epochNanoseconds) {
+        BigInteger[] secondsAndNanoseconds = epochNanoseconds.divideAndRemainder(BILLION);
+        long seconds = secondsAndNanoseconds[0].longValueExact();
+        int nanosecondAdjustment = secondsAndNanoseconds[1].intValue();
+        if (nanosecondAdjustment < 0) {
             seconds--;
-            nanoAdjust += 1_000_000_000;
+            nanosecondAdjustment += 1_000_000_000;
         }
-        return Instant.ofEpochSecond(seconds, nanoAdjust);
+        return Instant.ofEpochSecond(seconds, nanosecondAdjustment);
     }
 
     /**
@@ -400,17 +400,17 @@ public final class TemporalTimeZone {
     /**
      * Converts a date-time with an explicit offset (nanosecond precision) to epoch nanoseconds.
      */
-    public static BigInteger utcDateTimeToEpochNs(IsoDate date, IsoTime time, BigInteger offsetNanoseconds) {
+    public static BigInteger utcDateTimeToEpochNanoseconds(IsoDate date, IsoTime time, BigInteger offsetNanoseconds) {
         long epochDay = date.toEpochDay();
-        BigInteger dayNs = BigInteger.valueOf(epochDay).multiply(TemporalConstants.BI_DAY_NANOSECONDS);
-        BigInteger timeNs = BigInteger.valueOf(time.totalNanoseconds());
-        return dayNs.add(timeNs).subtract(offsetNanoseconds);
+        BigInteger dayNanoseconds = BigInteger.valueOf(epochDay).multiply(TemporalConstants.BI_DAY_NANOSECONDS);
+        BigInteger timeNanoseconds = BigInteger.valueOf(time.totalNanoseconds());
+        return dayNanoseconds.add(timeNanoseconds).subtract(offsetNanoseconds);
     }
 
     /**
      * Converts a date-time with an explicit offset to epoch nanoseconds.
      */
-    public static BigInteger utcDateTimeToEpochNs(IsoDate date, IsoTime time, int offsetSeconds) {
-        return utcDateTimeToEpochNs(date, time, BigInteger.valueOf(offsetSeconds).multiply(BILLION));
+    public static BigInteger utcDateTimeToEpochNanoseconds(IsoDate date, IsoTime time, int offsetSeconds) {
+        return utcDateTimeToEpochNanoseconds(date, time, BigInteger.valueOf(offsetSeconds).multiply(BILLION));
     }
 }

@@ -43,7 +43,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
     private int sources;
 
     private Integer[] operations(String source, String argument) {
-        return Arrays.stream(plan(run(WARM_UP, source, argument)).steps).map(ValueLoop.Step::op)
+        return Arrays.stream(plan(run(WARM_UP, source, argument)).steps).map(ValueLoop.Step::opcode)
                 .toArray(Integer[]::new);
     }
 
@@ -261,10 +261,11 @@ public class InlinedFunctionTest extends BaseJavetTest {
                   return s;
                 }
                 """, "(() => { let t = 0; return (x) => { t += x; }; })()", "({ f(x) { return x; } })");
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         for (String source : new String[]{"(() => { let t = 0; return (x) => { t -= x; }; })()", "undefined",
                 "(x) => 5"}) {
-            StackFrame frame = frame(vm, loop, JSNumber.of(100000), context.eval(source), context.eval("({ f: 1 })"));
+            StackFrame frame = frame(virtualMachine, loop, JSNumber.of(100000), context.eval(source),
+                    context.eval("({ f: 1 })"));
             plan(loop).skip = 0;
             assertThat(plan(loop).execute(frame, 0)).as(source).isEqualTo(99);
         }
@@ -384,17 +385,17 @@ public class InlinedFunctionTest extends BaseJavetTest {
         JSValue count = context.eval("((...values) => values.length)");
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000), count);
         CallLoop calls = callLoop(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            StackFrame frame = frame(vm, loop, JSNumber.of(100000), count);
+            StackFrame frame = frame(virtualMachine, loop, JSNumber.of(100000), count);
             // The plan polls when the counter does not cover a batch, and leaves the loop at a whole iteration.
-            vm.interruptCounter = 1;
+            virtualMachine.interruptCounter = 1;
             assertThat(calls.execute(frame, 0)).isZero();
-            assertThat(vm.interruptCounter)
+            assertThat(virtualMachine.interruptCounter)
                     .isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL - calls.values.handlerCost * INTERVAL);
             assertThat(((JSNumber) frame.locals[2]).value()).isEqualTo(3 * INTERVAL);
-            vm.interruptCounter = 1;
+            virtualMachine.interruptCounter = 1;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> calls.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
             context.getRuntime().clearInterrupt();
@@ -402,7 +403,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
             assertThat(((JSNumber) frame.locals[3]).value()).isEqualTo(INTERVAL);
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -528,8 +529,8 @@ public class InlinedFunctionTest extends BaseJavetTest {
         ValueLoop plan = plan(run("""
                 (n, fs) => { let s = 0; for (let i = 0; i < n; i++) s += fs[i & 1](i, 1); return s; }
                 """, "[1, 2].map(() => (a, b) => a + b)"));
-        assertThat(Arrays.stream(plan.steps).map(ValueLoop.Step::intrinsic)
-                .filter(InlinedFunction.Check.class::isInstance)).hasSize(1);
+        assertThat(Arrays.stream(plan.steps).map(ValueLoop.Step::intrinsic).filter(FunctionCheck.class::isInstance))
+                .hasSize(1);
     }
 
     @Test
@@ -781,9 +782,9 @@ public class InlinedFunctionTest extends BaseJavetTest {
         throw new AssertionError("No loop");
     }
 
-    private static StackFrame frame(VirtualMachine vm, JSBytecodeFunction loop, JSValue... args) {
+    private static StackFrame frame(VirtualMachine virtualMachine, JSBytecodeFunction loop, JSValue... args) {
         StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-        frame.activate(vm, null, 0, 0, false);
+        frame.activate(virtualMachine, null, 0, 0, false);
         for (int i = args.length; i < frame.locals.length; i++) {
             frame.locals[i] = JSNumber.of(0);
         }
@@ -791,7 +792,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
     }
 
     private static ValueLoop plan(JSBytecodeFunction function) {
-        return callLoop(function).values;
+        return LoopPlans.find(function);
     }
 
     /** The operations of the first loop, which need not be a counted one. */
@@ -802,7 +803,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
                 int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
                 NumericLoop loop = function.getTemplate().caches.sampleLoop(header, pc);
                 ValueLoop plan = loop instanceof NumericLoop.General general ? general.values : plan(function);
-                return Arrays.stream(plan.steps).map(ValueLoop.Step::op).toArray(Integer[]::new);
+                return Arrays.stream(plan.steps).map(ValueLoop.Step::opcode).toArray(Integer[]::new);
             }
         }
         throw new AssertionError("No loop");

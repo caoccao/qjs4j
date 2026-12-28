@@ -108,7 +108,7 @@ public final class JSTypeChecking {
      * Check if value is finite (not NaN, not Infinity).
      */
     public static boolean isFinite(JSValue value) {
-        return value instanceof JSNumber n && Double.isFinite(n.value());
+        return value instanceof JSNumber number && Double.isFinite(number.value());
     }
 
     /**
@@ -122,10 +122,10 @@ public final class JSTypeChecking {
      * Check if value is an integer.
      */
     public static boolean isInteger(JSValue value) {
-        if (!(value instanceof JSNumber n)) {
+        if (!(value instanceof JSNumber number)) {
             return false;
         }
-        double doubleValue = n.value();
+        double doubleValue = number.value();
         return Double.isFinite(doubleValue) && doubleValue == Math.floor(doubleValue);
     }
 
@@ -133,7 +133,7 @@ public final class JSTypeChecking {
      * Check if value is NaN.
      */
     public static boolean isNaN(JSValue value) {
-        return value instanceof JSNumber n && Double.isNaN(n.value());
+        return value instanceof JSNumber number && Double.isNaN(number.value());
     }
 
     /**
@@ -175,10 +175,10 @@ public final class JSTypeChecking {
 
     /** ECMAScript IsRegExp, returning -1 if reading Symbol.match throws. */
     public static int isRegExp(JSContext context, JSValue value) {
-        if (!(value instanceof JSObject obj)) {
+        if (!(value instanceof JSObject object)) {
             return 0;
         }
-        JSValue matcher = obj.get(JSPropertyKey.SYMBOL_MATCH);
+        JSValue matcher = object.get(JSPropertyKey.SYMBOL_MATCH);
         if (context.hasPendingException()) {
             return -1;
         }
@@ -192,11 +192,12 @@ public final class JSTypeChecking {
      * Check if value is a safe integer (-(2^53 - 1) to 2^53 - 1).
      */
     public static boolean isSafeInteger(JSValue value) {
-        if (!(value instanceof JSNumber n)) {
+        if (!(value instanceof JSNumber jsNumber)) {
             return false;
         }
-        double d = n.value();
-        return Double.isFinite(d) && d == Math.floor(d) && Math.abs(d) <= NumberPrototype.MAX_SAFE_INTEGER;
+        double number = jsNumber.value();
+        return Double.isFinite(number) && number == Math.floor(number)
+                && Math.abs(number) <= NumberPrototype.MAX_SAFE_INTEGER;
     }
 
     /**
@@ -217,12 +218,12 @@ public final class JSTypeChecking {
      * Check if value is truthy (converts to true in boolean context).
      */
     public static boolean isTruthy(JSValue value) {
-        if (value instanceof JSBoolean bool) {
-            return bool.value();
+        if (value instanceof JSBoolean booleanValue) {
+            return booleanValue.value();
         }
         if (value instanceof JSNumber number) {
-            double d = number.value();
-            return d != 0 && !Double.isNaN(d);
+            double doubleValue = number.value();
+            return doubleValue != 0 && !Double.isNaN(doubleValue);
         }
         if (value instanceof JSString string) {
             return string.length() != 0;
@@ -265,10 +266,10 @@ public final class JSTypeChecking {
      */
     public static <T extends JSValue> T requireType(JSValue value, Class<T> expectedType, String message) {
         if (!expectedType.isInstance(value)) {
-            String msg = message != null
+            String text = message != null
                     ? message
                     : "Expected " + expectedType.getSimpleName() + " but got " + getTypeName(value);
-            throw new JSTypeErrorException(msg);
+            throw new JSTypeErrorException(text);
         }
         return expectedType.cast(value);
     }
@@ -295,8 +296,8 @@ public final class JSTypeChecking {
         if (value instanceof JSBigInt) {
             return "bigint";
         }
-        if (value instanceof JSObject obj) {
-            if (typeofOperator && obj.isHTMLDDA()) {
+        if (value instanceof JSObject object) {
+            if (typeofOperator && object.isHTMLDDA()) {
                 return "undefined";
             }
             if (isFunction(value)) {

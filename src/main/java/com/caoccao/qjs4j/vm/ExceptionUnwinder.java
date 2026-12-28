@@ -38,42 +38,43 @@ final class ExceptionUnwinder {
      * replacing the return completion.
      */
     private static void autoCloseIterator(StackFrame frame, JSObject iterator, boolean throwing) {
-        VirtualMachine vm = frame.virtualMachine;
-        JSContext context = vm.context;
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        JSContext context = virtualMachine.context;
         if (throwing) {
             JSIteratorHelper.closeAfterThrow(context, iterator);
         } else if (!JSIteratorHelper.close(context, iterator, JSIteratorHelper.CloseWording.STATEMENT)) {
-            vm.pendingException = context.takePendingException();
+            virtualMachine.pendingException = context.takePendingException();
         }
     }
 
-    private static boolean captureCloseError(VirtualMachine vm, boolean throwing) {
-        if (!vm.context.hasPendingException()) {
+    private static boolean captureCloseError(VirtualMachine virtualMachine, boolean throwing) {
+        if (!virtualMachine.context.hasPendingException()) {
             return false;
         }
-        JSValue error = vm.context.takePendingException();
+        JSValue error = virtualMachine.context.takePendingException();
         if (!throwing) {
-            vm.pendingException = error;
+            virtualMachine.pendingException = error;
         }
         return true;
     }
 
-    private static void captureCloseException(VirtualMachine vm, boolean throwing, JSVirtualMachineException error) {
+    private static void captureCloseException(VirtualMachine virtualMachine, boolean throwing,
+            JSVirtualMachineException error) {
         if (throwing) {
-            vm.context.clearPendingException();
+            virtualMachine.context.clearPendingException();
         } else {
-            vm.captureVMException(error);
+            virtualMachine.captureVMException(error);
         }
     }
 
     private static JSPromise closeAsyncIterator(StackFrame frame, JSObject iterator, JSValue completion) {
-        VirtualMachine vm = frame.virtualMachine;
-        JSContext context = vm.context;
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        JSContext context = virtualMachine.context;
         boolean throwing = completion != GENERATOR_RETURN_SIGNAL;
         JSValue closeResult;
         try {
             JSValue method = iterator.get(JSPropertyKey.RETURN);
-            if (captureCloseError(vm, throwing)) {
+            if (captureCloseError(virtualMachine, throwing)) {
                 return null;
             }
             if (method.isNullOrUndefined()) {
@@ -81,29 +82,29 @@ final class ExceptionUnwinder {
             }
             closeResult = JSCall.call(context, method, iterator);
         } catch (JSVirtualMachineException error) {
-            captureCloseException(vm, throwing, error);
+            captureCloseException(virtualMachine, throwing, error);
             return null;
         } catch (JSException | JSErrorException error) {
             context.setPendingException(context.takeRejectionReason(error));
-            captureCloseError(vm, throwing);
+            captureCloseError(virtualMachine, throwing);
             return null;
         }
-        if (captureCloseError(vm, throwing)) {
+        if (captureCloseError(virtualMachine, throwing)) {
             return null;
         }
         JSPromise awaited = context.createJSPromise();
         awaited.resolve(context, closeResult);
         JSPromise continuation = context.createJSPromise();
-        JSNativeFunction fulfilled = new JSNativeFunction(context, "", 1, (ctx, receiver, args) -> {
+        JSNativeFunction fulfilled = new JSNativeFunction(context, "", 1, (childContext, receiver, args) -> {
             JSValue nextCompletion = completion;
             if (!throwing && !(args[0] instanceof JSObject)) {
-                nextCompletion = ctx.throwTypeError("iterator result is not an object");
-                ctx.clearPendingException();
+                nextCompletion = childContext.throwTypeError("iterator result is not an object");
+                childContext.clearPendingException();
             }
             continuation.reject(nextCompletion);
             return JSUndefined.INSTANCE;
         });
-        JSNativeFunction rejected = new JSNativeFunction(context, "", 1, (ctx, receiver, args) -> {
+        JSNativeFunction rejected = new JSNativeFunction(context, "", 1, (childContext, receiver, args) -> {
             continuation.reject(throwing ? completion : args[0]);
             return JSUndefined.INSTANCE;
         });
@@ -112,52 +113,52 @@ final class ExceptionUnwinder {
     }
 
     static PendingExceptionAction unwind(StackFrame frame) {
-        VirtualMachine vm = frame.virtualMachine;
-        if (vm.pendingException == null) {
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        if (virtualMachine.pendingException == null) {
             return PendingExceptionAction.NONE;
         }
 
-        JSValue exception = vm.pendingException;
-        vm.pendingException = null;
-        vm.context.clearPendingException();
+        JSValue exception = virtualMachine.pendingException;
+        virtualMachine.pendingException = null;
+        virtualMachine.context.clearPendingException();
 
         boolean foundHandler = false;
-        while (vm.valueStack.stackTop > frame.frameStackBase) {
-            JSStackValue stackValue = vm.valueStack.stack[--vm.valueStack.stackTop];
+        while (virtualMachine.valueStack.stackTop > frame.frameStackBase) {
+            JSStackValue stackValue = virtualMachine.valueStack.stack[--virtualMachine.valueStack.stackTop];
             if (stackValue instanceof JSCatchOffset catchOffset) {
                 if (catchOffset.isIteratorCloseMarker()) {
                     // Iterator enumerator marker (from FOR_OF_START). Following QuickJS:
                     // auto-close the iterator unless it has already reported done. Stack below is:
                     // [iter, next]. Pop next method, then close iterator.
-                    boolean iteratorDone = vm.valueStack.stack[--vm.valueStack.stackTop] == IteratorOpcodes.ITERATOR_DONE;
-                    int iterIdx = vm.valueStack.stackTop - 1;
-                    if (iterIdx >= frame.frameStackBase) {
-                        JSValue iteratorValue = (JSValue) vm.valueStack.stack[iterIdx];
-                        vm.valueStack.stackTop--; // pop iter
+                    boolean iteratorDone = virtualMachine.valueStack.stack[--virtualMachine.valueStack.stackTop] == IteratorOpcodes.ITERATOR_DONE;
+                    int iteratorIndex = virtualMachine.valueStack.stackTop - 1;
+                    if (iteratorIndex >= frame.frameStackBase) {
+                        JSValue iteratorValue = (JSValue) virtualMachine.valueStack.stack[iteratorIndex];
+                        virtualMachine.valueStack.stackTop--; // pop iter
                         if (!iteratorDone) {
                             // FOR_OF_START stores only an object here: GetIterator rejects anything else.
-                            JSObject iteratorObj = (JSObject) iteratorValue;
+                            JSObject iteratorObject = (JSObject) iteratorValue;
                             // A throw completion keeps its exception whatever the close does. A return
                             // completion is replaced by a close that fails, and that failure is an
                             // ordinary exception the catch handlers below may take.
-                            if (catchOffset.isAsyncIteratorCloseMarker() && vm.awaitSuspensionEnabled
-                                    && vm.activeGeneratorState != null) {
-                                JSPromise continuation = closeAsyncIterator(frame, iteratorObj, exception);
+                            if (catchOffset.isAsyncIteratorCloseMarker() && virtualMachine.awaitSuspensionEnabled
+                                    && virtualMachine.activeGeneratorState != null) {
+                                JSPromise continuation = closeAsyncIterator(frame, iteratorObject, exception);
                                 if (continuation != null) {
-                                    vm.awaitSuspensionPromise = continuation;
-                                    frame.sp = vm.valueStack.stackTop;
-                                    vm.saveActiveGeneratorSuspendedExecutionState(frame, frame.pc, vm.valueStack.stack,
-                                            frame.sp, frame.frameStackBase);
-                                    vm.requestOpcodeReturnFromExecute(frame, JSUndefined.INSTANCE);
+                                    virtualMachine.awaitSuspensionPromise = continuation;
+                                    frame.sp = virtualMachine.valueStack.stackTop;
+                                    virtualMachine.saveActiveGeneratorSuspendedExecutionState(frame, frame.pc,
+                                            virtualMachine.valueStack.stack, frame.sp, frame.frameStackBase);
+                                    virtualMachine.requestOpcodeReturnFromExecute(frame, JSUndefined.INSTANCE);
                                     return PendingExceptionAction.RETURN;
                                 }
                             } else {
-                                autoCloseIterator(frame, iteratorObj, exception != GENERATOR_RETURN_SIGNAL);
+                                autoCloseIterator(frame, iteratorObject, exception != GENERATOR_RETURN_SIGNAL);
                             }
-                            if (vm.pendingException != null) {
-                                exception = vm.pendingException;
-                                vm.pendingException = null;
-                                vm.context.clearPendingException();
+                            if (virtualMachine.pendingException != null) {
+                                exception = virtualMachine.pendingException;
+                                virtualMachine.pendingException = null;
+                                virtualMachine.context.clearPendingException();
                             }
                         }
                     }
@@ -168,31 +169,31 @@ final class ExceptionUnwinder {
                 if (exception == GENERATOR_RETURN_SIGNAL && !catchOffset.isFinally()) {
                     continue;
                 }
-                vm.valueStack.pushStackValue(exception);
+                virtualMachine.valueStack.pushStackValue(exception);
                 frame.pc = catchOffset.offset();
                 foundHandler = true;
                 if (frame.isStrictCode()) {
                     // Strict code of a sloppy function is part of an expression, which has no handlers.
                     frame.setStrictCode(false);
                 }
-                vm.context.clearPendingException();
+                virtualMachine.context.clearPendingException();
                 break;
             }
         }
-        frame.sp = vm.valueStack.stackTop;
+        frame.sp = virtualMachine.valueStack.stackTop;
 
         if (foundHandler) {
             return PendingExceptionAction.CONTINUE;
         }
 
         if (exception == GENERATOR_RETURN_SIGNAL) {
-            vm.finalizeExecuteReturn(frame);
-            vm.context.clearPendingException();
-            frame.returnValue = vm.generatorReturnValue;
+            virtualMachine.finalizeExecuteReturn(frame);
+            virtualMachine.context.clearPendingException();
+            frame.returnValue = virtualMachine.generatorReturnValue;
             return PendingExceptionAction.RETURN;
         }
 
-        vm.finalizeExecuteReturn(frame);
+        virtualMachine.finalizeExecuteReturn(frame);
         if (exception instanceof JSError jsError) {
             String vmMessage = jsError.getVmMessage();
             if (vmMessage != null && !vmMessage.isEmpty()) {

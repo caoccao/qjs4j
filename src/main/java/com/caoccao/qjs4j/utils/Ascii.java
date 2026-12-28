@@ -25,20 +25,20 @@ public final class Ascii {
     }
 
     /** The value of a digit in a radix of up to 36, or -1 for anything else. */
-    public static int digit(char ch, int radix) {
-        return ch < 128 ? Character.digit(ch, radix) : -1;
+    public static int digit(char character, int radix) {
+        return character < 128 ? Character.digit(character, radix) : -1;
     }
 
-    public static boolean isDigit(int ch) {
-        return ch >= '0' && ch <= '9';
+    public static boolean isDigit(int character) {
+        return character >= '0' && character <= '9';
     }
 
-    public static boolean isLetter(int ch) {
-        return ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z';
+    public static boolean isLetter(int character) {
+        return character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z';
     }
 
-    public static boolean isLetterOrDigit(int ch) {
-        return isLetter(ch) || isDigit(ch);
+    public static boolean isLetterOrDigit(int character) {
+        return isLetter(character) || isDigit(character);
     }
 
     /**

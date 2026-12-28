@@ -87,19 +87,19 @@ public final class NumericLoopDecoder {
 
     private boolean decodeArithmetic(boolean allowCall, boolean statement) {
         while (pc < end) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
             int operand = pc + 1;
-            pc += op.getSize();
+            pc += opcode.getSize();
             if (pc > end) {
                 return false;
             }
-            switch (op) {
+            switch (opcode) {
                 case GET_LOC, GET_LOC_CHECK, GET_LOC8 -> {
-                    int local = op == Opcode.GET_LOC8 ? code.readU8(operand) : code.readU16(operand);
+                    int local = opcode == Opcode.GET_LOC8 ? code.readU8(operand) : code.readU16(operand);
                     if (local >= code.getLocalCount()) {
                         return false;
                     }
-                    if (op == Opcode.GET_LOC8) {
+                    if (opcode == Opcode.GET_LOC8) {
                         if (conditional) {
                             // A conditional handler would make the interrupt cost depend on the key.
                             return false;
@@ -120,7 +120,7 @@ public final class NumericLoopDecoder {
                 }
                 case PUSH_I8, PUSH_I32 -> {
                     numberOnly = true;
-                    if (op == Opcode.PUSH_I8) {
+                    if (opcode == Opcode.PUSH_I8) {
                         // This literal enters a handler even when it consumes an offset index and its read.
                         if (conditional) {
                             return false;
@@ -139,29 +139,29 @@ public final class NumericLoopDecoder {
                     numberOnly = true;
                     int index = code.readI32(operand);
                     if (index < 0 || index >= code.getConstants().length
-                            || !(code.getConstants()[index] instanceof JSNumber n)) {
+                            || !(code.getConstants()[index] instanceof JSNumber number)) {
                         return false;
                     }
-                    initial[next] = n.value();
+                    initial[next] = number.value();
                     stack[sp++] = next++;
                 }
                 case ADD, SUB, MUL, DIV, MOD, AND, OR, XOR, SHL, SAR -> {
-                    if (op == Opcode.DIV || op == Opcode.MOD) {
+                    if (opcode == Opcode.DIV || opcode == Opcode.MOD) {
                         // Keep the shared Number evaluator and its C2 profiles independent of BigInt operators.
                         bigIntOnly = true;
-                    } else if (op == Opcode.SHL || op == Opcode.SAR) {
+                    } else if (opcode == Opcode.SHL || opcode == Opcode.SAR) {
                         // BigInt shifts reverse direction for negative counts and never mask the shift distance.
                         numberOnly = true;
                     }
                     if (sp < 2 || !requireNumber(stack[sp - 2]) || !requireNumber(stack[sp - 1])) {
                         return false;
                     }
-                    operations.add(new NumericLoop.Binary(op.getCode(), stack[sp - 2], stack[sp - 1], next));
+                    operations.add(new NumericLoop.Binary(opcode.getCode(), stack[sp - 2], stack[sp - 1], next));
                     stack[sp - 2] = next++;
                     sp--;
                 }
                 case IN, INSTANCEOF, STRICT_EQ, STRICT_NEQ, LT, LTE, GT, GTE -> {
-                    if (!allowCall || statement || !decodePredicate(op, operand - 1)) {
+                    if (!allowCall || statement || !decodePredicate(opcode, operand - 1)) {
                         return false;
                     }
                 }
@@ -171,7 +171,7 @@ public final class NumericLoopDecoder {
                         return false;
                     }
                     int delta = next++;
-                    initial[delta] = op == Opcode.INC ? 1 : -1;
+                    initial[delta] = opcode == Opcode.INC ? 1 : -1;
                     operations.add(new NumericLoop.Binary(OpcodeCodes.ADD, stack[0], delta, next));
                     stack[0] = next++;
                 }
@@ -186,7 +186,7 @@ public final class NumericLoopDecoder {
                     }
                     // A forward branch over an optional block. Leave the entire iteration to the interpreter
                     // whenever the branch would fall through, including any changes to the receiver.
-                    if (op == Opcode.LNOT) {
+                    if (opcode == Opcode.LNOT) {
                         return false;
                     }
                     int offset = code.readI32(operand);
@@ -194,7 +194,7 @@ public final class NumericLoopDecoder {
                             || !requireNumber(stack[0])) {
                         return false;
                     }
-                    guard = new NumericLoop.Guard(operations.size(), stack[0], op == Opcode.IF_TRUE);
+                    guard = new NumericLoop.Guard(operations.size(), stack[0], opcode == Opcode.IF_TRUE);
                     sp = 0;
                     pc += offset;
                 }
@@ -205,13 +205,13 @@ public final class NumericLoopDecoder {
                     if (calls == null) {
                         calls = new NumericCallLinker(initial.length, code.getLocalCount());
                     }
-                    int atom = op == Opcode.GET_VAR || op == Opcode.GET_FIELD2 ? code.readI32(operand) : -1;
-                    if ((op == Opcode.GET_VAR || op == Opcode.GET_FIELD2)
+                    int atom = opcode == Opcode.GET_VAR || opcode == Opcode.GET_FIELD2 ? code.readI32(operand) : -1;
+                    if ((opcode == Opcode.GET_VAR || opcode == Opcode.GET_FIELD2)
                             && (atom < 0 || atom >= code.getAtoms().length)) {
                         return false;
                     }
                     // GET_FIELD2 followed by SWAP leaves the method below its receiver.
-                    if (op == Opcode.GET_FIELD2) {
+                    if (opcode == Opcode.GET_FIELD2) {
                         if (sp < 1 || pc >= end || code.readOpcode(pc++) != OpcodeCodes.SWAP) {
                             return false;
                         }
@@ -220,7 +220,7 @@ public final class NumericLoopDecoder {
                     } else {
                         stack[sp] = next;
                     }
-                    calls.load(next++, op, atom, stack[sp]);
+                    calls.load(next++, opcode, atom, stack[sp]);
                     sp++;
                 }
                 case CALL, CALL_METHOD -> {
@@ -354,7 +354,7 @@ public final class NumericLoopDecoder {
             if (predicate.source() == counter || predicate.source() == destination) {
                 return null;
             }
-            if (predicate.op() == Opcode.IN) {
+            if (predicate.opcode() == Opcode.IN) {
                 NumericLoop.Membership membership = new NumericLoop.Membership(predicate.source(), whenTrue);
                 return new NumericLoop.ConditionalStore(counter, limit, comparison, increment, destination, result,
                         space, handlerCost, locals, registers, body, read, membership);
@@ -447,7 +447,7 @@ public final class NumericLoopDecoder {
     }
 
     /** Stack: element operand -> empty. Only the numeric expression and its local store may be skipped. */
-    private boolean decodePredicate(Opcode op, int start) {
+    private boolean decodePredicate(Opcode opcode, int start) {
         if (conditional || sp != 2 || read == null || read.atom() >= 0 || calls != null || !targets.isEmpty()
                 || stack[0] != read.output() || operations.size() != read.position() || !decodeCondition()) {
             return false;
@@ -455,13 +455,13 @@ public final class NumericLoopDecoder {
         // With no intervening operations the right operand is a local, a capture or a numeric literal.
         int source = stack[1];
         JSNumber literal = source >= code.getLocalCount() ? JSNumber.of(initial[source]) : null;
-        if (op == Opcode.IN || op == Opcode.INSTANCEOF) {
+        if (opcode == Opcode.IN || opcode == Opcode.INSTANCEOF) {
             if (literal != null) {
                 return false;
             }
             handlerCost++;
         }
-        predicate = new NumericLoop.IndexedPredicate(op, start, source, literal);
+        predicate = new NumericLoop.IndexedPredicate(opcode, start, source, literal);
         sp = 0;
         return true;
     }
@@ -586,9 +586,9 @@ public final class NumericLoopDecoder {
         if (numberOnly || read != null || operations.isEmpty()) {
             return false;
         }
-        for (NumericLoop.Binary op : operations) {
-            if (op.left() == header.counter() || op.left() == header.limit() || op.right() == header.counter()
-                    || op.right() == header.limit()) {
+        for (NumericLoop.Binary operation : operations) {
+            if (operation.left() == header.counter() || operation.left() == header.limit()
+                    || operation.right() == header.counter() || operation.right() == header.limit()) {
                 return false;
             }
         }
@@ -597,23 +597,11 @@ public final class NumericLoopDecoder {
 
     /** Called only for a sampled backward jump that passed isCandidate. */
     public static NumericLoop decode(Bytecode code, int header, int jump, FunctionCaches caches) {
-        if (code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode()) {
-            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16)
-                    .decodeForOf(NumericLoop.Iteration.of(code, header, jump));
+        NumericLoop plan = decodeLoop(code, header, jump, caches);
+        if (plan != null && !(plan instanceof NumericLoop.General)) {
+            plan.promotion = LoopPromotion.of(code, header, jump);
         }
-        int drop = jump - OpcodeCodes.SIZE_U8 - 1;
-        if (code.readOpcode(drop) == OpcodeCodes.DROP) {
-            if (code.readOpcode(drop - 1) == Opcode.PUT_ARRAY_EL.getCode()) {
-                return new NumericLoopDecoder(code, header, jump, WRITE_TRAILER_SIZE).decodeCounted(jump, caches);
-            }
-            int field = drop - OpcodeCodes.SIZE_I32;
-            if (code.readOpcode(field) == OpcodeCodes.PUT_FIELD
-                    && code.readOpcode(field - 1) == OpcodeCodes.GET_ARRAY_EL) {
-                return new NumericLoopDecoder(code, header, jump, FIELD_WRITE_TRAILER_SIZE).decodeCounted(jump, caches);
-            }
-            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U8).decodeCounted(jump, caches);
-        }
-        return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted(jump, caches);
+        return plan;
     }
 
     /** Decode one numeric expression followed by a capture store and RETURN_UNDEF. */
@@ -717,6 +705,26 @@ public final class NumericLoopDecoder {
         return new Header(header + HEADER_SIZE, counter, limit, comparison, step == OpcodeCodes.INC_LOC ? 1 : -1);
     }
 
+    private static NumericLoop decodeLoop(Bytecode code, int header, int jump, FunctionCaches caches) {
+        if (code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode()) {
+            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U16)
+                    .decodeForOf(NumericLoop.Iteration.of(code, header, jump));
+        }
+        int drop = jump - OpcodeCodes.SIZE_U8 - 1;
+        if (code.readOpcode(drop) == OpcodeCodes.DROP) {
+            if (code.readOpcode(drop - 1) == Opcode.PUT_ARRAY_EL.getCode()) {
+                return new NumericLoopDecoder(code, header, jump, WRITE_TRAILER_SIZE).decodeCounted(jump, caches);
+            }
+            int field = drop - OpcodeCodes.SIZE_I32;
+            if (code.readOpcode(field) == OpcodeCodes.PUT_FIELD
+                    && code.readOpcode(field - 1) == OpcodeCodes.GET_ARRAY_EL) {
+                return new NumericLoopDecoder(code, header, jump, FIELD_WRITE_TRAILER_SIZE).decodeCounted(jump, caches);
+            }
+            return new NumericLoopDecoder(code, header, jump, OpcodeCodes.SIZE_U8).decodeCounted(jump, caches);
+        }
+        return new NumericLoopDecoder(code, header, jump, TRAILER_SIZE).decodeCounted(jump, caches);
+    }
+
     /**
      * The last jump back to the same header. A {@code continue} in a {@code while} loop jumps back from the middle of
      * the body.
@@ -725,9 +733,9 @@ public final class NumericLoopDecoder {
         int last = jump;
         int limit = Math.min(code.getLength() - OpcodeCodes.SIZE_I32, header + MAX_LOOP_BYTES);
         for (int pc = jump; pc <= limit;) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            int next = pc + op.getSize();
-            if (op == Opcode.GOTO && next + code.readI32(pc + 1) == header) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            int next = pc + opcode.getSize();
+            if (opcode == Opcode.GOTO && next + code.readI32(pc + 1) == header) {
                 last = pc;
             }
             pc = next;

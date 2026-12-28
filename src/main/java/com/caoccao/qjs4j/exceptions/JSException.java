@@ -107,7 +107,7 @@ public class JSException extends RuntimeException {
      * @return a description built without running any script
      */
     private static String formatErrorMessage(JSValue error) {
-        if (error instanceof JSObject errorObj) {
+        if (error instanceof JSObject errorObject) {
             // A JSError takes the same physical-storage path as any other thrown object; only its
             // default name differs, and getErrorName() is a per-class constant that runs nothing.
             // A fast path through JSError.getMessage() would be wrong: it is an ordinary
@@ -115,8 +115,8 @@ public class JSException extends RuntimeException {
             // have it run while the engine was already unwinding an exception, which is exactly
             // what the rest of this method exists to prevent.
             String defaultName = error instanceof JSError jsError ? jsError.getErrorName() : "Error";
-            String name = ownDataPropertyAsString(errorObj, JSPropertyKey.NAME, defaultName);
-            String message = ownDataPropertyAsString(errorObj, JSPropertyKey.MESSAGE, "");
+            String name = ownDataPropertyAsString(errorObject, JSPropertyKey.NAME, defaultName);
+            String message = ownDataPropertyAsString(errorObject, JSPropertyKey.MESSAGE, "");
 
             if (message.isEmpty()) {
                 return name;
@@ -135,7 +135,7 @@ public class JSException extends RuntimeException {
      * guest code for a thrown Proxy, four times per reported exception. {@code findDataPropertyForDiagnostics} is
      * {@code final} and resolves to physical storage, which is the only read in the engine that provably runs nothing.
      *
-     * @param errorObj
+     * @param errorObject
      *            the object to read from
      * @param key
      *            the property key
@@ -143,8 +143,8 @@ public class JSException extends RuntimeException {
      *            the value to use when the property is absent, is an accessor, is not a string, or belongs to a Proxy
      * @return the property value or the default
      */
-    private static String ownDataPropertyAsString(JSObject errorObj, JSPropertyKey key, String defaultValue) {
-        return errorObj.findDataPropertyForDiagnostics(key) instanceof JSString stringValue
+    private static String ownDataPropertyAsString(JSObject errorObject, JSPropertyKey key, String defaultValue) {
+        return errorObject.findDataPropertyForDiagnostics(key) instanceof JSString stringValue
                 ? stringValue.value()
                 : defaultValue;
     }

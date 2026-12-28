@@ -40,8 +40,13 @@ public final class JSFloat32Array extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        return buf.getFloat(index * BYTES_PER_ELEMENT);
+    double readElement(JSByteBuffer buffer, long index) {
+        return buffer.getFloat(index * BYTES_PER_ELEMENT);
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.putFloat(index * BYTES_PER_ELEMENT, (float) value);
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

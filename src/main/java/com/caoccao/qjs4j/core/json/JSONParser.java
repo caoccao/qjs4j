@@ -73,12 +73,12 @@ public final class JSONParser {
         int lineStart = 0;
         int i = 0;
         while (i < position) {
-            char ch = text.charAt(i++);
+            char character = text.charAt(i++);
             // A line feed after a carriage return belongs to the same line break.
-            if (ch == '\r' && i < position && text.charAt(i) == '\n') {
+            if (character == '\r' && i < position && text.charAt(i) == '\n') {
                 i++;
             }
-            if (ch == '\r' || ch == '\n') {
+            if (character == '\r' || character == '\n') {
                 line++;
                 lineStart = i;
             }
@@ -101,30 +101,30 @@ public final class JSONParser {
      * QuickJS internalize_json_property. Now supports context.source (json-parse-with-source proposal).
      */
     private JSValue internalizeJSONProperty(JSObject holder, String name) {
-        JSValue val = holder.get(JSPropertyKey.fromString(name));
+        JSValue value = holder.get(JSPropertyKey.fromString(name));
         if (context.hasPendingException()) {
             return null;
         }
 
         String sourceText = null;
 
-        if (val instanceof JSObject obj) {
-            int isArray = JSTypeChecking.isArray(context, val);
+        if (value instanceof JSObject object) {
+            int isArray = JSTypeChecking.isArray(context, value);
             if (isArray < 0) {
                 return null; // exception from revoked proxy
             }
 
             if (isArray == 1) {
-                long length = JSONObject.arrayLength(context, obj);
+                long length = JSONObject.arrayLength(context, object);
                 for (long i = 0; i < length; i++) {
-                    if (!reviveProperty(obj, JSPropertyKey.fromIndexString(i))) {
+                    if (!reviveProperty(object, JSPropertyKey.fromIndexString(i))) {
                         return null;
                     }
                 }
             } else {
-                List<String> keys = JSONObject.getEnumerableStringKeys(context, obj);
+                List<String> keys = JSONObject.getEnumerableStringKeys(context, object);
                 for (String key : keys) {
-                    if (!reviveProperty(obj, JSPropertyKey.fromString(key))) {
+                    if (!reviveProperty(object, JSPropertyKey.fromString(key))) {
                         return null;
                     }
                 }
@@ -134,16 +134,16 @@ public final class JSONParser {
             }
         } else {
             // For primitive values, look up the source text
-            sourceText = getSourceForValue(name, holder, val);
+            sourceText = getSourceForValue(name, holder, value);
         }
 
         // Call reviver function with (key, value, context)
         JSValue nameValue = new JSString(name);
-        JSObject contextObj = context.createJSObject();
+        JSObject contextObject = context.createJSObject();
         if (sourceText != null) {
-            contextObj.createDataProperty(JSPropertyKey.fromString("source"), new JSString(sourceText));
+            contextObject.createDataProperty(JSPropertyKey.fromString("source"), new JSString(sourceText));
         }
-        return JSCall.call(context, reviver, holder, nameValue, val, contextObj);
+        return JSCall.call(context, reviver, holder, nameValue, value, contextObject);
     }
 
     public JSValue parse() {
@@ -214,8 +214,8 @@ public final class JSONParser {
             i = readNumberDigits(i, "Exponent part is missing a number in JSON");
         }
 
-        String numStr = text.substring(start, i);
-        return new ParseResult(JSNumber.of(Double.parseDouble(numStr)), i, start);
+        String numberString = text.substring(start, i);
+        return new ParseResult(JSNumber.of(Double.parseDouble(numberString)), i, start);
     }
 
     /**
@@ -243,42 +243,42 @@ public final class JSONParser {
     }
 
     private ParseResult parseQuotedString(int start, boolean propertyName) {
-        StringBuilder sb = null;
+        StringBuilder builder = null;
         int segmentStart = start + 1;
         int i = start + 1;
 
         while (i < text.length()) {
 
             context.checkExecutionInterrupt();
-            char ch = text.charAt(i);
+            char character = text.charAt(i);
 
-            if (ch == '"') {
-                String decoded = sb == null
+            if (character == '"') {
+                String decoded = builder == null
                         ? text.substring(segmentStart, i)
-                        : sb.append(text, segmentStart, i).toString();
+                        : builder.append(text, segmentStart, i).toString();
                 JSString value = new JSString(decoded);
                 return propertyName ? new ParseResult(value, i + 1) : new ParseResult(value, i + 1, start);
             }
 
-            if (ch == '\\') {
-                if (sb == null) {
-                    sb = new StringBuilder();
+            if (character == '\\') {
+                if (builder == null) {
+                    builder = new StringBuilder();
                 }
-                sb.append(text, segmentStart, i);
+                builder.append(text, segmentStart, i);
                 i++;
                 if (i >= text.length()) {
                     throw unexpectedCharacter(i);
                 }
                 char escaped = text.charAt(i);
                 switch (escaped) {
-                    case '"' -> sb.append('"');
-                    case '\\' -> sb.append('\\');
-                    case '/' -> sb.append('/');
-                    case 'b' -> sb.append('\b');
-                    case 'f' -> sb.append('\f');
-                    case 'n' -> sb.append('\n');
-                    case 'r' -> sb.append('\r');
-                    case 't' -> sb.append('\t');
+                    case '"' -> builder.append('"');
+                    case '\\' -> builder.append('\\');
+                    case '/' -> builder.append('/');
+                    case 'b' -> builder.append('\b');
+                    case 'f' -> builder.append('\f');
+                    case 'n' -> builder.append('\n');
+                    case 'r' -> builder.append('\r');
+                    case 't' -> builder.append('\t');
                     case 'u' -> {
                         // Unicode escape
                         int codePoint = AsciiHex.read(text, i + 1, 4);
@@ -289,7 +289,7 @@ public final class JSONParser {
                             }
                             throw errorAt("Bad Unicode escape in JSON", invalid);
                         }
-                        sb.append((char) codePoint);
+                        builder.append((char) codePoint);
                         i += 4;
                     }
                     // V8 looks up what an escape means in a table for the characters up to U+00FF.
@@ -297,7 +297,7 @@ public final class JSONParser {
                         throw escaped <= 0xFF ? errorAt("Bad escaped character in JSON", i) : unexpectedCharacter(i);
                 }
                 segmentStart = i + 1;
-            } else if (ch <= 0x1F) {
+            } else if (character <= 0x1F) {
                 throw errorAt("Bad control character in string literal in JSON", i);
             }
             i++;
@@ -324,10 +324,10 @@ public final class JSONParser {
             if (i >= length) {
                 throw unexpectedCharacter(i);
             }
-            char ch = text.charAt(i);
+            char character = text.charAt(i);
             ParseResult completed;
-            if (ch == '[' || ch == '{') {
-                boolean isArray = ch == '[';
+            if (character == '[' || character == '{') {
+                boolean isArray = character == '[';
                 JSObject container = isArray ? context.createJSArray() : context.createJSObject();
                 int next = skipWhitespace(i + 1);
                 if (next < length && text.charAt(next) == (isArray ? ']' : '}')) {
@@ -340,7 +340,7 @@ public final class JSONParser {
                     continue;
                 }
             } else {
-                completed = switch (ch) {
+                completed = switch (character) {
                     case '"' -> parseQuotedString(i, false);
                     case 't' -> parseLiteral(i, "true", JSBoolean.TRUE);
                     case 'f' -> parseLiteral(i, "false", JSBoolean.FALSE);
@@ -431,8 +431,8 @@ public final class JSONParser {
         int i = start;
         while (i < text.length()) {
             context.checkExecutionInterrupt();
-            char ch = text.charAt(i);
-            if (isWhitespace(ch)) {
+            char character = text.charAt(i);
+            if (isWhitespace(character)) {
                 i++;
             } else {
                 break;
@@ -455,11 +455,11 @@ public final class JSONParser {
         if (position >= length) {
             return new JSONParseException("Unexpected end of JSON input");
         }
-        char ch = text.charAt(position);
-        if (ch == '"') {
+        char character = text.charAt(position);
+        if (character == '"') {
             return errorAt("Unexpected string in JSON", position);
         }
-        if (ch == '-' || Ascii.isDigit(ch)) {
+        if (character == '-' || Ascii.isDigit(character)) {
             return errorAt("Unexpected number in JSON", position);
         }
         switch (text) {
@@ -473,15 +473,15 @@ public final class JSONParser {
         boolean cutAfter = shorten && position + MAX_CONTEXT_CHARACTERS < length;
         String context = text.substring(cutBefore ? position - MAX_CONTEXT_CHARACTERS : 0,
                 cutAfter ? position + MAX_CONTEXT_CHARACTERS : length);
-        return new JSONParseException("Unexpected token '" + ch + "', " + (cutBefore ? "..." : "") + "\"" + context
-                + "\"" + (cutAfter ? "..." : "") + " is not valid JSON");
+        return new JSONParseException("Unexpected token '" + character + "', " + (cutBefore ? "..." : "") + "\""
+                + context + "\"" + (cutAfter ? "..." : "") + " is not valid JSON");
     }
 
     /**
      * Check if a char is a JSON whitespace character (tab, newline, carriage return, space).
      */
-    public static boolean isWhitespace(char ch) {
-        return ch == 0x0009 || ch == 0x000A || ch == 0x000D || ch == 0x0020;
+    public static boolean isWhitespace(char character) {
+        return character == 0x0009 || character == 0x000A || character == 0x000D || character == 0x0020;
     }
 
     /**

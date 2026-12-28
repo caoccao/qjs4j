@@ -71,9 +71,9 @@ try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createCont
     System.out.println(result); // 4
 
     // Work with objects
-    JSValue obj = context.eval("({ name: 'qjs4j', version: '1.0' })");
-    if (obj instanceof JSObject jsObj) {
-        JSValue name = jsObj.get("name");
+    JSValue object = context.eval("({ name: 'qjs4j', version: '1.0' })");
+    if (object instanceof JSObject jsObject) {
+        JSValue name = jsObject.get("name");
         System.out.println(name); // qjs4j
     }
 
@@ -171,4 +171,4 @@ Key technical features:
 
 ## License
 
-Apache License 2.0 - see [LICENSE](LICENSE) file for details.
+Apache License 2.0 - see the [LICENSE](LICENSE) file for details. The data from Unicode and ICU has licenses of its own: [LICENSE-UNICODE](LICENSE-UNICODE) and [LICENSE-ICU](LICENSE-ICU).

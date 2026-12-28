@@ -136,8 +136,9 @@ public class JSModuleLoaderHookTest extends ModuleFileTest {
                     """, moduleDirectory.resolve("bytes.mjs").toString()))
                     .isEqualTo("rejected:TypeError: Cannot find module '" + secret + "'");
             assertThatThrownBy(() -> moduleContext.eval("import s from './secret.txt' with { type: 'text' };",
-                    outsideDirectory.resolve("static.mjs").toString(), true)).isInstanceOfSatisfying(JSException.class,
-                            e -> assertThat(e.getMessage()).isEqualTo("TypeError: Cannot find module './secret.txt'"));
+                    outsideDirectory.resolve("static.mjs").toString(), true))
+                    .isInstanceOfSatisfying(JSException.class, exception -> assertThat(exception.getMessage())
+                            .isEqualTo("TypeError: Cannot find module './secret.txt'"));
             // A module whose source is handed to eval still runs: only loading is refused.
             assertThat(moduleContext.eval("const v = await 1; String(v + 1);", "entry.mjs", true).toString())
                     .isEqualTo("2");
@@ -161,10 +162,10 @@ public class JSModuleLoaderHookTest extends ModuleFileTest {
                 JSContext moduleContext = runtime.createContext()) {
             assertThatThrownBy(() -> moduleContext.eval("import './dep.mjs';", "/broken/main.mjs", true))
                     .isInstanceOfSatisfying(JSException.class,
-                            e -> assertThat(e.getMessage()).contains("Cannot find module"));
+                            exception -> assertThat(exception.getMessage()).contains("Cannot find module"));
             assertThatThrownBy(() -> moduleContext.eval("import t from './t.txt' with { type: 'text' };",
                     "/broken/text.mjs", true)).isInstanceOfSatisfying(JSException.class,
-                            e -> assertThat(e.getMessage()).contains("Cannot find module"));
+                            exception -> assertThat(exception.getMessage()).contains("Cannot find module"));
         }
     }
 
@@ -259,8 +260,8 @@ public class JSModuleLoaderHookTest extends ModuleFileTest {
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setModuleLoader(overflowingLoader));
                 JSContext moduleContext = runtime.createContext()) {
             assertThatThrownBy(() -> moduleContext.eval("import './dep.mjs';", "/main.mjs", true))
-                    .isInstanceOfSatisfying(JSException.class,
-                            e -> assertThat(e.getMessage()).isEqualTo("RangeError: Maximum call stack size exceeded"));
+                    .isInstanceOfSatisfying(JSException.class, exception -> assertThat(exception.getMessage())
+                            .isEqualTo("RangeError: Maximum call stack size exceeded"));
             // And the context is still usable.
             assertThat(moduleContext.eval("1 + 1").toString()).isEqualTo("2");
         }

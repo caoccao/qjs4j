@@ -31,10 +31,10 @@ public final class NumericAccumulator {
     private final NumericLoop.Binary reduction;
     private final double[] registers;
     private final JSValue thisArg;
-    private final VirtualMachine vm;
+    private final VirtualMachine virtualMachine;
 
-    private NumericAccumulator(VirtualMachine vm, JSBytecodeFunction function, JSValue thisArg, Plan plan) {
-        this.vm = vm;
+    private NumericAccumulator(VirtualMachine virtualMachine, JSBytecodeFunction function, JSValue thisArg, Plan plan) {
+        this.virtualMachine = virtualMachine;
         this.function = function;
         this.thisArg = thisArg;
         this.plan = plan;
@@ -44,24 +44,24 @@ public final class NumericAccumulator {
 
     /** A miss leaves all call state and the binding untouched, so the caller can invoke the original callback. */
     public boolean tryUpdate(JSValue element, long index) {
-        if (!(element instanceof JSNumber number)
-                || !NumericCallback.canInvoke(vm, function, plan.parameters, plan.charge, plan.stackSpace)) {
+        if (!(element instanceof JSNumber number) || !NumericCallback.canInvoke(virtualMachine, function,
+                plan.parameters, plan.charge, plan.stackSpace)) {
             return false;
         }
         // A getter or a previous fallback may have replaced the value or re-entered this closure.
-        VarRef[] refs = function.getVarRefs();
-        if (refs == null || plan.capture >= refs.length || refs[plan.capture] == null) {
+        VarRef[] varRefs = function.getVarRefs();
+        if (varRefs == null || plan.capture >= varRefs.length || varRefs[plan.capture] == null) {
             return false;
         }
-        VarRef ref = refs[plan.capture];
-        if (!(ref.get() instanceof JSNumber current)) {
+        VarRef varRef = varRefs[plan.capture];
+        if (!(varRef.get() instanceof JSNumber current)) {
             return false;
         }
-        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
-        vm.interruptCounter -= plan.charge;
+        virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, thisArg);
+        virtualMachine.interruptCounter -= plan.charge;
         if (reduction != null) {
             double value = reduction.apply(current.value(), number.value());
-            ref.set(JSNumber.of(plan.result.truncate() ? Interpreter.int32(value) : value));
+            varRef.set(JSNumber.of(plan.result.truncate() ? Interpreter.int32(value) : value));
             return true;
         }
         registers[0] = number.value();
@@ -70,7 +70,7 @@ public final class NumericAccumulator {
         }
         registers[plan.accumulator] = current.value();
         NumericLoop.Binary.execute(plan.operations, registers);
-        ref.set(JSNumber.of(plan.result.value(registers)));
+        varRef.set(JSNumber.of(plan.result.value(registers)));
         return true;
     }
 

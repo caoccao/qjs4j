@@ -164,16 +164,16 @@ public class AsyncGeneratorPrototypeTest extends BaseJavetTest {
         JSPromise promise1 = (JSPromise) result1;
         assertThat(awaitPromise(promise1)).isTrue();
 
-        JSObject resultObj1 = (JSObject) promise1.getResult();
-        assertIteratorResult(resultObj1, new JSNumber(42), false);
+        JSObject resultObject1 = (JSObject) promise1.getResult();
+        assertIteratorResult(resultObject1, new JSNumber(42), false);
 
         // Get second value (should be done)
         JSValue result2 = next.call();
         JSPromise promise2 = (JSPromise) result2;
         assertThat(awaitPromise(promise2)).isTrue();
 
-        JSObject resultObj2 = (JSObject) promise2.getResult();
-        assertIteratorResult(resultObj2, JSUndefined.INSTANCE, true);
+        JSObject resultObject2 = (JSObject) promise2.getResult();
+        assertIteratorResult(resultObject2, JSUndefined.INSTANCE, true);
     }
 
     @Test

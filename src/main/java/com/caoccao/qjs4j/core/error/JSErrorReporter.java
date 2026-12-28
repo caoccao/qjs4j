@@ -114,8 +114,7 @@ public final class JSErrorReporter {
      */
     public boolean captureStackTrace(JSObject target, JSObject skipFunction) {
         JSStackTrace stackTrace = new JSStackTrace(formatStackFrames(skipFunction), getMessageForStackTrace(target));
-        if (!target.defineProperty(JSPropertyKey.STACK, JSPropertyDescriptor.accessorDescriptor(getStackGetter(),
-                getStackSetter(), JSPropertyDescriptor.AccessorState.Configurable))) {
+        if (!defineStack(target)) {
             return false;
         }
         if (target instanceof JSError jsError) {
@@ -124,6 +123,18 @@ public final class JSErrorReporter {
             target.setCapturedStackTrace(stackTrace);
         }
         return true;
+    }
+
+    /**
+     * Capture the stack for a new error, which has its {@code stack} property from its constructor.
+     *
+     * @param error
+     *            the error, with its prototype and its message
+     * @param skipFunction
+     *            the frames above and including the most recent call of this function are left out, or null
+     */
+    public void captureStackTraceOfNewError(JSError error, JSObject skipFunction) {
+        error.setStackTrace(new JSStackTrace(formatStackFrames(skipFunction), getMessageForStackTrace(error)));
     }
 
     public void clearErrorStackTrace() {
@@ -135,6 +146,18 @@ public final class JSErrorReporter {
     private void clearHostTrace() {
         errorFrames.clear();
         errorStackTrace = null;
+    }
+
+    /**
+     * Give an object the {@code stack} accessor. In V8, it is the first property of an error.
+     *
+     * @param target
+     *            the object
+     * @return whether the property could be defined; it cannot on a non-extensible object
+     */
+    public boolean defineStack(JSObject target) {
+        return target.defineProperty(JSPropertyKey.STACK, JSPropertyDescriptor.accessorDescriptor(getStackGetter(),
+                getStackSetter(), JSPropertyDescriptor.AccessorState.Configurable));
     }
 
     /**
@@ -330,7 +353,7 @@ public final class JSErrorReporter {
     public JSError throwError(JSError jsError) {
         context.transferPrototype(jsError, jsError.getErrorName());
         // Capture stack trace
-        captureStackTrace(jsError);
+        captureStackTraceOfNewError(jsError, null);
         // Set as pending exception
         context.setPendingException(jsError);
         return jsError;

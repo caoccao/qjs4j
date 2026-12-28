@@ -117,7 +117,7 @@ final class JSIteratorResultObject extends JSObject {
         if (!pristine) {
             return;
         }
-        initProperties(ITERATOR_RESULT_KEYS.clone(), new JSPropertyDescriptor[]{
+        initializeProperties(ITERATOR_RESULT_KEYS.clone(), new JSPropertyDescriptor[]{
                 JSPropertyDescriptor.defaultData(valueValue), JSPropertyDescriptor.defaultData(doneValue)},
                 new JSValue[]{valueValue, doneValue});
         pristine = false;

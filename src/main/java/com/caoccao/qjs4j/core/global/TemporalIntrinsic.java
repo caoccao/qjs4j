@@ -57,6 +57,9 @@ enum TemporalIntrinsic {
         prototype.method("toJSON", 0, TemporalDurationPrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalDurationPrototype::toLocaleString);
         prototype.method(Method.VALUE_OF, TemporalDurationPrototype::valueOf);
+        prototype.order("years", "months", "weeks", "days", "hours", "minutes", "seconds", "milliseconds",
+                "microseconds", "nanoseconds", "sign", "blank", "with", "negated", "abs", "add", "subtract", "round",
+                "total", "toLocaleString", "toString", "toJSON", "valueOf");
     }),
     INSTANT("Instant", 1, TemporalInstantConstructor::construct, constructor -> {
         constructor.method(Method.FROM, TemporalInstantConstructor::from);
@@ -77,15 +80,15 @@ enum TemporalIntrinsic {
         prototype.method(Method.TO_LOCALE_STRING, TemporalInstantPrototype::toLocaleString);
         prototype.method(Method.VALUE_OF, TemporalInstantPrototype::valueOf);
         prototype.method("toZonedDateTimeISO", 1, TemporalInstantPrototype::toZonedDateTimeISO);
+        prototype.order("epochMilliseconds", "epochNanoseconds", "add", "subtract", "until", "since", "round", "equals",
+                "toLocaleString", "toString", "toJSON", "valueOf", "toZonedDateTimeISO");
     }),
     PLAIN_DATE("PlainDate", 3, TemporalPlainDateConstructor::construct, constructor -> {
-        constructor.method(Method.COMPARE, TemporalPlainDateConstructor::compare);
         constructor.method(Method.FROM, TemporalPlainDateConstructor::from);
+        constructor.method(Method.COMPARE, TemporalPlainDateConstructor::compare);
     }, prototype -> {
-        prototype.sortedGetters(getters -> {
-            defineDateGetters(getters, TemporalReceiver.PLAIN_DATE, TemporalDateProperty.values());
-            getters.getter("daysInWeek", TemporalPlainDatePrototype::daysInWeek);
-        });
+        defineDateGetters(prototype, TemporalReceiver.PLAIN_DATE, TemporalDateProperty.values());
+        prototype.getter("daysInWeek", TemporalPlainDatePrototype::daysInWeek);
         prototype.method(Method.ADD, TemporalPlainDatePrototype::add);
         prototype.method(Method.EQUALS, TemporalPlainDatePrototype::equals);
         prototype.method(Method.SINCE, TemporalPlainDatePrototype::since);
@@ -101,16 +104,18 @@ enum TemporalIntrinsic {
         prototype.method(Method.VALUE_OF, TemporalPlainDatePrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainDatePrototype::with);
         prototype.method(Method.WITH_CALENDAR, TemporalPlainDatePrototype::withCalendar);
+        prototype.order("era", "eraYear", "calendarId", "year", "month", "monthCode", "day", "dayOfWeek", "dayOfYear",
+                "weekOfYear", "yearOfWeek", "daysInWeek", "daysInMonth", "daysInYear", "monthsInYear", "inLeapYear",
+                "toPlainYearMonth", "toPlainMonthDay", "add", "subtract", "with", "withCalendar", "until", "since",
+                "equals", "toPlainDateTime", "toZonedDateTime", "toString", "toLocaleString", "toJSON", "valueOf");
     }),
     PLAIN_DATE_TIME("PlainDateTime", 3, TemporalPlainDateTimeConstructor::construct, constructor -> {
         constructor.method(Method.FROM, TemporalPlainDateTimeConstructor::from);
         constructor.method(Method.COMPARE, TemporalPlainDateTimeConstructor::compare);
     }, prototype -> {
-        prototype.sortedGetters(getters -> {
-            defineDateGetters(getters, TemporalReceiver.PLAIN_DATE_TIME, TemporalDateProperty.values());
-            defineTimeGetters(getters, TemporalReceiver.PLAIN_DATE_TIME);
-            getters.getter("daysInWeek", TemporalPlainDateTimePrototype::daysInWeek);
-        });
+        defineDateGetters(prototype, TemporalReceiver.PLAIN_DATE_TIME, TemporalDateProperty.values());
+        defineTimeGetters(prototype, TemporalReceiver.PLAIN_DATE_TIME);
+        prototype.getter("daysInWeek", TemporalPlainDateTimePrototype::daysInWeek);
         prototype.method(Method.ADD, TemporalPlainDateTimePrototype::add);
         prototype.method(Method.EQUALS, TemporalPlainDateTimePrototype::equals);
         prototype.method(Method.ROUND, TemporalPlainDateTimePrototype::round);
@@ -127,15 +132,18 @@ enum TemporalIntrinsic {
         prototype.method(Method.WITH, TemporalPlainDateTimePrototype::with);
         prototype.method(Method.WITH_CALENDAR, TemporalPlainDateTimePrototype::withCalendar);
         prototype.method(Method.WITH_PLAIN_TIME, TemporalPlainDateTimePrototype::withPlainTime);
+        prototype.order("calendarId", "era", "eraYear", "year", "month", "monthCode", "day", "hour", "minute", "second",
+                "millisecond", "microsecond", "nanosecond", "dayOfWeek", "dayOfYear", "weekOfYear", "yearOfWeek",
+                "daysInWeek", "daysInMonth", "daysInYear", "monthsInYear", "inLeapYear", "with", "withCalendar",
+                "withPlainTime", "add", "subtract", "until", "since", "round", "equals", "toLocaleString", "toJSON",
+                "toString", "valueOf", "toZonedDateTime", "toPlainDate", "toPlainTime");
     }),
     PLAIN_MONTH_DAY("PlainMonthDay", 2, TemporalPlainMonthDayConstructor::construct, constructor -> {
         constructor.method(Method.FROM, TemporalPlainMonthDayConstructor::from);
     }, prototype -> {
-        prototype.sortedGetters(getters -> {
-            defineDateGetters(getters, TemporalReceiver.PLAIN_MONTH_DAY, TemporalDateProperty.DAY,
-                    TemporalDateProperty.MONTH_CODE);
-            getters.getter("referenceISOYear", TemporalPlainMonthDayPrototype::referenceISOYear);
-        });
+        defineDateGetters(prototype, TemporalReceiver.PLAIN_MONTH_DAY, TemporalDateProperty.DAY,
+                TemporalDateProperty.MONTH_CODE);
+        prototype.getter("referenceISOYear", TemporalPlainMonthDayPrototype::referenceISOYear);
         prototype.method(Method.EQUALS, TemporalPlainMonthDayPrototype::equals);
         prototype.method("toJSON", 0, TemporalPlainMonthDayPrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalPlainMonthDayPrototype::toLocaleString);
@@ -143,14 +151,14 @@ enum TemporalIntrinsic {
         prototype.method("toString", 0, TemporalPlainMonthDayPrototype::toStringMethod);
         prototype.method(Method.VALUE_OF, TemporalPlainMonthDayPrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainMonthDayPrototype::with);
+        prototype.order("calendarId", "monthCode", "day", "with", "equals", "toLocaleString", "toString", "toJSON",
+                "valueOf", "toPlainDate");
     }),
     PLAIN_TIME("PlainTime", 0, TemporalPlainTimeConstructor::construct, constructor -> {
-        constructor.method(Method.COMPARE, TemporalPlainTimeConstructor::compare);
         constructor.method(Method.FROM, TemporalPlainTimeConstructor::from);
+        constructor.method(Method.COMPARE, TemporalPlainTimeConstructor::compare);
     }, prototype -> {
-        prototype.sortedGetters(getters -> {
-            defineTimeGetters(getters, TemporalReceiver.PLAIN_TIME);
-        });
+        defineTimeGetters(prototype, TemporalReceiver.PLAIN_TIME);
         prototype.method(Method.ADD, TemporalPlainTimePrototype::add);
         prototype.method(Method.EQUALS, TemporalPlainTimePrototype::equals);
         prototype.method(Method.ROUND, TemporalPlainTimePrototype::round);
@@ -162,18 +170,18 @@ enum TemporalIntrinsic {
         prototype.method(Method.UNTIL, TemporalPlainTimePrototype::until);
         prototype.method(Method.VALUE_OF, TemporalPlainTimePrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainTimePrototype::with);
+        prototype.order("hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "add", "subtract",
+                "with", "until", "since", "round", "equals", "toLocaleString", "toString", "toJSON", "valueOf");
     }),
     PLAIN_YEAR_MONTH("PlainYearMonth", 2, TemporalPlainYearMonthConstructor::construct, constructor -> {
-        constructor.method(Method.COMPARE, TemporalPlainYearMonthConstructor::compare);
         constructor.method(Method.FROM, TemporalPlainYearMonthConstructor::from);
+        constructor.method(Method.COMPARE, TemporalPlainYearMonthConstructor::compare);
     }, prototype -> {
-        prototype.sortedGetters(getters -> {
-            defineDateGetters(getters, TemporalReceiver.PLAIN_YEAR_MONTH, TemporalDateProperty.DAYS_IN_MONTH,
-                    TemporalDateProperty.DAYS_IN_YEAR, TemporalDateProperty.ERA, TemporalDateProperty.ERA_YEAR,
-                    TemporalDateProperty.IN_LEAP_YEAR, TemporalDateProperty.MONTH, TemporalDateProperty.MONTH_CODE,
-                    TemporalDateProperty.MONTHS_IN_YEAR, TemporalDateProperty.YEAR);
-            getters.getter("referenceISODay", TemporalPlainYearMonthPrototype::referenceISODay);
-        });
+        defineDateGetters(prototype, TemporalReceiver.PLAIN_YEAR_MONTH, TemporalDateProperty.DAYS_IN_MONTH,
+                TemporalDateProperty.DAYS_IN_YEAR, TemporalDateProperty.ERA, TemporalDateProperty.ERA_YEAR,
+                TemporalDateProperty.IN_LEAP_YEAR, TemporalDateProperty.MONTH, TemporalDateProperty.MONTH_CODE,
+                TemporalDateProperty.MONTHS_IN_YEAR, TemporalDateProperty.YEAR);
+        prototype.getter("referenceISODay", TemporalPlainYearMonthPrototype::referenceISODay);
         prototype.method(Method.ADD, TemporalPlainYearMonthPrototype::add);
         prototype.method(Method.EQUALS, TemporalPlainYearMonthPrototype::equals);
         prototype.method(Method.SINCE, TemporalPlainYearMonthPrototype::since);
@@ -185,23 +193,24 @@ enum TemporalIntrinsic {
         prototype.method(Method.UNTIL, TemporalPlainYearMonthPrototype::until);
         prototype.method(Method.VALUE_OF, TemporalPlainYearMonthPrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainYearMonthPrototype::with);
+        prototype.order("calendarId", "era", "eraYear", "year", "month", "monthCode", "daysInYear", "daysInMonth",
+                "monthsInYear", "inLeapYear", "with", "add", "subtract", "until", "since", "equals", "toLocaleString",
+                "toString", "toJSON", "valueOf", "toPlainDate");
     }),
     ZONED_DATE_TIME("ZonedDateTime", 2, TemporalZonedDateTimeConstructor::construct, constructor -> {
-        constructor.method(Method.COMPARE, TemporalZonedDateTimeConstructor::compare);
         constructor.method(Method.FROM, TemporalZonedDateTimeConstructor::from);
+        constructor.method(Method.COMPARE, TemporalZonedDateTimeConstructor::compare);
     }, prototype -> {
-        prototype.sortedGetters(getters -> {
-            defineDateGetters(getters, TemporalReceiver.ZONED_DATE_TIME, TemporalDateProperty.values());
-            defineTimeGetters(getters, TemporalReceiver.ZONED_DATE_TIME);
-            getters.getter("calendar", TemporalZonedDateTimePrototype::calendar);
-            getters.getter("daysInWeek", TemporalZonedDateTimePrototype::daysInWeek);
-            getters.getter("epochMilliseconds", TemporalZonedDateTimePrototype::epochMilliseconds);
-            getters.getter("epochNanoseconds", TemporalZonedDateTimePrototype::epochNanoseconds);
-            getters.getter("hoursInDay", TemporalZonedDateTimePrototype::hoursInDay);
-            getters.getter("offset", TemporalZonedDateTimePrototype::offset);
-            getters.getter("offsetNanoseconds", TemporalZonedDateTimePrototype::offsetNanoseconds);
-            getters.getter("timeZoneId", TemporalZonedDateTimePrototype::timeZoneId);
-        });
+        defineDateGetters(prototype, TemporalReceiver.ZONED_DATE_TIME, TemporalDateProperty.values());
+        defineTimeGetters(prototype, TemporalReceiver.ZONED_DATE_TIME);
+        prototype.getter("calendar", TemporalZonedDateTimePrototype::calendar);
+        prototype.getter("daysInWeek", TemporalZonedDateTimePrototype::daysInWeek);
+        prototype.getter("epochMilliseconds", TemporalZonedDateTimePrototype::epochMilliseconds);
+        prototype.getter("epochNanoseconds", TemporalZonedDateTimePrototype::epochNanoseconds);
+        prototype.getter("hoursInDay", TemporalZonedDateTimePrototype::hoursInDay);
+        prototype.getter("offset", TemporalZonedDateTimePrototype::offset);
+        prototype.getter("offsetNanoseconds", TemporalZonedDateTimePrototype::offsetNanoseconds);
+        prototype.getter("timeZoneId", TemporalZonedDateTimePrototype::timeZoneId);
         prototype.method(Method.ADD, TemporalZonedDateTimePrototype::add);
         prototype.method(Method.EQUALS, TemporalZonedDateTimePrototype::equals);
         prototype.method("getTimeZoneTransition", 1, TemporalZonedDateTimePrototype::getTimeZoneTransition);
@@ -222,6 +231,13 @@ enum TemporalIntrinsic {
         prototype.method(Method.WITH_CALENDAR, TemporalZonedDateTimePrototype::withCalendar);
         prototype.method(Method.WITH_PLAIN_TIME, TemporalZonedDateTimePrototype::withPlainTime);
         prototype.method("withTimeZone", 1, TemporalZonedDateTimePrototype::withTimeZone);
+        prototype.order("timeZoneId", "calendarId", "era", "eraYear", "year", "month", "monthCode", "day", "hour",
+                "minute", "second", "millisecond", "microsecond", "nanosecond", "epochMilliseconds", "epochNanoseconds",
+                "dayOfWeek", "dayOfYear", "weekOfYear", "yearOfWeek", "hoursInDay", "daysInWeek", "daysInMonth",
+                "daysInYear", "monthsInYear", "inLeapYear", "offsetNanoseconds", "offset", "with", "withCalendar",
+                "withPlainTime", "withTimeZone", "add", "subtract", "until", "since", "round", "equals",
+                "toLocaleString", "toString", "toJSON", "valueOf", "startOfDay", "getTimeZoneTransition", "toInstant",
+                "toPlainDate", "toPlainTime", "toPlainDateTime");
     });
 
     private final JSNativeCallback construct;
@@ -245,13 +261,13 @@ enum TemporalIntrinsic {
     void install(JSObject temporal) {
         JSContext context = temporal.getContext();
         JSObject prototype = context.createJSObject();
-        GlobalObjectInitializer.defineToStringTag(prototype, "Temporal." + constructorName);
-        prototypeFunctions.install(prototype);
         JSNativeFunction constructor = new JSNativeFunction(context, constructorName, length, construct, true, false);
         constructor.markSelfConstructing();
         constructor.markCallerTransparent();
-        constructorMethods.install(constructor);
         GlobalObjectInitializer.linkConstructor(constructor, prototype);
+        constructorMethods.install(constructor);
+        prototypeFunctions.install(prototype);
+        GlobalObjectInitializer.defineToStringTag(prototype, "Temporal." + constructorName);
         GlobalObjectInitializer.defineBuiltin(temporal, constructorName, constructor);
     }
 

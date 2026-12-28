@@ -70,11 +70,11 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
 
     @Test
     public void testHostBigIntUsesNativeCallBoundary() {
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         JSBigInt key = new JSBigInt(new BigInteger("42") {
             @Override
             public int hashCode() {
-                assertThat(vm.nativeCallFrame).isNotNull().isSameAs(vm.currentFrame);
+                assertThat(virtualMachine.nativeCallFrame).isNotNull().isSameAs(virtualMachine.currentFrame);
                 return super.hashCode();
             }
         });
@@ -94,7 +94,7 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
         context.getGlobalObject().set("item", item);
         assertNumberValue(context.eval("new Set([1, item, item]).size"), 2);
         assertNumberValue(context.eval("new Map([[item, 7]]).size"), 1);
-        assertThat(vm.nativeCallFrame).isNull();
+        assertThat(virtualMachine.nativeCallFrame).isNull();
     }
 
     @Test
@@ -120,20 +120,20 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
         JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function (m) { return m.set(1, 2); })");
         JSMap map = context.createJSMap();
         JSValue[] args = {map};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 1000;
+            virtualMachine.interruptCounter = 1000;
             context.getRuntime().requestInterrupt();
-            assertThatThrownBy(() -> vm.execute(caller, JSUndefined.INSTANCE, args))
+            assertThatThrownBy(() -> virtualMachine.execute(caller, JSUndefined.INSTANCE, args))
                     .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
         assertThat(map.size()).isZero();
-        assertThat(vm.valueStack.getStackTop()).isZero();
-        assertThat(vm.execute(caller, JSUndefined.INSTANCE, args)).isSameAs(map);
+        assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+        assertThat(virtualMachine.execute(caller, JSUndefined.INSTANCE, args)).isSameAs(map);
         assertNumberValue(map.mapGet(JSNumber.of(1)), 2);
     }
 
@@ -153,7 +153,7 @@ public class KeyedCollectionCallTest extends BaseJavetTest {
         assertThat(map.mapGet(key)).isSameAs(value);
 
         var calls = new ArrayList<JSValue[]>();
-        map.set("set", new JSNativeFunction(context, "set", 2, (cx, receiver, args) -> {
+        map.set("set", new JSNativeFunction(context, "set", 2, (context, receiver, args) -> {
             calls.add(args);
             return receiver;
         }));

@@ -223,15 +223,15 @@ public final class DtoaConverter {
         } else {
             // Use fixed notation
             // Round to precision significant digits
-            BigDecimal bd = new BigDecimal(value);
-            MathContext mc = new MathContext(precision, RoundingMode.HALF_UP);
-            bd = bd.round(mc);
+            BigDecimal decimal = new BigDecimal(value);
+            MathContext mathContext = new MathContext(precision, RoundingMode.HALF_UP);
+            decimal = decimal.round(mathContext);
 
             // Format with exactly precision significant digits
-            String str = bd.toPlainString();
+            String string = decimal.toPlainString();
 
             // Count significant digits and add trailing zeros if needed
-            return formatFixedPrecision(str, precision);
+            return formatFixedPrecision(string, precision);
         }
     }
 
@@ -279,8 +279,8 @@ public final class DtoaConverter {
                                 integer += 1;
                                 break;
                             }
-                            char c = fractionDigits.charAt(last);
-                            int lastDigit = c > '9' ? c - 'a' + 10 : c - '0';
+                            char character = fractionDigits.charAt(last);
+                            int lastDigit = character > '9' ? character - 'a' + 10 : character - '0';
                             fractionDigits.setLength(last);
                             if (lastDigit + 1 < radix) {
                                 fractionDigits.append(chars.charAt(lastDigit + 1));
@@ -320,27 +320,27 @@ public final class DtoaConverter {
     private static String formatExponential(double value, int fractionDigits) {
         if (value == 0.0) {
             // Special case for zero
-            StringBuilder sb = new StringBuilder("0");
+            StringBuilder builder = new StringBuilder("0");
             if (fractionDigits > 0) {
-                sb.append('.');
+                builder.append('.');
                 for (int i = 0; i < fractionDigits; i++) {
-                    sb.append('0');
+                    builder.append('0');
                 }
             }
-            sb.append("e+0");
-            return sb.toString();
+            builder.append("e+0");
+            return builder.toString();
         }
 
         // Use BigDecimal to preserve the exact binary representation of the double
         // Note: Use new BigDecimal(value) instead of BigDecimal.valueOf(value)
         // to preserve the exact binary representation, matching JavaScript behavior.
-        BigDecimal bd = new BigDecimal(value);
+        BigDecimal decimal = new BigDecimal(value);
 
         // Calculate the exponent
-        int exponent = bd.precision() - bd.scale() - 1;
+        int exponent = decimal.precision() - decimal.scale() - 1;
 
         // Shift to get mantissa with proper decimal places
-        BigDecimal mantissa = bd.scaleByPowerOfTen(-exponent);
+        BigDecimal mantissa = decimal.scaleByPowerOfTen(-exponent);
 
         // Round to the desired number of fraction digits
         mantissa = mantissa.setScale(fractionDigits, RoundingMode.HALF_UP);
@@ -353,9 +353,9 @@ public final class DtoaConverter {
         }
 
         // Format the result - keep the exact precision as specified by fractionDigits
-        String mantissaStr = mantissa.toPlainString();
+        String mantissaString = mantissa.toPlainString();
 
-        String result = mantissaStr + 'e' + (exponent >= 0 ? '+' : "") + exponent;
+        String result = mantissaString + 'e' + (exponent >= 0 ? '+' : "") + exponent;
 
         return result;
     }
@@ -386,15 +386,15 @@ public final class DtoaConverter {
     /**
      * Format a string to have exactly precision significant digits in fixed notation.
      */
-    private static String formatFixedPrecision(String str, int precision) {
+    private static String formatFixedPrecision(String string, int precision) {
         // Remove sign for processing
-        boolean negative = str.startsWith("-");
+        boolean negative = string.startsWith("-");
         if (negative) {
-            str = str.substring(1);
+            string = string.substring(1);
         }
 
         // Remove decimal point for counting
-        String digits = str.replace(".", "");
+        String digits = string.replace(".", "");
 
         // Count leading zeros if any (for numbers like 0.001)
         int leadingZeros = 0;
@@ -406,22 +406,22 @@ public final class DtoaConverter {
         }
 
         // Significant digits are all non-leading-zero digits
-        int sigDigits = digits.length() - leadingZeros;
+        int significantDigits = digits.length() - leadingZeros;
 
         // Add trailing zeros if we need more significant digits
-        int zerosToAdd = precision - sigDigits;
+        int zerosToAdd = precision - significantDigits;
         if (zerosToAdd > 0) {
-            StringBuilder result = new StringBuilder(str);
-            if (!str.contains(".")) {
+            StringBuilder result = new StringBuilder(string);
+            if (!string.contains(".")) {
                 result.append(".");
             }
             for (int i = 0; i < zerosToAdd; i++) {
                 result.append("0");
             }
-            str = result.toString();
+            string = result.toString();
         }
 
-        return negative ? "-" + str : str;
+        return negative ? "-" + string : string;
     }
 
     private static String formatInteger(long integer) {

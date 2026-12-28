@@ -274,9 +274,9 @@ final class CompilerContext {
         if (!mayContainDirectEval) {
             return;
         }
-        if (function.getFunctionParams().contains(ASTNode::containsDirectEvalCall)) {
+        if (function.getFunctionParameters().contains(ASTNode::containsDirectEvalCall)) {
             declareEvalVariables(true, false);
-        } else if (!function.getFunctionParams().hasNonSimpleParameters() && body.containsDirectEvalCall()) {
+        } else if (!function.getFunctionParameters().hasNonSimpleParameters() && body.containsDirectEvalCall()) {
             declareEvalVariables(false, bindsOwnName);
         }
     }

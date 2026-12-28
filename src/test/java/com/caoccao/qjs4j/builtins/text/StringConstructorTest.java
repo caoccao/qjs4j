@@ -36,16 +36,16 @@ public class StringConstructorTest extends BaseJavetTest {
         assertThat(result1).isInstanceOf(JSStringObject.class);
         assertThat(result1.isStringObject()).isTrue();
 
-        JSStringObject strObj1 = (JSStringObject) result1;
-        assertThat(strObj1.getValue().value()).isEqualTo("hello");
+        JSStringObject stringObject1 = (JSStringObject) result1;
+        assertThat(stringObject1.getValue().value()).isEqualTo("hello");
 
         // Test new String("world") creates JSStringObject
         JSValue result2 = context.eval("new String('world');");
         assertThat(result2).isInstanceOf(JSStringObject.class);
         assertThat(result2.isStringObject()).isTrue();
 
-        JSStringObject strObj2 = (JSStringObject) result2;
-        assertThat(strObj2.getValue().value()).isEqualTo("world");
+        JSStringObject stringObject2 = (JSStringObject) result2;
+        assertThat(stringObject2.getValue().value()).isEqualTo("world");
 
         assertStringWithJavet("typeof new String('a')", "typeof 'a'", "typeof String('a')");
     }

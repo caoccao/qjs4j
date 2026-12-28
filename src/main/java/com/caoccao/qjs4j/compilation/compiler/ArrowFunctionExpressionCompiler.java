@@ -28,13 +28,13 @@ final class ArrowFunctionExpressionCompiler {
     private ArrowFunctionExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, ArrowFunctionExpression arrowExpr) {
+    static void compile(CompilerContext compilerContext, ArrowFunctionExpression arrowExpression) {
         // Create a new compiler for the function body
         // Arrow functions inherit strict mode from parent (QuickJS behavior)
-        CompilerContext functionContext = compilerContext.newFunctionContext(arrowExpr.getLocation());
+        CompilerContext functionContext = compilerContext.newFunctionContext(arrowExpression.getLocation());
 
         // Enter function scope and add parameters as locals
-        functionContext.enterFunctionScope(arrowExpr.isAsync(), false);
+        functionContext.enterFunctionScope(arrowExpression.isAsync(), false);
         functionContext.isInArrowFunction = true; // Arrow functions don't have their own arguments
         functionContext.instanceInitializer = compilerContext.instanceInitializer;
         // Arrow functions inherit class field eval context (new.target resolves to undefined,
@@ -43,31 +43,33 @@ final class ArrowFunctionExpressionCompiler {
                 || compilerContext.inClassFieldInitializer;
 
         // Check for "use strict" directive if body is a block statement
-        if (arrowExpr.getBody() instanceof BlockStatement block && block.hasUseStrictDirective()) {
+        if (arrowExpression.getBody() instanceof BlockStatement block && block.hasUseStrictDirective()) {
             functionContext.strictMode = true;
         }
 
-        boolean hasNonSimpleParameters = arrowExpr.getFunctionParams().hasNonSimpleParameters();
+        boolean hasNonSimpleParameters = arrowExpression.getFunctionParameters().hasNonSimpleParameters();
         // A direct eval in the body, a concise one included, can name any binding the arrow can see.
-        FunctionCompiler.inheritFunctionCaptures(compilerContext, functionContext, arrowExpr.getFunctionParams());
+        FunctionCompiler.inheritFunctionCaptures(compilerContext, functionContext,
+                arrowExpression.getFunctionParameters());
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
-                arrowExpr.getFunctionParams());
-        functionContext.declareEvalVariables(arrowExpr, arrowExpr.getBody(), false);
+                arrowExpression.getFunctionParameters());
+        functionContext.declareEvalVariables(arrowExpression, arrowExpression.getBody(), false);
 
         parameters.initialize(false);
 
-        if (arrowExpr.getBody() instanceof BlockStatement block) {
-            FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpr, block);
-        } else if (arrowExpr.getBody() instanceof Expression expr) {
-            FunctionBodyCompiler.compile(functionContext, arrowExpr, expr);
+        if (arrowExpression.getBody() instanceof BlockStatement block) {
+            FunctionBodyCompiler.ARROW.compile(functionContext, arrowExpression, block);
+        } else if (arrowExpression.getBody() instanceof Expression expression) {
+            FunctionBodyCompiler.compile(functionContext, arrowExpression, expression);
         }
 
         Bytecode functionBytecode = functionContext.finishFunctionScope();
-        JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", arrowExpr),
-                functionBytecode, "", arrowExpr.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS, null,
-                false, arrowExpr.isAsync(), false, true, functionContext.strictMode,
-                compilerContext.extractSourceCode(arrowExpr.getLocation()));
+        JSBytecodeFunction function = new JSBytecodeFunction(
+                compilerContext.requireRealm("A function", arrowExpression), functionBytecode, "",
+                arrowExpression.getFunctionParameters().computeDefinedArgCount(), JSValue.NO_ARGS, null, false,
+                arrowExpression.isAsync(), false, true, functionContext.strictMode,
+                compilerContext.extractSourceCode(arrowExpression.getLocation()));
         function.setHasParameterExpressions(hasNonSimpleParameters);
         FunctionCompiler.publish(compilerContext, functionContext, function);
     }

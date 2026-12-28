@@ -24,11 +24,11 @@ final class ImportExpressionCompiler {
     private ImportExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, ImportExpression importExpr) {
-        compilerContext.compileExpression(importExpr.getSource());
-        if (importExpr.getOptions() != null) {
-            compilerContext.compileExpression(importExpr.getOptions());
-        } else if (importExpr.isDefer()) {
+    static void compile(CompilerContext compilerContext, ImportExpression importExpression) {
+        compilerContext.compileExpression(importExpression.getSource());
+        if (importExpression.getOptions() != null) {
+            compilerContext.compileExpression(importExpression.getOptions());
+        } else if (importExpression.isDefer()) {
             compilerContext.emitter.emitPushConstant(JSImportDeferMarker.VALUE);
         } else {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);

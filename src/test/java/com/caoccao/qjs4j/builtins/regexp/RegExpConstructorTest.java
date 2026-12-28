@@ -128,15 +128,15 @@ public class RegExpConstructorTest extends BaseJavetTest {
 
         // Normal case: match
         var exec = builtin(RegExpPrototype::exec, regexp);
-        assertThat(exec.call("hello world")).isInstanceOfSatisfying(JSArray.class, arr -> {
-            assertThat(arr.getLength()).isEqualTo(1); // Just the matched string, no captures
-            assertStringValue(arr.get(0), "hello");
+        assertThat(exec.call("hello world")).isInstanceOfSatisfying(JSArray.class, array -> {
+            assertThat(array.getLength()).isEqualTo(1); // Just the matched string, no captures
+            assertStringValue(array.get(0), "hello");
 
             // Check index property
-            assertNumberValue(arr.get("index"), 0.0);
+            assertNumberValue(array.get("index"), 0.0);
 
             // Check input property
-            assertStringValue(arr.get("input"), "hello world");
+            assertStringValue(array.get("input"), "hello world");
         });
 
         // Normal case: no match
@@ -167,14 +167,14 @@ public class RegExpConstructorTest extends BaseJavetTest {
 
         // First exec
         var execMethod = builtin(RegExpPrototype::exec, regexp);
-        assertThat(execMethod.call("foo bar")).isInstanceOfSatisfying(JSArray.class, arr -> {
-            assertStringValue(arr.get(0), "o");
+        assertThat(execMethod.call("foo bar")).isInstanceOfSatisfying(JSArray.class, array -> {
+            assertStringValue(array.get(0), "o");
         });
         assertThat(regexp.getLastIndex() > 0).isTrue();
 
         // Second exec (should get next match)
-        assertThat(execMethod.call("foo bar")).isInstanceOfSatisfying(JSArray.class, arr -> {
-            assertStringValue(arr.get(0), "o");
+        assertThat(execMethod.call("foo bar")).isInstanceOfSatisfying(JSArray.class, array -> {
+            assertStringValue(array.get(0), "o");
         });
 
         // Third exec (no more matches, should return null and reset lastIndex)

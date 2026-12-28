@@ -32,8 +32,8 @@ import com.caoccao.qjs4j.core.JSValue;
  */
 record PrivateRead(JSSymbol name) implements JSNativeCallback.Pure {
     @Override
-    public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-        return evaluate(context, receiver, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+        return evaluate(context, thisArg, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
     }
 
     @Override

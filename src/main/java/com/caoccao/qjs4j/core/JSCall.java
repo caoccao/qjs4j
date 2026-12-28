@@ -103,8 +103,8 @@ public final class JSCall {
         constructorContext.setNativeConstructorNewTarget(nativeNewTarget);
         JSValue result;
         try {
-            if (function instanceof JSNativeFunction nativeFunc) {
-                result = nativeFunc.construct(context, constructThis, args);
+            if (function instanceof JSNativeFunction nativeFunction) {
+                result = nativeFunction.construct(context, constructThis, args);
             } else if (function instanceof JSBytecodeFunction bytecodeFunction) {
                 result = constructorContext.getVirtualMachine().execute(bytecodeFunction, constructThis, args,
                         newTarget);

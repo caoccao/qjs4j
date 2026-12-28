@@ -18,11 +18,6 @@ package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.function.FunctionCaches;
-import com.caoccao.qjs4j.vm.numeric.NumericLoop;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
-import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -36,7 +31,7 @@ public class ClosureLoopTest extends BaseJavetTest {
         ValueLoop plan = plan(source, arguments);
         assertThat(plan).as(source).isNotNull();
         assertThat(plan.skip).as(source).isZero();
-        return Arrays.stream(plan.steps).map(ValueLoop.Step::op).toArray(Integer[]::new);
+        return Arrays.stream(plan.steps).map(ValueLoop.Step::opcode).toArray(Integer[]::new);
     }
 
     private ValueLoop plan(String source, String... arguments) {
@@ -47,7 +42,7 @@ public class ClosureLoopTest extends BaseJavetTest {
             values[i + 1] = context.eval(arguments[i]);
         }
         function.call(context, JSUndefined.INSTANCE, values);
-        return plan(function);
+        return LoopPlans.find(function);
     }
 
     @Test
@@ -368,7 +363,7 @@ public class ClosureLoopTest extends BaseJavetTest {
                 (n, h) => { for (let i = 0; i < n; i++) { let v = i; h[i & 7] = () => v; if (i & 1) v = 0; } }
                 """, "[]");
         assertThat(plan == null || plan.skip > 0
-                || Arrays.stream(plan.steps).anyMatch(step -> step.op() == BranchingValueLoop.EXIT)).isTrue();
+                || Arrays.stream(plan.steps).anyMatch(step -> step.opcode() == BranchingValueLoop.EXIT)).isTrue();
     }
 
     @Test
@@ -520,21 +515,5 @@ public class ClosureLoopTest extends BaseJavetTest {
                 }
                 kept.map((f) => f()).join()
                 """);
-    }
-
-    private static ValueLoop plan(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        FunctionCaches caches = function.getTemplate().getCaches();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
-                if (caches.sampleLoop(header, pc) instanceof NumericLoop.General loop) {
-                    return loop.values;
-                }
-                CallLoop loop = caches.getCallLoop(header, pc);
-                return loop == null ? null : loop.values;
-            }
-        }
-        throw new AssertionError("No loop");
     }
 }

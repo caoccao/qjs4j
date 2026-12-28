@@ -110,8 +110,8 @@ public final class Parser {
         // there are none.
         int[] statementVarEnds = null;
         while (!tokens.match(TokenType.EOF)) {
-            Statement stmt = parserContext.statements.parseStatementListItem();
-            if (stmt != null) {
+            Statement statement = parserContext.statements.parseStatementListItem();
+            if (statement != null) {
                 int varCount = hoisting.varCount();
                 if (varCount > 0) {
                     if (statementVarEnds == null) {
@@ -121,8 +121,8 @@ public final class Parser {
                     }
                     statementVarEnds[body.size()] = varCount;
                 }
-                body.add(stmt);
-                hoisting.declareListItem(stmt);
+                body.add(statement);
+                hoisting.declareListItem(statement);
             }
         }
 

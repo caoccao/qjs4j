@@ -110,7 +110,7 @@ public record TemporalDateAddition(TemporalDuration duration, String overflow) {
             if (!addedDate.isWithinPlainDateTimeRange(localDateTime.time())) {
                 return TemporalError.INTERMEDIATE_OUT_OF_RANGE.undefined(context);
             }
-            intermediateEpochNanoseconds = addedDateTime.toEpochNs(zonedDateTime.getTimeZoneId());
+            intermediateEpochNanoseconds = addedDateTime.toEpochNanoseconds(zonedDateTime.getTimeZoneId());
             if (!TemporalUtils.isValidEpochNanoseconds(intermediateEpochNanoseconds)) {
                 return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
             }

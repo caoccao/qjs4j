@@ -174,7 +174,7 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     @Test
     public void testCompactCallArgumentCounts() {
         Opcode[] calls = {Opcode.CALL0, Opcode.CALL1, Opcode.CALL2, Opcode.CALL3};
-        JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (cx, receiver, args) -> {
+        JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (context, receiver, args) -> {
             assertThat(receiver).isSameAs(JSUndefined.INSTANCE);
             for (int i = 0; i < args.length; i++) {
                 assertThat(args[i]).isEqualTo(JSNumber.of(i));
@@ -185,16 +185,16 @@ public class InterpreterBytecodeTest extends OpcodeTest {
         JSValue bound = context.eval("(function () { return arguments.length; }).bind(null)");
         JSValue proxy = context.eval("new Proxy(() => 0, {apply(f, receiver, args) { return args.length; }})");
         for (JSValue callee : new JSValue[]{host, script, bound, proxy}) {
-            for (int n = 0; n < calls.length; n++) {
+            for (int index = 0; index < calls.length; index++) {
                 BytecodeEmitter emitter = new BytecodeEmitter();
                 emitter.emitPushConstant(callee);
                 emitter.emitOpcode(Opcode.UNDEFINED);
-                for (int i = 0; i < n; i++) {
+                for (int i = 0; i < index; i++) {
                     emitter.emitPushConstant(JSNumber.of(i));
                 }
-                emitter.emitOpcode(calls[n]);
+                emitter.emitOpcode(calls[index]);
                 emitter.emitOpcode(Opcode.RETURN);
-                assertThat(execute(emitter, 0)).isEqualTo(JSNumber.of(n));
+                assertThat(execute(emitter, 0)).isEqualTo(JSNumber.of(index));
             }
         }
     }
@@ -241,7 +241,7 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     public void testFailingCallAtStackCapacityRunsOnlyOnce() {
         CallStack stack = context.getVirtualMachine().valueStack;
         int[] calls = {0};
-        JSNativeFunction fail = new JSNativeFunction(context, "fail", 0, (cx, receiver, args) -> {
+        JSNativeFunction fail = new JSNativeFunction(context, "fail", 0, (context, receiver, args) -> {
             calls[0]++;
             throw new ArrayIndexOutOfBoundsException("host failure");
         });
@@ -275,8 +275,8 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     @Test
     public void testFullWidthAndTailCallArgumentCounts() {
         StackFrame[] captured = new StackFrame[1];
-        JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (cx, receiver, args) -> {
-            captured[0] = cx.getVirtualMachine().getCurrentFrame();
+        JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (context, receiver, args) -> {
+            captured[0] = context.getVirtualMachine().getCurrentFrame();
             assertThat(receiver).isEqualTo(JSNumber.of(10));
             for (int i = 0; i < args.length; i++) {
                 assertThat(args[i]).isEqualTo(JSNumber.of(i));
@@ -284,17 +284,17 @@ public class InterpreterBytecodeTest extends OpcodeTest {
             return JSNumber.of(args.length);
         });
         for (Opcode call : new Opcode[]{Opcode.CALL, Opcode.CALL_METHOD, Opcode.TAIL_CALL, Opcode.TAIL_CALL_METHOD}) {
-            for (int n = 0; n <= 4; n++) {
+            for (int argumentCount = 0; argumentCount <= 4; argumentCount++) {
                 BytecodeEmitter emitter = new BytecodeEmitter();
                 emitter.emitPushConstant(host);
                 emitter.emitPushConstant(JSNumber.of(10));
-                for (int i = 0; i < n; i++) {
+                for (int i = 0; i < argumentCount; i++) {
                     emitter.emitPushConstant(JSNumber.of(i));
                 }
                 int callOffset = emitter.currentOffset();
-                emitter.emitIntOperand(call, n);
+                emitter.emitIntOperand(call, argumentCount);
                 emitter.emitOpcode(Opcode.RETURN);
-                assertThat(execute(emitter, 0)).isEqualTo(JSNumber.of(n));
+                assertThat(execute(emitter, 0)).isEqualTo(JSNumber.of(argumentCount));
                 if (call == Opcode.TAIL_CALL || call == Opcode.TAIL_CALL_METHOD) {
                     assertThat(captured[0].getProgramCounter()).isEqualTo(callOffset);
                 }
@@ -360,24 +360,24 @@ public class InterpreterBytecodeTest extends OpcodeTest {
 
     @Test
     public void testNestedNumericCalls() {
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         JSBytecodeFunction read = (JSBytecodeFunction) context
                 .eval("(function (o, n) { return 1 + o.outer(o.inner(n)); })");
         JSValue[] args = {context.eval("({outer: Math.floor, inner: Math.sqrt})"), JSNumber.of(15)};
-        assertNumberValue(vm.execute(read, JSUndefined.INSTANCE, args), 4);
+        assertNumberValue(virtualMachine.execute(read, JSUndefined.INSTANCE, args), 4);
         int entry = 1 + read.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-        int saved = vm.interruptCounter;
+        int saved = virtualMachine.interruptCounter;
         try {
             // Warm field caches leave only the two call instructions to charge after frame entry.
-            vm.interruptCounter = entry + 2;
-            assertNumberValue(vm.execute(read, JSUndefined.INSTANCE, args), 4);
-            assertThat(vm.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
-            assertThat(vm.valueStack.getStackTop()).isZero();
+            virtualMachine.interruptCounter = entry + 2;
+            assertNumberValue(virtualMachine.execute(read, JSUndefined.INSTANCE, args), 4);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
             for (int i = 1; i < 6; i++) {
-                assertThat(vm.valueStack.stack[i]).isNull();
+                assertThat(virtualMachine.valueStack.stack[i]).isNull();
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -406,11 +406,11 @@ public class InterpreterBytecodeTest extends OpcodeTest {
     public void testNumericCallClearsAliasedReceiverAndArgument() {
         JSBytecodeFunction read = (JSBytecodeFunction) context.eval("(function (o) { return o.read(9); })");
         JSValue source = context.eval("({ read: Math.sqrt })");
-        VirtualMachine vm = context.getVirtualMachine();
-        assertThat(vm.execute(read, JSUndefined.INSTANCE, new JSValue[]{source})).isEqualTo(JSNumber.of(3));
-        assertThat(vm.valueStack.getStackTop()).isZero();
-        assertThat(vm.valueStack.stack[1]).isNull();
-        assertThat(vm.valueStack.stack[2]).isNull();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        assertThat(virtualMachine.execute(read, JSUndefined.INSTANCE, new JSValue[]{source})).isEqualTo(JSNumber.of(3));
+        assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+        assertThat(virtualMachine.valueStack.stack[1]).isNull();
+        assertThat(virtualMachine.valueStack.stack[2]).isNull();
     }
 
     @Test

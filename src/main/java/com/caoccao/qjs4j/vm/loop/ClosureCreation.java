@@ -113,8 +113,8 @@ final class ClosureCreation extends Creation {
 
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
-            VirtualMachine vm = frame.virtualMachine;
-            JSContext context = vm.context;
+            VirtualMachine virtualMachine = frame.virtualMachine;
+            JSContext context = virtualMachine.context;
             JSFunction outer = creator == null ? frame.getFunction() : creator.find(values);
             if (!(outer instanceof JSBytecodeFunction function) || function.isDirectEvalCode()
                     || function.isEvalDynamicScopeLookupEnabled() || function.getClassPrivateSymbolRemap() != null
@@ -138,7 +138,7 @@ final class ClosureCreation extends Creation {
                     : code.createClosure(context, function, function.getCallReceiver(context, JSUndefined.INSTANCE),
                             function.getCallNewTarget(), null, JSValue.NO_ARGS, variables);
             if (name != null) {
-                vm.setObjectName(model, new JSString(name));
+                virtualMachine.setObjectName(model, new JSString(name));
             }
             return model;
         }

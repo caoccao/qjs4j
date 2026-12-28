@@ -113,7 +113,7 @@ final class NumberForms implements StepOperands {
     private int bitsOf(ValueLoop.Step step) {
         int left = step.left();
         int right = step.right();
-        return switch (step.op()) {
+        return switch (step.opcode()) {
             // A constant without a sign bit limits the result.
             case ValueLoop.AND -> Math.min(isPositive(left) ? bits[left] : INT, isPositive(right) ? bits[right] : INT);
             case ValueLoop.INT32 -> Math.min(bits[left], INT);
@@ -135,7 +135,7 @@ final class NumberForms implements StepOperands {
     private boolean canDefer(int index, LoopCompiler.Flow flow) {
         ValueLoop.Step sum = steps[index];
         int output = sum.output();
-        if (sum.op() != ValueLoop.ADD && sum.op() != ValueLoop.SUB || bitsOf(sum) != ANY || readers[output] != 1
+        if (sum.opcode() != ValueLoop.ADD && sum.opcode() != ValueLoop.SUB || bitsOf(sum) != ANY || readers[output] != 1
                 || writers[output] != 1 || countTerms(index, 0) > MAX_TERMS) {
             return false;
         }
@@ -166,7 +166,9 @@ final class NumberForms implements StepOperands {
         for (int i = before - 1; i >= 0 && count <= MAX_TERMS && readers[register] == 1; i--) {
             ValueLoop.Step step = steps[i];
             if (writesNumber(step) && step.output() == register) {
-                return step.op() == ValueLoop.ADD || step.op() == ValueLoop.SUB ? countTerms(i, count) : count + 1;
+                return step.opcode() == ValueLoop.ADD || step.opcode() == ValueLoop.SUB
+                        ? countTerms(i, count)
+                        : count + 1;
             }
         }
         return count + 1;
@@ -274,7 +276,7 @@ final class NumberForms implements StepOperands {
 
     /** Whether an operation converts its operands to 32-bit integers. */
     private static boolean isIntegerOperation(ValueLoop.Step step) {
-        return switch (step.op()) {
+        return switch (step.opcode()) {
             case ValueLoop.AND, ValueLoop.INT32, ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.XOR -> true;
             default -> false;
         };
@@ -289,7 +291,7 @@ final class NumberForms implements StepOperands {
     }
 
     static boolean writesNumber(ValueLoop.Step step) {
-        return switch (step.op()) {
+        return switch (step.opcode()) {
             case ValueLoop.ADD, ValueLoop.AND, ValueLoop.DIV, ValueLoop.INT32, ValueLoop.MOD, ValueLoop.MUL,
                     ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.SUB, ValueLoop.XOR, BranchingValueLoop.MOVE,
                     BranchingValueLoop.UNBOX ->

@@ -77,16 +77,16 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
     public JSArrayBuffer(JSContext context, byte[] bytes) {
         super(context);
         // Pad to multiple of 4 so VarHandle int-width CAS works for short-typed atomics
-        long allocSize = paddedCapacity(bytes.length);
-        if (allocSize > bytes.length) {
-            this.buffer = accountBlock(context, allocSize, () -> {
-                JSByteBuffer padded = JSByteBuffer.allocate(allocSize);
+        long allocationSize = paddedCapacity(bytes.length);
+        if (allocationSize > bytes.length) {
+            this.buffer = accountBlock(context, allocationSize, () -> {
+                JSByteBuffer padded = JSByteBuffer.allocate(allocationSize);
                 padded.put(bytes).position(0);
                 return padded;
             });
             this.buffer.limit(bytes.length);
         } else {
-            this.buffer = accountBlock(context, allocSize, () -> JSByteBuffer.wrap(bytes));
+            this.buffer = accountBlock(context, allocationSize, () -> JSByteBuffer.wrap(bytes));
         }
         this.buffer.order(ByteOrder.LITTLE_ENDIAN);
         this.detached = false;

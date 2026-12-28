@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.intl;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.function.IntUnaryOperator;
 
 /**
  * How many digits of a number a format shows, and how it rounds the number to them.
@@ -42,6 +43,28 @@ import java.math.RoundingMode;
 record NumberRounding(Priority priority, int minimumFractionDigits, int maximumFractionDigits,
         int minimumSignificantDigits, int maximumSignificantDigits, int increment, String mode,
         boolean hidesZeroDecimals) {
+    /**
+     * The rounding that the options of a formatter ask for.
+     *
+     * @param digits
+     *            the settings
+     * @return the rounding
+     */
+    static NumberRounding of(IntlNumberOptions.NumberDigits digits) {
+        IntlNumberOptions.RoundingOptions options = digits.rounding();
+        boolean significant = digits.usesSignificant();
+        return new NumberRounding(Priority.of(significant, options.roundingPriority()), digits.fraction().minimum(),
+                digits.fraction().maximum(), significant ? digits.significant().minimum() : 1,
+                significant ? digits.significant().maximum() : 1, options.roundingIncrement(), options.roundingMode(),
+                "stripIfInteger".equals(options.trailingZeroDisplay()));
+    }
+
+    /** The powers of ten for scientific notation, or for engineering notation, which has multiples of three. */
+    static IntUnaryOperator exponents(boolean engineering) {
+        int interval = engineering ? 3 : 1;
+        return magnitude -> Math.floorDiv(magnitude, interval) * interval;
+    }
+
     /**
      * Round a number.
      *
@@ -125,6 +148,38 @@ record NumberRounding(Priority priority, int minimumFractionDigits, int maximumF
         return -limit < manageable.scale() ? manageable.setScale(-limit, mode) : manageable;
     }
 
+    /**
+     * Divide a number by a power of ten that depends on its own, and round it. Rounding can add a digit, which can need
+     * another power: 999,999 is 1M rather than 1000K.
+     *
+     * @param number
+     *            the number without its sign
+     * @param negative
+     *            whether the number is negative
+     * @param powers
+     *            the power to divide by, from the power of ten of the first digit
+     * @return the rounded number and the power
+     */
+    Scaled scale(BigDecimal number, boolean negative, IntUnaryOperator powers) {
+        if (number.signum() == 0) {
+            return new Scaled(round(number, negative), 0);
+        }
+        int magnitude = magnitude(number);
+        int power = powers.applyAsInt(magnitude);
+        BigDecimal scaled = round(number.movePointLeft(power), negative);
+        if (scaled.signum() != 0 && magnitude(scaled) != magnitude - power) {
+            int next = powers.applyAsInt(magnitude + 1);
+            if (next != power) {
+                return new Scaled(round(scaled.movePointLeft(next - power), negative), next);
+            }
+        }
+        return new Scaled(scaled, power);
+    }
+
+    /** A rounded number and the power of ten that it was divided by. */
+    record Scaled(BigDecimal number, int power) {
+    }
+
     /** Which digits decide where a number is rounded. */
     enum Priority {
         /** The number of decimals. */
@@ -134,6 +189,15 @@ record NumberRounding(Priority priority, int minimumFractionDigits, int maximumF
         /** Whichever of the two is more precise. */
         MORE_PRECISION,
         /** The number of significant digits. */
-        SIGNIFICANT
+        SIGNIFICANT;
+
+        /** The value for the option {@code roundingPriority}, which matters only if significant digits are used. */
+        static Priority of(boolean usesSignificant, String roundingPriority) {
+            return !usesSignificant ? FRACTION : switch (roundingPriority) {
+                case "morePrecision" -> MORE_PRECISION;
+                case "lessPrecision" -> LESS_PRECISION;
+                default -> SIGNIFICANT;
+            };
+        }
     }
 }

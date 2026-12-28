@@ -70,28 +70,28 @@ public final class JSDateParser {
     private JSDateParser() {
     }
 
-    private static boolean between(int x, int low, int high) {
-        return x >= low && x <= high;
+    private static boolean between(int value, int low, int high) {
+        return value >= low && value <= high;
     }
 
     private static boolean isClockComponent(Token token, boolean midnight) {
         return token.isFixedLengthNumber(2) && isMinute(token.value) && (!midnight || token.value == 0);
     }
 
-    private static boolean isDay(int x) {
-        return between(x, 1, 31);
+    private static boolean isDay(int value) {
+        return between(value, 1, 31);
     }
 
-    private static boolean isHour(int x) {
-        return between(x, 0, 23);
+    private static boolean isHour(int value) {
+        return between(value, 0, 23);
     }
 
-    private static boolean isMinute(int x) {
-        return between(x, 0, 59);
+    private static boolean isMinute(int value) {
+        return between(value, 0, 59);
     }
 
-    private static boolean isMonth(int x) {
-        return between(x, 1, 12);
+    private static boolean isMonth(int value) {
+        return between(value, 1, 12);
     }
 
     /**
@@ -115,35 +115,35 @@ public final class JSDateParser {
         for (Token token = nextUnhandledToken; token.tag != TAG_END_OF_INPUT; token = scanner.next()) {
             if (token.tag == TAG_NUMBER) {
                 hasReadNumber = true;
-                int n = token.value;
+                int number = token.value;
                 if (scanner.skipSymbol(':')) {
                     if (scanner.skipSymbol(':')) {
-                        // n + "::"
+                        // number + "::"
                         if (!time.isEmpty()) {
                             return Double.NaN;
                         }
-                        time.add(n);
+                        time.add(number);
                         time.add(0);
                     } else {
-                        // n + ":"
-                        if (!time.add(n)) {
+                        // number + ":"
+                        if (!time.add(number)) {
                             return Double.NaN;
                         }
                         if (scanner.peek().isSymbol('.')) {
                             scanner.next();
                         }
                     }
-                } else if (scanner.skipSymbol('.') && time.isExpecting(n)) {
-                    time.add(n);
+                } else if (scanner.skipSymbol('.') && time.isExpecting(number)) {
+                    time.add(number);
                     if (scanner.peek().tag != TAG_NUMBER) {
                         return Double.NaN;
                     }
                     int milliseconds = readMilliseconds(scanner.next());
                     time.addFinal(milliseconds);
-                } else if (timeZone.isExpecting(n)) {
-                    timeZone.minute = n;
-                } else if (time.isExpecting(n)) {
-                    time.addFinal(n);
+                } else if (timeZone.isExpecting(number)) {
+                    timeZone.minute = number;
+                } else if (time.isExpecting(number)) {
+                    time.addFinal(number);
                     // The time must be followed by the end, white space, "Z", "+" or "-".
                     Token peek = scanner.peek();
                     if (peek.tag != TAG_END_OF_INPUT && peek.tag != TAG_WHITE_SPACE && !peek.isKeywordZ()
@@ -151,7 +151,7 @@ public final class JSDateParser {
                         return Double.NaN;
                     }
                 } else {
-                    if (!day.add(n)) {
+                    if (!day.add(number)) {
                         return Double.NaN;
                     }
                     scanner.skipSymbol('-');
@@ -174,25 +174,25 @@ public final class JSDateParser {
             } else if (token.isAsciiSign() && (timeZone.isUTC() || !time.isEmpty())) {
                 // A UTC offset, only after "UTC" or a time; the number may be absent.
                 timeZone.sign = token.value == '-' ? -1 : 1;
-                int n = 0;
+                int number = 0;
                 int length = 0;
                 if (scanner.peek().tag == TAG_NUMBER) {
                     Token numberToken = scanner.next();
                     length = numberToken.length;
-                    n = numberToken.value;
+                    number = numberToken.value;
                 }
                 hasReadNumber = true;
                 if (scanner.peek().isSymbol(':')) {
-                    timeZone.hour = n;
+                    timeZone.hour = number;
                     timeZone.minute = NONE;
                 } else if (length == 1 || length == 2) {
                     // GMT-8
-                    timeZone.hour = n;
+                    timeZone.hour = number;
                     timeZone.minute = 0;
                 } else if (length == 3 || length == 4) {
                     // GMT-0800
-                    timeZone.hour = n / 100;
-                    timeZone.minute = n % 100;
+                    timeZone.hour = number / 100;
+                    timeZone.minute = number % 100;
                 } else {
                     return Double.NaN;
                 }
@@ -367,11 +367,11 @@ public final class JSDateParser {
         private boolean isoDate;
         private int namedMonth = NONE;
 
-        boolean add(int n) {
+        boolean add(int number) {
             if (index == SIZE) {
                 return false;
             }
-            components[index++] = n;
+            components[index++] = number;
             return true;
         }
 
@@ -440,16 +440,16 @@ public final class JSDateParser {
         private int hourOffset = NONE;
         private int index;
 
-        boolean add(int n) {
+        boolean add(int number) {
             if (index == SIZE) {
                 return false;
             }
-            components[index++] = n;
+            components[index++] = number;
             return true;
         }
 
-        void addFinal(int n) {
-            if (add(n)) {
+        void addFinal(int number) {
+            if (add(number)) {
                 while (index < SIZE) {
                     components[index++] = 0;
                 }
@@ -460,8 +460,9 @@ public final class JSDateParser {
             return index == 0;
         }
 
-        boolean isExpecting(int n) {
-            return (index == 1 && isMinute(n)) || (index == 2 && isMinute(n)) || (index == 3 && between(n, 0, 999));
+        boolean isExpecting(int number) {
+            return (index == 1 && isMinute(number)) || (index == 2 && isMinute(number))
+                    || (index == 3 && between(number, 0, 999));
         }
 
         boolean write(double[] output) {
@@ -504,8 +505,8 @@ public final class JSDateParser {
             return hour == NONE;
         }
 
-        boolean isExpecting(int n) {
-            return hour != NONE && minute == NONE && isMinute(n);
+        boolean isExpecting(int number) {
+            return hour != NONE && minute == NONE && isMinute(number);
         }
 
         boolean isLocal() {
@@ -571,7 +572,7 @@ public final class JSDateParser {
      * Splits the input into tokens with one token of lookahead. A NUL character ends the input, as in V8.
      */
     private static final class Tokenizer {
-        private char ch;
+        private char character;
         private final String input;
         private Token next;
         private int position;
@@ -585,19 +586,19 @@ public final class JSDateParser {
 
         private void advance() {
             position++;
-            ch = position < input.length() ? input.charAt(position) : 0;
+            character = position < input.length() ? input.charAt(position) : 0;
         }
 
         private boolean isAsciiDigit() {
-            return ch >= '0' && ch <= '9';
+            return character >= '0' && character <= '9';
         }
 
         private boolean isWhiteSpace() {
-            return UnicodeData.isWhiteSpace(ch) || UnicodeData.isLineTerminator(ch);
+            return UnicodeData.isWhiteSpace(character) || UnicodeData.isLineTerminator(character);
         }
 
         private boolean isWordCharacter() {
-            return ch >= 'A' && !isWhiteSpace();
+            return character >= 'A' && !isWhiteSpace();
         }
 
         Token next() {
@@ -612,26 +613,26 @@ public final class JSDateParser {
 
         private Token scan() {
             int start = position;
-            if (ch == 0) {
+            if (character == 0) {
                 return Token.END_OF_INPUT;
             }
             if (isAsciiDigit()) {
                 int value = 0;
                 int digits = 0;
-                while (ch == '0') {
+                while (character == '0') {
                     advance();
                 }
                 while (isAsciiDigit()) {
                     if (digits < MAX_SIGNIFICANT_DIGITS) {
-                        value = value * 10 + ch - '0';
+                        value = value * 10 + character - '0';
                     }
                     digits++;
                     advance();
                 }
                 return new Token(TAG_NUMBER, value, position - start);
             }
-            if (ch == ':' || ch == '-' || ch == '+' || ch == '.' || ch == ')') {
-                char symbol = ch;
+            if (character == ':' || character == '-' || character == '+' || character == '.' || character == ')') {
+                char symbol = character;
                 advance();
                 return new Token(TAG_SYMBOL, symbol, 1);
             }
@@ -641,7 +642,7 @@ public final class JSDateParser {
                 while (isWordCharacter()) {
                     if (length < 3) {
                         // V8 lower-cases with `| 0x20`, which leaves letters outside ASCII unmatched.
-                        prefix.append((char) (ch | 0x20));
+                        prefix.append((char) (character | 0x20));
                     }
                     length++;
                     advance();
@@ -654,17 +655,17 @@ public final class JSDateParser {
                 }
                 return new Token(TAG_WHITE_SPACE, 0, position - start);
             }
-            if (ch == '(') {
+            if (character == '(') {
                 // A parenthesised comment, nested, possibly unclosed.
                 int balance = 0;
                 do {
-                    if (ch == ')') {
+                    if (character == ')') {
                         balance--;
-                    } else if (ch == '(') {
+                    } else if (character == '(') {
                         balance++;
                     }
                     advance();
-                } while (balance > 0 && ch != 0);
+                } while (balance > 0 && character != 0);
                 return Token.UNKNOWN;
             }
             advance();

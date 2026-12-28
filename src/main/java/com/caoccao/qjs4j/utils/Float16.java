@@ -296,13 +296,13 @@ public final class Float16 {
      * sign)</li>
      * </ul>
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return The smallest half-precision float value toward negative infinity greater than or equal to the specified
      *         half-precision float value
      */
-    public static short ceil(short h) {
-        return roundDirected(h, true);
+    public static short ceil(short half) {
+        return roundDirected(half, true);
     }
 
     /**
@@ -380,13 +380,13 @@ public final class Float16 {
      * sign)</li>
      * </ul>
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return The largest half-precision float value toward positive infinity less than or equal to the specified
      *         half-precision float value
      */
-    public static short floor(short h) {
-        return roundDirected(h, false);
+    public static short floor(short half) {
+        return roundDirected(half, false);
     }
 
     /**
@@ -420,23 +420,23 @@ public final class Float16 {
     /**
      * Returns true if the specified half-precision float value represents infinity, false otherwise.
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return True if the value is positive infinity or negative infinity, false otherwise
      */
-    public static boolean isInfinite(short h) {
-        return (h & EXPONENT_SIGNIFICAND_MASK) == POSITIVE_INFINITY;
+    public static boolean isInfinite(short half) {
+        return (half & EXPONENT_SIGNIFICAND_MASK) == POSITIVE_INFINITY;
     }
 
     /**
      * Returns true if the specified half-precision float value represents a Not-a-Number, false otherwise.
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return True if the value is a NaN, false otherwise
      */
-    public static boolean isNaN(short h) {
-        return (h & EXPONENT_SIGNIFICAND_MASK) > POSITIVE_INFINITY;
+    public static boolean isNaN(short half) {
+        return (half & EXPONENT_SIGNIFICAND_MASK) > POSITIVE_INFINITY;
     }
 
     /**
@@ -444,12 +444,12 @@ public final class Float16 {
      * representation). If the specified value is {@link #POSITIVE_INFINITY}, {@link #NEGATIVE_INFINITY},
      * {@link #POSITIVE_ZERO}, {@link #NEGATIVE_ZERO}, NaN or any subnormal number, this method returns false.
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return True if the value is normalized, false otherwise
      */
-    public static boolean isNormalized(short h) {
-        return (h & POSITIVE_INFINITY) != 0 && (h & POSITIVE_INFINITY) != POSITIVE_INFINITY;
+    public static boolean isNormalized(short half) {
+        return (half & POSITIVE_INFINITY) != 0 && (half & POSITIVE_INFINITY) != POSITIVE_INFINITY;
     }
 
     /**
@@ -535,12 +535,12 @@ public final class Float16 {
      * sign)</li>
      * </ul>
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return The value of the specified half-precision float rounded to the nearest half-precision float value
      */
-    public static short rint(short h) {
-        int bits = h & 0xffff;
+    public static short rint(short half) {
+        int bits = half & 0xffff;
         int abs = bits & EXPONENT_SIGNIFICAND_MASK;
         int result = bits;
         if (abs < 0x3c00) {
@@ -549,9 +549,9 @@ public final class Float16 {
                 result |= 0x3c00;
             }
         } else if (abs < 0x6400) {
-            int exp = 25 - (abs >> 10);
-            int mask = (1 << exp) - 1;
-            result += ((1 << (exp - 1)) - (~(abs >> exp) & 1));
+            int roundedBits = 25 - (abs >> 10);
+            int mask = (1 << roundedBits) - 1;
+            result += ((1 << (roundedBits - 1)) - (~(abs >> roundedBits) & 1));
             result &= ~mask;
         }
         return quietNaN((short) result);
@@ -584,37 +584,37 @@ public final class Float16 {
      * <li>Otherwise, the returned value is a normalized single-precision float value</li>
      * </ul>
      *
-     * @param h
+     * @param half
      *            The half-precision float value to convert to single-precision
      * @return A normalized single-precision float value
      */
-    public static float toFloat(short h) {
-        int bits = h & 0xffff;
-        int s = bits & SIGN_MASK;
-        int e = (bits >>> EXPONENT_SHIFT) & SHIFTED_EXPONENT_MASK;
-        int m = (bits) & SIGNIFICAND_MASK;
-        int outE = 0;
-        int outM = 0;
-        if (e == 0) { // Denormal or 0
-            if (m != 0) {
+    public static float toFloat(short half) {
+        int bits = half & 0xffff;
+        int sign = bits & SIGN_MASK;
+        int exponent = (bits >>> EXPONENT_SHIFT) & SHIFTED_EXPONENT_MASK;
+        int significand = (bits) & SIGNIFICAND_MASK;
+        int outputExponent = 0;
+        int outputSignificand = 0;
+        if (exponent == 0) { // Denormal or 0
+            if (significand != 0) {
                 // Convert denorm fp16 into normalized fp32
-                float o = Float.intBitsToFloat(FP32_DENORMAL_MAGIC + m);
-                o -= FP32_DENORMAL_FLOAT;
-                return s == 0 ? o : -o;
+                float result = Float.intBitsToFloat(FP32_DENORMAL_MAGIC + significand);
+                result -= FP32_DENORMAL_FLOAT;
+                return sign == 0 ? result : -result;
             }
         } else {
-            outM = m << 13;
-            if (e == 0x1f) { // Infinite or NaN
-                outE = 0xff;
-                if (outM != 0) { // SNaNs are quieted
-                    outM |= FP32_QNAN_MASK;
+            outputSignificand = significand << 13;
+            if (exponent == 0x1f) { // Infinite or NaN
+                outputExponent = 0xff;
+                if (outputSignificand != 0) { // SNaNs are quieted
+                    outputSignificand |= FP32_QNAN_MASK;
                 }
             } else {
-                outE = e - EXPONENT_BIAS + FP32_EXPONENT_BIAS;
+                outputExponent = exponent - EXPONENT_BIAS + FP32_EXPONENT_BIAS;
             }
         }
-        int out = (s << 16) | (outE << FP32_EXPONENT_SHIFT) | outM;
-        return Float.intBitsToFloat(out);
+        int resultBits = (sign << 16) | (outputExponent << FP32_EXPONENT_SHIFT) | outputSignificand;
+        return Float.intBitsToFloat(resultBits);
     }
 
     /**
@@ -623,30 +623,30 @@ public final class Float16 {
      * We first compute the float-based conversion, then correct with adjacent half candidates using the original double
      * value. This preserves double-precision tie behavior required by TypedArray conversions.
      */
-    public static short toHalf(double d) {
-        long a = Double.doubleToRawLongBits(d);
-        int sign = (int) (a >>> 63);
-        a &= 0x7fffffffffffffffL;
+    public static short toHalf(double number) {
+        long magnitude = Double.doubleToRawLongBits(number);
+        int sign = (int) (magnitude >>> 63);
+        magnitude &= 0x7fffffffffffffffL;
 
         int value;
-        if (a > 0x7ff0000000000000L) {
+        if (magnitude > 0x7ff0000000000000L) {
             // Use V8's quiet NaN encoding, also used by the float overload.
             value = NaN;
-        } else if (a < 0x3f10000000000000L) {
+        } else if (magnitude < 0x3f10000000000000L) {
             // Subnormal fp16 or zero.
-            if (a <= 0x3e60000000000000L) {
+            if (magnitude <= 0x3e60000000000000L) {
                 value = 0x0000;
             } else {
-                int shift = 1051 - (int) (a >>> 52);
-                a = (1L << 52) | (a & ((1L << 52) - 1));
-                long addend = ((a >>> shift) & 1L) + ((1L << (shift - 1)) - 1);
-                value = (int) ((a + addend) >>> shift);
+                int shift = 1051 - (int) (magnitude >>> 52);
+                magnitude = (1L << 52) | (magnitude & ((1L << 52) - 1));
+                long addend = ((magnitude >>> shift) & 1L) + ((1L << (shift - 1)) - 1);
+                value = (int) ((magnitude + addend) >>> shift);
             }
         } else {
             // Normal fp16 or infinity.
-            a -= 0x3f00000000000000L;
-            long addend = ((a >>> (52 - 10)) & 1L) + ((1L << (52 - 11)) - 1);
-            value = (int) ((a + addend) >>> (52 - 10));
+            magnitude -= 0x3f00000000000000L;
+            long addend = ((magnitude >>> (52 - 10)) & 1L) + ((1L << (52 - 11)) - 1);
+            value = (int) ((magnitude + addend) >>> (52 - 10));
             if (value > 0x7c00) {
                 value = 0x7c00;
             }
@@ -671,58 +671,58 @@ public final class Float16 {
      * <li>Otherwise, the returned value is rounded to the nearest representable half-precision float value</li>
      * </ul>
      *
-     * @param f
+     * @param number
      *            The single-precision float value to convert to half-precision
      * @return A half-precision float value
      */
-    public static short toHalf(float f) {
-        int bits = Float.floatToRawIntBits(f);
-        int s = (bits >>> FP32_SIGN_SHIFT);
-        int e = (bits >>> FP32_EXPONENT_SHIFT) & FP32_SHIFTED_EXPONENT_MASK;
-        int m = (bits) & FP32_SIGNIFICAND_MASK;
-        int outE = 0;
-        int outM = 0;
-        if (e == 0xff) { // Infinite or NaN
-            outE = 0x1f;
-            outM = m != 0 ? 0x200 : 0;
+    public static short toHalf(float number) {
+        int bits = Float.floatToRawIntBits(number);
+        int sign = (bits >>> FP32_SIGN_SHIFT);
+        int exponent = (bits >>> FP32_EXPONENT_SHIFT) & FP32_SHIFTED_EXPONENT_MASK;
+        int significand = (bits) & FP32_SIGNIFICAND_MASK;
+        int outputExponent = 0;
+        int outputSignificand = 0;
+        if (exponent == 0xff) { // Infinite or NaN
+            outputExponent = 0x1f;
+            outputSignificand = significand != 0 ? 0x200 : 0;
         } else {
-            e = e - FP32_EXPONENT_BIAS + EXPONENT_BIAS;
-            if (e >= 0x1f) { // Overflow
-                outE = 0x1f;
-            } else if (e <= 0) { // Underflow
-                if (e < -10) {
+            exponent = exponent - FP32_EXPONENT_BIAS + EXPONENT_BIAS;
+            if (exponent >= 0x1f) { // Overflow
+                outputExponent = 0x1f;
+            } else if (exponent <= 0) { // Underflow
+                if (exponent < -10) {
                     // The absolute fp32 value is less than MIN_VALUE, flush to +/-0
                 } else {
                     // The fp32 value is a normalized float less than MIN_NORMAL,
                     // we convert to a denorm fp16
-                    m = m | 0x800000;
-                    int shift = 14 - e;
-                    outM = m >> shift;
-                    int lowm = m & ((1 << shift) - 1);
-                    int hway = 1 << (shift - 1);
-                    // if above halfway or exactly halfway and outM is odd
-                    if (lowm + (outM & 1) > hway) {
+                    significand = significand | 0x800000;
+                    int shift = 14 - exponent;
+                    outputSignificand = significand >> shift;
+                    int lowBits = significand & ((1 << shift) - 1);
+                    int halfway = 1 << (shift - 1);
+                    // if above halfway or exactly halfway and outputSignificand is odd
+                    if (lowBits + (outputSignificand & 1) > halfway) {
                         // Round to nearest even
                         // Can overflow into exponent bit, which surprisingly is OK.
-                        // This increment relies on the +outM in the return statement below
-                        outM++;
+                        // This increment relies on the +outputSignificand in the return statement below
+                        outputSignificand++;
                     }
                 }
             } else {
-                outE = e;
-                outM = m >> 13;
-                // if above halfway or exactly halfway and outM is odd
-                if ((m & 0x1fff) + (outM & 0x1) > 0x1000) {
+                outputExponent = exponent;
+                outputSignificand = significand >> 13;
+                // if above halfway or exactly halfway and outputSignificand is odd
+                if ((significand & 0x1fff) + (outputSignificand & 0x1) > 0x1000) {
                     // Round to nearest even
                     // Can overflow into exponent bit, which surprisingly is OK.
-                    // This increment relies on the +outM in the return statement below
-                    outM++;
+                    // This increment relies on the +outputSignificand in the return statement below
+                    outputSignificand++;
                 }
             }
         }
-        // The outM is added here as the +1 increments for outM above can
+        // The outputSignificand is added here as the +1 increments for outputSignificand above can
         // cause an overflow in the exponent bit which is OK.
-        return (short) ((s << SIGN_SHIFT) | (outE << EXPONENT_SHIFT) + outM);
+        return (short) ((sign << SIGN_SHIFT) | (outputExponent << EXPONENT_SHIFT) + outputSignificand);
     }
 
     /**
@@ -745,47 +745,47 @@ public final class Float16 {
      * used. The significand representation is followed by the exponent, represented by <code>"p-14"</code></li>
      * </ul>
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return A hexadecimal string representation of the specified value
      */
-    public static String toHexString(short h) {
-        StringBuilder o = new StringBuilder();
-        int bits = h & 0xffff;
-        int s = (bits >>> SIGN_SHIFT);
-        int e = (bits >>> EXPONENT_SHIFT) & SHIFTED_EXPONENT_MASK;
-        int m = (bits) & SIGNIFICAND_MASK;
-        if (e == 0x1f) { // Infinite or NaN
-            if (m == 0) {
-                if (s != 0) {
-                    o.append('-');
+    public static String toHexString(short half) {
+        StringBuilder result = new StringBuilder();
+        int bits = half & 0xffff;
+        int sign = (bits >>> SIGN_SHIFT);
+        int exponent = (bits >>> EXPONENT_SHIFT) & SHIFTED_EXPONENT_MASK;
+        int significandBits = (bits) & SIGNIFICAND_MASK;
+        if (exponent == 0x1f) { // Infinite or NaN
+            if (significandBits == 0) {
+                if (sign != 0) {
+                    result.append('-');
                 }
-                o.append("Infinity");
+                result.append("Infinity");
             } else {
-                o.append("NaN");
+                result.append("NaN");
             }
         } else {
-            if (s == 1) {
-                o.append('-');
+            if (sign == 1) {
+                result.append('-');
             }
-            if (e == 0) {
-                if (m == 0) {
-                    o.append("0x0.0p0");
+            if (exponent == 0) {
+                if (significandBits == 0) {
+                    result.append("0x0.0p0");
                 } else {
-                    o.append("0x0.");
-                    String significand = Integer.toHexString(m);
-                    o.append(significand.replaceFirst("0{2,}$", ""));
-                    o.append("p-14");
+                    result.append("0x0.");
+                    String significand = Integer.toHexString(significandBits);
+                    result.append(significand.replaceFirst("0{2,}$", ""));
+                    result.append("p-14");
                 }
             } else {
-                o.append("0x1.");
-                String significand = Integer.toHexString(m);
-                o.append(significand.replaceFirst("0{2,}$", ""));
-                o.append('p');
-                o.append(e - EXPONENT_BIAS);
+                result.append("0x1.");
+                String significand = Integer.toHexString(significandBits);
+                result.append(significand.replaceFirst("0{2,}$", ""));
+                result.append('p');
+                result.append(exponent - EXPONENT_BIAS);
             }
         }
-        return o.toString();
+        return result.toString();
     }
 
     /**
@@ -799,12 +799,12 @@ public final class Float16 {
      * sign)</li>
      * </ul>
      *
-     * @param h
+     * @param half
      *            A half-precision float value
      * @return The truncated half-precision float value of the specified half-precision float value
      */
-    public static short trunc(short h) {
-        int bits = h & 0xffff;
+    public static short trunc(short half) {
+        int bits = half & 0xffff;
         int abs = bits & EXPONENT_SIGNIFICAND_MASK;
         int result = bits;
         if (abs < 0x3c00) {

@@ -95,11 +95,11 @@ public class IteratorConstructorTest extends BaseJavetTest {
     }
 
     @Test
-    public void testZipClosesAndPadsAsTheProposalSays() {
-        // V8 has no Iterator.zip yet, so the expected results follow the joint iteration proposal: a strict zip
-        // checks the other iterators once the first ends, a step that throws closes the iterators still open, a
-        // return closes them last to first, and padding is read for each iterator and closed when values remain.
-        assertEvalText(
+    public void testZipClosesAndPads() {
+        // A strict zip checks the other iterators once the first ends, a step that throws closes the iterators still
+        // open, a return closes them last to first, and padding is read for each iterator and closed when values
+        // remain.
+        assertStringWithJavet(
                 """
                         function attempt(f) { try { return JSON.stringify(f()); } catch (e) { return e.name + ': ' + e.message; } }
                         function source(values, log, name, extra) {
@@ -139,41 +139,34 @@ public class IteratorConstructorTest extends BaseJavetTest {
                         log = []; out.push(attempt(() => Iterator.zip([source([1], log, 'a')], { mode: 'longest', padding: source(['p'], log, 'pad', { ret() { throw new EvalError('pad.return'); } }) })), log.join());
                         out.push(attempt(() => Iterator.zip([[1]], { mode: 'longest', padding: {} })), attempt(() => Iterator.zip([[1]], { mode: 'longest', padding: { [Symbol.iterator]() { return 5; } } })));
                         out.push(attempt(() => Iterator.zip({ [Symbol.iterator]() { return 5; } })));
-                        out.join('\\n')""",
+                        out.join('\\n')""");
+    }
+
+    @Test
+    public void testZippedRowsHaveTheOrderOfOrdinaryProperties() {
+        // The iterables name indices in descending order and among other names; symbols come last.
+        assertStringWithJavet(
                 """
-                        {"value":[1,3],"done":false}
-                        TypeError: Iterators passed to Iterator.zip in 'strict' mode must have the same length
-                        a.next,b.next,a.next,b.next,b.return
-                        {"value":[1,3],"done":false}
-                        {"done":true}
-                        {"done":true}
-                        a.next,b.next,a.next,b.next
-                        {"value":[1,3],"done":false}
-                        EvalError: b
-                        a.next,b.next,a.next,b.next
-                        TypeError: Generator is already running
-                        TypeError: Generator is already running
-                        {"value":[1,2,3],"done":false}
-                        RangeError: b.return
-                        a.next,b.next,c.next,c.return,b.return,a.return
-                        SyntaxError: b.next
-                        a.next,b.next,c.return,a.return
-                        [[1,3],[2,"q"]]
-                        pad.next,pad.next,pad.return
-                        [[1,3,4],[2,null,null]]
-                        pad.next,pad.next
-                        EvalError: pad.next
-                        pad.next,a.return
-                        EvalError: pad.return
-                        pad.next,pad.return,a.return
-                        TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
-                        TypeError: Result of the Symbol.iterator method is not an object
-                        TypeError: Result of the Symbol.iterator method is not an object""");
+                        (() => {
+                          const symbol = Symbol('s');
+                          const rows = [['2', '0'], ['b', '1', 'a', '0'], ['0', '1'], ['4294967295', '3', 'x'], ['-1', '01', '1'],
+                            ['b', 'a'], [symbol, 'b', '7', 'a']].map(keys => Iterator.zipKeyed(new Proxy({}, {
+                              ownKeys: () => keys,
+                              get: (target, key) => [String(key) + '!'],
+                              getOwnPropertyDescriptor: () => ({ value: 0, enumerable: true, configurable: true }),
+                            })).next().value);
+                          return JSON.stringify(rows.map(row => {
+                            const names = [];
+                            for (const name in row) names.push(name, row[name]);
+                            return [Object.keys(row), Object.values(row), Object.entries(row), Reflect.ownKeys(row).map(String),
+                              Object.values({ ...row }), names, row];
+                          }));
+                        })()""");
     }
 
     @Test
     public void testZipRowsKeepTheirOwnValuesAndProperties() {
-        assertEvalText("""
+        assertStringWithJavet("""
                 (() => {
                     const rows = Iterator.zip([[1, 2, 3], [4, 5, 6]]);
                     const first = rows.next().value;
@@ -184,7 +177,6 @@ public class IteratorConstructorTest extends BaseJavetTest {
                     delete before.b;
                     const after = keyed.next().value;
                     return JSON.stringify([first, rest, before, after]);
-                })()
-                """, "[[9,4],[[2,5],[3,6]],{\"a\":1},{\"a\":2,\"b\":4}]");
+                })()""");
     }
 }

@@ -38,7 +38,7 @@ public class Test262Config {
      * Sentinel for "no ceiling": the runner picks a thread count from the CPU core count.
      */
     public static final int UNLIMITED_THREAD_COUNT = 0;
-    private long asyncTimeoutMs;
+    private long asyncTimeoutMillis;
     private final Set<Pattern> excludePatterns;
     private final Set<Pattern> includePatterns;
     private int maxTests;
@@ -63,8 +63,8 @@ public class Test262Config {
         Stream.of(features).forEach(unsupportedFeatures::add);
     }
 
-    public long getAsyncTimeoutMs() {
-        return asyncTimeoutMs;
+    public long getAsyncTimeoutMillis() {
+        return asyncTimeoutMillis;
     }
 
     public int getMaxTests() {
@@ -89,18 +89,18 @@ public class Test262Config {
     }
 
     public boolean matchesIncludePattern(Path testPath) {
-        String pathStr = testPath.toString().replace('\\', '/');
+        String pathString = testPath.toString().replace('\\', '/');
 
         // Check exclusions first
         for (Pattern exclude : excludePatterns) {
-            if (exclude.matcher(pathStr).find()) {
+            if (exclude.matcher(pathString).find()) {
                 return false;
             }
         }
 
         // Check inclusions
         for (Pattern include : includePatterns) {
-            if (include.matcher(pathStr).find()) {
+            if (include.matcher(pathString).find()) {
                 return true;
             }
         }
@@ -108,8 +108,8 @@ public class Test262Config {
         return false;
     }
 
-    public void setAsyncTimeoutMs(long asyncTimeoutMs) {
-        this.asyncTimeoutMs = asyncTimeoutMs;
+    public void setAsyncTimeoutMillis(long asyncTimeoutMillis) {
+        this.asyncTimeoutMillis = asyncTimeoutMillis;
     }
 
     public void setMaxTests(int maxTests) {
@@ -136,11 +136,11 @@ public class Test262Config {
         }
 
         // Check patterns
-        String pathStr = test.getPath().toString().replace('\\', '/');
+        String pathString = test.getPath().toString().replace('\\', '/');
 
         // Check exclusions first
         for (Pattern exclude : excludePatterns) {
-            if (exclude.matcher(pathStr).find()) {
+            if (exclude.matcher(pathString).find()) {
                 return true;
             }
         }
@@ -148,7 +148,7 @@ public class Test262Config {
         // Check inclusions
         boolean matchesInclude = false;
         for (Pattern include : includePatterns) {
-            if (include.matcher(pathStr).find()) {
+            if (include.matcher(pathString).find()) {
                 matchesInclude = true;
                 break;
             }
@@ -157,12 +157,12 @@ public class Test262Config {
         return !matchesInclude;
     }
 
+    /** All tests of the language itself, without those of the built-in objects. */
     public static Test262Config forLanguageTests() {
         Test262Config config = loadDefault();
         config.includePatterns.clear();
         config.addIncludePatterns(Pattern.compile(".*/test/language/.*\\.js$"));
-        config.maxTests = 200;
-        // Unlimited: this subset is short enough that the whole machine is the right amount of it.
+        // Unlimited, as for the quick subset: none of these tests needs much memory.
         config.maxThreadCount = UNLIMITED_THREAD_COUNT;
         return config;
     }
@@ -175,7 +175,6 @@ public class Test262Config {
                 Pattern.compile(".*/test/built-ins/encodeURI.*/.*\\.js$"),
                 Pattern.compile(".*/test/staging/sm/Date/.*\\.js$"),
                 Pattern.compile(".*/test/built-ins/RegExp/.*\\.js$"));
-        // config.maxTests = 600;
         return config;
     }
 
@@ -187,7 +186,6 @@ public class Test262Config {
                 Pattern.compile(".*/test/built-ins/encodeURI.*/.*\\.js$"),
                 Pattern.compile(".*/test/staging/sm/Date/.*\\.js$"),
                 Pattern.compile(".*/test/built-ins/RegExp/.*\\.js$"));
-        // config.maxTests = 400 * 100;
         // Unlimited: the quick subset is the one that gates CI, so it runs as wide as the machine
         // allows.
         config.maxThreadCount = UNLIMITED_THREAD_COUNT;
@@ -207,7 +205,7 @@ public class Test262Config {
         config.addExcludePatterns(Pattern.compile(".*_FIXTURE\\.js$"));
 
         // 5 second timeout for async tests
-        config.asyncTimeoutMs = 5000;
+        config.asyncTimeoutMillis = 5000;
 
         // No limit on number of tests
         config.maxTests = Integer.MAX_VALUE;

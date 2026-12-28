@@ -458,9 +458,7 @@ public class MathObjectTest extends BaseJavetTest {
 
     @Test
     public void testSumPreciseIteratesThroughTheProtocol() {
-        // Javet's V8 has no Math.sumPrecise; the expected values are V8's with --js-sum-precise. The scripts share a
-        // context, so each restores what it replaces.
-        assertEvalJavaValue("""
+        assertIntegerWithJavet("""
                 (() => {
                   const original = String.prototype[Symbol.iterator];
                   String.prototype[Symbol.iterator] = function* () { yield 1; yield 2; };
@@ -469,22 +467,22 @@ public class MathObjectTest extends BaseJavetTest {
                   } finally {
                     String.prototype[Symbol.iterator] = original;
                   }
-                })()""", 3.0);
-        assertEvalJavaValue("""
+                })()""");
+        assertIntegerWithJavet("""
                 (() => {
                   const iterator = [1, 2].values();
                   let steps = 0;
                   iterator.next = () => (steps++ ? { done: true } : { value: 5, done: false });
                   return Math.sumPrecise(iterator);
-                })()""", 5.0);
-        assertEvalJavaValue("""
+                })()""");
+        assertIntegerWithJavet("""
                 (() => {
                   const iterator = (function* () { yield 1; yield 2; })();
                   let steps = 0;
                   iterator.next = () => (steps++ ? { done: true } : { value: 5, done: false });
                   return Math.sumPrecise(iterator);
-                })()""", 5.0);
-        assertEvalJavaValue("""
+                })()""");
+        assertIntegerWithJavet("""
                 (() => {
                   const prototype = Object.getPrototypeOf([].values());
                   const next = prototype.next;
@@ -498,8 +496,8 @@ public class MathObjectTest extends BaseJavetTest {
                   } finally {
                     prototype.next = next;
                   }
-                })()""", 30.0);
-        assertEvalJavaValue(
+                })()""");
+        assertStringWithJavet(
                 """
                         (() => {
                           let reads = 0;
@@ -508,8 +506,7 @@ public class MathObjectTest extends BaseJavetTest {
                             return { get next() { reads++; return () => (i < 3 ? { value: i++, done: false } : { done: true }); } };
                           } });
                           return sum + ' ' + reads;
-                        })()""",
-                "3 1");
+                        })()""");
         assertStringWithJavet("""
                 (() => {
                   try {
@@ -680,7 +677,7 @@ public class MathObjectTest extends BaseJavetTest {
             assertNumberValue(foreign.eval("sqrt(Math.abs(-16))"), 4);
         }
         var calls = new ArrayList<JSValue[]>();
-        JSNativeFunction replacement = new JSNativeFunction(context, "sqrt", 1, (cx, receiver, args) -> {
+        JSNativeFunction replacement = new JSNativeFunction(context, "sqrt", 1, (context, receiver, args) -> {
             calls.add(args);
             return args[0];
         });

@@ -303,8 +303,8 @@ final class TemporalRelativeDuration {
 
     private IsoDateTime toDateTime(BigInteger nanoseconds) {
         return timeZoneId == null
-                ? IsoDateTime.createByEpochNs(nanoseconds)
-                : IsoDateTime.createFromEpochNsAndTimeZoneId(nanoseconds, timeZoneId);
+                ? IsoDateTime.createByEpochNanoseconds(nanoseconds)
+                : IsoDateTime.createFromEpochNanosecondsAndTimeZoneId(nanoseconds, timeZoneId);
     }
 
     /** TemporalDurationFromInternal: write the time in units up to the largest one. */
@@ -325,7 +325,7 @@ final class TemporalRelativeDuration {
             return toUtcNanoseconds(dateTime);
         }
         try {
-            BigInteger nanoseconds = dateTime.toEpochNs(timeZoneId);
+            BigInteger nanoseconds = dateTime.toEpochNanoseconds(timeZoneId);
             return TemporalUtils.isValidEpochNanoseconds(nanoseconds) ? nanoseconds : outOfRange();
         } catch (DateTimeException ignored) {
             // The offset of a time that Java cannot represent.
@@ -535,7 +535,8 @@ final class TemporalRelativeDuration {
     static TemporalRelativeDuration from(JSContext context, BigInteger nanoseconds, String timeZoneId,
             TemporalCalendarId calendar) {
         return new TemporalRelativeDuration(context,
-                IsoDateTime.createFromEpochNsAndTimeZoneId(nanoseconds, timeZoneId), nanoseconds, timeZoneId, calendar);
+                IsoDateTime.createFromEpochNanosecondsAndTimeZoneId(nanoseconds, timeZoneId), nanoseconds, timeZoneId,
+                calendar);
     }
 
     /**
@@ -559,7 +560,7 @@ final class TemporalRelativeDuration {
     }
 
     private static BigInteger toUtcNanoseconds(IsoDateTime dateTime) {
-        return TemporalTimeZone.utcDateTimeToEpochNs(dateTime.date(), dateTime.time(), 0);
+        return TemporalTimeZone.utcDateTimeToEpochNanoseconds(dateTime.date(), dateTime.time(), 0);
     }
 
     /** A duration in years, months, weeks and days with the rest in nanoseconds. */

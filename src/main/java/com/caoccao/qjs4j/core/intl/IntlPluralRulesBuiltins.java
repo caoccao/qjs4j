@@ -29,14 +29,13 @@ final class IntlPluralRulesBuiltins {
     static JSValue create(JSContext context, IntlFormatOptions.ConstructorLocale constructor, IntlOptions options) {
         String type = options.choice(JSPropertyKey.TYPE, "cardinal", "cardinal", "ordinal");
         String notation = readNotation(options);
-        options.choice(JSPropertyKey.COMPACT_DISPLAY, "short", "short", "long");
+        String compactDisplay = options.choice(JSPropertyKey.COMPACT_DISPLAY, "short", "short", "long");
         NumberDigits digits = readDigits(options, 0, 3, "compact".equals(notation));
         if (digits == null) {
             return JSUndefined.INSTANCE;
         }
         JSIntlPluralRules pluralRules = new JSIntlPluralRules(context, constructor.locale(), type, notation,
-                digits.minimumIntegerDigits(), digits.fraction().minimum(), digits.fraction().maximum(),
-                digits.significant().minimum(), digits.significant().maximum());
+                compactDisplay, digits);
         return constructor.finish(pluralRules);
     }
 

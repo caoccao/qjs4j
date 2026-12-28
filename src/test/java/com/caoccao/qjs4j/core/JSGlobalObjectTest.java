@@ -442,12 +442,10 @@ public class JSGlobalObjectTest extends BaseJavetTest {
 
     @Test
     public void testTypedArrayConstructorInstallationOrder() {
-        assertThat(context.eval("""
+        assertStringWithJavet("""
                 Object.getOwnPropertyNames(globalThis)
                     .filter(name => /^(?:Int|Uint|Float|BigInt|BigUint)[0-9]+(?:Clamped)?Array$/.test(name))
-                    .join(',')
-                """).toString()).isEqualTo("Int8Array,Uint8Array,Uint8ClampedArray,Int16Array,Uint16Array,"
-                + "Int32Array,Uint32Array,Float16Array,Float32Array,Float64Array,BigInt64Array,BigUint64Array");
+                    .join(',')""");
     }
 
     @Test

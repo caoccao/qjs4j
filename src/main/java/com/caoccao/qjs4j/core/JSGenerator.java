@@ -141,14 +141,15 @@ public final class JSGenerator extends JSObject {
         return state == State.SUSPENDED_YIELD && generatorState != null ? YieldLoop.prepare(generatorState) : null;
     }
 
-    private void recordExecutionError(RuntimeException e) {
+    private void recordExecutionError(RuntimeException exception) {
         if (context.hasPendingException()) {
             return;
         }
-        if (e instanceof JSVirtualMachineException vm && vm.getJsValue() != null) {
-            context.setPendingException(vm.getJsValue());
+        if (exception instanceof JSVirtualMachineException virtualMachineException
+                && virtualMachineException.getJsValue() != null) {
+            context.setPendingException(virtualMachineException.getJsValue());
         } else {
-            context.throwError(e.getMessage() == null ? "Generator execution failed" : e.getMessage());
+            context.throwError(exception.getMessage() == null ? "Generator execution failed" : exception.getMessage());
         }
     }
 

@@ -33,17 +33,17 @@ public class JSModuleImportMetaTest extends BaseJavetTest {
 
     @Test
     public void testASloppyFunctionCalledFromModuleCodeHasNoCaller() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 const callee = new Function('return String(arguments.callee.caller)');
                 export const result = callee();
-                result;""");
+                globalThis.result = result;""");
     }
 
     @Test
     public void testImportMetaAsAValue() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 const meta = import.meta;
                 export const kind = typeof meta + ':' + (meta === import.meta) + ':' + Object.getPrototypeOf(meta);
-                kind;""");
+                globalThis.result = kind;""");
     }
 }

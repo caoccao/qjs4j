@@ -142,10 +142,10 @@ final class StatementParser extends GrammarProduction {
 
     private void parseBlockStatements(List<Statement> body) {
         while (!tokens.match(TokenType.RBRACE) && !tokens.match(TokenType.EOF)) {
-            Statement stmt = parseStatementListItem();
-            if (stmt != null) {
-                body.add(stmt);
-                parserContext.hoisting.declareListItem(stmt);
+            Statement statement = parseStatementListItem();
+            if (statement != null) {
+                body.add(statement);
+                parserContext.hoisting.declareListItem(statement);
             }
         }
     }
@@ -211,7 +211,7 @@ final class StatementParser extends GrammarProduction {
             }
             if (of) {
                 VariableDeclarator declarator = declaration.getDeclarations().get(0);
-                if (declarator != null && declarator.getInit() != null) {
+                if (declarator != null && declarator.getInitializer() != null) {
                     throw new JSSyntaxErrorException("for-of loop variable declaration may not have an initializer.");
                 }
             } else {
@@ -258,31 +258,31 @@ final class StatementParser extends GrammarProduction {
 
         tokens.expect(TokenType.LPAREN);
 
-        Statement init = null;
+        Statement initializer = null;
         VariableKind declarationKind = peekForDeclarationKind();
         if (declarationKind != null) {
             VariableDeclaration declaration = parseForDeclaration(declarationKind);
             if (tokens.match(TokenType.OF) || tokens.match(TokenType.IN)) {
                 return parseForEach(declaration, isAwait, location);
             }
-            init = declaration;
+            initializer = declaration;
         } else if (!tokens.match(TokenType.SEMICOLON)) {
             TokenType first = tokens.current().type();
             boolean savedIn = parserContext.inOperatorAllowed;
             parserContext.inOperatorAllowed = false;
-            Expression expr = parserContext.expressions.parseForHeadExpression();
+            Expression expression = parserContext.expressions.parseForHeadExpression();
             while (tokens.consumeIf(TokenType.COMMA)) {
                 Expression right = parserContext.expressions.parseAssignmentExpression();
-                expr = new SequenceExpression(List.of(expr, right), expr.getLocation());
+                expression = new SequenceExpression(List.of(expression, right), expression.getLocation());
             }
             parserContext.inOperatorAllowed = savedIn;
             if (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)) {
                 if (tokens.match(TokenType.OF)) {
-                    validateFirstTokenBeforeOf(first, expr, isAwait);
+                    validateFirstTokenBeforeOf(first, expression, isAwait);
                 }
-                return parseForEach(expr, isAwait, location);
+                return parseForEach(expression, isAwait, location);
             }
-            init = new ExpressionStatement(expr, expr.getLocation());
+            initializer = new ExpressionStatement(expression, expression.getLocation());
         }
         requireSynchronousFor(isAwait);
         // A line break does not stand for the semicolons of a head.
@@ -303,12 +303,13 @@ final class StatementParser extends GrammarProduction {
         tokens.expect(TokenType.RPAREN);
 
         int varStart = parserContext.hoisting.varCount();
-        Statement body = parseIterationBody(init);
-        if (init instanceof VariableDeclaration varDecl && varDecl.getKind() != VariableKind.VAR) {
-            parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(varDecl, varStart);
+        Statement body = parseIterationBody(initializer);
+        if (initializer instanceof VariableDeclaration variableDeclaration
+                && variableDeclaration.getKind() != VariableKind.VAR) {
+            parserContext.declarations.validateForInOfDeclarationBodyEarlyErrors(variableDeclaration, varStart);
         }
 
-        return new ForStatement(init, test, update, body, location);
+        return new ForStatement(initializer, test, update, body, location);
     }
 
     Set<String> parseFunctionStatements(List<Statement> body) {
@@ -398,7 +399,7 @@ final class StatementParser extends GrammarProduction {
     Statement parseReturnStatement() {
         SourceLocation location = tokens.getLocation();
         // Return is only valid inside function bodies.
-        if (parserContext.inClassStaticInit || parserContext.functionNesting == 0) {
+        if (parserContext.inClassStaticInitializer || parserContext.functionNesting == 0) {
             throw new JSSyntaxErrorException("Illegal return statement");
         }
         tokens.expect(TokenType.RETURN);
@@ -523,10 +524,10 @@ final class StatementParser extends GrammarProduction {
             List<Statement> consequent = new ArrayList<>();
             while (!tokens.match(TokenType.CASE) && !tokens.match(TokenType.DEFAULT) && !tokens.match(TokenType.RBRACE)
                     && !tokens.match(TokenType.EOF)) {
-                Statement stmt = parseStatement(StatementPosition.CLAUSE_ITEM);
-                if (stmt != null) {
-                    consequent.add(stmt);
-                    hoisting.declareListItem(stmt);
+                Statement statement = parseStatement(StatementPosition.CLAUSE_ITEM);
+                if (statement != null) {
+                    consequent.add(statement);
+                    hoisting.declareListItem(statement);
                 }
             }
             cases.add(new SwitchStatement.SwitchCase(test, consequent));
@@ -557,11 +558,11 @@ final class StatementParser extends GrammarProduction {
 
         TryStatement.CatchClause handler = null;
         if (tokens.consumeIf(TokenType.CATCH)) {
-            Pattern param = null;
+            Pattern parameter = null;
             if (tokens.consumeIf(TokenType.LPAREN)) {
-                param = parserContext.objectAndArray.parsePattern();
+                parameter = parserContext.objectAndArray.parsePattern();
                 Set<String> boundNames = new HashSet<>();
-                parserContext.declarations.collectPatternBoundNamesAndCheckDuplicates(param, boundNames);
+                parserContext.declarations.collectPatternBoundNamesAndCheckDuplicates(parameter, boundNames);
                 if (parserContext.strictMode) {
                     for (String boundName : boundNames) {
                         if (JSKeyword.EVAL.equals(boundName) || JSKeyword.ARGUMENTS.equals(boundName)) {
@@ -574,9 +575,9 @@ final class StatementParser extends GrammarProduction {
             int catchMark = hoisting.mark();
             int varStart = hoisting.varCount();
             BlockStatement catchBody = parseBlockStatement();
-            parserContext.declarations.validateCatchClauseEarlyErrors(param, catchBody, varStart);
-            hoisting.exitCatch(catchMark, param);
-            handler = new TryStatement.CatchClause(param, catchBody);
+            parserContext.declarations.validateCatchClauseEarlyErrors(parameter, catchBody, varStart);
+            hoisting.exitCatch(catchMark, parameter);
+            handler = new TryStatement.CatchClause(parameter, catchBody);
         }
 
         BlockStatement finalizer = null;
@@ -618,19 +619,19 @@ final class StatementParser extends GrammarProduction {
             if (kind.isUsing() && !(id instanceof Identifier)) {
                 throw new JSSyntaxErrorException("Invalid using declaration");
             }
-            Expression init = null;
-            SourceLocation initLocation = null;
+            Expression initializer = null;
+            SourceLocation initializerLocation = null;
 
             if (tokens.consumeIf(TokenType.ASSIGN)) {
-                initLocation = tokens.getLocation();
-                init = parserContext.expressions.parseAssignmentExpression();
+                initializerLocation = tokens.getLocation();
+                initializer = parserContext.expressions.parseAssignmentExpression();
             } else if ((kind.isImmutable() || !(id instanceof Identifier))
                     && !(inForHead && (tokens.match(TokenType.IN) || tokens.match(TokenType.OF)))) {
                 throw new JSSyntaxErrorException("Missing initializer in "
                         + (id instanceof Identifier ? kind : "destructuring") + " declaration");
             }
 
-            declarations.add(new VariableDeclarator(id, init, initLocation));
+            declarations.add(new VariableDeclarator(id, initializer, initializerLocation));
         } while (tokens.consumeIf(TokenType.COMMA));
 
         VariableDeclaration declaration = new VariableDeclaration(declarations, kind, location);
@@ -734,7 +735,7 @@ final class StatementParser extends GrammarProduction {
             return;
         }
         VariableDeclarator variableDeclarator = variableDeclaration.getDeclarations().get(0);
-        if (variableDeclarator == null || variableDeclarator.getInit() == null) {
+        if (variableDeclarator == null || variableDeclarator.getInitializer() == null) {
             return;
         }
         if (variableDeclaration.getKind() != VariableKind.VAR || parserContext.strictMode

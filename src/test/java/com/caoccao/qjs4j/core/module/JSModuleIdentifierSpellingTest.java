@@ -38,92 +38,92 @@ public class JSModuleIdentifierSpellingTest extends BaseJavetTest {
 
     @Test
     public void testADefaultExportedUnicodeFunctionName() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 export default function café() { return 42; }
-                String(café());""");
+                globalThis.result = String(café());""");
     }
 
     @Test
     public void testAnAstralIdentifierIsExported() {
         // Outside the BMP, so the name is two code units and a scan that walks chars must not split
         // it.
-        assertStringWithJavet("export const 𝑥 = 42;\nString(𝑥);");
+        assertModuleResultWithJavet("export const 𝑥 = 42;\nglobalThis.result = String(𝑥);");
     }
 
     @Test
     public void testAnAsyncUnicodeExportedFunctionName() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 export async function café() { return 42; }
-                String(typeof café);""");
+                globalThis.result = String(typeof café);""");
     }
 
     @Test
     public void testAnEscapedExportedClassName() {
-        assertStringWithJavet("export class \\u0043af\\u00e9 {}\nString(typeof Café);");
+        assertModuleResultWithJavet("export class \\u0043af\\u00e9 {}\nglobalThis.result = String(typeof Café);");
     }
 
     @Test
     public void testAnEscapedExportedConstName() {
-        assertStringWithJavet("export const \\u0078 = 42;\nString(x);");
+        assertModuleResultWithJavet("export const \\u0078 = 42;\nglobalThis.result = String(x);");
     }
 
     @Test
     public void testAnEscapedExportedFunctionName() {
-        assertStringWithJavet("export function \\u0066oo() { return 42; }\nString(foo());");
+        assertModuleResultWithJavet("export function \\u0066oo() { return 42; }\nglobalThis.result = String(foo());");
     }
 
     @Test
     public void testAnEscapedIdentifierInALaterPosition() {
-        assertStringWithJavet("export const a\\u0062c = 42;\nString(abc);");
+        assertModuleResultWithJavet("export const a\\u0062c = 42;\nglobalThis.result = String(abc);");
     }
 
     @Test
     public void testAnEscapedRenamedExportName() {
-        assertStringWithJavet("const x = 42;\nexport { x as \\u0079 };\nString(x);");
+        assertModuleResultWithJavet("const x = 42;\nexport { x as \\u0079 };\nglobalThis.result = String(x);");
     }
 
     @Test
     public void testAStringExportNameWithAnEscape() {
         // ES2022 arbitrary module export names. The StringValue is `a-b`, not the eight characters
         // that spell it.
-        assertStringWithJavet("const x = 42;\nexport { x as \"a\\u002db\" };\nString(x);");
+        assertModuleResultWithJavet("const x = 42;\nexport { x as \"a\\u002db\" };\nglobalThis.result = String(x);");
     }
 
     @Test
     public void testAUnicodeExportedClassName() {
-        assertStringWithJavet("export class Café {}\nString(typeof Café);");
+        assertModuleResultWithJavet("export class Café {}\nglobalThis.result = String(typeof Café);");
     }
 
     @Test
     public void testAUnicodeExportedFunctionName() {
         // The review's reproduction, in one module.
-        assertStringWithJavet("export function café() { return 42; }\nString(café());");
+        assertModuleResultWithJavet("export function café() { return 42; }\nglobalThis.result = String(café());");
     }
 
     @Test
     public void testAUnicodeExportedGeneratorName() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 export function* genérateur() { yield 42; }
-                String(genérateur().next().value);""");
+                globalThis.result = String(genérateur().next().value);""");
     }
 
     @Test
     public void testAUnicodeExportedLetAndDestructuredNames() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 export let { á, b: é } = { á: 1, b: 2 };
-                String(á + é);""");
+                globalThis.result = String(á + é);""");
     }
 
     @Test
     public void testAUnicodeExportedNameIsAlsoTheExportedName() {
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 export const módulo = 42;
                 export function read() { return módulo; }
-                String(read());""");
+                globalThis.result = String(read());""");
     }
 
     @Test
     public void testAUnicodeExportedVarName() {
-        assertStringWithJavet("export var été = 42;\nString(été);");
+        assertModuleResultWithJavet("export var été = 42;\nglobalThis.result = String(été);");
     }
 }

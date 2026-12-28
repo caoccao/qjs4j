@@ -49,12 +49,12 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
     /**
      * Parse flags from a flag string (e.g., "gi", "gim").
      */
-    public static int parseFlags(String flagStr) {
+    public static int parseFlags(String flagString) {
         int flags = 0;
-        if (flagStr != null) {
-            for (int i = 0; i < flagStr.length(); i++) {
-                char c = flagStr.charAt(i);
-                int index = FLAG_CHARACTERS.indexOf(c);
+        if (flagString != null) {
+            for (int i = 0; i < flagString.length(); i++) {
+                char character = flagString.charAt(i);
+                int index = FLAG_CHARACTERS.indexOf(character);
                 if (index < 0 || (flags & FLAG_BITS[index]) != 0) {
                     throw new JSSyntaxErrorException("Invalid regular expression flags");
                 }
@@ -72,27 +72,27 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
      * Convert flags to a string.
      */
     public String flagsToString() {
-        StringBuilder sb = new StringBuilder();
+        StringBuilder builder = new StringBuilder();
         for (int i = 0; i < FLAG_BITS.length; i++) {
             if ((flags & FLAG_BITS[i]) != 0) {
-                sb.append(FLAG_CHARACTERS.charAt(i));
+                builder.append(FLAG_CHARACTERS.charAt(i));
             }
         }
-        return sb.toString();
+        return builder.toString();
     }
 
     /**
      * Read a 16-bit unsigned value from bytecode (little-endian).
      */
-    static int readU16(byte[] bc, int offset) {
-        return ByteArrayAccess.read16(bc, offset);
+    static int readU16(byte[] bytecode, int offset) {
+        return ByteArrayAccess.read16(bytecode, offset);
     }
 
     /**
      * Read a 32-bit unsigned value from bytecode (little-endian).
      */
-    static int readU32(byte[] bc, int offset) {
-        return ByteArrayAccess.read32(bc, offset);
+    static int readU32(byte[] bytecode, int offset) {
+        return ByteArrayAccess.read32(bytecode, offset);
     }
 
     /**

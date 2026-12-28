@@ -524,9 +524,9 @@ public class SetPrototypeTest extends BaseJavetTest {
         var forEachMethod = builtin(SetPrototype::forEach, set);
         assertThat(forEachMethod.call(callback)).isEqualTo(JSUndefined.INSTANCE);
         // Note: Order might vary, but both values should be present
-        String resultStr = result.toString();
-        assertThat(resultStr).contains("value1");
-        assertThat(resultStr).contains("value2");
+        String resultString = result.toString();
+        assertThat(resultString).contains("value1");
+        assertThat(resultString).contains("value2");
 
         // Edge case: no callback function
         assertPendingTypeError(forEachMethod.call());

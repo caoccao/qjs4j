@@ -32,7 +32,10 @@ import java.util.*;
  * Automatically switches between dense and sparse based on usage patterns.
  */
 public final class JSArray extends JSObject {
-    private static final double HOLE;
+    /**
+     * What stands for a missing element among unboxed ones. It is a number for which {@link #isDenseNumber} is false.
+     */
+    static final double HOLE;
     /**
      * Bits of the NaN that marks a hole in {@link #doubleArray}. A stored NaN is always canonicalized, so no element
      * value has these bits.
@@ -159,12 +162,17 @@ public final class JSArray extends JSObject {
     /**
      * Create an array from values taking ownership of the provided dense storage. Internal fast path: caller must not
      * reuse or mutate {@code ownedValues}.
+     * <p>
+     * An array of a subclass, such as a {@code JSString[]}, is always copied: it cannot hold the other values that a
+     * script may store later.
      */
     public JSArray(JSContext context, JSValue[] ownedValues, boolean takeOwnership) {
         super(context);
         initializeArray(ownedValues.length);
         if (!storeNumbers(ownedValues, 0, ownedValues.length)) {
-            denseArray = takeOwnership ? ownedValues : ownedValues.clone();
+            denseArray = takeOwnership && ownedValues.getClass() == JSValue[].class
+                    ? ownedValues
+                    : Arrays.copyOf(ownedValues, ownedValues.length, JSValue[].class);
         }
     }
 
@@ -298,6 +306,18 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Copy consecutive elements like {@link #copyDense(long, JSValue[])} if the array keeps them unboxed.
+     *
+     * @return the numbers, with one for which {@link #isDenseNumber} is false in place of a hole, or null if the array
+     *         does not keep its elements in this form
+     */
+    double[] copyUnboxed(long start, int count) {
+        return doubleArray == null || shape.hasIndexProperties() || start + count > Math.min(length, doubleArray.length)
+                ? null
+                : Arrays.copyOfRange(doubleArray, (int) start, (int) start + count);
+    }
+
+    /**
      * {@code Array.prototype.copyWithin} on dense storage, after its arguments have been converted.
      *
      * @param expectedLength
@@ -374,26 +394,26 @@ public final class JSArray extends JSObject {
             descriptor.setValue(JSNumber.of(newLength));
 
             // Step 7-9: Get old length descriptor
-            JSPropertyDescriptor oldLenDesc = getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor oldLengthDescriptor = getOwnPropertyDescriptor(key);
 
             // Validate non-value attributes against non-configurable length property.
             // Array length is always non-configurable (ES2024 10.4.2.4 step 9).
-            if (oldLenDesc != null && !oldLenDesc.isConfigurable()) {
+            if (oldLengthDescriptor != null && !oldLengthDescriptor.isConfigurable()) {
                 if (descriptor.hasConfigurable() && descriptor.isConfigurable()) {
                     return false;
                 }
-                if (descriptor.hasEnumerable() && descriptor.isEnumerable() != oldLenDesc.isEnumerable()) {
+                if (descriptor.hasEnumerable() && descriptor.isEnumerable() != oldLengthDescriptor.isEnumerable()) {
                     return false;
                 }
             }
 
-            // Step 12: If oldLenDesc.[[Writable]] is false, return false
-            if (oldLenDesc != null && !oldLenDesc.isWritable()) {
+            // Step 12: If oldLengthDescriptor.[[Writable]] is false, return false
+            if (oldLengthDescriptor != null && !oldLengthDescriptor.isWritable()) {
                 if (descriptor.hasWritable() && descriptor.isWritable()) {
                     return false;
                 }
-                long oldLen = this.length;
-                if (newLength != oldLen) {
+                long oldLength = this.length;
+                if (newLength != oldLength) {
                     return false;
                 }
                 super.defineProperty(key, descriptor);
@@ -418,14 +438,14 @@ public final class JSArray extends JSObject {
             long actualNewLength = newLength;
             long blockingIndex = -1;
             for (JSPropertyKey shapeKey : shape.getPropertyKeys()) {
-                long idx = shapeKey.toArrayIndex();
-                if (idx >= newLength && idx < oldLength) {
-                    JSPropertyDescriptor elemDesc = super.getOwnPropertyDescriptorRaw(shapeKey);
-                    if (elemDesc != null && !elemDesc.isConfigurable()) {
-                        if (idx + 1 > actualNewLength) {
-                            blockingIndex = idx;
+                long index = shapeKey.toArrayIndex();
+                if (index >= newLength && index < oldLength) {
+                    JSPropertyDescriptor elementDescriptor = super.getOwnPropertyDescriptorRaw(shapeKey);
+                    if (elementDescriptor != null && !elementDescriptor.isConfigurable()) {
+                        if (index + 1 > actualNewLength) {
+                            blockingIndex = index;
                         }
-                        actualNewLength = Math.max(actualNewLength, idx + 1);
+                        actualNewLength = Math.max(actualNewLength, index + 1);
                     }
                 }
             }
@@ -440,18 +460,18 @@ public final class JSArray extends JSObject {
             setLength(actualNewLength);
 
             // Apply the length descriptor with the actual length
-            JSPropertyDescriptor lengthDesc = new JSPropertyDescriptor();
-            lengthDesc.setValue(JSNumber.of(actualNewLength));
+            JSPropertyDescriptor lengthDescriptor = new JSPropertyDescriptor();
+            lengthDescriptor.setValue(JSNumber.of(actualNewLength));
             if (!newWritable) {
-                lengthDesc.setWritable(false);
+                lengthDescriptor.setWritable(false);
             }
-            super.defineProperty(key, lengthDesc);
+            super.defineProperty(key, lengthDescriptor);
 
             // Step 17.b: If non-configurable element prevented full truncation, return false
             return actualNewLength <= newLength;
 
             // Step 18: If newWritable is false, apply writable:false
-            // (already applied above in lengthDesc)
+            // (already applied above in lengthDescriptor)
         }
         // Per ES spec 10.4.2.1 [[DefineOwnProperty]] / QuickJS JS_CreateProperty:
         // When defining a property at an array index >= current length,
@@ -643,8 +663,8 @@ public final class JSArray extends JSObject {
         long index = key.toArrayIndex();
         if (index >= 0) {
             // Check shape for accessor properties first (e.g., Object.defineProperty with getter)
-            JSPropertyDescriptor desc = super.getOwnPropertyDescriptorRaw(key);
-            if (desc != null && desc.hasGetter()) {
+            JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
+            if (descriptor != null && descriptor.hasGetter()) {
                 return super.get(key);
             }
             JSValue value = storedElement(index);
@@ -744,7 +764,7 @@ public final class JSArray extends JSObject {
     }
 
     private List<JSPropertyKey> getOwnPropertyKeysInternal(boolean enumerableOnly) {
-        if (sparseProperties == null && shape.getDeletedPropCount() == 0 && shape.getPropertyCount() == 1
+        if (sparseProperties == null && shape.getDeletedPropertyCount() == 0 && shape.getPropertyCount() == 1
                 && JSPropertyKey.LENGTH.equals(shape.getPropertyKeyAt(0))) {
             long denseLimit = Math.min(length, denseCapacity());
             boolean packedDenseRange = denseLimit == length;
@@ -999,6 +1019,11 @@ public final class JSArray extends JSObject {
     /** A push into the spare slot and a subsequent pop cannot grow the storage or invoke script. */
     public boolean hasSpareDenseSlot() {
         return length < MAX_DENSE_CAPACITY && length < denseCapacity() && fastElementLengthOffset() >= 0;
+    }
+
+    /** Whether the array has only held numbers so far and keeps them unboxed. */
+    public boolean hasUnboxedElements() {
+        return doubleArray != null;
     }
 
     /**
@@ -1267,6 +1292,17 @@ public final class JSArray extends JSObject {
             }
             sparseProperties.put(index, value);
         }
+    }
+
+    /** Overwrite an existing element of an array that keeps references. A hole can have an inherited setter. */
+    public boolean replaceReference(int index, JSValue value) {
+        JSValue[] references = denseArray;
+        if (references == null || index < 0 || index >= length || index >= references.length
+                || references[index] == null || (objectFlags & FROZEN) != 0 || shape.hasIndexProperties()) {
+            return false;
+        }
+        references[index] = value;
+        return true;
     }
 
     /**
@@ -1805,26 +1841,26 @@ public final class JSArray extends JSObject {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder("[");
+        StringBuilder builder = new StringBuilder("[");
         long maxDisplay = Math.min(length, 100);
         for (long i = 0; i < maxDisplay; i++) {
             if (i > 0) {
-                sb.append(", ");
+                builder.append(", ");
             }
-            JSValue val = get(i);
-            if (val instanceof JSString s) {
-                sb.append('"').append(s.value()).append('"');
-            } else if (val instanceof JSUndefined) {
-                sb.append("undefined");
+            JSValue element = get(i);
+            if (element instanceof JSString string) {
+                builder.append('"').append(string.value()).append('"');
+            } else if (element instanceof JSUndefined) {
+                builder.append("undefined");
             } else {
-                sb.append(val);
+                builder.append(element);
             }
         }
         if (length > maxDisplay) {
-            sb.append(", ... (").append(length - maxDisplay).append(" more)");
+            builder.append(", ... (").append(length - maxDisplay).append(" more)");
         }
-        sb.append("]");
-        return sb.toString();
+        builder.append("]");
+        return builder.toString();
     }
 
     /**
@@ -1982,8 +2018,8 @@ public final class JSArray extends JSObject {
         JSArray array = context.createJSArray();
 
         // Special case: single numeric argument sets array length
-        if (args.length == 1 && args[0] instanceof JSNumber num) {
-            Long length = toArrayLengthFromNumber(num.value());
+        if (args.length == 1 && args[0] instanceof JSNumber number) {
+            Long length = toArrayLengthFromNumber(number.value());
             if (length == null) {
                 context.throwRangeError("Invalid array length");
                 return context.createJSArray();
@@ -1998,6 +2034,40 @@ public final class JSArray extends JSObject {
         }
 
         return array;
+    }
+
+    /** The value of a number that {@link #getDenseNumber} has found, or null if it has not found any. */
+    public static JSNumber fromDenseNumber(double element) {
+        return isDenseNumber(element) ? JSNumber.of(element) : null;
+    }
+
+    /**
+     * What {@link #getDenseElement} returns for an element that an array keeps as a reference. An array that keeps its
+     * numbers unboxed has none, so this never creates an object.
+     *
+     * @return the element, or null if there is none or the receiver is not an array
+     */
+    public static JSValue getReference(JSValue receiver, int index) {
+        if (!(receiver instanceof JSArray array)) {
+            return null;
+        }
+        JSValue[] references = array.denseArray;
+        return references != null && index >= 0 && index < references.length && index < array.length
+                && !array.shape.hasIndexProperties() ? references[index] : null;
+    }
+
+    /**
+     * What {@link #getDenseNumber} returns for an element that an array keeps unboxed.
+     *
+     * @return the number, or a value for which {@link #isDenseNumber} is false
+     */
+    public static double getUnboxed(JSValue receiver, int index) {
+        if (!(receiver instanceof JSArray array)) {
+            return HOLE;
+        }
+        double[] numbers = array.doubleArray;
+        return numbers != null && index >= 0 && index < numbers.length && index < array.length
+                && !array.shape.hasIndexProperties() ? numbers[index] : HOLE;
     }
 
     /** Whether {@link #getDenseNumber} has found a number. */

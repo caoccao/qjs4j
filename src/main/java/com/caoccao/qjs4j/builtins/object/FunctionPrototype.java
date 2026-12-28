@@ -75,19 +75,19 @@ public final class FunctionPrototype {
         // Per spec, read target's "length" property (not use internal getLength())
         // to handle overridden length values including Infinity, NaN, etc.
         double computedLength = 0;
-        JSPropertyDescriptor lengthDesc = target.getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
+        JSPropertyDescriptor lengthDescriptor = target.getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
-        if (lengthDesc != null) {
-            JSValue targetLenValue = target.get(JSPropertyKey.LENGTH);
+        if (lengthDescriptor != null) {
+            JSValue targetLengthValue = target.get(JSPropertyKey.LENGTH);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (targetLenValue instanceof JSNumber targetLenNum) {
+            if (targetLengthValue instanceof JSNumber targetLengthNumber) {
                 // ToIntegerOrInfinity truncates towards zero; a negative length and NaN count as zero anyway.
-                double targetLen = Math.floor(targetLenNum.value());
-                computedLength = targetLen > argCount ? targetLen - argCount : 0;
+                double targetLength = Math.floor(targetLengthNumber.value());
+                computedLength = targetLength > argCount ? targetLength - argCount : 0;
             }
             // If targetLen is not a number, L = 0 (default)
         }
@@ -107,9 +107,9 @@ public final class FunctionPrototype {
         }
 
         // Create bound function with computed length and name
-        JSBoundFunction boundFunc = JSBoundFunction.create(target, boundThis, boundArgs, computedLength, boundName);
-        boundFunc.setPrototype(targetPrototype);
-        return boundFunc;
+        JSBoundFunction boundFunction = JSBoundFunction.create(target, boundThis, boundArgs, computedLength, boundName);
+        boundFunction.setPrototype(targetPrototype);
+        return boundFunction;
     }
 
     private static JSValue[] buildArgumentList(JSContext context, JSValue arrayArg) {
@@ -138,22 +138,22 @@ public final class FunctionPrototype {
      * get Function.prototype.length ES2020 19.2.3.4
      */
     public static JSValue getLength(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSFunction func)) {
+        if (!(thisArg instanceof JSFunction function)) {
             return context.throwTypeError("Function.prototype.length called on non-function");
         }
 
-        return JSNumber.of(func.getLength());
+        return JSNumber.of(function.getLength());
     }
 
     /**
      * get Function.prototype.name ES2020 19.2.3.6
      */
     public static JSValue getName(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSFunction func)) {
+        if (!(thisArg instanceof JSFunction function)) {
             return context.throwTypeError("Function.prototype.name called on non-function");
         }
 
-        String name = func.getName();
+        String name = function.getName();
         return new JSString(name != null ? name : "");
     }
 
@@ -223,11 +223,11 @@ public final class FunctionPrototype {
 
         // For bytecode functions with source code, return the original source
         // (QuickJS: b->has_debug && b->debug.source)
-        if (thisArg instanceof JSBytecodeFunction bytecodeFunc) {
-            if (bytecodeFunc.displaysAsArgumentsObjectInToString()) {
+        if (thisArg instanceof JSBytecodeFunction bytecodeFunction) {
+            if (bytecodeFunction.displaysAsArgumentsObjectInToString()) {
                 return new JSString("[object Arguments]");
             }
-            String source = bytecodeFunc.getSourceCode();
+            String source = bytecodeFunction.getSourceCode();
             if (source != null && !source.isEmpty()) {
                 return new JSString(source);
             }
@@ -236,12 +236,12 @@ public final class FunctionPrototype {
         // QuickJS: for all other cases (native, bound, proxy, bytecode without source),
         // return single-line native source form: "[prefix]name() { [native code] }"
         String prefix;
-        if (thisArg instanceof JSBytecodeFunction bytecodeFunc) {
-            if (bytecodeFunc.isAsync() && bytecodeFunc.isGenerator()) {
+        if (thisArg instanceof JSBytecodeFunction bytecodeFunction) {
+            if (bytecodeFunction.isAsync() && bytecodeFunction.isGenerator()) {
                 prefix = "async function *";
-            } else if (bytecodeFunc.isAsync()) {
+            } else if (bytecodeFunction.isAsync()) {
                 prefix = "async function ";
-            } else if (bytecodeFunc.isGenerator()) {
+            } else if (bytecodeFunction.isGenerator()) {
                 prefix = "function *";
             } else {
                 prefix = "function ";
@@ -254,10 +254,10 @@ public final class FunctionPrototype {
         // Read the JS "name" property (may differ from internal getName())
         // V8 gives a proxy no name, and does not ask its handler for one.
         String name = "";
-        if (thisArg instanceof JSObject funcObj && !(funcObj instanceof JSProxy)) {
-            JSValue nameValue = funcObj.get(JSPropertyKey.NAME);
-            if (nameValue instanceof JSString nameStr) {
-                name = nameStr.value();
+        if (thisArg instanceof JSObject functionObject && !(functionObject instanceof JSProxy)) {
+            JSValue nameValue = functionObject.get(JSPropertyKey.NAME);
+            if (nameValue instanceof JSString nameString) {
+                name = nameString.value();
             }
         }
 
@@ -265,15 +265,15 @@ public final class FunctionPrototype {
         // optionally prefixed with "get "/"set " (NativeFunctionAccessor).
         // Names like "$&" are not valid IdentifierNames and must be omitted.
         String accessor = "";
-        String identName = name;
+        String identifierName = name;
         if (name.startsWith("get ") || name.startsWith("set ")) {
             accessor = name.substring(0, 4);
-            identName = name.substring(4);
+            identifierName = name.substring(4);
         }
-        if (!identName.isEmpty() && !isValidIdentifierName(identName)) {
-            identName = "";
+        if (!identifierName.isEmpty() && !isValidIdentifierName(identifierName)) {
+            identifierName = "";
         }
 
-        return new JSString(prefix + accessor + identName + "() { [native code] }");
+        return new JSString(prefix + accessor + identifierName + "() { [native code] }");
     }
 }

@@ -98,7 +98,7 @@ final class Test262Agent implements AutoCloseable {
             runtime = agentRuntime;
             test262Executor.install262Object(agentContext, agentRealmRuntimes, host, this);
             agentContext.eval(script, "<test262-agent>", false);
-            long deadline = System.currentTimeMillis() + Math.max(test262Executor.getAsyncTimeoutMs(), 1000);
+            long deadline = System.currentTimeMillis() + Math.max(test262Executor.getAsyncTimeoutMillis(), 1000);
             while (!closed && System.currentTimeMillis() <= deadline) {
                 synchronized (agentRuntime) {
                     agentRuntime.runJobs();

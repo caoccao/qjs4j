@@ -83,11 +83,11 @@ final class ArrayFromAsync {
         if (onFulfilled == null) {
             onFulfilled = new JSPromise.ReactionRecord(
                     new JSNativeFunction(context, "onFulfilled", 1,
-                            (ctx, receiver, args) -> resume(true, JSValue.argumentOrUndefined(args, 0))),
+                            (context, receiver, args) -> resume(true, JSValue.argumentOrUndefined(args, 0))),
                     null, context);
             onRejected = new JSPromise.ReactionRecord(
                     new JSNativeFunction(context, "onRejected", 1,
-                            (ctx, receiver, args) -> resume(false, JSValue.argumentOrUndefined(args, 0))),
+                            (context, receiver, args) -> resume(false, JSValue.argumentOrUndefined(args, 0))),
                     null, context);
         }
         awaited.addReactions(onFulfilled, onRejected);

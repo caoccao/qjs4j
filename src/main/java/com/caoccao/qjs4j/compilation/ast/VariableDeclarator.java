@@ -20,27 +20,27 @@ import java.util.Collection;
 
 public final class VariableDeclarator extends ASTNode {
     private final Pattern id;
-    private final Expression init;
-    private final SourceLocation initLocation;
+    private final Expression initializer;
+    private final SourceLocation initializerLocation;
 
-    public VariableDeclarator(Pattern id, Expression init) {
-        this(id, init, init == null ? null : init.getLocation());
+    public VariableDeclarator(Pattern id, Expression initializer) {
+        this(id, initializer, initializer == null ? null : initializer.getLocation());
     }
 
     /**
      * @param id
      *            the name or the pattern
-     * @param init
+     * @param initializer
      *            the initializer, or null
-     * @param initLocation
+     * @param initializerLocation
      *            where the initializer starts, which is not where the expression is located when that is, for example,
      *            at its operator; null without an initializer
      */
-    public VariableDeclarator(Pattern id, Expression init, SourceLocation initLocation) {
-        super(SourceLocation.firstOf(id, init));
+    public VariableDeclarator(Pattern id, Expression initializer, SourceLocation initializerLocation) {
+        super(SourceLocation.firstOf(id, initializer));
         this.id = id;
-        this.init = init;
-        this.initLocation = initLocation;
+        this.initializer = initializer;
+        this.initializerLocation = initializerLocation;
     }
 
     public void collectBoundNames(Collection<String> names) {
@@ -53,18 +53,18 @@ public final class VariableDeclarator extends ASTNode {
 
     @Override
     boolean containsSuspension(SyntaxQuery kind) {
-        return kind.in(id) || kind.in(init);
+        return kind.in(id) || kind.in(initializer);
     }
 
     public Pattern getId() {
         return id;
     }
 
-    public Expression getInit() {
-        return init;
+    public Expression getInitializer() {
+        return initializer;
     }
 
-    public SourceLocation getInitLocation() {
-        return initLocation;
+    public SourceLocation getInitializerLocation() {
+        return initializerLocation;
     }
 }

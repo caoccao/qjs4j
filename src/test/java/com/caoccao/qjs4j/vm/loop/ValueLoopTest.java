@@ -77,13 +77,13 @@ public class ValueLoopTest extends BaseJavetTest {
                 return super.signum();
             }
         }
-        JSValue p = new JSBigInt(new HostInteger());
-        JSValue q = new JSBigInt(new HostInteger());
+        JSValue left = new JSBigInt(new HostInteger());
+        JSValue right = new JSBigInt(new HostInteger());
         // Too few iterations for a plan.
-        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, p, q, JSNumber.of(16)), 32);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, left, right, JSNumber.of(16)), 32);
         int each = calls.getAndSet(0) / 16;
         assertThat(each).isPositive();
-        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, p, q, JSNumber.of(20000)), 40000);
+        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, left, right, JSNumber.of(20000)), 40000);
         assertThat(calls.get()).isEqualTo(each * 20000);
     }
 
@@ -691,11 +691,11 @@ public class ValueLoopTest extends BaseJavetTest {
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, out, JSNumber.of(20000)), 199990000);
         assertNumberValue(context.eval("last"), 19999);
         CallLoop calls = callLoop(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            StackFrame frame = frame(vm, loop, out, JSNumber.of(20000));
-            vm.interruptCounter = 30000;
+            StackFrame frame = frame(virtualMachine, loop, out, JSNumber.of(20000));
+            virtualMachine.interruptCounter = 30000;
             // The construction with a bound function waits for the interpreter, which owes a poll as soon as it
             // completes the iteration.
             assertThat(calls.execute(frame, 0)).isOne();
@@ -703,18 +703,18 @@ public class ValueLoopTest extends BaseJavetTest {
             assertNumberValue(frame.locals[2], 98 * 99 / 2);
             // One remainder for each iteration, and the poll will charge 156 jumps that nobody made.
             assertThat(calls.values.handlerCost).isOne();
-            assertThat(vm.interruptCounter).isEqualTo(30000 - 99 + INTERVAL - 100);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(30000 - 99 + INTERVAL - 100);
             assertNumberValue(context.eval("last"), 19999);
             // A plan that stops too soon to pay for itself leaves the rest of the interval alone.
             frame.locals[3] = JSNumber.of(90);
-            vm.interruptCounter = 30000;
+            virtualMachine.interruptCounter = 30000;
             assertThat(calls.execute(frame, 0)).isEqualTo(INTERVAL - 9);
-            assertThat(vm.interruptCounter).isEqualTo(30000 - 9);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(30000 - 9);
             frame.locals[3] = JSNumber.of(0);
             assertThat(calls.execute(frame, 0)).isEqualTo(INTERVAL);
             assertNumberValue(frame.locals[3], 0);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -916,7 +916,7 @@ public class ValueLoopTest extends BaseJavetTest {
             }
 
             @Override
-            public JSValue call(JSContext cx, JSValue receiver, JSValue... args) {
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
                 return JSNumber.of(applyAsDouble(((JSNumber) args[0]).value()));
             }
         };
@@ -936,9 +936,9 @@ public class ValueLoopTest extends BaseJavetTest {
         assertThat(calls[0]).isEqualTo(20000);
 
         // A callback that throws in an ordinary call leaves its exception for the caller, not for a second attempt.
-        JSNativeCallback.Primitive limited = new JSNativeCallback.Primitive((cx, receiver, args) -> {
+        JSNativeCallback.Primitive limited = new JSNativeCallback.Primitive((context, receiver, args) -> {
             calls[1]++;
-            return cx.throwRangeError("limit");
+            return context.throwRangeError("limit");
         }, JSString.class);
         ((JSObject) context.eval("String.prototype")).set("limited",
                 new JSNativeFunction(context, "limited", 1, limited));
@@ -974,45 +974,45 @@ public class ValueLoopTest extends BaseJavetTest {
         ValueLoop plan = plan(loop);
         // Two calls and one read of an uncached name enter a handler.
         assertThat(plan.handlerCost).isEqualTo(3);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            StackFrame frame = frame(vm, loop, text, JSNumber.of(300));
-            vm.interruptCounter = 3 * INTERVAL;
+            StackFrame frame = frame(virtualMachine, loop, text, JSNumber.of(300));
+            virtualMachine.interruptCounter = 3 * INTERVAL;
             assertThat(plan.execute(frame, 0)).isZero();
-            vm.interruptCounter++;
+            virtualMachine.interruptCounter++;
             assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
             assertThat(plan.execute(frame, 0)).isEqualTo(INTERVAL);
-            assertThat(vm.interruptCounter).isOne();
+            assertThat(virtualMachine.interruptCounter).isOne();
             assertNumberValue(frame.locals[2], INTERVAL * 105.5);
             assertNumberValue(frame.locals[3], INTERVAL);
             // The loop ends inside the interval, then has nothing left to run.
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             assertThat(plan.execute(frame, 0)).isEqualTo(300 - INTERVAL);
             assertThat(plan.execute(frame, 0)).isZero();
-            assertThat(vm.interruptCounter).isEqualTo(10000 - 3 * (300 - INTERVAL));
+            assertThat(virtualMachine.interruptCounter).isEqualTo(10000 - 3 * (300 - INTERVAL));
 
             // A stop in the first call charges that call alone and commits nothing.
             frame.locals[3] = JSNumber.of(0);
             JSValue sum = frame.locals[2];
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
             context.getRuntime().clearInterrupt();
-            assertThat(vm.interruptCounter).isEqualTo(9999);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(9999);
             assertThat(frame.locals[2]).isSameAs(sum);
             assertNumberValue(frame.locals[3], 0);
 
             // A failed guard leaves the frame and the budget as they were.
             frame.locals[0] = context.eval("({slice() { throw new Error('called'); }, length: 1})");
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             assertThat(plan.execute(frame, 0)).isZero();
-            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
             assertThat(frame.locals[2]).isSameAs(sum);
             assertThat(context.hasPendingException()).isFalse();
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -1032,21 +1032,21 @@ public class ValueLoopTest extends BaseJavetTest {
         JSValue data = context.eval("({v: 1})");
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, text, data, JSNumber.of(20000)), 60000);
         ValueLoop plan = plan(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            StackFrame frame = frame(vm, loop, text, data, JSNumber.of(20000));
-            vm.interruptCounter = 30000;
+            StackFrame frame = frame(virtualMachine, loop, text, data, JSNumber.of(20000));
+            virtualMachine.interruptCounter = 30000;
             assertThat(plan.execute(frame, 0)).isEqualTo(INTERVAL);
             // Two handlers, and one poll for each of the six spaces.
-            assertThat(vm.interruptCounter).isEqualTo(30000 - 8 * INTERVAL);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(30000 - 8 * INTERVAL);
             // The read after trim fails its guard. Ordinary dispatch repeats the iteration and charges all of it.
             frame.locals[1] = context.eval("({get v() { return 1; }})");
-            vm.interruptCounter = 30000;
+            virtualMachine.interruptCounter = 30000;
             assertThat(plan.execute(frame, 0)).isZero();
-            assertThat(vm.interruptCounter).isEqualTo(30000);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(30000);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -1290,8 +1290,8 @@ public class ValueLoopTest extends BaseJavetTest {
                     })
                     """);
             JSObject holder = context.createJSObject();
-            JSNativeCallback.Read read = new JSNativeCallback.Read((cx, receiver, args) -> {
-                assertThat(cx).isSameAs(foreign);
+            JSNativeCallback.Read read = new JSNativeCallback.Read((context, receiver, args) -> {
+                assertThat(context).isSameAs(foreign);
                 return args[0];
             }, JSObject.class, (receiver, key) -> {
                 throw new AssertionError("The realm guard must fail");
@@ -1473,9 +1473,9 @@ public class ValueLoopTest extends BaseJavetTest {
         throw new AssertionError("No loop");
     }
 
-    private static StackFrame frame(VirtualMachine vm, JSBytecodeFunction loop, JSValue... args) {
+    private static StackFrame frame(VirtualMachine virtualMachine, JSBytecodeFunction loop, JSValue... args) {
         StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-        frame.activate(vm, null, 0, 0, false);
+        frame.activate(virtualMachine, null, 0, 0, false);
         for (int i = args.length; i < frame.locals.length; i++) {
             frame.locals[i] = JSNumber.of(0);
         }
@@ -1484,7 +1484,6 @@ public class ValueLoopTest extends BaseJavetTest {
 
     /** The register plan of the only counted loop in a function that has run, or null when none covers it. */
     private static ValueLoop plan(JSBytecodeFunction function) {
-        CallLoop loop = callLoop(function);
-        return loop == null ? null : loop.values;
+        return LoopPlans.find(function);
     }
 }

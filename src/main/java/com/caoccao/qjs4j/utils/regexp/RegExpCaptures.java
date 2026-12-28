@@ -87,46 +87,47 @@ final class RegExpCaptures {
     }
 
     /** Read the name of a group, up to the {@code >} that ends it. */
-    private static GroupNameParseResult parseGroupName(int[] codePoints, int startPos) {
+    private static GroupNameParseResult parseGroupName(int[] codePoints, int startPosition) {
         StringBuilder name = new StringBuilder();
-        int pos = startPos;
+        int position = startPosition;
 
-        while (pos < codePoints.length) {
-            int codePoint = codePoints[pos];
+        while (position < codePoints.length) {
+            int codePoint = codePoints[position];
             if (codePoint == '>') {
                 if (name.length() == 0) {
                     throw invalidName();
                 }
-                return new GroupNameParseResult(name.toString(), pos + 1);
+                return new GroupNameParseResult(name.toString(), position + 1);
             }
 
             if (codePoint == '\\') {
-                EscapedCodePoint escapedCodePoint = tryParseUnicodeEscapeAt(codePoints, pos, true);
+                EscapedCodePoint escapedCodePoint = tryParseUnicodeEscapeAt(codePoints, position, true);
                 if (escapedCodePoint == null) {
-                    throw pos + 1 < codePoints.length && codePoints[pos + 1] == 'u'
+                    throw position + 1 < codePoints.length && codePoints[position + 1] == 'u'
                             ? new RegExpSyntaxException("Invalid Unicode escape")
                             : invalidName();
                 }
                 codePoint = escapedCodePoint.codePoint();
-                pos = escapedCodePoint.nextPos();
-                if (Character.isHighSurrogate((char) codePoint) && pos < codePoints.length && codePoints[pos] == '\\') {
-                    EscapedCodePoint trailingEscapedCodePoint = tryParseUnicodeEscapeAt(codePoints, pos, true);
+                position = escapedCodePoint.nextPosition();
+                if (Character.isHighSurrogate((char) codePoint) && position < codePoints.length
+                        && codePoints[position] == '\\') {
+                    EscapedCodePoint trailingEscapedCodePoint = tryParseUnicodeEscapeAt(codePoints, position, true);
                     if (trailingEscapedCodePoint != null
                             && Character.isLowSurrogate((char) trailingEscapedCodePoint.codePoint())) {
                         codePoint = Character.toCodePoint((char) codePoint,
                                 (char) trailingEscapedCodePoint.codePoint());
-                        pos = trailingEscapedCodePoint.nextPos();
+                        position = trailingEscapedCodePoint.nextPosition();
                     }
                 }
             } else {
                 // In non-unicode mode, codePoints may be UTF-16 code units.
                 // Combine surrogate pairs for group names (which use Unicode ID_Start/ID_Continue).
-                if (Character.isHighSurrogate((char) codePoint) && pos + 1 < codePoints.length
-                        && Character.isLowSurrogate((char) codePoints[pos + 1])) {
-                    codePoint = Character.toCodePoint((char) codePoint, (char) codePoints[pos + 1]);
-                    pos += 2;
+                if (Character.isHighSurrogate((char) codePoint) && position + 1 < codePoints.length
+                        && Character.isLowSurrogate((char) codePoints[position + 1])) {
+                    codePoint = Character.toCodePoint((char) codePoint, (char) codePoints[position + 1]);
+                    position += 2;
                 } else {
-                    pos++;
+                    position++;
                 }
             }
 
@@ -144,8 +145,8 @@ final class RegExpCaptures {
     }
 
     static String readName(RegExpCompilation context) {
-        GroupNameParseResult result = parseGroupName(context.codePoints, context.pos);
-        context.pos = result.nextPos();
+        GroupNameParseResult result = parseGroupName(context.codePoints, context.position);
+        context.position = result.nextPosition();
         return result.name();
     }
 
@@ -158,19 +159,19 @@ final class RegExpCaptures {
         int next = 1;
         boolean inClass = false;
         for (int i = 0; i < source.length; i++) {
-            int ch = source[i];
-            if (ch == '\\') {
+            int character = source[i];
+            if (character == '\\') {
                 i++;
             } else if (inClass) {
-                inClass = ch != ']';
-            } else if (ch == '[') {
+                inClass = character != ']';
+            } else if (character == '[') {
                 inClass = true;
-            } else if (ch == '|' && groups != null) {
+            } else if (character == '|' && groups != null) {
                 groups.peek().nextBranch();
-            } else if (ch == ')' && groups != null && groups.size() > 1) {
+            } else if (character == ')' && groups != null && groups.size() > 1) {
                 Alternatives finished = groups.pop();
                 groups.peek().merge(finished);
-            } else if (ch == '(') {
+            } else if (character == '(') {
                 if (i + 1 >= source.length || source[i + 1] != '?') {
                     next++;
                 } else if (i + 2 < source.length && source[i + 2] == '<'
@@ -187,7 +188,7 @@ final class RegExpCaptures {
                             throw new RegExpSyntaxException("Duplicate capture group name");
                         }
                         indices.putIfAbsent(named.name(), next);
-                        i = named.nextPos() - 1;
+                        i = named.nextPosition() - 1;
                     }
                     next++;
                 }
@@ -215,6 +216,6 @@ final class RegExpCaptures {
         }
     }
 
-    private record GroupNameParseResult(String name, int nextPos) {
+    private record GroupNameParseResult(String name, int nextPosition) {
     }
 }

@@ -32,10 +32,10 @@ final class PatternCompiler {
     static void compile(CompilerContext compilerContext, Pattern pattern) {
         if (pattern instanceof Identifier id) {
             IdentifierPatternCompiler.compile(compilerContext, id);
-        } else if (pattern instanceof ObjectPattern objPattern) {
-            ObjectDestructuringCompiler.compile(compilerContext, objPattern);
-        } else if (pattern instanceof ArrayPattern arrPattern) {
-            ArrayDestructuringCompiler.compile(compilerContext, arrPattern);
+        } else if (pattern instanceof ObjectPattern objectPattern) {
+            ObjectDestructuringCompiler.compile(compilerContext, objectPattern);
+        } else if (pattern instanceof ArrayPattern arrayPattern) {
+            ArrayDestructuringCompiler.compile(compilerContext, arrayPattern);
         } else if (pattern instanceof AssignmentPattern assignPattern) {
             emitDefaultValue(compilerContext, assignPattern.getLeft(), assignPattern.getRight());
             compilerContext.callSiteNames.useDefaultValue(compilerContext, assignPattern.getLeft(),
@@ -92,9 +92,9 @@ final class PatternCompiler {
      * Emit CLOSE_LOC opcodes for variables declared in a VariableDeclaration. Used at the end of for-loop iteration
      * bodies to freeze VarRefs for per-iteration binding.
      */
-    static void emitCloseLocForPattern(CompilerContext compilerContext, VariableDeclaration varDecl) {
-        for (VariableDeclarator decl : varDecl.getDeclarations()) {
-            emitCloseLocForPattern(compilerContext, decl.getId());
+    static void emitCloseLocForPattern(CompilerContext compilerContext, VariableDeclaration variableDeclaration) {
+        for (VariableDeclarator declaration : variableDeclaration.getDeclarations()) {
+            emitCloseLocForPattern(compilerContext, declaration.getId());
         }
     }
 

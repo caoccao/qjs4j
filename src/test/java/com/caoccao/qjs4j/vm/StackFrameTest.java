@@ -50,7 +50,7 @@ public class StackFrameTest extends BaseTest {
     @Test
     public void testNativeFunctionFrameAdoptsItsArguments() {
         JSNativeFunction function = new JSNativeFunction(context, "native", 0,
-                (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
         JSValue[] args = {JSNumber.of(1), JSNumber.of(2)};
         StackFrame frame = new StackFrame(function, JSUndefined.INSTANCE, args, args.length, null, JSUndefined.INSTANCE,
                 0);

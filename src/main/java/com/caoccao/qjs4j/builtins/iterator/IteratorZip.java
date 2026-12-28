@@ -58,7 +58,7 @@ final class IteratorZip {
         for (int i = 0; i < keys.length; i++) {
             descriptors[i] = JSPropertyDescriptor.defaultData(values[i]);
         }
-        row.initProperties(keys.clone(), descriptors, values);
+        row.initializeProperties(keys.clone(), descriptors, values);
         return row;
     }
 
@@ -168,13 +168,17 @@ final class IteratorZip {
         return false;
     }
 
+    /**
+     * The names of the results' properties, or null when their order is not the one of the properties: symbols come
+     * last, and array indices come first in ascending order, whichever way a proxy lists them.
+     */
     private static JSValue[] cacheKeyStrings(JSPropertyKey[] keys) {
         if (keys == null) {
             return null;
         }
         JSValue[] strings = new JSValue[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            if (!keys[i].isString()) {
+            if (!keys[i].isString() || keys[i].toArrayIndex() >= 0) {
                 return null;
             }
             strings[i] = new JSString(keys[i].asString());
@@ -239,12 +243,12 @@ final class IteratorZip {
      */
     private static JSObject getOptionsObject(JSContext context, JSValue options) {
         if (options instanceof JSUndefined) {
-            JSObject nullProto = context.createJSObject();
-            nullProto.setPrototype(null);
-            return nullProto;
+            JSObject nullPrototype = context.createJSObject();
+            nullPrototype.setPrototype(null);
+            return nullPrototype;
         }
-        if (options instanceof JSObject obj) {
-            return obj;
+        if (options instanceof JSObject object) {
+            return object;
         }
         return context.rejectTypeError("options called on non-object");
     }

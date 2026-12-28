@@ -226,6 +226,6 @@ public class BigIntConstructorTest extends BaseJavetTest {
         assertErrorWithJavet("new BigInt(123)");
         // The correct way to create a BigInt object is Object(BigInt())
         assertThat(context.eval("Object(BigInt(123))")).isInstanceOfSatisfying(JSBigIntObject.class,
-                bigIntObj -> assertThat(bigIntObj.getValue().value()).isEqualTo(BigInteger.valueOf(123)));
+                bigIntObject -> assertThat(bigIntObject.getValue().value()).isEqualTo(BigInteger.valueOf(123)));
     }
 }

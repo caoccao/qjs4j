@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm.codegen;
 
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
@@ -67,26 +68,28 @@ public abstract class CompiledLoop {
      * Generate the code of a plan. It is never worth an error: a host may not be able to define classes or may have no
      * room for them, and a script can be near the end of its stack. The steps of the plan do the same.
      *
-     * @param vm
+     * @param virtualMachine
      *            the VM that runs the plan. It generates no more code if the host has turned out not to support it.
+     * @param samples
+     *            what the registers of the plan hold now, as far as it is known
      * @param integers
      *            whether to expect an integer in a variable that the loop only assigns integers to
      * @return null when the plan has to do without generated code
      */
-    public static CompiledLoop of(ValueLoop plan, VirtualMachine vm, boolean integers) {
+    public static CompiledLoop of(ValueLoop plan, VirtualMachine virtualMachine, JSValue[] samples, boolean integers) {
         CompiledLoop loop;
         try {
             JavaStack.reserve();
-            loop = LoopCompiler.compile(plan, integers);
+            loop = LoopCompiler.compile(plan, samples, integers);
         } catch (IllegalAccessException | Error e) {
             // Tests have to notice a mistake in the compiler and code that the JVM rejects.
             assert !(e instanceof AssertionError || e instanceof ClassFormatError || e instanceof VerifyError) : e;
             if (!(e instanceof StackOverflowError)) {
-                vm.loopCompilationThreshold = Long.MAX_VALUE;
+                virtualMachine.loopCompilationThreshold = Long.MAX_VALUE;
             }
             return null;
         }
-        if (loop != null && vm.loopCompilationThreshold == 0) {
+        if (loop != null && virtualMachine.loopCompilationThreshold == 0) {
             // The host wants all iterations to run there from the start.
             loop.calls = C2_CALLS;
         }

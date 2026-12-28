@@ -87,11 +87,11 @@ public final class JSSymbolObject extends JSPrimitiveObject<JSSymbol> {
     @Override
     public String toString() {
         // Symbol objects toString() returns "Symbol(description)"
-        String desc = value.getDescription();
-        if (desc == null) {
+        String description = value.getDescription();
+        if (description == null) {
             return "Symbol()";
         }
-        return "Symbol(" + desc + ")";
+        return "Symbol(" + description + ")";
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

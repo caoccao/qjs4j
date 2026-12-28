@@ -52,21 +52,21 @@ final class ArrayCopy {
         return PropertyOperations.setOrThrow(context, result, JSPropertyKey.LENGTH, JSNumber.of(count)) ? result : null;
     }
 
-    private static JSValue copySpliced(JSContext context, JSObject obj, JSValue[] args, long length, long start,
-            long deleteCount, long newLen) {
+    private static JSValue copySpliced(JSContext context, JSObject object, JSValue[] args, long length, long start,
+            long deleteCount, long newLength) {
 
-        // Step 12: If newLen > 2^53 - 1, throw a TypeError exception.
-        if (newLen > NumberPrototype.MAX_SAFE_INTEGER) {
+        // Step 12: If newLength > 2^53 - 1, throw a TypeError exception.
+        if (newLength > NumberPrototype.MAX_SAFE_INTEGER) {
             return context.throwTypeError("Invalid array length");
         }
 
         // An array longer than any array that can be created is a RangeError, as in ArrayCreate step 1.
-        if (newLen > MAX_COPY_LENGTH) {
+        if (newLength > MAX_COPY_LENGTH) {
             return context.throwRangeError("Invalid array length");
         }
 
-        CopyResult result = new CopyResult(context, newLen);
-        if (!result.copy(context, obj, 0, start, 1)) {
+        CopyResult result = new CopyResult(context, newLength);
+        if (!result.copy(context, object, 0, start, 1)) {
             return context.getPendingException();
         }
         for (int i = 2; i < args.length; i++) {
@@ -74,7 +74,7 @@ final class ArrayCopy {
             result.append(args[i]);
         }
         long suffix = start + deleteCount;
-        return result.copy(context, obj, suffix, length - suffix, 1)
+        return result.copy(context, object, suffix, length - suffix, 1)
                 ? result.finish(context)
                 : context.getPendingException();
     }
@@ -83,8 +83,8 @@ final class ArrayCopy {
      * Array.prototype.slice([begin[, end]]) Returns a shallow copy of a portion of an array.
      */
     static JSValue slice(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "slice");
-        long length = ArrayPrototype.checkedLength(context, obj);
+        JSObject object = ArrayPrototype.requireArrayLike(context, thisArg, "slice");
+        long length = ArrayPrototype.checkedLength(context, object);
         if (length < 0) {
             return context.getPendingException();
         }
@@ -94,7 +94,7 @@ final class ArrayCopy {
             return context.getPendingException();
         }
 
-        JSObject result = copySpeciesRange(context, obj, range.start(), range.count());
+        JSObject result = copySpeciesRange(context, object, range.start(), range.count());
         return result != null
                 ? result
                 : context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
@@ -109,8 +109,8 @@ final class ArrayCopy {
     }
 
     static JSValue spliceElements(JSContext context, JSValue thisArg, JSValue[] args, boolean copy) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, copy ? "toSpliced" : "splice");
-        long length = ArrayPrototype.checkedLength(context, obj);
+        JSObject object = ArrayPrototype.requireArrayLike(context, thisArg, copy ? "toSpliced" : "splice");
+        long length = ArrayPrototype.checkedLength(context, object);
         if (length < 0) {
             return context.getPendingException();
         }
@@ -125,10 +125,11 @@ final class ArrayCopy {
         }
 
         long insertCount = Math.max(0, args.length - 2);
-        long newLen = length - deleteCount + insertCount;
+        long newLength = length - deleteCount + insertCount;
         return copy
-                ? copySpliced(context, obj, args, length, start, deleteCount, newLen)
-                : ArrayMutation.spliceInPlace(context, obj, args, length, start, deleteCount, insertCount, newLen);
+                ? copySpliced(context, object, args, length, start, deleteCount, newLength)
+                : ArrayMutation.spliceInPlace(context, object, args, length, start, deleteCount, insertCount,
+                        newLength);
     }
 
     /**
@@ -136,8 +137,8 @@ final class ArrayCopy {
      * version of reverse).
      */
     static JSValue toReversed(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "toReversed");
-        long length = ArrayPrototype.checkedLength(context, obj);
+        JSObject object = ArrayPrototype.requireArrayLike(context, thisArg, "toReversed");
+        long length = ArrayPrototype.checkedLength(context, object);
         if (length < 0) {
             return context.getPendingException();
         }
@@ -148,7 +149,7 @@ final class ArrayCopy {
         }
 
         CopyResult result = new CopyResult(context, length);
-        return result.copy(context, obj, length - 1, length, -1)
+        return result.copy(context, object, length - 1, length, -1)
                 ? result.finish(context)
                 : context.getPendingException();
     }
@@ -158,8 +159,8 @@ final class ArrayCopy {
      * replaced (immutable version of arr[index] = value).
      */
     static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, "with");
-        long length = ArrayPrototype.checkedLength(context, obj);
+        JSObject object = ArrayPrototype.requireArrayLike(context, thisArg, "with");
+        long length = ArrayPrototype.checkedLength(context, object);
         if (length < 0) {
             return context.getPendingException();
         }
@@ -180,12 +181,12 @@ final class ArrayCopy {
         }
 
         CopyResult result = new CopyResult(context, length);
-        if (!result.copy(context, obj, 0, index, 1)) {
+        if (!result.copy(context, object, 0, index, 1)) {
             return context.getPendingException();
         }
         context.checkExecutionInterrupt();
         result.append(JSValue.argumentOrUndefined(args, 1));
-        return result.copy(context, obj, index + 1, length - index - 1, 1)
+        return result.copy(context, object, index + 1, length - index - 1, 1)
                 ? result.finish(context)
                 : context.getPendingException();
     }

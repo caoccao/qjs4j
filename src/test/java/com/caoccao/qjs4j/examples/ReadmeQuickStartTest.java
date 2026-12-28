@@ -40,9 +40,9 @@ public class ReadmeQuickStartTest {
             printed.append(result).append('\n'); // 4
 
             // Work with objects
-            JSValue obj = context.eval("({ name: 'qjs4j', version: '1.0' })");
-            if (obj instanceof JSObject jsObj) {
-                JSValue name = jsObj.get("name");
+            JSValue object = context.eval("({ name: 'qjs4j', version: '1.0' })");
+            if (object instanceof JSObject jsObject) {
+                JSValue name = jsObject.get("name");
                 printed.append(name).append('\n'); // qjs4j
             }
 

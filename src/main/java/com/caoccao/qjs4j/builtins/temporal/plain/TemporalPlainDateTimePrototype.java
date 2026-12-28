@@ -205,8 +205,9 @@ public final class TemporalPlainDateTimePrototype {
     }
 
     public static JSValue withCalendar(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RECEIVER.withCalendar(context, thisArg, args, (ctx, plainDateTime, calendarId) -> JSTemporalPlainDateTime
-                .create(ctx, plainDateTime.getIsoDateTime(), calendarId));
+        return RECEIVER.withCalendar(context, thisArg, args,
+                (childContext, plainDateTime, calendarId) -> JSTemporalPlainDateTime.create(childContext,
+                        plainDateTime.getIsoDateTime(), calendarId));
     }
 
     private static JSValue withFields(JSContext context, JSTemporalPlainDateTime plainDateTime, JSObject source,

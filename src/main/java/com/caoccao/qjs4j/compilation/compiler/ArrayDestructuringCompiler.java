@@ -26,15 +26,15 @@ final class ArrayDestructuringCompiler {
     private ArrayDestructuringCompiler() {
     }
 
-    static void compile(CompilerContext ctx, ArrayExpression expression) {
-        compile(ctx, expression.getElements(), true);
+    static void compile(CompilerContext compilerContext, ArrayExpression expression) {
+        compile(compilerContext, expression.getElements(), true);
     }
 
-    static void compile(CompilerContext ctx, ArrayPattern pattern) {
-        compile(ctx, pattern.getElements(), false);
+    static void compile(CompilerContext compilerContext, ArrayPattern pattern) {
+        compile(compilerContext, pattern.getElements(), false);
     }
 
-    private static void compile(CompilerContext ctx, List<? extends Pattern> elements, boolean assignment) {
+    private static void compile(CompilerContext compilerContext, List<? extends Pattern> elements, boolean assignment) {
         int restIndex = 0;
         while (restIndex < elements.size()) {
             Pattern element = elements.get(restIndex);
@@ -44,34 +44,37 @@ final class ArrayDestructuringCompiler {
             restIndex++;
         }
         boolean hasRest = restIndex < elements.size();
-        IteratorCompiler.startArrayDestructuring(ctx);
+        IteratorCompiler.startArrayDestructuring(compilerContext);
         for (int i = 0; i < restIndex; i++) {
             Pattern element = elements.get(i);
             // Resolve an assignment target before stepping the iterator.
-            int depth = assignment ? ExpressionDestructuringAssignmentCompiler.prepare(ctx, (Expression) element) : 0;
-            IteratorCompiler.emitNextDestructuringValue(ctx, depth);
+            int depth = assignment
+                    ? ExpressionDestructuringAssignmentCompiler.prepare(compilerContext, (Expression) element)
+                    : 0;
+            IteratorCompiler.emitNextDestructuringValue(compilerContext, depth);
             if (element == null) {
-                ctx.emitter.emitOpcode(Opcode.DROP);
+                compilerContext.emitter.emitOpcode(Opcode.DROP);
             } else if (assignment) {
-                ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(ctx, (Expression) element, depth);
+                ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(compilerContext, (Expression) element,
+                        depth);
             } else {
-                ctx.compilePattern(element);
+                compilerContext.compilePattern(element);
             }
         }
         if (!hasRest) {
             // Closing the record of an iterator that is done only removes it.
-            ctx.emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
+            compilerContext.emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
         } else if (assignment) {
             Expression target = ((SpreadElement) elements.get(restIndex)).getArgument();
-            int depth = ExpressionDestructuringAssignmentCompiler.prepare(ctx, target);
-            IteratorCompiler.emitIteratorRestArray(ctx, depth);
+            int depth = ExpressionDestructuringAssignmentCompiler.prepare(compilerContext, target);
+            IteratorCompiler.emitIteratorRestArray(compilerContext, depth);
             // A throwing assignment must see the exhausted iterator already removed.
-            emitDropIteratorStatePreservingTopValues(ctx, depth + 1);
-            ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(ctx, target, depth);
+            emitDropIteratorStatePreservingTopValues(compilerContext, depth + 1);
+            ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(compilerContext, target, depth);
         } else {
-            IteratorCompiler.emitIteratorRestArray(ctx, 0);
-            ctx.compilePattern(((RestElement) elements.get(restIndex)).getArgument());
-            ctx.emitter.emitDrops(3);
+            IteratorCompiler.emitIteratorRestArray(compilerContext, 0);
+            compilerContext.compilePattern(((RestElement) elements.get(restIndex)).getArgument());
+            compilerContext.emitter.emitDrops(3);
         }
     }
 

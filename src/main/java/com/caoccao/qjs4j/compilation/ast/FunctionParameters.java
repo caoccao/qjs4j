@@ -21,15 +21,15 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 /**
- * Holds function parameters: regular params, default values, and optional rest parameter.
+ * Holds function parameters: regular parameters, default values, and optional rest parameter.
  */
-public record FunctionParams(List<Pattern> params, List<Expression> defaults, RestParameter restParameter) {
+public record FunctionParameters(List<Pattern> parameters, List<Expression> defaults, RestParameter restParameter) {
     public int computeDefinedArgCount() {
         if (defaults == null) {
-            return params.size();
+            return parameters.size();
         }
         int count = 0;
-        for (int i = 0; i < params.size(); i++) {
+        for (int i = 0; i < parameters.size(); i++) {
             if (i < defaults.size() && defaults.get(i) != null) {
                 break;
             }
@@ -43,15 +43,15 @@ public record FunctionParams(List<Pattern> params, List<Expression> defaults, Re
             return true;
         }
         if (defaults != null) {
-            for (Expression d : defaults) {
-                if (d != null) {
+            for (Expression defaultValue : defaults) {
+                if (defaultValue != null) {
                     return true;
                 }
             }
         }
-        if (params != null) {
-            for (Pattern param : params) {
-                if (!(param instanceof Identifier)) {
+        if (parameters != null) {
+            for (Pattern parameter : parameters) {
+                if (!(parameter instanceof Identifier)) {
                     return true;
                 }
             }
@@ -60,8 +60,8 @@ public record FunctionParams(List<Pattern> params, List<Expression> defaults, Re
     }
 
     public boolean bindsName(String name) {
-        for (Pattern param : params) {
-            if (param.getBoundNames().contains(name)) {
+        for (Pattern parameter : parameters) {
+            if (parameter.getBoundNames().contains(name)) {
                 return true;
             }
         }
@@ -70,8 +70,8 @@ public record FunctionParams(List<Pattern> params, List<Expression> defaults, Re
 
     /** Whether a pattern, a default value or the rest parameter has what the query asks for. */
     public boolean contains(Predicate<ASTNode> query) {
-        for (Pattern param : params) {
-            if (query.test(param)) {
+        for (Pattern parameter : parameters) {
+            if (query.test(parameter)) {
                 return true;
             }
         }
@@ -87,8 +87,8 @@ public record FunctionParams(List<Pattern> params, List<Expression> defaults, Re
 
     /** Visit bound names in source order, including destructuring and rest parameters. */
     public void forEachBoundName(Consumer<String> visitor) {
-        for (Pattern param : params) {
-            param.getBoundNames().forEach(visitor);
+        for (Pattern parameter : parameters) {
+            parameter.getBoundNames().forEach(visitor);
         }
         if (restParameter != null) {
             restParameter.getArgument().getBoundNames().forEach(visitor);

@@ -35,6 +35,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 public class IndexedPredicateTest extends BaseJavetTest {
     @Test
     public void testBatchGuardsAndIntrinsicInterrupt() {
+        disableGeneratedCode();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((items, ctor, n) => {
                   let hits = 0;
@@ -49,38 +50,38 @@ public class IndexedPredicateTest extends BaseJavetTest {
         assertThat(plan).isInstanceOf(NumericLoop.ComparisonStore.class);
         assertThat(plan.handlerCost).isEqualTo(2);
         int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-            frame.activate(vm, null, 0, 0, false);
+            frame.activate(virtualMachine, null, 0, 0, false);
             frame.locals[3] = JSNumber.of(0);
             frame.locals[4] = JSNumber.of(0);
-            vm.interruptCounter = 2 * interval;
+            virtualMachine.interruptCounter = 2 * interval;
             assertThat(plan.execute(frame, 0)).isZero();
-            vm.interruptCounter++;
+            virtualMachine.interruptCounter++;
             assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
             assertThat(plan.execute(frame, 0)).isEqualTo(interval);
-            assertThat(vm.interruptCounter).isOne();
+            assertThat(virtualMachine.interruptCounter).isOne();
             assertNumberValue(frame.locals[3], interval / 2);
             assertNumberValue(frame.locals[4], interval);
 
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
             context.getRuntime().clearInterrupt();
-            assertThat(vm.interruptCounter).isEqualTo(9998);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(9998);
 
             items.set(2, context.eval("new Proxy({}, {getPrototypeOf() { throw Error('trap'); }})"));
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
             assertNumberValue(frame.locals[3], interval / 2);
             assertNumberValue(frame.locals[4], interval);
             assertThat(context.hasPendingException()).isFalse();
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -160,9 +161,9 @@ public class IndexedPredicateTest extends BaseJavetTest {
                 })
                 """);
         JSArray items = (JSArray) context.eval("[0, 2]");
-        JSNumber n = JSNumber.of(160000);
-        assertNumberValue(equality.call(context, JSUndefined.INSTANCE, items, n), 80000);
-        assertNumberValue(comparison.call(context, JSUndefined.INSTANCE, items, JSNumber.of(1), n), -80000);
+        JSNumber number = JSNumber.of(160000);
+        assertNumberValue(equality.call(context, JSUndefined.INSTANCE, items, number), 80000);
+        assertNumberValue(comparison.call(context, JSUndefined.INSTANCE, items, JSNumber.of(1), number), -80000);
         for (JSBytecodeFunction loop : new JSBytecodeFunction[]{equality, comparison}) {
             NumericLoop plan = plan(loop);
             assertThat(plan).isInstanceOf(NumericLoop.ComparisonStore.class);
@@ -188,14 +189,14 @@ public class IndexedPredicateTest extends BaseJavetTest {
     private static NumericLoop plan(JSBytecodeFunction loop) {
         Bytecode code = loop.getBytecode();
         for (int pc = 0; pc < code.getLength();) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            if (op == Opcode.GOTO) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            if (opcode == Opcode.GOTO) {
                 int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
                 FunctionCaches caches = loop.getTemplate().getCaches();
                 caches.sampleLoop(header, pc);
                 return caches.sampleLoop(header, pc);
             }
-            pc += op.getSize();
+            pc += opcode.getSize();
         }
         throw new AssertionError("Missing loop back edge");
     }

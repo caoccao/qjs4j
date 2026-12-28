@@ -51,7 +51,7 @@ public final class AsyncIteratorLoop {
         } else {
             JSPromise processing = callback.iterate(object.get(JSPropertyKey.VALUE));
             if (processed == null) {
-                processed = new JSNativeFunction(context, "onProcessed", 1, (ctx, self, values) -> {
+                processed = new JSNativeFunction(context, "onProcessed", 1, (context, self, values) -> {
                     advance();
                     return JSUndefined.INSTANCE;
                 });
@@ -73,7 +73,7 @@ public final class AsyncIteratorLoop {
             completion.reject(reason);
         } else {
             // Either close outcome preserves the original next() rejection.
-            JSNativeCallback rejectOriginal = (ctx, self, ignored) -> {
+            JSNativeCallback rejectOriginal = (context, self, ignored) -> {
                 completion.reject(reason);
                 return JSUndefined.INSTANCE;
             };

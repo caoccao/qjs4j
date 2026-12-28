@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 public class DefaultParameterTest extends BaseJavetTest {
 
     @Test
-    public void testArrowBothParamsDefault() {
+    public void testArrowBothParametersDefault() {
         assertIntegerWithJavet("var f = (x = 10, y = 20) => x + y; f();");
     }
 
@@ -133,14 +133,14 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testDefaultParamArgumentsLengthWithValue() {
+    public void testDefaultParameterArgumentsLengthWithValue() {
         assertIntegerWithJavet("""
                 function f(x = 42) { return arguments.length; }
                 f(10);""");
     }
 
     @Test
-    public void testDefaultParamDoesNotAffectArgumentsLength() {
+    public void testDefaultParameterDoesNotAffectArgumentsLength() {
         assertIntegerWithJavet("""
                 function f(x = 42) { return arguments.length; }
                 f();""");
@@ -238,7 +238,7 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testFunctionDeclarationDefaultReferencesEarlierParam() {
+    public void testFunctionDeclarationDefaultReferencesEarlierParameter() {
         assertIntegerWithJavet("function f(x, y = x * 2) { return y; } f(5);");
     }
 
@@ -308,7 +308,7 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testMethodDefaultParam() {
+    public void testMethodDefaultParameter() {
         assertIntegerWithJavet("""
                 var obj = {
                     add(x, y = 10) { return x + y; }
@@ -317,7 +317,7 @@ public class DefaultParameterTest extends BaseJavetTest {
     }
 
     @Test
-    public void testMethodDefaultParamNotUsed() {
+    public void testMethodDefaultParameterNotUsed() {
         assertIntegerWithJavet("""
                 var obj = {
                     add(x, y = 10) { return x + y; }

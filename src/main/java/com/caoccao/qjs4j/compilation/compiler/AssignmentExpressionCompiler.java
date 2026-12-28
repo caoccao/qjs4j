@@ -28,14 +28,14 @@ final class AssignmentExpressionCompiler {
     private AssignmentExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, AssignmentExpression assignExpr) {
+    static void compile(CompilerContext compilerContext, AssignmentExpression assignmentExpression) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        Expression left = assignExpr.getLeft();
-        AssignmentOperator operator = assignExpr.getOperator();
+        Expression left = assignmentExpression.getLeft();
+        AssignmentOperator operator = assignmentExpression.getOperator();
 
         if (operator == AssignmentOperator.LOGICAL_AND_ASSIGN || operator == AssignmentOperator.LOGICAL_OR_ASSIGN
                 || operator == AssignmentOperator.NULLISH_ASSIGN) {
-            compileLogicalAssignment(compilerContext, assignExpr);
+            compileLogicalAssignment(compilerContext, assignmentExpression);
             return;
         }
 
@@ -44,42 +44,44 @@ final class AssignmentExpressionCompiler {
             emitter.emitOpcode(Opcode.DROP);
             emitter.emitThrowError("Invalid left-hand side in assignment", BytecodeOperands.THROW_ERROR_REFERENCE);
             // It never runs, but it can have early errors.
-            compilerContext.compileExpression(assignExpr.getRight());
+            compilerContext.compileExpression(assignmentExpression.getRight());
             return;
         }
 
         if (left instanceof Identifier identifier) {
-            compileIdentifierAssignmentExpression(compilerContext, assignExpr, identifier, true);
+            compileIdentifierAssignmentExpression(compilerContext, assignmentExpression, identifier, true);
             return;
         }
 
         if (left instanceof MemberExpression member) {
-            compileMemberAssignment(compilerContext, member, operator, assignExpr.getRight());
+            compileMemberAssignment(compilerContext, member, operator, assignmentExpression.getRight());
             return;
         }
-        if (left instanceof ArrayExpression arrayExpr) {
-            compilerContext.callSiteNames.compileIterable(compilerContext, assignExpr.getRight(),
+        if (left instanceof ArrayExpression arrayExpression) {
+            compilerContext.callSiteNames.compileIterable(compilerContext, assignmentExpression.getRight(),
                     CallSiteNames.Role.ITERATION);
             emitter.emitOpcode(Opcode.DUP);
             compilerContext.arrayPatternSite = compilerContext.callSiteNames.describeAssignedArray(compilerContext,
-                    assignExpr);
-            ArrayDestructuringCompiler.compile(compilerContext, arrayExpr);
-        } else if (left instanceof ObjectExpression objExpr) {
-            compilerContext.compileExpression(assignExpr.getRight());
+                    assignmentExpression);
+            ArrayDestructuringCompiler.compile(compilerContext, arrayExpression);
+        } else if (left instanceof ObjectExpression objectExpression) {
+            compilerContext.compileExpression(assignmentExpression.getRight());
             emitter.emitOpcode(Opcode.DUP);
             compilerContext.objectPatternSource = new CallSiteNames.PatternSource(
-                    CallPrinter.print(assignExpr.getRight()), null, false);
-            ObjectDestructuringCompiler.compile(compilerContext, objExpr);
+                    CallPrinter.print(assignmentExpression.getRight()), null, false);
+            ObjectDestructuringCompiler.compile(compilerContext, objectExpression);
         }
     }
 
     /** Evaluate what is assigned. Stack: -> value, or, for a compound assignment, old value -> value */
-    private static void compileAssignmentValue(CompilerContext compilerContext, AssignmentExpression assignExpr) {
-        AssignmentOperator operator = assignExpr.getOperator();
+    private static void compileAssignmentValue(CompilerContext compilerContext,
+            AssignmentExpression assignmentExpression) {
+        AssignmentOperator operator = assignmentExpression.getOperator();
         if (operator == AssignmentOperator.ASSIGN) {
-            ExpressionCompiler.compileInitializer(compilerContext, assignExpr.getNamingTarget(), assignExpr.getRight());
+            ExpressionCompiler.compileInitializer(compilerContext, assignmentExpression.getNamingTarget(),
+                    assignmentExpression.getRight());
         } else {
-            compilerContext.compileExpression(assignExpr.getRight());
+            compilerContext.compileExpression(assignmentExpression.getRight());
             emitCompoundOperator(compilerContext, operator);
         }
     }
@@ -98,15 +100,16 @@ final class AssignmentExpressionCompiler {
      * <p>
      * Stack: (empty) -> value if keepValue, otherwise (empty)
      */
-    private static void compileDirectBindingAssignment(CompilerContext compilerContext, AssignmentExpression assignExpr,
-            String name, CaptureResolver.CaptureSource slot, boolean keepValue) {
+    private static void compileDirectBindingAssignment(CompilerContext compilerContext,
+            AssignmentExpression assignmentExpression, String name, CaptureResolver.CaptureSource slot,
+            boolean keepValue) {
         // A local whose name no lexical binding of this function has is a var or a parameter, which has no temporal
         // dead zone: as a read of it is, the assignment is unchecked. A captured binding is always checked.
         boolean checked = !slot.isLocal() || compilerContext.tdzLocals.contains(name);
-        if (assignExpr.getOperator() != AssignmentOperator.ASSIGN) {
+        if (assignmentExpression.getOperator() != AssignmentOperator.ASSIGN) {
             slot.emitRead(compilerContext.emitter, checked);
         }
-        compileAssignmentValue(compilerContext, assignExpr);
+        compileAssignmentValue(compilerContext, assignmentExpression);
         slot.emitCheckedStore(compilerContext.emitter, keepValue, checked);
     }
 
@@ -119,29 +122,29 @@ final class AssignmentExpressionCompiler {
      * @return true when compiled; false when the assignment is of another kind, for the caller to compile it and drop
      *         its value
      */
-    static boolean compileForEffect(CompilerContext compilerContext, AssignmentExpression assignExpr) {
-        AssignmentOperator operator = assignExpr.getOperator();
+    static boolean compileForEffect(CompilerContext compilerContext, AssignmentExpression assignmentExpression) {
+        AssignmentOperator operator = assignmentExpression.getOperator();
         if (operator == AssignmentOperator.LOGICAL_AND_ASSIGN || operator == AssignmentOperator.LOGICAL_OR_ASSIGN
                 || operator == AssignmentOperator.NULLISH_ASSIGN
-                || !(assignExpr.getLeft() instanceof Identifier identifier)) {
+                || !(assignmentExpression.getLeft() instanceof Identifier identifier)) {
             return false;
         }
-        compileIdentifierAssignmentExpression(compilerContext, assignExpr, identifier, false);
+        compileIdentifierAssignmentExpression(compilerContext, assignmentExpression, identifier, false);
         return true;
     }
 
     private static void compileIdentifierAssignmentExpression(CompilerContext compilerContext,
-            AssignmentExpression assignExpr, Identifier identifier, boolean keepValue) {
+            AssignmentExpression assignmentExpression, Identifier identifier, boolean keepValue) {
         BytecodeEmitter emitter = compilerContext.emitter;
         String name = identifier.getName();
-        AssignmentOperator operator = assignExpr.getOperator();
+        AssignmentOperator operator = assignmentExpression.getOperator();
         WithReference reference = WithReference.find(compilerContext, name);
         if (reference != null) {
             reference.emit();
             if (operator != AssignmentOperator.ASSIGN) {
                 reference.emitRead();
             }
-            compileAssignmentValue(compilerContext, assignExpr);
+            compileAssignmentValue(compilerContext, assignmentExpression);
             reference.emitWrite(keepValue);
             return;
         }
@@ -150,7 +153,7 @@ final class AssignmentExpressionCompiler {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, false);
             }
-            compileAssignmentValue(compilerContext, assignExpr);
+            compileAssignmentValue(compilerContext, assignmentExpression);
             emitFunctionNameStore(compilerContext, slot, name, keepValue);
             return;
         }
@@ -158,12 +161,12 @@ final class AssignmentExpressionCompiler {
             if (operator != AssignmentOperator.ASSIGN) {
                 slot.emitRead(emitter, true);
             }
-            compileAssignmentValue(compilerContext, assignExpr);
+            compileAssignmentValue(compilerContext, assignmentExpression);
             slot.emitConstError(emitter, name);
             return;
         }
         if (slot != null && !compilerContext.mayContainDirectEval) {
-            compileDirectBindingAssignment(compilerContext, assignExpr, name, slot, keepValue);
+            compileDirectBindingAssignment(compilerContext, assignmentExpression, name, slot, keepValue);
             return;
         }
 
@@ -172,7 +175,7 @@ final class AssignmentExpressionCompiler {
             emitter.emitOpcode(Opcode.GET_REF_VALUE);
         }
 
-        compileAssignmentValue(compilerContext, assignExpr);
+        compileAssignmentValue(compilerContext, assignmentExpression);
         // QuickJS folds INSERT3, PUT_REF_VALUE, DROP into PUT_REF_VALUE when the result is unused.
         if (keepValue) {
             emitter.emitOpcode(Opcode.INSERT3);
@@ -180,10 +183,11 @@ final class AssignmentExpressionCompiler {
         emitter.emitOpcode(Opcode.PUT_REF_VALUE);
     }
 
-    private static void compileLogicalAssignment(CompilerContext compilerContext, AssignmentExpression assignExpr) {
+    private static void compileLogicalAssignment(CompilerContext compilerContext,
+            AssignmentExpression assignmentExpression) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        Expression left = assignExpr.getLeft();
-        AssignmentOperator operator = assignExpr.getOperator();
+        Expression left = assignmentExpression.getLeft();
+        AssignmentOperator operator = assignmentExpression.getOperator();
         boolean privateMemberAssignment = false;
         WithReference reference = left instanceof Identifier id
                 ? WithReference.find(compilerContext, id.getName())
@@ -203,7 +207,7 @@ final class AssignmentExpressionCompiler {
             privateMemberAssignment = !member.getObject().isSuperIdentifier() && !member.isComputed()
                     && member.getProperty() instanceof PrivateIdentifier;
         } else {
-            throw new JSCompilerException("Invalid left-hand side in assignment", assignExpr);
+            throw new JSCompilerException("Invalid left-hand side in assignment", assignmentExpression);
         }
 
         emitter.emitOpcode(Opcode.DUP);
@@ -219,7 +223,8 @@ final class AssignmentExpressionCompiler {
         }
 
         emitter.emitOpcode(Opcode.DROP);
-        ExpressionCompiler.compileInitializer(compilerContext, assignExpr.getNamingTarget(), assignExpr.getRight());
+        ExpressionCompiler.compileInitializer(compilerContext, assignmentExpression.getNamingTarget(),
+                assignmentExpression.getRight());
 
         if (depthLvalue == 1) {
             emitter.emitOpcode(Opcode.SWAP);
@@ -243,15 +248,15 @@ final class AssignmentExpressionCompiler {
             } else {
                 slot.emitCheckedStore(emitter, true, compilerContext.tdzLocals.contains(name));
             }
-        } else if (left instanceof MemberExpression memberExpr) {
-            if (memberExpr.getObject().isSuperIdentifier()) {
+        } else if (left instanceof MemberExpression memberExpression) {
+            if (memberExpression.getObject().isSuperIdentifier()) {
                 emitter.emitOpcode(Opcode.PUT_SUPER_VALUE);
-            } else if (memberExpr.isComputed()) {
+            } else if (memberExpression.isComputed()) {
                 emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
             } else if (privateMemberAssignment) {
                 emitter.emitOpcode(Opcode.PUT_PRIVATE_FIELD);
-            } else if (memberExpr.getProperty() instanceof Identifier propId) {
-                emitter.emitOpcodeAtom(Opcode.PUT_FIELD, propId.getName());
+            } else if (memberExpression.getProperty() instanceof Identifier propertyId) {
+                emitter.emitOpcodeAtom(Opcode.PUT_FIELD, propertyId.getName());
             }
         }
 

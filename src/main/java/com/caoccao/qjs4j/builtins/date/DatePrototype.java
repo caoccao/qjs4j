@@ -261,8 +261,8 @@ public final class DatePrototype {
         int result = JSDate.getDateFields(date.getTimeValue(), fields, isLocal, firstField == FIELD_YEAR);
         int initialResult = result;
 
-        int n = Math.min(args.length, endField - firstField);
-        for (int i = 0; i < n; i++) {
+        int count = Math.min(args.length, endField - firstField);
+        for (int i = 0; i < count; i++) {
             JSNumber number = toDateNumber(context, args[i]);
             if (number == null) {
                 return context.getPendingException();
@@ -396,7 +396,7 @@ public final class DatePrototype {
     }
 
     public static JSValue symbolToPrimitive(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSObject obj)) {
+        if (!(thisArg instanceof JSObject object)) {
             return BuiltinErrors.incompatibleReceiver(context, "Date.prototype [ @@toPrimitive ]", thisArg);
         }
 
@@ -407,8 +407,8 @@ public final class DatePrototype {
             return context.throwTypeError("Invalid hint: " + JSCall.describeValue(hintArg));
         }
         return switch (hintString.value()) {
-            case "number" -> JSTypeConversions.ordinaryToPrimitive(context, obj, false);
-            case "string", "default" -> JSTypeConversions.ordinaryToPrimitive(context, obj, true);
+            case "number" -> JSTypeConversions.ordinaryToPrimitive(context, object, false);
+            case "string", "default" -> JSTypeConversions.ordinaryToPrimitive(context, object, true);
             default -> context.throwTypeError("Invalid hint: " + hintString.value());
         };
     }
@@ -432,13 +432,13 @@ public final class DatePrototype {
     public static JSValue toJSON(JSContext context, JSValue thisArg, JSValue[] args) {
         // ES2024 21.4.4.37 Date.prototype.toJSON(key)
         // Step 1: Let O be ? ToObject(this value).
-        JSObject obj = JSTypeConversions.toObject(context, thisArg);
-        if (obj == null) {
+        JSObject object = JSTypeConversions.toObject(context, thisArg);
+        if (object == null) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
 
         // Step 2: Let tv be ? ToPrimitive(O, number).
-        JSValue primitive = JSTypeConversions.toPrimitive(context, obj, JSTypeConversions.PreferredType.NUMBER);
+        JSValue primitive = JSTypeConversions.toPrimitive(context, object, JSTypeConversions.PreferredType.NUMBER);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
@@ -449,12 +449,12 @@ public final class DatePrototype {
         }
 
         // Step 4: Return ? Invoke(O, "toISOString").
-        JSValue method = obj.get(JSPropertyKey.TO_ISO_STRING);
+        JSValue method = object.get(JSPropertyKey.TO_ISO_STRING);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
         return JSTypeChecking.isCallable(method)
-                ? JSCall.call(context, method, obj)
+                ? JSCall.call(context, method, object)
                 : context.throwTypeError("toISOString is not a function");
     }
 
@@ -532,8 +532,8 @@ public final class DatePrototype {
         }
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return getDateField(context, receiver, field, local, false);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return getDateField(context, thisArg, field, local, false);
         }
 
         @Override

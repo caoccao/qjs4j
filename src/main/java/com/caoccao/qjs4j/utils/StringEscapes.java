@@ -25,15 +25,15 @@ public final class StringEscapes {
     }
 
     /** Single-character escapes and identity escapes. */
-    public static char character(char ch) {
-        return switch (ch) {
+    public static char character(char character) {
+        return switch (character) {
             case 'b' -> '\b';
             case 'f' -> '\f';
             case 'n' -> '\n';
             case 'r' -> '\r';
             case 't' -> '\t';
             case 'v' -> '\u000b';
-            default -> ch;
+            default -> character;
         };
     }
 
@@ -48,16 +48,16 @@ public final class StringEscapes {
         int next = 0;
         while (true) {
             next = text.indexOf('\\', next) + 1;
-            char ch = next < text.length() ? text.charAt(next) : '0';
+            char character = next < text.length() ? text.charAt(next) : '0';
             next++;
-            if (ch == 'x' && AsciiHex.read(text, next, 2) < 0) {
+            if (character == 'x' && AsciiHex.read(text, next, 2) < 0) {
                 return INVALID_HEXADECIMAL_ESCAPE;
-            } else if (ch == 'u' && unicode(text, next) == null) {
+            } else if (character == 'u' && unicode(text, next) == null) {
                 return describeInvalidUnicode(text, next);
-            } else if (ch == '8' || ch == '9') {
+            } else if (character == '8' || character == '9') {
                 return "\\8 and \\9 are not allowed in template strings.";
-            } else if (ch >= '1' && ch <= '7'
-                    || ch == '0' && (next >= text.length() || Ascii.isDigit(text.charAt(next)))) {
+            } else if (character >= '1' && character <= '7'
+                    || character == '0' && (next >= text.length() || Ascii.isDigit(text.charAt(next)))) {
                 return "Octal escape sequences are not allowed in template strings.";
             }
         }
@@ -99,8 +99,8 @@ public final class StringEscapes {
             if (next == text.length()) {
                 return null;
             }
-            char ch = text.charAt(next++);
-            switch (ch) {
+            char character = text.charAt(next++);
+            switch (character) {
                 case 'x' -> {
                     int value = AsciiHex.read(text, next, 2);
                     if (value < 0) {
@@ -132,10 +132,10 @@ public final class StringEscapes {
                     // Line continuations contribute no character.
                 }
                 default -> {
-                    if (ch >= '1' && ch <= '9') {
+                    if (character >= '1' && character <= '9') {
                         return null;
                     }
-                    result.append(character(ch));
+                    result.append(character(character));
                 }
             }
             start = next;
@@ -152,11 +152,11 @@ public final class StringEscapes {
         }
         int value = 0;
         for (int i = start + 1; i < text.length(); i++) {
-            char ch = text.charAt(i);
-            if (ch == '}') {
+            char character = text.charAt(i);
+            if (character == '}') {
                 return i == start + 1 ? null : new UnicodeEscape(value, i + 1);
             }
-            int digit = AsciiHex.value(ch);
+            int digit = AsciiHex.value(character);
             if (digit < 0) {
                 return null;
             }

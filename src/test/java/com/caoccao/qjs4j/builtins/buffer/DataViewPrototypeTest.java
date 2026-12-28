@@ -161,7 +161,7 @@ public class DataViewPrototypeTest extends BaseJavetTest {
         assertThat(callBuiltin(DataViewPrototype::setFloat16, dataView, 0, 1.5, JSBoolean.TRUE))
                 .isEqualTo(JSUndefined.INSTANCE);
         assertThat(callBuiltin(DataViewPrototype::getFloat16, dataView, 0, JSBoolean.TRUE)).isInstanceOfSatisfying(
-                JSNumber.class, jsNum -> assertThat(jsNum.value()).isCloseTo(1.5, Offset.offset(0.001)));
+                JSNumber.class, jsNumber -> assertThat(jsNumber.value()).isCloseTo(1.5, Offset.offset(0.001)));
 
         assertThat(callBuiltin(DataViewPrototype::setUint16, dataView, 2, 65535, JSBoolean.TRUE))
                 .isEqualTo(JSUndefined.INSTANCE);

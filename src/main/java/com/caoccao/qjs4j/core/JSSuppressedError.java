@@ -55,7 +55,7 @@ public final class JSSuppressedError extends JSError {
     public static JSValue create(JSContext context, JSValue... args) {
         // SuppressedError(error, suppressed, message)
         // Step 3: If message is not undefined, convert to string and create "message" property
-        String messageStr = readMessage(context, args, 2);
+        String messageString = readMessage(context, args, 2);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -65,8 +65,8 @@ public final class JSSuppressedError extends JSError {
 
         // Per spec: property creation order is message, error, suppressed
         // Step 3b: CreateNonEnumerableDataPropertyOrThrow(O, "message", messageString)
-        if (messageStr != null) {
-            jsSuppressedError.defineProperty(JSPropertyKey.MESSAGE, new JSString(messageStr),
+        if (messageString != null) {
+            jsSuppressedError.defineProperty(JSPropertyKey.MESSAGE, new JSString(messageString),
                     JSPropertyDescriptor.DataState.ConfigurableWritable);
         }
 

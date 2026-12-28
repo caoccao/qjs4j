@@ -147,8 +147,8 @@ public class GeneratorLoopTest extends BaseJavetTest {
                 """);
         JSBytecodeFunction function = (JSBytecodeFunction) context
                 .eval("(function* (n) { for (let i = 0; i < n; i++) yield i; })");
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             // Exercise the batch path after the consumer has decoded the loop.
             JSValue warm = function.call(context, JSUndefined.INSTANCE, JSNumber.of(262144));
@@ -156,7 +156,7 @@ public class GeneratorLoopTest extends BaseJavetTest {
             int steps = 4 * Interpreter.BACKWARD_JUMPS_PER_POLL;
             JSGeneratorState state = new JSGeneratorState(function, JSUndefined.INSTANCE,
                     new JSValue[]{JSNumber.of(steps + 5)});
-            vm.executeGenerator(state);
+            virtualMachine.executeGenerator(state);
             JSGenerator generator = new JSGenerator(context, state);
             generator.setPrototype((JSObject) function.get(JSPropertyKey.PROTOTYPE));
             assertThat(generator.step()).isEqualTo(JSNumber.of(0));
@@ -164,16 +164,16 @@ public class GeneratorLoopTest extends BaseJavetTest {
             int entry = 1 + (function.getBytecode().getLength() - pc) / Interpreter.CODE_BYTES_PER_COUNT;
             YieldResult first = state.getLastYieldResult();
             generator.set(JSPropertyKey.SYMBOL_ITERATOR,
-                    new JSNativeFunction(context, "values", 0, (ctx, self, args) -> {
+                    new JSNativeFunction(context, "values", 0, (context, self, args) -> {
                         // Each step owes FOR_OF_NEXT, generator entry, YIELD and the consumer's back edge.
-                        vm.interruptCounter = steps * (entry + 3);
-                        ctx.getRuntime().requestInterrupt();
+                        virtualMachine.interruptCounter = steps * (entry + 3);
+                        context.getRuntime().requestInterrupt();
                         return generator;
                     }));
             assertThatThrownBy(() -> sum.call(context, JSUndefined.INSTANCE, generator))
                     .isInstanceOf(JSTerminationException.class);
             context.getRuntime().clearInterrupt();
-            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
             assertThat(state.getSuspendedProgramCounter()).isEqualTo(pc);
             assertThat(state.getLastYieldResult().value()).isEqualTo(JSNumber.of(steps));
             assertThat(first.value()).isEqualTo(JSNumber.of(0));
@@ -182,7 +182,7 @@ public class GeneratorLoopTest extends BaseJavetTest {
             assertThat(generator.returnMethod(JSNumber.of(42)).get("value")).isEqualTo(JSNumber.of(42));
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -209,26 +209,26 @@ public class GeneratorLoopTest extends BaseJavetTest {
     public void testInterruptAtEntryAndYield() {
         JSBytecodeFunction function = (JSBytecodeFunction) context
                 .eval("(function* (n) { for (let i = 0; i < n; i++) yield i; })");
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             for (int handler = 0; handler <= 1; handler++) {
                 JSGeneratorState state = new JSGeneratorState(function, JSUndefined.INSTANCE,
                         new JSValue[]{JSNumber.of(10)});
-                vm.executeGenerator(state);
+                virtualMachine.executeGenerator(state);
                 JSGenerator generator = new JSGenerator(context, state);
                 assertThat(generator.step()).isEqualTo(JSNumber.of(0));
                 int pc = state.getSuspendedProgramCounter();
                 int entry = 1 + (function.getBytecode().getLength() - pc) / Interpreter.CODE_BYTES_PER_COUNT;
                 YieldResult first = state.getLastYieldResult();
-                vm.interruptCounter = entry + 2;
+                virtualMachine.interruptCounter = entry + 2;
                 assertThat(generator.step()).isEqualTo(JSNumber.of(1));
-                assertThat(vm.interruptCounter).isEqualTo(1);
+                assertThat(virtualMachine.interruptCounter).isEqualTo(1);
                 assertThat(state.getSuspendedProgramCounter()).isEqualTo(pc);
                 assertThat(state.getLastYieldResult().value()).isEqualTo(JSNumber.of(1));
                 assertThat(first.value()).isEqualTo(JSNumber.of(0));
                 assertThat(state.hasPendingResumeRecord()).isFalse();
-                vm.interruptCounter = entry + handler;
+                virtualMachine.interruptCounter = entry + handler;
                 context.getRuntime().requestInterrupt();
                 try {
                     assertThatThrownBy(generator::step).isInstanceOf(JSTerminationException.class)
@@ -236,12 +236,12 @@ public class GeneratorLoopTest extends BaseJavetTest {
                 } finally {
                     context.getRuntime().clearInterrupt();
                 }
-                assertThat(vm.getCurrentFrame()).isNull();
-                assertThat(vm.valueStack.getStackTop()).isZero();
+                assertThat(virtualMachine.getCurrentFrame()).isNull();
+                assertThat(virtualMachine.valueStack.getStackTop()).isZero();
                 assertThat(context.eval("1 + 2")).isEqualTo(JSNumber.of(3));
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -291,28 +291,28 @@ public class GeneratorLoopTest extends BaseJavetTest {
     public void testStackSpaceAndFallbackLeaveLocalsIntact() {
         JSBytecodeFunction function = (JSBytecodeFunction) context
                 .eval("(function* (n) { for (let i = 0; i < n; i++) yield i; })");
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         JSGeneratorState state = new JSGeneratorState(function, JSUndefined.INSTANCE, new JSValue[]{JSNumber.of(3)});
-        vm.executeGenerator(state);
+        virtualMachine.executeGenerator(state);
         JSGenerator generator = new JSGenerator(context, state);
         assertThat(generator.step()).isEqualTo(JSNumber.of(0));
-        int saved = vm.interruptCounter;
-        int base = vm.valueStack.stackTop;
+        int saved = virtualMachine.interruptCounter;
+        int base = virtualMachine.valueStack.stackTop;
         try {
-            vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+            virtualMachine.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
             StackFrame frame = state.getSuspendedFrame();
             int resume = state.getSuspendedProgramCounter();
-            vm.valueStack.stackTop = vm.valueStack.stack.length - 1;
-            assertThat(vm.interpreter.tryYieldLoop(frame, resume)).isNull();
-            assertThat(vm.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
-            vm.valueStack.stackTop = base;
-            assertThat(vm.interpreter.tryYieldLoop(frame, resume)).isEqualTo(JSNumber.of(1));
+            virtualMachine.valueStack.stackTop = virtualMachine.valueStack.stack.length - 1;
+            assertThat(virtualMachine.interpreter.tryYieldLoop(frame, resume)).isNull();
+            assertThat(virtualMachine.interruptCounter).isEqualTo(VirtualMachine.INTERRUPT_CHECK_INTERVAL);
+            virtualMachine.valueStack.stackTop = base;
+            assertThat(virtualMachine.interpreter.tryYieldLoop(frame, resume)).isEqualTo(JSNumber.of(1));
             assertThat(generator.step()).isEqualTo(JSNumber.of(2));
-            assertThat(vm.interpreter.tryYieldLoop(frame, resume)).isNull();
+            assertThat(virtualMachine.interpreter.tryYieldLoop(frame, resume)).isNull();
             assertThat(generator.next(JSUndefined.INSTANCE).get("done")).isEqualTo(JSBoolean.TRUE);
         } finally {
-            vm.valueStack.stackTop = base;
-            vm.interruptCounter = saved;
+            virtualMachine.valueStack.stackTop = base;
+            virtualMachine.interruptCounter = saved;
         }
     }
 }

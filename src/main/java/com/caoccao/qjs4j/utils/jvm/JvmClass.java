@@ -130,7 +130,7 @@ public final class JvmClass {
         Integer field = objects.get(object);
         if (field == null) {
             field = addConstantField("c" + data.size(), type);
-            readData().op(JvmCode.DUP).push(data.size()).op(JvmCode.AALOAD).cast(type).putStatic(field);
+            readData().emit(JvmCode.DUP).push(data.size()).emit(JvmCode.AALOAD).cast(type).putStatic(field);
             data.add(object);
             objects.put(object, field);
         }
@@ -161,11 +161,11 @@ public final class JvmClass {
      *            the superclass, which has a constructor without parameters that this class can call
      */
     public <T> T define(MethodHandles.Lookup lookup, Class<T> type) throws IllegalAccessException {
-        readData().push(0).newInstance().op(JvmCode.AASTORE).op(JvmCode.RETURN);
+        readData().push(0).newInstance().emit(JvmCode.AASTORE).emit(JvmCode.RETURN);
         addMethod(ACC_STATIC, "<clinit>", "()V", initializer);
         JvmCode constructor = new JvmCode(this);
         constructor.load(superclass, constructor.addLocal(superclass)).invoke(Member.constructor(superclass))
-                .op(JvmCode.RETURN);
+                .emit(JvmCode.RETURN);
         addMethod(0, "<init>", "()V", constructor);
         Object[] data = this.data.toArray();
         lookup.defineHiddenClassWithClassData(toByteArray(), data, true);

@@ -87,4 +87,23 @@ public class LargeDurationTest extends BaseJavetTest {
                           try { return String(duration.round({ largestUnit: 'day', smallestUnit, roundingMode })); } catch (error) { return String(error); }
                         }))).join('\\n');""");
     }
+
+    @Test
+    public void testStringsWithLargeNumbers() {
+        assertErrorWithJavet("Temporal.Duration.from('PT9223372036854775807S')",
+                "Temporal.Duration.from('PT9223372036854775808S')", "Temporal.Duration.from('-P9223372036854775808D')",
+                "Temporal.Duration.from('PT9223372036854775808.5S')",
+                "Temporal.Duration.from('PT18446744073709551616H')", "Temporal.Duration.from('P9223372036854775808W')",
+                "Temporal.Duration.from('P4294967296Y')",
+                "Temporal.Duration.from('PT99999999999999999999999999999999999999M')");
+        // V8 reads this number of seconds as -1.
+        assertEvalText("""
+                (() => {
+                  try {
+                    return Temporal.Duration.from("PT18446744073709551615S");
+                  } catch (error) {
+                    return error;
+                  }
+                })()""", "RangeError: Temporal error: Duration was not valid.");
+    }
 }

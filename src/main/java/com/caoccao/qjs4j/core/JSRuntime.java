@@ -26,14 +26,31 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * Represents a JavaScript runtime environment. Based on QuickJS JSRuntime structure.
  * <p>
- * The runtime is the top-level container that manages: - Multiple execution contexts (JSContext) - Shared atom table
- * for string interning - JVM garbage collection hints - Job queue for promises and microtasks - Runtime-wide limits and
- * configuration
- * <p>
- * A single runtime can have multiple contexts that share: - Atom table (interned strings) - JVM garbage collection
- * hints - Job queue
- * <p>
- * But contexts have separate: - Global objects - Module caches - Stack traces
+ * The runtime creates contexts and holds what they share: the registry of {@code Symbol.for}, the options and limits,
+ * the agents and waits of {@code Atomics}, and a queue of host jobs. Unlike in QuickJS, there is no table of atoms;
+ * strings and property keys are ordinary Java objects. Each context has a global object, a cache of modules, a call
+ * stack and a queue of microtasks of its own.
+ * <h2>Jobs</h2> There are two kinds of queues, and draining one of them leaves the other alone.
+ * <ul>
+ * <li>The reactions of promises and {@code queueMicrotask} go to the queue of their context.
+ * {@link JSContext#eval(String)} drains it before it returns, {@link JSContext#processMicrotasks()} at any other
+ * time.</li>
+ * <li>Jobs of the host, which only {@link #enqueueJob(Job)} adds, go to the queue of the runtime. {@link #runJobs()}
+ * drains it.</li>
+ * </ul>
+ * So a host that settles a promise outside of an evaluation has to run the reactions itself:
+ *
+ * <pre>{@code
+ * try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+ *     JSPromise promise = context.createJSPromise();
+ *     context.getGlobalObject().set("answer", promise);
+ *     context.eval("answer.then((value) => { globalThis.result = value; });");
+ *     promise.fulfill(JSNumber.of(42));
+ *     context.processMicrotasks();
+ *     context.eval("result"); // 42
+ * }
+ * }</pre>
+ *
  * <h2>Threading</h2> <strong>A {@link JSContext} is confined to one thread.</strong> {@code JSContext},
  * {@code JSObject}, {@code JSArray}, {@code VirtualMachine} and {@code JSShape} have no synchronisation at all, and
  * {@code JSShape} in particular carries a mutable single-entry lookup memo that concurrent readers would tear.
@@ -464,7 +481,8 @@ public final class JSRuntime implements AutoCloseable {
     }
 
     /**
-     * A job to be executed in the job queue. Used for promises, queueMicrotask, and other async operations.
+     * A job of the host for {@link JSRuntime#enqueueJob(Job)}. The reactions of promises and {@code queueMicrotask} are
+     * microtasks of a context instead.
      */
     @FunctionalInterface
     public interface Job {

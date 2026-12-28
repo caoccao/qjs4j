@@ -55,33 +55,33 @@ public final class ObjectConstructor {
             }
 
             // Step 4b: Let from be ToObject(nextSource)
-            JSObject sourceObj = JSTypeConversions.toObject(context, source);
-            if (sourceObj == null) {
+            JSObject sourceObject = JSTypeConversions.toObject(context, source);
+            if (sourceObject == null) {
                 continue;
             }
 
             // Step 4b.ii: Let keys be from.[[OwnPropertyKeys]]()
-            List<JSPropertyKey> keys = sourceObj.getOwnPropertyKeys();
+            List<JSPropertyKey> keys = sourceObject.getOwnPropertyKeys();
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             for (JSPropertyKey key : keys) {
                 // Step 4c.i / 4c.iii: enumerable own property? Only that bit is needed.
-                if (!sourceObj.isOwnPropertyEnumerable(key)) {
+                if (!sourceObject.isOwnPropertyEnumerable(key)) {
                     if (context.hasPendingException()) {
                         return JSUndefined.INSTANCE;
                     }
                     continue;
                 }
 
-                // Step 4c.iii.1: Let propValue be Get(from, nextKey)
-                JSValue propValue = sourceObj.get(key);
+                // Step 4c.iii.1: Let propertyValue be Get(from, nextKey)
+                JSValue propertyValue = sourceObject.get(key);
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
 
-                // Step 4c.iii.3: Perform ? Set(to, nextKey, propValue, true)
-                if (!PropertyOperations.setOrThrow(context, target, key, propValue)) {
+                // Step 4c.iii.3: Perform ? Set(to, nextKey, propertyValue, true)
+                if (!PropertyOperations.setOrThrow(context, target, key, propertyValue)) {
                     return JSUndefined.INSTANCE;
                 }
             }
@@ -119,20 +119,20 @@ public final class ObjectConstructor {
         JSObject global = context.getGlobalObject();
 
         // Wrap primitive values in their respective object wrappers
-        if (value instanceof JSNumber num) {
-            JSNumberObject jsNumberObject = new JSNumberObject(context, num);
+        if (value instanceof JSNumber number) {
+            JSNumberObject jsNumberObject = new JSNumberObject(context, number);
             context.transferPrototype(jsNumberObject, JSNumberObject.NAME);
             return jsNumberObject;
         }
 
-        if (value instanceof JSString str) {
-            JSStringObject jsStringObject = new JSStringObject(context, str);
+        if (value instanceof JSString string) {
+            JSStringObject jsStringObject = new JSStringObject(context, string);
             context.transferPrototype(jsStringObject, JSString.NAME);
             return jsStringObject;
         }
 
-        if (value instanceof JSBoolean bool) {
-            JSBooleanObject jsBooleanObject = new JSBooleanObject(context, bool);
+        if (value instanceof JSBoolean booleanValue) {
+            JSBooleanObject jsBooleanObject = new JSBooleanObject(context, booleanValue);
             context.transferPrototype(jsBooleanObject, JSBoolean.NAME);
             return jsBooleanObject;
         }
@@ -161,32 +161,32 @@ public final class ObjectConstructor {
             return context.throwTypeError("Object prototype may only be an Object or null: undefined");
         }
         JSValue firstArg = args[0];
-        JSObject proto = null;
+        JSObject prototype = null;
         if (!firstArg.isNull()) {
             if (firstArg instanceof JSObject jsObject) {
-                proto = jsObject;
+                prototype = jsObject;
             } else {
                 return context.throwTypeError(
                         "Object prototype may only be an Object or null: " + JSCall.describeValue(firstArg));
             }
         }
         // Create new object
-        JSObject newObj = new JSObject(context);
-        newObj.setPrototype(proto);
+        JSObject newObject = new JSObject(context);
+        newObject.setPrototype(prototype);
         // null prototype is allowed - object stays with null prototype
 
         // Handle propertiesObject parameter (args[1]) if present
         // ES2024 19.1.2.2 step 3: ObjectDefineProperties(obj, Properties)
         if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
-            JSObject propsObj = JSTypeConversions.toObject(context, args[1]);
-            if (propsObj == null) {
+            JSObject propertiesObject = JSTypeConversions.toObject(context, args[1]);
+            if (propertiesObject == null) {
                 return context.throwTypeError("Cannot convert undefined or null to object");
             }
 
-            return defineProperties(context, newObj, propsObj);
+            return defineProperties(context, newObject, propertiesObject);
         }
 
-        return newObj;
+        return newObject;
     }
 
     /**
@@ -238,26 +238,26 @@ public final class ObjectConstructor {
      * object, returning the object.
      */
     public static JSValue defineProperties(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject obj)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject object)) {
             return context.throwTypeError("Object.defineProperties called on non-object");
         }
 
         // Step 2: Let props be ? ToObject(Properties)
-        JSValue propsArg = JSValue.argumentOrUndefined(args, 1);
-        if (propsArg.isNullOrUndefined()) {
+        JSValue propertiesArg = JSValue.argumentOrUndefined(args, 1);
+        if (propertiesArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
-        JSObject props;
-        if (propsArg instanceof JSObject propsObj) {
-            props = propsObj;
+        JSObject properties;
+        if (propertiesArg instanceof JSObject propertiesObject) {
+            properties = propertiesObject;
         } else {
-            props = JSTypeConversions.toObject(context, propsArg);
-            if (props == null) {
+            properties = JSTypeConversions.toObject(context, propertiesArg);
+            if (properties == null) {
                 return context.throwTypeError("Cannot convert to object");
             }
         }
 
-        return defineProperties(context, obj, props);
+        return defineProperties(context, object, properties);
     }
 
     /**
@@ -270,23 +270,23 @@ public final class ObjectConstructor {
 
     private static JSValue enumerableOwnProperties(JSContext context, JSValue[] args, EnumerableKind kind) {
         JSValue target = JSValue.argumentOrUndefined(args, 0);
-        JSObject obj = objectArgument(context, target);
-        if (obj == null) {
+        JSObject object = objectArgument(context, target);
+        if (object == null) {
             return objectArgumentError(context, target);
         }
 
-        boolean ordinaryObject = obj.getClass() == JSObject.class;
+        boolean ordinaryObject = object.getClass() == JSObject.class;
         JSValue[] fastResult = null;
         if (kind == EnumerableKind.VALUE) {
-            fastResult = obj.enumerableStringPropertyValuesFastPath();
+            fastResult = object.enumerableStringPropertyValuesFastPath();
         } else if (kind == EnumerableKind.KEY && ordinaryObject) {
-            fastResult = obj.enumerableStringKeyValuesFastPath();
+            fastResult = object.enumerableStringKeyValuesFastPath();
         }
         if (fastResult != null) {
             return context.createJSArray(fastResult, ordinaryObject);
         }
 
-        List<JSPropertyKey> propertyKeys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> propertyKeys = object.getOwnPropertyKeys();
         boolean pairs = kind == EnumerableKind.ENTRY;
         if (!pairs && context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -297,12 +297,12 @@ public final class ObjectConstructor {
             if (key.isSymbol()) {
                 continue;
             }
-            boolean enumerable = obj.isOwnPropertyEnumerable(key);
+            boolean enumerable = object.isOwnPropertyEnumerable(key);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
             if (enumerable) {
-                JSValue value = kind == EnumerableKind.KEY ? new JSString(key.toPropertyString()) : obj.get(key);
+                JSValue value = kind == EnumerableKind.KEY ? new JSString(key.toPropertyString()) : object.get(key);
                 if (context.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
@@ -372,7 +372,7 @@ public final class ObjectConstructor {
      * Object.getPrototypeOf(obj) ES2020 19.1.2.9 Returns the prototype of the specified object.
      */
     public static JSValue getPrototypeOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return withObjectArgument(context, args, (ctx, object, arguments) -> prototypeOf(object));
+        return withObjectArgument(context, args, (childContext, object, arguments) -> prototypeOf(object));
     }
 
     /**
@@ -399,7 +399,7 @@ public final class ObjectConstructor {
         return withObjectArgument(context, args, ObjectConstructor::hasOwnKey);
     }
 
-    private static JSValue hasOwnKey(JSContext context, JSObject obj, JSValue[] args) {
+    private static JSValue hasOwnKey(JSContext context, JSObject object, JSValue[] args) {
         // Step 2: Let P be ? ToPropertyKey(property) - supports symbols
         JSPropertyKey key = JSPropertyKey.fromValue(context, JSTypeConversions.toPrimitiveNatively(context,
                 JSValue.argumentOrUndefined(args, 1), JSTypeConversions.PreferredType.STRING));
@@ -407,14 +407,14 @@ public final class ObjectConstructor {
             return JSUndefined.INSTANCE;
         }
 
-        return JSBoolean.valueOf(obj.hasOwnProperty(key));
+        return JSBoolean.valueOf(object.hasOwnProperty(key));
     }
 
     /**
      * Object.hasOwnProperty(obj, prop) This is actually Object.prototype.hasOwnProperty, but we implement it here.
      */
     public static JSValue hasOwnProperty(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSObject obj)) {
+        if (!(thisArg instanceof JSObject object)) {
             return context.throwTypeError("hasOwnProperty called on non-object");
         }
 
@@ -422,10 +422,10 @@ public final class ObjectConstructor {
             return JSBoolean.FALSE;
         }
 
-        JSString propName = JSTypeConversions.toString(context, args[0]);
-        JSPropertyKey key = JSPropertyKey.fromString(propName.value());
+        JSString propertyName = JSTypeConversions.toString(context, args[0]);
+        JSPropertyKey key = JSPropertyKey.fromString(propertyName.value());
 
-        return JSBoolean.valueOf(obj.hasOwnProperty(key));
+        return JSBoolean.valueOf(object.hasOwnProperty(key));
     }
 
     /**
@@ -445,11 +445,11 @@ public final class ObjectConstructor {
         JSValue arg = JSValue.argumentOrUndefined(args, 0);
 
         // Non-objects are not extensible
-        if (!(arg instanceof JSObject obj)) {
+        if (!(arg instanceof JSObject object)) {
             return JSBoolean.FALSE;
         }
 
-        return JSBoolean.valueOf(obj.isExtensible());
+        return JSBoolean.valueOf(object.isExtensible());
     }
 
     /**
@@ -487,29 +487,29 @@ public final class ObjectConstructor {
                 : JSUndefined.INSTANCE;
     }
 
-    private static JSValue ownDescriptor(JSContext context, JSObject obj, JSValue[] args) {
+    private static JSValue ownDescriptor(JSContext context, JSObject object, JSValue[] args) {
         JSValue propertyArg = JSValue.argumentOrUndefined(args, 1);
         JSPropertyKey key = JSPropertyKey.fromValue(context, propertyArg);
-        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
 
-        if (desc == null) {
+        if (descriptor == null) {
             return JSUndefined.INSTANCE;
         }
 
-        return desc.toDescriptorObject(context);
+        return descriptor.toDescriptorObject(context);
     }
 
-    private static JSValue ownDescriptors(JSContext context, JSObject obj, JSValue[] args) {
+    private static JSValue ownDescriptors(JSContext context, JSObject object, JSValue[] args) {
         JSObject result = context.createJSObject();
-        List<JSPropertyKey> keys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> keys = object.getOwnPropertyKeys();
 
         for (JSPropertyKey key : keys) {
-            JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            if (desc != null) {
-                result.set(key, desc.toDescriptorObject(context));
+            if (descriptor != null) {
+                result.createDataProperty(key, descriptor.toDescriptorObject(context));
             }
         }
 
@@ -518,13 +518,13 @@ public final class ObjectConstructor {
 
     private static JSValue ownPropertyKeys(JSContext context, JSValue[] args, boolean symbols) {
         JSValue target = JSValue.argumentOrUndefined(args, 0);
-        JSObject obj = objectArgument(context, target);
-        if (obj == null) {
+        JSObject object = objectArgument(context, target);
+        if (object == null) {
             return objectArgumentError(context, target);
         }
 
         JSArray result = context.createJSArray();
-        List<JSPropertyKey> keys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> keys = object.getOwnPropertyKeys();
         for (JSPropertyKey key : keys) {
             if (key.isSymbol() == symbols) {
                 result.push(symbols ? key.asSymbol() : new JSString(key.toPropertyString()));
@@ -540,8 +540,8 @@ public final class ObjectConstructor {
         return ObjectIntegrity.PREVENT_EXTENSIONS.apply(context, args);
     }
 
-    static JSValue prototypeOf(JSObject obj) {
-        JSObject prototype = obj.getPrototype();
+    static JSValue prototypeOf(JSObject object) {
+        JSObject prototype = object.getPrototype();
         return prototype != null ? prototype : JSNull.INSTANCE;
     }
 
@@ -553,20 +553,20 @@ public final class ObjectConstructor {
         return ObjectIntegrity.SEAL.apply(context, args);
     }
 
-    static JSValue setPrototype(JSContext context, JSObject obj, JSObject proto, JSValue successValue) {
+    static JSValue setPrototype(JSContext context, JSObject object, JSObject prototype, JSValue successValue) {
         // Proxies have their own setPrototype logic with trap handling
-        if (obj instanceof JSProxy) {
-            obj.setPrototype(proto);
+        if (object instanceof JSProxy) {
+            object.setPrototype(prototype);
             return successValue;
         }
 
         // Following QuickJS: Object.setPrototypeOf uses throw_flag=TRUE
-        JSObject.SetPrototypeResult result = obj.setPrototypeChecked(proto);
+        JSObject.SetPrototypeResult result = object.setPrototypeChecked(prototype);
         if (result != JSObject.SetPrototypeResult.SUCCESS) {
-            return context.throwTypeError(obj == context.getObjectPrototype()
+            return context.throwTypeError(object == context.getObjectPrototype()
                     ? "Immutable prototype object 'Object.prototype' cannot have their prototype set"
                     : result == JSObject.SetPrototypeResult.NOT_EXTENSIBLE
-                            ? JSCall.describeValue(obj) + " is not extensible"
+                            ? JSCall.describeValue(object) + " is not extensible"
                             : "Cyclic __proto__ value");
         }
 
@@ -578,32 +578,32 @@ public final class ObjectConstructor {
      */
     public static JSValue setPrototypeOf(JSContext context, JSValue thisArg, JSValue[] args) {
         // ES2024 step 1: RequireObjectCoercible(O) - throw for null/undefined
-        JSValue objValue = JSValue.argumentOrUndefined(args, 0);
-        if (objValue.isNullOrUndefined()) {
+        JSValue objectValue = JSValue.argumentOrUndefined(args, 0);
+        if (objectValue.isNullOrUndefined()) {
             return context.throwTypeError("Object.setPrototypeOf called on null or undefined");
         }
 
-        JSValue protoValue = JSValue.argumentOrUndefined(args, 1);
+        JSValue prototypeValue = JSValue.argumentOrUndefined(args, 1);
         // Step 2: If proto is not Object and not null, throw TypeError
-        if (!(protoValue instanceof JSObject) && !(protoValue instanceof JSNull)) {
+        if (!(prototypeValue instanceof JSObject) && !(prototypeValue instanceof JSNull)) {
             return context.throwTypeError(
-                    "Object prototype may only be an Object or null: " + JSCall.describeValue(protoValue));
+                    "Object prototype may only be an Object or null: " + JSCall.describeValue(prototypeValue));
         }
 
         // Step 3: If O is not Object, return O (primitives)
-        if (!(objValue instanceof JSObject obj)) {
-            return objValue;
+        if (!(objectValue instanceof JSObject object)) {
+            return objectValue;
         }
 
-        return setPrototype(context, obj, protoValue instanceof JSObject prototype ? prototype : null, obj);
+        return setPrototype(context, object, prototypeValue instanceof JSObject prototype ? prototype : null, object);
     }
 
     /**
      * ToPropertyDescriptor(Obj) ES2024 6.2.6.5 / QuickJS js_obj_to_desc Converts a descriptor object to a
      * JSPropertyDescriptor, using HasProperty + Get.
      */
-    static JSPropertyDescriptor toPropertyDescriptor(JSContext context, JSObject descObj) {
-        return JSPropertyDescriptor.readDefinition(context, descObj);
+    static JSPropertyDescriptor toPropertyDescriptor(JSContext context, JSObject descriptorObject) {
+        return JSPropertyDescriptor.readDefinition(context, descriptorObject);
     }
 
     /**

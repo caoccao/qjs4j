@@ -260,7 +260,7 @@ public final class EvalRunner {
         private JSValue evalNewTarget;
         private JSValue evalThisArg;
         private final String filename;
-        private JSBytecodeFunction func;
+        private JSBytecodeFunction function;
         private Set<String> globalEvalFunctionNames;
         private Set<String> globalScriptFunctionNames;
         private final boolean isDirectEval;
@@ -306,7 +306,7 @@ public final class EvalRunner {
         /** Run the compiled body on the virtual machine. */
         private JSValue executeBody() {
             try {
-                return context.getVirtualMachine().execute(func, evalThisArg, JSValue.NO_ARGS, evalNewTarget);
+                return context.getVirtualMachine().execute(function, evalThisArg, JSValue.NO_ARGS, evalNewTarget);
             } finally {
                 context.setGlobalFunctionBindingInitializations(null, false);
             }
@@ -326,7 +326,7 @@ public final class EvalRunner {
             }
             Program.GlobalDeclarations declarations = compiledCode.getDeclarations();
             for (String name : declarations.varDeclarations()) {
-                if (globalLexicalScope.hasLexDeclaration(name) && !blockedAnnexBFunctionNames.contains(name)) {
+                if (globalLexicalScope.hasLexicalDeclaration(name) && !blockedAnnexBFunctionNames.contains(name)) {
                     throw new JSException(
                             context.throwError("SyntaxError", "Identifier '" + name + "' has already been declared"));
                 }
@@ -336,7 +336,7 @@ public final class EvalRunner {
             for (String functionName : functionNames) {
                 GlobalFunctionBindings.checkFunction(global, functionName);
             }
-            GlobalFunctionBindings.checkEvalVars(global, declarations.varDeclarations(), functionNames);
+            GlobalFunctionBindings.checkEvalVariables(global, declarations.varDeclarations(), functionNames);
             for (String name : declarations.varDeclarations()) {
                 if (functionNames.contains(name)) {
                     GlobalFunctionBindings.prepareEvalFunction(global, name);
@@ -366,21 +366,21 @@ public final class EvalRunner {
             // Top-level script: check GlobalDeclarationInstantiation per ES2024 16.1.7
             // Collect new declarations from this script
             Program.GlobalDeclarations globalDeclarations = compiledCode.getDeclarations();
-            Set<String> newConstDecls = globalDeclarations.constDeclarations();
-            Set<String> newVarDecls = globalDeclarations.varDeclarations();
-            Set<String> newLexDecls = globalDeclarations.lexicalDeclarations();
+            Set<String> newConstDeclarations = globalDeclarations.constDeclarations();
+            Set<String> newVarDeclarations = globalDeclarations.varDeclarations();
+            Set<String> newLexicalDeclarations = globalDeclarations.lexicalDeclarations();
             globalScriptFunctionNames = globalDeclarations.functionDeclarations();
 
             // Check: let/const names must not collide with existing lex declarations
             // or restricted global properties (non-configurable or script-level var)
-            for (String name : newLexDecls) {
-                if (globalLexicalScope.hasLexDeclaration(name)) {
+            for (String name : newLexicalDeclarations) {
+                if (globalLexicalScope.hasLexicalDeclaration(name)) {
                     throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
                 }
                 // Check for non-configurable property on global object
                 JSPropertyKey key = JSPropertyKey.fromString(name);
-                JSPropertyDescriptor desc = context.getGlobalObject().getOwnPropertyDescriptor(key);
-                if (desc != null && !desc.isConfigurable()) {
+                JSPropertyDescriptor descriptor = context.getGlobalObject().getOwnPropertyDescriptor(key);
+                if (descriptor != null && !descriptor.isConfigurable()) {
                     throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
                 }
                 // Check against script-level var declarations (these should be
@@ -391,8 +391,8 @@ public final class EvalRunner {
             }
 
             // Check: var/function names must not collide with existing lex declarations
-            for (String name : newVarDecls) {
-                if (globalLexicalScope.hasLexDeclaration(name)) {
+            for (String name : newVarDeclarations) {
+                if (globalLexicalScope.hasLexicalDeclaration(name)) {
                     throw new JSSyntaxErrorException("Identifier '" + name + "' has already been declared");
                 }
             }
@@ -403,7 +403,7 @@ public final class EvalRunner {
             }
 
             // Register new declarations for future collision checks
-            globalLexicalScope.declareScriptGlobals(newConstDecls, newLexDecls, newVarDecls);
+            globalLexicalScope.declareScriptGlobals(newConstDeclarations, newLexicalDeclarations, newVarDeclarations);
 
             // CreateGlobalVarDeclaration: define var bindings as non-configurable
             // properties on the global object (per ES2024 9.1.1.4.17 / QuickJS
@@ -411,7 +411,7 @@ public final class EvalRunner {
             // This must happen BEFORE execution so bindings exist at script start.
             // The function bindings are created here too, as undefined until the script defines them, so the global
             // object's properties come in declaration order.
-            for (String name : newVarDecls) {
+            for (String name : newVarDeclarations) {
                 GlobalFunctionBindings.checkVar(context.getGlobalObject(), name);
                 JSPropertyKey key = JSPropertyKey.fromString(name);
                 JSPropertyDescriptor existing = context.getGlobalObject().getOwnPropertyDescriptor(key);
@@ -428,8 +428,8 @@ public final class EvalRunner {
          */
         private void parseAndCompile() {
             compiledCode = evalCode.compile(blockedAnnexBFunctionNames, variableObjectFunctionNames);
-            func = evalCode.createFunction(compiledCode);
-            func.setDirectEvalCaller(directEvalCallerFrame);
+            function = evalCode.createFunction(compiledCode);
+            function.setDirectEvalCaller(directEvalCallerFrame);
         }
 
         /**
@@ -451,16 +451,16 @@ public final class EvalRunner {
                     evalNewTarget = directEvalCallerFrame.getNewTarget();
                 }
                 if (evalCode.isSuperPropertyAllowed()) {
-                    func.setHomeObject(directEvalCallerFrame.getFunction().getHomeObject());
+                    function.setHomeObject(directEvalCallerFrame.getFunction().getHomeObject());
                 }
                 if (evalCode.isSuperCallAllowed()) {
-                    func.setEvalSuperCallAllowed(true);
+                    function.setEvalSuperCallAllowed(true);
                     // Set up new.target for super() calls: inherit from caller
                     // (including arrows that capture new.target from the constructor)
                     JSFunction callerFunction = directEvalCallerFrame.getFunction();
                     if (JSTypeChecking.isUndefinedOrMissing(evalNewTarget)) {
-                        if (callerFunction instanceof JSBytecodeFunction callerBf && callerBf.isArrow()) {
-                            JSValue capturedNewTarget = callerBf.getCapturedNewTarget();
+                        if (callerFunction instanceof JSBytecodeFunction bytecodeCaller && bytecodeCaller.isArrow()) {
+                            JSValue capturedNewTarget = bytecodeCaller.getCapturedNewTarget();
                             if (capturedNewTarget != null) {
                                 evalNewTarget = capturedNewTarget;
                             }
@@ -470,28 +470,29 @@ public final class EvalRunner {
                         }
                     }
                     // Set capturedNewTarget so arrows created inside eval can inherit it via FCLOSURE
-                    func.setCapturedNewTarget(evalNewTarget);
+                    function.setCapturedNewTarget(evalNewTarget);
                     // Set capturedActiveFunction so SPECIAL_OBJECT 2 returns the constructor
-                    if (callerFunction instanceof JSBytecodeFunction callerBf) {
-                        if (callerBf.isArrow()) {
-                            JSFunction activeFunction = callerBf.getCapturedActiveFunction();
+                    if (callerFunction instanceof JSBytecodeFunction bytecodeCaller) {
+                        if (bytecodeCaller.isArrow()) {
+                            JSFunction activeFunction = bytecodeCaller.getCapturedActiveFunction();
                             if (activeFunction != null) {
-                                func.setCapturedActiveFunction(activeFunction);
+                                function.setCapturedActiveFunction(activeFunction);
                             }
-                        } else if (callerBf.isEvalSuperCallAllowed() && callerBf.getCapturedActiveFunction() != null) {
-                            func.setCapturedActiveFunction(callerBf.getCapturedActiveFunction());
+                        } else if (bytecodeCaller.isEvalSuperCallAllowed()
+                                && bytecodeCaller.getCapturedActiveFunction() != null) {
+                            function.setCapturedActiveFunction(bytecodeCaller.getCapturedActiveFunction());
                         } else {
-                            func.setCapturedActiveFunction(callerFunction);
+                            function.setCapturedActiveFunction(callerFunction);
                         }
                     }
                     // Set capturedDerivedThisRef so INIT_CTOR can find the shared this binding
                     VarRef callerDerivedThisRef = directEvalCallerFrame.getDerivedThisRef();
                     if (callerDerivedThisRef != null) {
-                        func.setCapturedDerivedThisRef(callerDerivedThisRef);
+                        function.setCapturedDerivedThisRef(callerDerivedThisRef);
                     }
                 }
                 if (evalCode.isNewTargetAllowed()) {
-                    func.setNewTargetAllowed(true);
+                    function.setNewTargetAllowed(true);
                 }
             }
         }
@@ -501,13 +502,13 @@ public final class EvalRunner {
          */
         private void prepareFunction() {
             // Initialize the function's prototype chain so it inherits from Function.prototype
-            func.initializePrototypeChain(context);
-            func.setImportMetaFilename(filename);
+            function.initializePrototypeChain(context);
+            function.setImportMetaFilename(filename);
             if (isDirectEval) {
                 // Script-called eval, direct or indirect: its frames read as V8's
                 // `eval (eval at caller (file:line:col), <anonymous>:line:col)`.
-                func.setEvalOrigin(context.describeEvalOrigin());
-                func.setEvalEnvironment(environment);
+                function.setEvalOrigin(context.describeEvalOrigin());
+                function.setEvalEnvironment(environment);
             }
         }
 

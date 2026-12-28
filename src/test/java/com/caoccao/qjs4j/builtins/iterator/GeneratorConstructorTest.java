@@ -63,7 +63,7 @@ public class GeneratorConstructorTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorFunctionsShareSameGFP() {
+    public void testGeneratorFunctionsShareSameGeneratorFunctionPrototype() {
         assertBooleanWithJavet(
                 "var g1 = function*(){}; var g2 = function*(){}; Object.getPrototypeOf(g1) === Object.getPrototypeOf(g2)");
     }
@@ -87,7 +87,7 @@ public class GeneratorConstructorTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorPrototypeConstructorIsGFP() {
+    public void testGeneratorPrototypeConstructorIsGeneratorFunctionPrototype() {
         // Generator.prototype.constructor === GeneratorFunction.prototype
         assertBooleanWithJavet(
                 "var gf = function*(){}; var gfp = Object.getPrototypeOf(gf); var gp = gfp.prototype; gp.constructor === gfp");

@@ -60,9 +60,9 @@ final class IntlDateTimeFormatBuiltins {
         if (hour12 == null) {
             IntlBuiltins.appendMatchingExtension(tag, baseLength, "hc", hourCycle, unicodeExtensions.get("hc"));
         }
-        String nu = unicodeExtensions.get("nu");
+        String requestedNumberingSystem = unicodeExtensions.get("nu");
         IntlBuiltins.appendMatchingExtension(tag, baseLength, "nu", numberingSystem,
-                nu == null ? null : nu.toLowerCase(Locale.ROOT));
+                requestedNumberingSystem == null ? null : requestedNumberingSystem.toLowerCase(Locale.ROOT));
         return tag.length() == baseLength ? base : Locale.forLanguageTag(tag.toString());
     }
 
@@ -244,10 +244,13 @@ final class IntlDateTimeFormatBuiltins {
     }
 
     static JSValue dateTimeFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlDateTimeFormat dateTimeFormat)) {
-            return BuiltinErrors.incompatibleReceiver(context,
-                    thisArg instanceof JSObject ? "UnwrapDateTimeFormat" : "get Intl.DateTimeFormat.prototype.format",
-                    thisArg);
+        if (!(thisArg instanceof JSObject receiver)) {
+            return BuiltinErrors.incompatibleReceiver(context, "get Intl.DateTimeFormat.prototype.format", thisArg);
+        }
+        JSIntlDateTimeFormat dateTimeFormat = IntlLegacyConstructor.unwrap(context, receiver,
+                JSIntlDateTimeFormat.class, "DateTimeFormat");
+        if (dateTimeFormat == null) {
+            return context.getPendingException();
         }
         return dateTimeFormat.getOrCreateBoundFunction(context, 1, IntlDateTimeFormatBuiltins::dateTimeFormatFormat);
     }
@@ -385,8 +388,8 @@ final class IntlDateTimeFormatBuiltins {
 
         // Reject any non-digit, non-colon characters (e.g., '.', ',')
         for (int i = 0; i < offsetPart.length(); i++) {
-            char c = offsetPart.charAt(i);
-            if (c != ':' && (c < '0' || c > '9')) {
+            char character = offsetPart.charAt(i);
+            if (character != ':' && (character < '0' || character > '9')) {
                 return null;
             }
         }
@@ -395,18 +398,18 @@ final class IntlDateTimeFormatBuiltins {
         int minutes;
 
         if (offsetPart.contains(":")) {
-            String[] hm = offsetPart.split(":", -1);
-            if (hm.length != 2) {
+            String[] parts = offsetPart.split(":", -1);
+            if (parts.length != 2) {
                 return null;
             }
             // Both parts must be exactly 2 digits
-            if (hm[0].length() != 2 || hm[1].length() != 2) {
+            if (parts[0].length() != 2 || parts[1].length() != 2) {
                 return null;
             }
-            int hourTens = hm[0].charAt(0) - '0';
-            int hourOnes = hm[0].charAt(1) - '0';
-            int minuteTens = hm[1].charAt(0) - '0';
-            int minuteOnes = hm[1].charAt(1) - '0';
+            int hourTens = parts[0].charAt(0) - '0';
+            int hourOnes = parts[0].charAt(1) - '0';
+            int minuteTens = parts[1].charAt(0) - '0';
+            int minuteOnes = parts[1].charAt(1) - '0';
             if (hourTens < 0 || hourTens > 9 || hourOnes < 0 || hourOnes > 9 || minuteTens < 0 || minuteTens > 9
                     || minuteOnes < 0 || minuteOnes > 9) {
                 return null;
@@ -414,22 +417,23 @@ final class IntlDateTimeFormatBuiltins {
             hours = hourTens * 10 + hourOnes;
             minutes = minuteTens * 10 + minuteOnes;
         } else if (offsetPart.length() == 4) {
-            int h0 = offsetPart.charAt(0) - '0';
-            int h1 = offsetPart.charAt(1) - '0';
-            int m0 = offsetPart.charAt(2) - '0';
-            int m1 = offsetPart.charAt(3) - '0';
-            if (h0 < 0 || h0 > 9 || h1 < 0 || h1 > 9 || m0 < 0 || m0 > 9 || m1 < 0 || m1 > 9) {
+            int hourTens = offsetPart.charAt(0) - '0';
+            int hourOnes = offsetPart.charAt(1) - '0';
+            int minuteTens = offsetPart.charAt(2) - '0';
+            int minuteOnes = offsetPart.charAt(3) - '0';
+            if (hourTens < 0 || hourTens > 9 || hourOnes < 0 || hourOnes > 9 || minuteTens < 0 || minuteTens > 9
+                    || minuteOnes < 0 || minuteOnes > 9) {
                 return null;
             }
-            hours = h0 * 10 + h1;
-            minutes = m0 * 10 + m1;
+            hours = hourTens * 10 + hourOnes;
+            minutes = minuteTens * 10 + minuteOnes;
         } else if (offsetPart.length() == 2) {
-            int h0 = offsetPart.charAt(0) - '0';
-            int h1 = offsetPart.charAt(1) - '0';
-            if (h0 < 0 || h0 > 9 || h1 < 0 || h1 > 9) {
+            int hourTens = offsetPart.charAt(0) - '0';
+            int hourOnes = offsetPart.charAt(1) - '0';
+            if (hourTens < 0 || hourTens > 9 || hourOnes < 0 || hourOnes > 9) {
                 return null;
             }
-            hours = h0 * 10 + h1;
+            hours = hourTens * 10 + hourOnes;
             minutes = 0;
         } else {
             return null;
@@ -527,8 +531,8 @@ final class IntlDateTimeFormatBuiltins {
         }
         // Reject non-ASCII letters
         for (int i = 0; i < timeZone.length(); i++) {
-            char c = timeZone.charAt(i);
-            if (c > 127 && Character.isLetter(c)) {
+            char character = timeZone.charAt(i);
+            if (character > 127 && Character.isLetter(character)) {
                 return null;
             }
         }

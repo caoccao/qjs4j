@@ -16,11 +16,32 @@
 
 package com.caoccao.qjs4j.core;
 
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.SplittableRandom;
+import java.util.stream.DoubleStream;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class JSTypeConversionsTest {
+    /** The low 32 bits of the integer part, however large the number is. */
+    @Test
+    public void testNumberToInt32() {
+        double[] edges = {0, -0.0, 0.5, -0.5, 1, 0x7FFF_FFFF, 0x8000_0000L, 0xFFFF_FFFFL, 0x1p32, 0x1p32 + 1, 0x1p53,
+                0x1p53 + 2, 0x1p62, 0x1p63, Math.nextDown(0x1p63), Math.nextUp(0x1p63), 0x1.8p83, 0x1.fffffffffffffp83,
+                0x1p84, 0x1.fffffffffffffp84, 0x1p85, 1e300, Double.MAX_VALUE, Double.MIN_VALUE};
+        SplittableRandom random = new SplittableRandom(7);
+        DoubleStream numbers = DoubleStream.concat(Arrays.stream(edges),
+                random.doubles(20_000, -1, 1).map(value -> Math.scalb(value, random.nextInt(100))));
+        numbers.flatMap(value -> DoubleStream.of(value, -value, value + 0.5))
+                .forEach(value -> assertThat(JSTypeConversions.toInt32(value)).as(Double.toString(value))
+                        .isEqualTo(new BigDecimal(value).toBigInteger().intValue()));
+        assertThat(JSTypeConversions.toInt32(Double.NaN)).isZero();
+        assertThat(JSTypeConversions.toInt32(Double.POSITIVE_INFINITY)).isZero();
+        assertThat(JSTypeConversions.toInt32(Double.NEGATIVE_INFINITY)).isZero();
+    }
+
     @Test
     public void testRepeatedStringToNumberConversion() {
         JSString source = new JSString("17.0000000000000000000000000000000000000000000000000000001");

@@ -39,8 +39,8 @@ public record BytecodeAnalysis(int varRefOperandLimit, boolean hasDirectEvalCall
         boolean receiver = false;
         int limit = 0;
         for (int pc = 0; pc < instructions.length;) {
-            Opcode op = Opcode.decode(instructions[pc]);
-            int index = switch (op) {
+            Opcode opcode = Opcode.decode(instructions[pc]);
+            int index = switch (opcode) {
                 case EVAL, APPLY_EVAL -> {
                     directEval = true;
                     yield -1;
@@ -60,7 +60,7 @@ public record BytecodeAnalysis(int varRefOperandLimit, boolean hasDirectEvalCall
                 default -> -1;
             };
             limit = Math.max(limit, index + 1);
-            pc += op.getSize();
+            pc += opcode.getSize();
         }
         // A closure's capture of one of this code's closure variables is the variable's index, encoded below zero.
         for (JSValue constant : bytecode.getConstants()) {

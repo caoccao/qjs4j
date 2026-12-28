@@ -50,25 +50,25 @@ public final class TryStatement extends Statement {
 
     public static final class CatchClause extends ASTNode {
         private final BlockStatement body;
-        private final Pattern param;
+        private final Pattern parameter;
 
-        public CatchClause(Pattern param, BlockStatement body) {
-            super(SourceLocation.firstOf(param, body));
-            this.param = param;
+        public CatchClause(Pattern parameter, BlockStatement body) {
+            super(SourceLocation.firstOf(parameter, body));
+            this.parameter = parameter;
             this.body = body;
         }
 
         @Override
         boolean containsSuspension(SyntaxQuery kind) {
-            return kind.in(param) || kind.in(body);
+            return kind.in(parameter) || kind.in(body);
         }
 
         public BlockStatement getBody() {
             return body;
         }
 
-        public Pattern getParam() {
-            return param;
+        public Pattern getParameter() {
+            return parameter;
         }
     }
 

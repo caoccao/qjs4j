@@ -60,10 +60,10 @@ public final class BranchingValueLoop extends ValueLoop {
 
     @Override
     void interpret(Batch batch) {
-        VirtualMachine vm = batch.vm;
+        VirtualMachine virtualMachine = batch.virtualMachine;
         double[] numbers = batch.numbers;
         JSValue[] values = batch.values;
-        JSContext context = vm.context;
+        JSContext context = virtualMachine.context;
         JSNativeCallback.Pure[] targets = new JSNativeCallback.Pure[calls];
         Step[] steps = this.steps;
         int counter = loop.counter();
@@ -72,17 +72,17 @@ public final class BranchingValueLoop extends ValueLoop {
         int limit = batch.limit;
         int count = batch.count;
         int position = 0;
-        int budget = vm.interruptCounter;
+        int budget = virtualMachine.interruptCounter;
         try {
             iteration : while (count < limit && Interpreter.compare(loop.comparison(), index, bound)) {
-                budget = vm.interruptCounter;
+                budget = virtualMachine.interruptCounter;
                 if (counterValue) {
                     values[counter] = JSNumber.of(index);
                 }
                 for (position = 0; position < steps.length; position++) {
                     Step step = steps[position];
                     JSValue result;
-                    switch (step.op()) {
+                    switch (step.opcode()) {
                         case ADD :
                             numbers[step.output()] = numbers[step.left()] + numbers[step.right()];
                             continue;
@@ -224,7 +224,7 @@ public final class BranchingValueLoop extends ValueLoop {
                             }
                             if (step.intrinsic() == null) {
                                 // Only the call of a native function checks for an interrupt in the interpreter.
-                                vm.checkExecutionInterrupt();
+                                virtualMachine.checkExecutionInterrupt();
                             }
                             break;
                         }
@@ -244,7 +244,7 @@ public final class BranchingValueLoop extends ValueLoop {
                             result = OpcodeHandler.typeofString(JSTypeChecking.typeof(values[step.left()]));
                             break;
                         default :
-                            throw new AssertionError(step.op());
+                            throw new AssertionError(step.opcode());
                     }
                     if (result == null) {
                         break iteration;
@@ -265,7 +265,7 @@ public final class BranchingValueLoop extends ValueLoop {
             }
             if (count < limit && Interpreter.compare(loop.comparison(), index, bound)) {
                 // The interpreter repeats this iteration and charges all of it.
-                vm.interruptCounter = budget;
+                virtualMachine.interruptCounter = budget;
             }
         } finally {
             batch.count = count;

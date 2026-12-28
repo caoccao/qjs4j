@@ -46,7 +46,7 @@ public class Test262Executor {
      * The one non-native type a negative test may require.
      */
     private static final String TEST262_ERROR = "Test262Error";
-    private final long asyncTimeoutMs;
+    private final long asyncTimeoutMillis;
     /**
      * The harness's {@code Test262Error.prototype} for the test this thread is executing.
      * <p>
@@ -55,20 +55,20 @@ public class Test262Executor {
      */
     private final ThreadLocal<JSObject> harnessErrorPrototype = new ThreadLocal<>();
     private final HarnessLoader harnessLoader;
-    private final long syncTimeoutMs;
+    private final long syncTimeoutMillis;
 
     public Test262Executor(HarnessLoader harnessLoader) {
         this(harnessLoader, 5000);
     }
 
-    public Test262Executor(HarnessLoader harnessLoader, long asyncTimeoutMs) {
-        this(harnessLoader, asyncTimeoutMs, 60000);
+    public Test262Executor(HarnessLoader harnessLoader, long asyncTimeoutMillis) {
+        this(harnessLoader, asyncTimeoutMillis, 60000);
     }
 
-    public Test262Executor(HarnessLoader harnessLoader, long asyncTimeoutMs, long syncTimeoutMs) {
+    public Test262Executor(HarnessLoader harnessLoader, long asyncTimeoutMillis, long syncTimeoutMillis) {
         this.harnessLoader = harnessLoader;
-        this.asyncTimeoutMs = asyncTimeoutMs;
-        this.syncTimeoutMs = syncTimeoutMs;
+        this.asyncTimeoutMillis = asyncTimeoutMillis;
+        this.syncTimeoutMillis = syncTimeoutMillis;
     }
 
     /**
@@ -131,19 +131,20 @@ public class Test262Executor {
     /**
      * Describe a thrown Java exception for a failure message.
      *
-     * @param e
+     * @param exception
      *            the exception
      * @return a short description
      */
-    private String describeThrown(Exception e) {
-        String constructorName = thrownConstructorName(e);
+    private String describeThrown(Exception exception) {
+        String constructorName = thrownConstructorName(exception);
         if (constructorName != null) {
-            return constructorName + (e.getMessage() != null ? ": " + e.getMessage() : "");
+            return constructorName + (exception.getMessage() != null ? ": " + exception.getMessage() : "");
         }
-        if (e instanceof JSException jsException) {
+        if (exception instanceof JSException jsException) {
             return describeThrownValue(jsException.getErrorValue());
         }
-        return e.getClass().getSimpleName() + (e.getMessage() != null ? ": " + e.getMessage() : "");
+        return exception.getClass().getSimpleName()
+                + (exception.getMessage() != null ? ": " + exception.getMessage() : "");
     }
 
     /**
@@ -213,8 +214,8 @@ public class Test262Executor {
      */
     private TestResult evaluate(JSContext context, JSRuntime runtime, String code, Test262TestCase test) {
         try {
-            if (syncTimeoutMs > 0) {
-                context.getVirtualMachine().setExecutionDeadline(System.currentTimeMillis() + syncTimeoutMs);
+            if (syncTimeoutMillis > 0) {
+                context.getVirtualMachine().setExecutionDeadline(System.currentTimeMillis() + syncTimeoutMillis);
             }
             AsyncCompletion done = test.hasFlag("async") ? new AsyncCompletion(context) : null;
             context.eval(code, test.getPath().toString(), test.getVariant() == Test262TestCase.Variant.MODULE);
@@ -223,7 +224,7 @@ public class Test262Executor {
                     runtime.runJobs();
                 }
             } else {
-                if (!done.await(context, runtime, asyncTimeoutMs)) {
+                if (!done.await(context, runtime, asyncTimeoutMillis)) {
                     return TestResult.timeout(test);
                 }
                 if (done.error != null) {
@@ -365,17 +366,17 @@ public class Test262Executor {
                 "Expected a parse-phase " + negative.getType() + " but the source compiled successfully");
     }
 
-    public long getAsyncTimeoutMs() {
-        return asyncTimeoutMs;
+    public long getAsyncTimeoutMillis() {
+        return asyncTimeoutMillis;
     }
 
-    private TestResult handleException(Exception e, Test262TestCase test) {
+    private TestResult handleException(Exception exception, Test262TestCase test) {
         Test262TestCase.NegativeInfo negative = test.getNegative();
         if (negative == null) {
             // Unexpected error
-            String message = e.getMessage();
+            String message = exception.getMessage();
             if (message == null) {
-                message = e.getClass().getSimpleName();
+                message = exception.getClass().getSimpleName();
             }
             return TestResult.fail(test, "Unexpected error: " + message);
         }
@@ -384,14 +385,14 @@ public class Test262Executor {
             // Reached only when the compile-only stage passed and evaluation then threw, which is
             // exactly the phase mismatch a parse-phase test exists to catch.
             return TestResult.fail(test, "Expected a parse-phase " + negative.getType()
-                    + " but the source compiled and failed later with " + describeThrown(e));
+                    + " but the source compiled and failed later with " + describeThrown(exception));
         }
 
-        String actualType = thrownConstructorName(e);
+        String actualType = thrownConstructorName(exception);
         if (negative.getType().equals(actualType)) {
             return TestResult.pass(test);
         }
-        return TestResult.fail(test, "Expected " + negative.getType() + " but got " + describeThrown(e));
+        return TestResult.fail(test, "Expected " + negative.getType() + " but got " + describeThrown(exception));
     }
 
     /**
@@ -432,9 +433,9 @@ public class Test262Executor {
             realm.set("global", realmGlobal);
             realm.set("globalThis", realmGlobal);
             realm.set("evalScript",
-                    new JSNativeFunction(context, "evalScript", 1, (innerCtx, innerThisArg, innerArgs) -> {
+                    new JSNativeFunction(context, "evalScript", 1, (innerContext, innerThisArg, innerArgs) -> {
                         String script = innerArgs.length > 0
-                                ? JSTypeConversions.toString(innerCtx, innerArgs[0]).value()
+                                ? JSTypeConversions.toString(innerContext, innerArgs[0]).value()
                                 : "";
                         JSValue result = realmContext.eval(script, "<test262-realm-evalScript>", false);
                         synchronized (realmRuntime) {
@@ -644,26 +645,26 @@ public class Test262Executor {
      * message. Everything else must produce a real thrown value whose own constructor is read; no name is inferred from
      * message text, which is what let {@code throw "SyntaxError"} satisfy a typed negative test.
      *
-     * @param e
+     * @param exception
      *            the exception
      * @return the constructor name, or {@code null} when the exception carries no error identity
      */
-    private String thrownConstructorName(Exception e) {
-        if (e instanceof JSException jsException) {
+    private String thrownConstructorName(Exception exception) {
+        if (exception instanceof JSException jsException) {
             return errorConstructorName(jsException.getErrorValue());
         }
-        if (e instanceof JSSyntaxErrorException) {
+        if (exception instanceof JSSyntaxErrorException) {
             return "SyntaxError";
         }
-        if (e instanceof JSCompilerException) {
+        if (exception instanceof JSCompilerException) {
             // Same mapping the engine itself applies: JSContext.eval turns any JSCompilerException
             // into a SyntaxError, so this is what a host would observe from the same source.
             return "SyntaxError";
         }
-        if (e instanceof JSTypeErrorException) {
+        if (exception instanceof JSTypeErrorException) {
             return "TypeError";
         }
-        if (e instanceof JSRangeErrorException) {
+        if (exception instanceof JSRangeErrorException) {
             return "RangeError";
         }
         return null;
@@ -678,8 +679,8 @@ public class Test262Executor {
             context.getGlobalObject().set("$DONE", new JSNativeFunction(context, "$DONE", 1, this::complete));
         }
 
-        boolean await(JSContext context, JSRuntime runtime, long timeoutMs) {
-            long deadline = System.currentTimeMillis() + Math.max(timeoutMs, 1);
+        boolean await(JSContext context, JSRuntime runtime, long timeoutMillis) {
+            long deadline = System.currentTimeMillis() + Math.max(timeoutMillis, 1);
             while (!called && System.currentTimeMillis() <= deadline) {
                 synchronized (runtime) {
                     runtime.runJobs();

@@ -212,6 +212,13 @@ public abstract class BaseTest {
                 new JSRuntimeOptions().setModuleLoader(new JSFileSystemModuleLoader()).setTemporalEnabled(true));
     }
 
+    /** Start over in a runtime whose loops never get generated code, to test the plans that come before it. */
+    protected void disableGeneratedCode() {
+        context.getRuntime().close();
+        context = new JSRuntime(new JSRuntimeOptions().setModuleLoader(new JSFileSystemModuleLoader())
+                .setTemporalEnabled(true).setLoopCompilationThreshold(-1)).createContext();
+    }
+
     protected boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase().contains("win");
     }

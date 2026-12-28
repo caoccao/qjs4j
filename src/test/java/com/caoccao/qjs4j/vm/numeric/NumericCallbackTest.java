@@ -62,10 +62,11 @@ public class NumericCallbackTest extends BaseJavetTest {
     public void testCallbackRecheckedAfterGetter() {
         JSBytecodeFunction predicate = (JSBytecodeFunction) context.eval("v => v > 0");
         context.getGlobalObject().set("predicate", predicate);
-        context.getGlobalObject().set("change", new JSNativeFunction(context, "change", 0, (cx, receiver, args) -> {
-            predicate.setClassConstructor(true);
-            return JSNumber.of(2);
-        }));
+        context.getGlobalObject().set("change",
+                new JSNativeFunction(context, "change", 0, (context, receiver, args) -> {
+                    predicate.setClassConstructor(true);
+                    return JSNumber.of(2);
+                }));
         assertEvalString("""
                 const values = Array(%d + 1).fill(1);
                 Object.defineProperty(values, values.length - 1, {get: change});
@@ -100,8 +101,8 @@ public class NumericCallbackTest extends BaseJavetTest {
 
     @Test
     public void testCallDepth() {
-        context.getGlobalObject().set("limit", new JSNativeFunction(context, "limit", 0, (cx, receiver, args) -> {
-            cx.setMaxCallDepth(1);
+        context.getGlobalObject().set("limit", new JSNativeFunction(context, "limit", 0, (context, receiver, args) -> {
+            context.setMaxCallDepth(1);
             return JSNumber.of(1);
         }));
         assertEvalString("""
@@ -180,19 +181,19 @@ public class NumericCallbackTest extends BaseJavetTest {
         for (int i = 0; i < 32; i++) {
             assertThat(comparator.tryCompare(x, y)).isNull();
         }
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 100;
+            virtualMachine.interruptCounter = 100;
             assertThat(subtract.call(context, JSUndefined.INSTANCE, x, y)).isEqualTo(JSNumber.of(-1));
-            int charge = 100 - vm.interruptCounter;
-            vm.interruptCounter = charge + 1;
+            int charge = 100 - virtualMachine.interruptCounter;
+            virtualMachine.interruptCounter = charge + 1;
             assertThat(comparator.tryCompare(x, y)).isNegative();
-            assertThat(vm.interruptCounter).isEqualTo(1);
-            vm.interruptCounter = charge;
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            virtualMachine.interruptCounter = charge;
             assertThat(comparator.tryCompare(x, y)).isNull();
-            assertThat(vm.interruptCounter).isEqualTo(charge);
-            vm.interruptCounter = 100;
+            assertThat(virtualMachine.interruptCounter).isEqualTo(charge);
+            virtualMachine.interruptCounter = 100;
             assertThat(comparator.tryCompare(y, x)).isPositive();
             assertThat(comparator.tryCompare(JSNumber.of(-0.0), JSNumber.of(0))).isZero();
             assertThat(comparator.tryCompare(y, JSNumber.of(Double.NaN))).isZero();
@@ -201,7 +202,7 @@ public class NumericCallbackTest extends BaseJavetTest {
             subtract.setClassConstructor(true);
             assertThat(comparator.tryCompare(x, y)).isNull();
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
         for (String code : new String[]{"(a, b) => b", "(a, b) => a - 1", "(a, b) => a + b", "(a, b) => a - b < 0",
                 "(a, b) => (a - b) | 0", "(a, b = 0) => a - b"}) {
@@ -296,26 +297,26 @@ public class NumericCallbackTest extends BaseJavetTest {
         JSBytecodeFunction predicate = (JSBytecodeFunction) context.eval("v => (v & 3) === 0");
         NumericCallback numeric = NumericCallback.prepare(context, predicate, JSUndefined.INSTANCE);
         assertThat(numeric).isNotNull();
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 100;
+            virtualMachine.interruptCounter = 100;
             JSNumber input = JSNumber.of(4);
             assertThat(predicate.call(context, JSUndefined.INSTANCE, input, JSNumber.of(0), context.createJSArray()))
                     .isSameAs(JSBoolean.TRUE);
-            int cost = 100 - vm.interruptCounter;
-            vm.interruptCounter = cost + 1;
+            int cost = 100 - virtualMachine.interruptCounter;
+            virtualMachine.interruptCounter = cost + 1;
             assertThat(numeric.tryCall(input, 0)).isSameAs(JSBoolean.TRUE);
-            assertThat(vm.interruptCounter).isEqualTo(1);
-            vm.interruptCounter = cost;
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            virtualMachine.interruptCounter = cost;
             assertThat(numeric.tryCall(input, 0)).isNull();
-            assertThat(vm.interruptCounter).isEqualTo(cost);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(cost);
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> predicate.call(context, JSUndefined.INSTANCE, input))
                     .isInstanceOf(JSTerminationException.class);
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -390,7 +391,7 @@ public class NumericCallbackTest extends BaseJavetTest {
     @Test
     public void testMapNativeCallback() {
         context.getGlobalObject().set("missing",
-                new JSNativeFunction(context, "missing", 0, (cx, receiver, args) -> null));
+                new JSNativeFunction(context, "missing", 0, (context, receiver, args) -> null));
         assertEvalString("const result = [1,,3].map(missing); Object.keys(result).join()", "0,2");
     }
 

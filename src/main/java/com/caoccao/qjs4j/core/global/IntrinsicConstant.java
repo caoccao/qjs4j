@@ -32,17 +32,18 @@ record IntrinsicConstant(JSPropertyKey key, JSValue value) {
     static final List<IntrinsicConstant> MATH = List.of(number("E", MathObject.E), number("LN10", MathObject.LN10),
             number("LN2", MathObject.LN2), number("LOG10E", MathObject.LOG10E), number("LOG2E", MathObject.LOG2E),
             number("PI", MathObject.PI), number("SQRT1_2", MathObject.SQRT1_2), number("SQRT2", MathObject.SQRT2));
-    static final List<IntrinsicConstant> NUMBER = List.of(number("EPSILON", Math.ulp(1.0)),
+    static final List<IntrinsicConstant> NUMBER = List.of(number("MAX_VALUE", Double.MAX_VALUE),
+            number("MIN_VALUE", Double.MIN_VALUE), number("NaN", Double.NaN),
+            number("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY),
+            number("POSITIVE_INFINITY", Double.POSITIVE_INFINITY),
             number("MAX_SAFE_INTEGER", (double) NumberPrototype.MAX_SAFE_INTEGER),
-            number("MAX_VALUE", Double.MAX_VALUE),
-            number("MIN_SAFE_INTEGER", (double) -NumberPrototype.MAX_SAFE_INTEGER),
-            number("MIN_VALUE", Double.MIN_VALUE), number("NEGATIVE_INFINITY", Double.NEGATIVE_INFINITY),
-            number("NaN", Double.NaN), number("POSITIVE_INFINITY", Double.POSITIVE_INFINITY));
-    static final List<IntrinsicConstant> SYMBOL = List.of(symbol(JSSymbol.ITERATOR), symbol(JSSymbol.ASYNC_ITERATOR),
-            symbol(JSSymbol.TO_STRING_TAG), symbol(JSSymbol.HAS_INSTANCE), symbol(JSSymbol.IS_CONCAT_SPREADABLE),
-            symbol(JSSymbol.TO_PRIMITIVE), symbol(JSSymbol.MATCH), symbol(JSSymbol.MATCH_ALL), symbol(JSSymbol.REPLACE),
-            symbol(JSSymbol.SEARCH), symbol(JSSymbol.SPLIT), symbol(JSSymbol.SPECIES), symbol(JSSymbol.UNSCOPABLES),
-            symbol(JSSymbol.DISPOSE), symbol(JSSymbol.ASYNC_DISPOSE));
+            number("MIN_SAFE_INTEGER", (double) -NumberPrototype.MAX_SAFE_INTEGER), number("EPSILON", Math.ulp(1.0)));
+    static final List<IntrinsicConstant> SYMBOL = List.of(symbol(JSSymbol.ASYNC_ITERATOR),
+            symbol(JSSymbol.HAS_INSTANCE), symbol(JSSymbol.IS_CONCAT_SPREADABLE), symbol(JSSymbol.ITERATOR),
+            symbol(JSSymbol.MATCH), symbol(JSSymbol.MATCH_ALL), symbol(JSSymbol.REPLACE), symbol(JSSymbol.SEARCH),
+            symbol(JSSymbol.SPECIES), symbol(JSSymbol.SPLIT), symbol(JSSymbol.TO_PRIMITIVE),
+            symbol(JSSymbol.TO_STRING_TAG), symbol(JSSymbol.UNSCOPABLES), symbol(JSSymbol.DISPOSE),
+            symbol(JSSymbol.ASYNC_DISPOSE));
 
     static void install(JSObject target, List<IntrinsicConstant> constants) {
         for (IntrinsicConstant constant : constants) {

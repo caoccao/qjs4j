@@ -399,8 +399,8 @@ final class ModuleDeclarationParser extends GrammarProduction {
         HoistedDeclarationCollector hoisting = parserContext.hoisting;
         int varIndex = 0;
         for (int statementIndex = 0; statementIndex < body.size(); statementIndex++) {
-            Statement stmt = body.get(statementIndex);
-            if (stmt instanceof VariableDeclaration declaration) {
+            Statement statement = body.get(statementIndex);
+            if (statement instanceof VariableDeclaration declaration) {
                 if (declaration.getKind() != VariableKind.VAR) {
                     for (VariableDeclarator declarator : declaration.getDeclarations()) {
                         for (String name : declarator.getId().getBoundNames()) {
@@ -408,9 +408,9 @@ final class ModuleDeclarationParser extends GrammarProduction {
                         }
                     }
                 }
-            } else if (stmt instanceof FunctionDeclaration declaration && declaration.getId() != null) {
+            } else if (statement instanceof FunctionDeclaration declaration && declaration.getId() != null) {
                 DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, declaration.getId().getName());
-            } else if (stmt instanceof ClassDeclaration declaration && declaration.getId() != null) {
+            } else if (statement instanceof ClassDeclaration declaration && declaration.getId() != null) {
                 DeclarationEarlyErrors.addLexicalName(lexicalNames, varNames, declaration.getId().getName());
             }
             // The var declarations of the statement, its own included.

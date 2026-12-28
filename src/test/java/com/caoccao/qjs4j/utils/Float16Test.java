@@ -45,17 +45,19 @@ public class Float16Test {
             for (float right : SAMPLES) {
                 short x = Float16.toHalf(left);
                 short y = Float16.toHalf(right);
-                float a = Float16.toFloat(x);
-                float b = Float16.toFloat(y);
-                assertThat(Float16.less(x, y)).as(a + " < " + b).isEqualTo(a < b);
-                assertThat(Float16.lessEquals(x, y)).as(a + " <= " + b).isEqualTo(a <= b);
-                assertThat(Float16.greater(x, y)).as(a + " > " + b).isEqualTo(a > b);
-                assertThat(Float16.greaterEquals(x, y)).as(a + " >= " + b).isEqualTo(a >= b);
-                assertThat(Float16.equals(x, y)).as(a + " == " + b).isEqualTo(a == b);
-                assertThat(Integer.signum(Float16.compare(x, y))).as("compare " + a + ", " + b)
-                        .isEqualTo(Integer.signum(Float.compare(a, b)));
-                assertSameFloat(Float16.toFloat(Float16.min(x, y)), Math.min(a, b), "min " + a + ", " + b);
-                assertSameFloat(Float16.toFloat(Float16.max(x, y)), Math.max(a, b), "max " + a + ", " + b);
+                float xFloat = Float16.toFloat(x);
+                float yFloat = Float16.toFloat(y);
+                assertThat(Float16.less(x, y)).as(xFloat + " < " + yFloat).isEqualTo(xFloat < yFloat);
+                assertThat(Float16.lessEquals(x, y)).as(xFloat + " <= " + yFloat).isEqualTo(xFloat <= yFloat);
+                assertThat(Float16.greater(x, y)).as(xFloat + " > " + yFloat).isEqualTo(xFloat > yFloat);
+                assertThat(Float16.greaterEquals(x, y)).as(xFloat + " >= " + yFloat).isEqualTo(xFloat >= yFloat);
+                assertThat(Float16.equals(x, y)).as(xFloat + " == " + yFloat).isEqualTo(xFloat == yFloat);
+                assertThat(Integer.signum(Float16.compare(x, y))).as("compare " + xFloat + ", " + yFloat)
+                        .isEqualTo(Integer.signum(Float.compare(xFloat, yFloat)));
+                assertSameFloat(Float16.toFloat(Float16.min(x, y)), Math.min(xFloat, yFloat),
+                        "min " + xFloat + ", " + yFloat);
+                assertSameFloat(Float16.toFloat(Float16.max(x, y)), Math.max(xFloat, yFloat),
+                        "max " + xFloat + ", " + yFloat);
             }
         }
     }

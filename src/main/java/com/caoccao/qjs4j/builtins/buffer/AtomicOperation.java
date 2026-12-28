@@ -294,9 +294,9 @@ enum AtomicOperation {
                 long storedValue = returnValue.value().longValue();
                 JSByteBuffer buffer = requireBuffer(typedArray, index, "Atomics.store");
                 long address = address(typedArray, index);
-                byte[] arr = buffer.arrayAt(address);
+                byte[] array = buffer.arrayAt(address);
                 int byteOffset = buffer.arrayOffsetAt(address);
-                ByteArrayAtomics.setVolatileLong(arr, byteOffset, storedValue);
+                ByteArrayAtomics.setVolatileLong(array, byteOffset, storedValue);
                 return returnValue;
             }
             double returnValue = JSTypeConversions.toInteger(context, args[2]);

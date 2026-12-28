@@ -91,7 +91,7 @@ public final class CallLoop {
             return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
         }
         JSValue[] locals = frame.locals;
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         while (true) {
             if (!(locals[loop.counter()] instanceof JSNumber counter)
                     || !(locals[loop.limit()] instanceof JSNumber limit)
@@ -102,7 +102,7 @@ public final class CallLoop {
             for (int i = 0; i < body.length; i++) {
                 Step step = body[i];
                 int sp = base + step.depth;
-                switch (step.op) {
+                switch (step.opcode) {
                     case PUSH_CONST -> stack[sp] = step.literal;
                     case GET_LOC, GET_LOC_CHECK -> {
                         JSValue value = locals[step.index];
@@ -120,27 +120,27 @@ public final class CallLoop {
                     }
                     case GET_FIELD2, GET_FIELD -> {
                         JSValue receiver = (JSValue) stack[sp - 1];
-                        JSValue value = step.field.get(vm.context, receiver);
+                        JSValue value = step.field.get(virtualMachine.context, receiver);
                         if (value == null) {
-                            value = step.field.recordGet(vm.context, receiver);
+                            value = step.field.recordGet(virtualMachine.context, receiver);
                             if (value == null) {
                                 frame.pc = step.pc;
-                                vm.valueStack.stackTop = frame.sp = sp;
+                                virtualMachine.valueStack.stackTop = frame.sp = sp;
                                 step.handler(frame);
-                                if (vm.pendingException != null) {
+                                if (virtualMachine.pendingException != null) {
                                     return remaining;
                                 }
                                 stack = frame.stack();
                                 value = (JSValue) stack[frame.sp - 1];
                             }
                         }
-                        if (step.op == Opcode.GET_FIELD2) {
+                        if (step.opcode == Opcode.GET_FIELD2) {
                             stack[sp] = receiver;
                         }
                         stack[sp - 1] = value;
                     }
                     case GET_ARRAY_EL -> {
-                        if (vm.interruptCounter <= 1 || !(stack[sp - 2] instanceof JSArray array)
+                        if (virtualMachine.interruptCounter <= 1 || !(stack[sp - 2] instanceof JSArray array)
                                 || !(stack[sp - 1] instanceof JSNumber key)) {
                             return resume(frame, step.pc, sp, remaining);
                         }
@@ -149,14 +149,14 @@ public final class CallLoop {
                         if (value == null) {
                             return resume(frame, step.pc, sp, remaining);
                         }
-                        vm.interruptCounter--;
+                        virtualMachine.interruptCounter--;
                         stack[sp - 2] = value;
                     }
                     case CALL, CALL_METHOD, CALL_CONSTRUCTOR -> {
                         frame.pc = step.pc;
-                        vm.valueStack.stackTop = frame.sp = sp;
+                        virtualMachine.valueStack.stackTop = frame.sp = sp;
                         step.invoke(frame);
-                        if (vm.pendingException != null) {
+                        if (virtualMachine.pendingException != null) {
                             return remaining;
                         }
                         stack = frame.stack();
@@ -176,35 +176,35 @@ public final class CallLoop {
                         if (!(stack[slot] instanceof JSNumber left) || !(operand instanceof JSNumber right)) {
                             return resume(frame, step.pc, sp, remaining);
                         }
-                        stack[slot] = Interpreter.binaryNumber(step.op.getCode(), left.value(), right.value());
+                        stack[slot] = Interpreter.binaryNumber(step.opcode.getCode(), left.value(), right.value());
                     }
                     case INC, DEC -> {
                         if (!(stack[sp - 1] instanceof JSNumber value)) {
                             return resume(frame, step.pc, sp, remaining);
                         }
-                        stack[sp - 1] = JSNumber.of(value.value() + (step.op == Opcode.INC ? 1 : -1));
+                        stack[sp - 1] = JSNumber.of(value.value() + (step.opcode == Opcode.INC ? 1 : -1));
                     }
                     case IF_FALSE, IF_TRUE -> {
-                        if (Interpreter.truthy(stack[sp - 1]) == (step.op == Opcode.IF_TRUE)) {
+                        if (Interpreter.truthy(stack[sp - 1]) == (step.opcode == Opcode.IF_TRUE)) {
                             i = body.length;
                         }
                     }
                     case PUT_VAR_REF, PUT_VAR_REF_CHECK -> {
-                        VarRef ref = step.binding(frame);
-                        if (ref == null || step.op == Opcode.PUT_VAR_REF_CHECK
-                                && ref.get() == VirtualMachine.UNINITIALIZED_MARKER) {
+                        VarRef varRef = step.binding(frame);
+                        if (varRef == null || step.opcode == Opcode.PUT_VAR_REF_CHECK
+                                && varRef.get() == VirtualMachine.UNINITIALIZED_MARKER) {
                             return resume(frame, step.pc, sp, remaining);
                         }
-                        ref.set((JSValue) stack[sp - 1]);
+                        varRef.set((JSValue) stack[sp - 1]);
                     }
                     case PUT_LOC, PUT_LOC_CHECK -> {
-                        if (step.op == Opcode.PUT_LOC_CHECK
+                        if (step.opcode == Opcode.PUT_LOC_CHECK
                                 && locals[step.index] == VirtualMachine.UNINITIALIZED_MARKER) {
                             return resume(frame, step.pc, sp, remaining);
                         }
                         locals[step.index] = (JSValue) stack[sp - 1];
                     }
-                    default -> throw new AssertionError(step.op);
+                    default -> throw new AssertionError(step.opcode);
                 }
             }
             if (!(locals[loop.counter()] instanceof JSNumber current)) {
@@ -258,8 +258,8 @@ public final class CallLoop {
         ArrayList<Step> body = new ArrayList<>();
         for (int pc = loop.body(); pc < end;) {
             int start = pc;
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            pc += op.getSize();
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            pc += opcode.getSize();
             if (pc > end) {
                 return null;
             }
@@ -268,24 +268,25 @@ public final class CallLoop {
             JSValue literal = null;
             GlobalVariableCache global = null;
             JSPropertyCache field = null;
-            switch (op) {
+            switch (opcode) {
                 case PUT_VAR_REF, PUT_VAR_REF_CHECK -> {
                     index = code.readU16(start + 1);
                     depth--;
                 }
                 case GET_LOC, GET_LOC_CHECK, GET_VAR_REF, GET_VAR_REF_CHECK, PUT_LOC, PUT_LOC_CHECK -> {
                     index = code.readU16(start + 1);
-                    if (index >= code.getLocalCount() && op != Opcode.GET_VAR_REF && op != Opcode.GET_VAR_REF_CHECK) {
+                    if (index >= code.getLocalCount() && opcode != Opcode.GET_VAR_REF
+                            && opcode != Opcode.GET_VAR_REF_CHECK) {
                         return null;
                     }
-                    depth += op == Opcode.PUT_LOC || op == Opcode.PUT_LOC_CHECK ? -1 : 1;
+                    depth += opcode == Opcode.PUT_LOC || opcode == Opcode.PUT_LOC_CHECK ? -1 : 1;
                 }
                 case GET_VAR, GET_FIELD, GET_FIELD2 -> {
                     index = code.readI32(start + 1);
                     if (index < 0 || index >= code.getAtoms().length) {
                         return null;
                     }
-                    if (op == Opcode.GET_VAR) {
+                    if (opcode == Opcode.GET_VAR) {
                         global = caches.getGlobalVariableCache(index);
                         depth++;
                     } else {
@@ -293,7 +294,7 @@ public final class CallLoop {
                         if (depth < 1) {
                             return null;
                         }
-                        if (op == Opcode.GET_FIELD2) {
+                        if (opcode == Opcode.GET_FIELD2) {
                             if (pc >= end || code.readOpcode(pc++) != OpcodeCodes.SWAP) {
                                 return null;
                             }
@@ -302,7 +303,7 @@ public final class CallLoop {
                     }
                 }
                 case PUSH_CONST, PUSH_I32, UNDEFINED, NULL, PUSH_TRUE, PUSH_FALSE -> {
-                    if (op == Opcode.PUSH_CONST) {
+                    if (opcode == Opcode.PUSH_CONST) {
                         index = code.readI32(start + 1);
                         if (index < 0 || index >= code.getConstants().length) {
                             return null;
@@ -312,19 +313,19 @@ public final class CallLoop {
                             return null;
                         }
                     } else {
-                        literal = switch (op) {
+                        literal = switch (opcode) {
                             case PUSH_I32 -> JSNumber.of(code.readI32(start + 1));
                             case UNDEFINED -> JSUndefined.INSTANCE;
                             case NULL -> JSNull.INSTANCE;
-                            default -> JSBoolean.valueOf(op == Opcode.PUSH_TRUE);
+                            default -> JSBoolean.valueOf(opcode == Opcode.PUSH_TRUE);
                         };
                     }
-                    op = Opcode.PUSH_CONST;
+                    opcode = Opcode.PUSH_CONST;
                     depth++;
                 }
                 case CALL, CALL_METHOD, CALL_CONSTRUCTOR -> {
                     index = code.readU16(start + 1);
-                    depth -= index + (op == Opcode.CALL_CONSTRUCTOR ? 0 : 1);
+                    depth -= index + (opcode == Opcode.CALL_CONSTRUCTOR ? 0 : 1);
                     if (depth < 1) {
                         return null;
                     }
@@ -353,7 +354,7 @@ public final class CallLoop {
                     }
                     // Fuse an immediate right operand. A coercion miss resumes at its original push.
                     Step previous = body.get(body.size() - 1);
-                    if (op != Opcode.GET_ARRAY_EL && previous.op == Opcode.PUSH_CONST
+                    if (opcode != Opcode.GET_ARRAY_EL && previous.opcode == Opcode.PUSH_CONST
                             && previous.literal instanceof JSNumber && previous.depth == depth) {
                         body.remove(body.size() - 1);
                         start = previous.pc;
@@ -369,7 +370,7 @@ public final class CallLoop {
                 return null;
             }
             space = Math.max(space, depth);
-            body.add(new Step(start, top, op, index, literal, global, field));
+            body.add(new Step(start, top, opcode, index, literal, global, field));
         }
         return called && depth == 0 ? new CallLoop(loop, body.toArray(Step[]::new), space, end, doubts) : null;
     }
@@ -380,17 +381,17 @@ public final class CallLoop {
         return remaining;
     }
 
-    private record Step(int pc, int depth, Opcode op, int index, JSValue literal, GlobalVariableCache global,
+    private record Step(int pc, int depth, Opcode opcode, int index, JSValue literal, GlobalVariableCache global,
             JSPropertyCache field) {
         VarRef binding(StackFrame frame) {
             return !frame.hasDynamicVarBindings() && index < frame.varRefs.length ? frame.varRefs[index] : null;
         }
 
         void invoke(StackFrame frame) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             int slot = frame.sp - index - 2;
-            if (op != Opcode.CALL_CONSTRUCTOR && frame.stack()[slot] instanceof JSBytecodeFunction function
-                    && function.isDirectlyCallable(vm.context)) {
+            if (opcode != Opcode.CALL_CONSTRUCTOR && frame.stack()[slot] instanceof JSBytecodeFunction function
+                    && function.isDirectlyCallable(virtualMachine.context)) {
                 JSValue result = CallOpcodes.callBytecode(frame, function, (JSValue) frame.stack()[slot + 1], index,
                         slot);
                 frame.stack()[slot] = result;
@@ -402,17 +403,17 @@ public final class CallLoop {
         }
 
         void handler(StackFrame frame) {
-            VirtualMachine vm = frame.virtualMachine;
-            vm.checkExecutionInterruptForExecute();
+            VirtualMachine virtualMachine = frame.virtualMachine;
+            virtualMachine.checkExecutionInterruptForExecute();
             frame.opcodeRequestedReturn = false;
             try {
-                if (op == Opcode.CALL || op == Opcode.CALL_METHOD) {
-                    CallOpcodes.dispatchByArity(op, frame, index);
+                if (opcode == Opcode.CALL || opcode == Opcode.CALL_METHOD) {
+                    CallOpcodes.dispatchByArity(opcode, frame, index);
                 } else {
-                    op.getHandler().call(op, frame);
+                    opcode.getHandler().call(opcode, frame);
                 }
             } catch (RuntimeException | StackOverflowError e) {
-                vm.interpreter.captureHandlerException(frame, e);
+                virtualMachine.interpreter.captureHandlerException(frame, e);
             }
         }
 
@@ -422,8 +423,8 @@ public final class CallLoop {
                         ? global.get(frame.virtualMachine.context)
                         : null;
             }
-            VarRef ref = binding(frame);
-            return ref == null ? null : ref.get();
+            VarRef varRef = binding(frame);
+            return varRef == null ? null : varRef.get();
         }
     }
 }

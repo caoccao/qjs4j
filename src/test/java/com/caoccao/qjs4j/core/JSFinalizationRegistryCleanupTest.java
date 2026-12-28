@@ -49,7 +49,7 @@ public class JSFinalizationRegistryCleanupTest extends BaseTest {
     @Test
     public void testACleanupThatLeavesAPendingExceptionIsReported() {
         context.getGlobalObject().set("pendingCleanup", new JSNativeFunction(context, "pendingCleanup", 1,
-                (ctx, thisArg, args) -> ctx.throwTypeError("pending cleanup")));
+                (context, thisArg, args) -> context.throwTypeError("pending cleanup")));
         JSFinalizationRegistry registry = registryWithOneTarget("new FinalizationRegistry(pendingCleanup)");
         registry.pollCleanups();
         assertThat(context.getMicrotaskFailures()).singleElement()

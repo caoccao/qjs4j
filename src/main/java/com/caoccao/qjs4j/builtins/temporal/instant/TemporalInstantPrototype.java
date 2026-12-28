@@ -62,12 +62,12 @@ public final class TemporalInstantPrototype {
             return TemporalError.LARGEST_UNIT_IS_DATE.undefined(context);
         }
 
-        BigInteger totalNs = durationRecord.timeNanoseconds();
+        BigInteger totalNanoseconds = durationRecord.timeNanoseconds();
         if (sign < 0) {
-            totalNs = totalNs.negate();
+            totalNanoseconds = totalNanoseconds.negate();
         }
 
-        BigInteger result = instant.getEpochNanoseconds().add(totalNs);
+        BigInteger result = instant.getEpochNanoseconds().add(totalNanoseconds);
         if (!TemporalUtils.isValidEpochNanoseconds(result)) {
             return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
@@ -76,9 +76,9 @@ public final class TemporalInstantPrototype {
 
     private static JSValue difference(JSContext context, JSValue thisArg, JSValue[] args, boolean since) {
         return RECEIVER.convertedDifference(context, thisArg, args, since,
-                (ctx, instant, other, options, backwards) -> backwards
-                        ? instantDifference(ctx, instant, other, options, "since")
-                        : instantDifference(ctx, other, instant, options, "until"));
+                (childContext, instant, other, options, backwards) -> backwards
+                        ? instantDifference(childContext, instant, other, options, "since")
+                        : instantDifference(childContext, other, instant, options, "until"));
     }
 
     public static JSValue epochMilliseconds(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -113,11 +113,11 @@ public final class TemporalInstantPrototype {
         IsoDateTime isoDateTime;
         String zoneSuffix;
         if (timeZoneId == null) {
-            isoDateTime = IsoDateTime.createByEpochNs(roundedEpochNanoseconds);
+            isoDateTime = IsoDateTime.createByEpochNanoseconds(roundedEpochNanoseconds);
             zoneSuffix = "Z";
         } else {
             int offsetSeconds = TemporalTimeZone.getOffsetSecondsFor(roundedEpochNanoseconds, timeZoneId);
-            isoDateTime = IsoDateTime.createFromEpochNsAndOffset(roundedEpochNanoseconds, offsetSeconds);
+            isoDateTime = IsoDateTime.createFromEpochNanosecondsAndOffset(roundedEpochNanoseconds, offsetSeconds);
             zoneSuffix = TemporalTimeZone.formatOffsetRoundedToMinute(offsetSeconds);
         }
 
@@ -153,10 +153,11 @@ public final class TemporalInstantPrototype {
             return JSUndefined.INSTANCE;
         }
 
-        BigInteger incrementNs = settings.smallestUnit().fixedNanoseconds()
+        BigInteger incrementNanoseconds = settings.smallestUnit().fixedNanoseconds()
                 .multiply(BigInteger.valueOf(settings.roundingIncrement()));
-        BigInteger epochNs = instant.getEpochNanoseconds();
-        BigInteger rounded = settings.roundingMode().roundBigIntegerToIncrementAsIfPositive(epochNs, incrementNs);
+        BigInteger epochNanoseconds = instant.getEpochNanoseconds();
+        BigInteger rounded = settings.roundingMode().roundBigIntegerToIncrementAsIfPositive(epochNanoseconds,
+                incrementNanoseconds);
         if (!TemporalUtils.isValidEpochNanoseconds(rounded)) {
             return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }

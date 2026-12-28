@@ -129,22 +129,22 @@ public class FunctionPrototypeCallTest extends BaseJavetTest {
     public void testInterruptBeforeForwarding() {
         JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function (f) { return f.call(null, 8, 2); })");
         JSValue[] args = {context.eval("(function (a, b) { return a + b; })")};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), 10);
-            vm.interruptCounter = 1000;
+            assertNumberValue(virtualMachine.execute(caller, JSUndefined.INSTANCE, args), 10);
+            virtualMachine.interruptCounter = 1000;
             context.getRuntime().requestInterrupt();
             try {
-                assertThatThrownBy(() -> vm.execute(caller, JSUndefined.INSTANCE, args))
+                assertThatThrownBy(() -> virtualMachine.execute(caller, JSUndefined.INSTANCE, args))
                         .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
             } finally {
                 context.getRuntime().clearInterrupt();
             }
-            assertThat(vm.valueStack.getStackTop()).isZero();
-            assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), 10);
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+            assertNumberValue(virtualMachine.execute(caller, JSUndefined.INSTANCE, args), 10);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 

@@ -33,18 +33,18 @@ final class TypedArrayCopy {
             long targetIndex, long count, boolean snapshot) {
         if (source.getClass() == target.getClass()) {
             int width = source.getBytesPerElement();
-            JSByteBuffer src = source.getBuffer().getBuffer();
-            JSByteBuffer dst = target.getBuffer().getBuffer();
+            JSByteBuffer sourceBuffer = source.getBuffer().getBuffer();
+            JSByteBuffer targetBuffer = target.getBuffer().getBuffer();
             long from = source.getByteOffset() + start * width;
             long to = target.getByteOffset() + targetIndex * width;
             long bytes = count * width;
             if (!snapshot && source.getBuffer() == target.getBuffer() && to > from && to - from < bytes) {
                 for (long i = 0; i < bytes; i++) {
                     context.checkExecutionInterrupt();
-                    dst.put(to + i, src.get(from + i));
+                    targetBuffer.put(to + i, sourceBuffer.get(from + i));
                 }
             } else {
-                src.copyTo(dst, from, to, bytes);
+                sourceBuffer.copyTo(targetBuffer, from, to, bytes);
             }
             return true;
         }
@@ -212,8 +212,8 @@ final class TypedArrayCopy {
         }
         long targetLength = target.getLength();
 
-        if (source instanceof JSTypedArray srcTypedArray) {
-            return setFromTypedArray(context, target, srcTypedArray, targetOffset, targetLength);
+        if (source instanceof JSTypedArray sourceTypedArray) {
+            return setFromTypedArray(context, target, sourceTypedArray, targetOffset, targetLength);
         } else {
             return setFromArrayLike(context, target, source, targetOffset, targetLength);
         }
@@ -222,31 +222,31 @@ final class TypedArrayCopy {
     private static JSValue setFromArrayLike(JSContext context, JSTypedArray target, JSValue source, long targetOffset,
             long targetLength) {
         // Step 7: ToObject(source)
-        JSObject src = JSTypeConversions.toObject(context, source);
-        if (src == null || context.hasPendingException()) {
+        JSObject sourceObject = JSTypeConversions.toObject(context, source);
+        if (sourceObject == null || context.hasPendingException()) {
             return context.hasPendingException()
                     ? context.getPendingException()
                     : context.throwTypeError("Cannot convert undefined or null to object");
         }
 
         // Step 8: Get source length
-        long srcLength = ArrayPrototype.lengthOfArrayLike(context, src);
+        long sourceLength = ArrayPrototype.lengthOfArrayLike(context, sourceObject);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
 
         // Step 9: Range check
-        if (targetOffset > targetLength || srcLength > targetLength - targetOffset) {
+        if (targetOffset > targetLength || sourceLength > targetLength - targetOffset) {
             return context.throwRangeError("offset is out of bounds");
         }
 
         boolean isBigInt = target.hasBigIntElements();
 
         // Step 11: Loop - convert values and write
-        for (long k = 0; k < srcLength; k++) {
+        for (long k = 0; k < sourceLength; k++) {
             context.checkExecutionInterrupt();
-            JSPropertyKey pk = JSPropertyKey.fromIndexString(k);
-            JSValue value = src.get(pk);
+            JSPropertyKey key = JSPropertyKey.fromIndexString(k);
+            JSValue value = sourceObject.get(key);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -274,10 +274,10 @@ final class TypedArrayCopy {
         if (source.isOutOfBounds()) {
             return BuiltinErrors.invalidView(context, "%TypedArray%.prototype.set");
         }
-        long srcLength = source.getLength();
+        long sourceLength = source.getLength();
 
         // Step 13: Range check
-        if (targetOffset > targetLength || srcLength > targetLength - targetOffset) {
+        if (targetOffset > targetLength || sourceLength > targetLength - targetOffset) {
             return context.throwRangeError("offset is out of bounds");
         }
 
@@ -288,7 +288,7 @@ final class TypedArrayCopy {
             return context.throwTypeError("Cannot mix BigInt and other types, use explicit conversions");
         }
 
-        return copyElements(context, source, 0, target, targetOffset, srcLength, true)
+        return copyElements(context, source, 0, target, targetOffset, sourceLength, true)
                 ? JSUndefined.INSTANCE
                 : context.getPendingException();
     }
@@ -324,10 +324,10 @@ final class TypedArrayCopy {
             // Re-read length after species constructor may have resized (step 14c)
             long currentLength = typedArray.getLength();
             long newEnd = Math.min(range.end(), currentLength);
-            long srcCount = Math.max(0, newEnd - range.start());
+            long sourceCount = Math.max(0, newEnd - range.start());
 
-            if (srcCount > 0 && !resultArray.getBuffer().isDetached()
-                    && !copyElements(context, typedArray, range.start(), resultArray, 0, srcCount, false)) {
+            if (sourceCount > 0 && !resultArray.getBuffer().isDetached()
+                    && !copyElements(context, typedArray, range.start(), resultArray, 0, sourceCount, false)) {
                 return context.getPendingException();
             }
         }
@@ -340,10 +340,10 @@ final class TypedArrayCopy {
             return context.getPendingException();
         }
 
-        // Step 5-7: Get srcLength (0 if OOB)
-        long srcLength = typedArray.getLength();
+        // Step 5-7: Get sourceLength (0 if OOB)
+        long sourceLength = typedArray.getLength();
 
-        ArrayIndexRange range = ArrayIndexRange.read(context, args, 0, srcLength);
+        ArrayIndexRange range = ArrayIndexRange.read(context, args, 0, sourceLength);
         if (range == null) {
             return context.getPendingException();
         }
@@ -351,8 +351,8 @@ final class TypedArrayCopy {
 
         // Step 13-14: Compute beginByteOffset using stored byteOffset (preserved even when OOB)
         int elementSize = typedArray.getBytesPerElement();
-        long srcByteOffset = typedArray.getByteOffset();
-        long beginByteOffset = srcByteOffset + range.start() * elementSize;
+        long sourceByteOffset = typedArray.getByteOffset();
+        long beginByteOffset = sourceByteOffset + range.start() * elementSize;
 
         // SpeciesConstructor(O, defaultConstructor)
         IJSArrayBuffer buffer = typedArray.getBuffer();
@@ -362,7 +362,7 @@ final class TypedArrayCopy {
         }
 
         // Step 15-16: Build argument list
-        JSValue bufferArg = (buffer instanceof JSValue bv) ? bv : typedArray;
+        JSValue bufferArg = (buffer instanceof JSValue bufferValue) ? bufferValue : typedArray;
         JSValue[] constructArgs;
         if (typedArray.isLengthTracking() && endIsUndefined) {
             // Step 15: Length-tracking + end undefined → (buffer, beginByteOffset)

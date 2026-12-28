@@ -50,7 +50,7 @@ public final class JSBytecodeFunction extends JSFunction {
     private JSValue capturedThisArg;
     private boolean classConstructor;
     private IdentityHashMap<JSSymbol, JSSymbol> classPrivateSymbolRemap;
-    private final JSValue[] closureVars;
+    private final JSValue[] closureVariables;
     private boolean derivedConstructor;
     private boolean directEvalCode;
     private StackFrame evalDynamicScopeFrame;
@@ -69,24 +69,24 @@ public final class JSBytecodeFunction extends JSFunction {
     /**
      * Create a bytecode function with full configuration.
      */
-    public JSBytecodeFunction(JSContext context, Bytecode bytecode, String name, int length, JSValue[] closureVars,
+    public JSBytecodeFunction(JSContext context, Bytecode bytecode, String name, int length, JSValue[] closureVariables,
             JSObject prototype, boolean isConstructor, boolean isAsync, boolean isGenerator, boolean isArrow,
             boolean strict, String sourceCode) {
-        this(context, bytecode, name, length, closureVars, prototype, isConstructor, isAsync, isGenerator, isArrow,
+        this(context, bytecode, name, length, closureVariables, prototype, isConstructor, isAsync, isGenerator, isArrow,
                 strict, sourceCode, -1);
     }
 
     /**
      * Create a bytecode function with full configuration and self-capture index.
      */
-    public JSBytecodeFunction(JSContext context, Bytecode bytecode, String name, int length, JSValue[] closureVars,
+    public JSBytecodeFunction(JSContext context, Bytecode bytecode, String name, int length, JSValue[] closureVariables,
             JSObject prototype, boolean isConstructor, boolean isAsync, boolean isGenerator, boolean isArrow,
             boolean strict, String sourceCode, int selfCaptureIndex) {
         super(context);
         template = new FunctionTemplate(bytecode, name != null ? name : "", length, isConstructor, isAsync, isGenerator,
                 isArrow, strict, selfCaptureIndex);
         template.sourceCode = sourceCode;
-        this.closureVars = closureVars != null ? closureVars : JSValue.NO_ARGS;
+        this.closureVariables = closureVariables != null ? closureVariables : JSValue.NO_ARGS;
 
         initializeNameAndLength(template.nameValue, template.lengthValue);
 
@@ -113,11 +113,11 @@ public final class JSBytecodeFunction extends JSFunction {
      *            what the first {@code prototype} object of a constructor inherits from, or null
      */
     private JSBytecodeFunction(JSContext context, FunctionTemplate template, JSContext homeContext, JSObject prototype,
-            JSObject instancePrototype, JSValue[] closureVars, VarRef[] varRefs) {
+            JSObject instancePrototype, JSValue[] closureVariables, VarRef[] varRefs) {
         super(context, homeContext, prototype, context.getFunctionShape(template.constructor),
                 new JSValue[template.constructor ? 3 : 2]);
         this.template = template;
-        this.closureVars = closureVars;
+        this.closureVariables = closureVariables;
         this.varRefs = varRefs;
         JSValue[] values = propertyValues;
         values[0] = template.lengthValue;
@@ -236,7 +236,7 @@ public final class JSBytecodeFunction extends JSFunction {
     public JSBytecodeFunction copyClosure(VarRef[] variables, JSValue thisArg) {
         JSObject instancePrototype = template.constructor ? getInstancePrototype().getPrototype() : null;
         JSBytecodeFunction closure = new JSBytecodeFunction(context, template, getHomeContext(), prototype,
-                instancePrototype, closureVars, variables);
+                instancePrototype, closureVariables, variables);
         closure.propertyValues[1] = propertyValues[1];
         closure.setCreator(this);
         closure.setHomeObject(getHomeObject());
@@ -453,8 +453,8 @@ public final class JSBytecodeFunction extends JSFunction {
     /**
      * Get the closure variables (captured from outer scopes).
      */
-    public JSValue[] getClosureVars() {
-        return closureVars;
+    public JSValue[] getClosureVariables() {
+        return closureVariables;
     }
 
     /**
@@ -532,7 +532,7 @@ public final class JSBytecodeFunction extends JSFunction {
 
     /**
      * Get the VarRef array for closure variables (reference-based capture). Returns null if this function uses
-     * value-based closureVars instead.
+     * value-based closureVariables instead.
      */
     public VarRef[] getVarRefs() {
         return varRefs;
@@ -592,7 +592,7 @@ public final class JSBytecodeFunction extends JSFunction {
             return memoizedFunction;
         }
         Bytecode remappedBytecode = internalCopyBytecodeWithRemappedPrivateSymbols(symbolRemap, functionMemo);
-        JSBytecodeFunction copiedFunction = copy(template.withBytecode(remappedBytecode), closureVars, varRefs);
+        JSBytecodeFunction copiedFunction = copy(template.withBytecode(remappedBytecode), closureVariables, varRefs);
         functionMemo.put(this, copiedFunction);
         copiedFunction.classConstructor = classConstructor;
         copiedFunction.derivedConstructor = derivedConstructor;
@@ -760,8 +760,8 @@ public final class JSBytecodeFunction extends JSFunction {
         this.capturedActiveFunction = capturedActiveFunction;
     }
 
-    public void setCapturedDerivedThisRef(VarRef ref) {
-        this.capturedDerivedThisRef = ref;
+    public void setCapturedDerivedThisRef(VarRef varRef) {
+        this.capturedDerivedThisRef = varRef;
     }
 
     /**

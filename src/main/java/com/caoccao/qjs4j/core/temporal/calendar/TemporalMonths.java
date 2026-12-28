@@ -198,16 +198,16 @@ public final class TemporalMonths extends ArrayList<IsoCalendarMonth> {
 
     public static TemporalMonths get(TemporalCalendarId calendarId, int calendarYear) {
         long cacheKey = TemporalUtils.getCalendarYearCacheKey(calendarId, calendarYear);
-        TemporalMonths cachedMoths = CACHE.get(cacheKey);
-        if (cachedMoths != null) {
-            return cachedMoths;
+        TemporalMonths cachedMonths = CACHE.get(cacheKey);
+        if (cachedMonths != null) {
+            return cachedMonths;
         }
-        TemporalMonths createdMoths = create(calendarId, calendarYear);
-        TemporalUtils.putBoundedMapEntry(CACHE, CACHE_EVICTION_QUEUE, cacheKey, createdMoths, CACHE_SIZE);
-        TemporalMonths resolvedMoths = CACHE.get(cacheKey);
-        if (resolvedMoths != null) {
-            return resolvedMoths;
+        TemporalMonths createdMonths = create(calendarId, calendarYear);
+        TemporalUtils.putBoundedMapEntry(CACHE, CACHE_EVICTION_QUEUE, cacheKey, createdMonths, CACHE_SIZE);
+        TemporalMonths resolvedMonths = CACHE.get(cacheKey);
+        if (resolvedMonths != null) {
+            return resolvedMonths;
         }
-        return createdMoths;
+        return createdMonths;
     }
 }

@@ -36,8 +36,8 @@ import com.caoccao.qjs4j.core.temporal.calendar.TemporalPartialDate;
 public final class TemporalPlainYearMonthPrototype {
     private static final TemporalDateArithmetic<JSTemporalPlainYearMonth> ARITHMETIC = new TemporalDateArithmetic<>(
             TemporalReceiver.PLAIN_YEAR_MONTH, TemporalDateAddition::apply,
-            (ctx, left, right, options, sinceOperation) -> TemporalCalendarDifference.between(ctx, left, right, options,
-                    sinceOperation, TemporalUnit.MONTH));
+            (context, left, right, options, sinceOperation) -> TemporalCalendarDifference.between(context, left, right,
+                    options, sinceOperation, TemporalUnit.MONTH));
     private static final TemporalReceiver<JSTemporalPlainYearMonth> RECEIVER = TemporalReceiver.PLAIN_YEAR_MONTH;
 
     private TemporalPlainYearMonthPrototype() {

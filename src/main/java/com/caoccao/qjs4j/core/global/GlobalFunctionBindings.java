@@ -30,8 +30,8 @@ public final class GlobalFunctionBindings {
     private GlobalFunctionBindings() {
     }
 
-    public static void checkEvalVars(JSObject global, Set<String> vars, Set<String> functions) {
-        for (String name : vars) {
+    public static void checkEvalVariables(JSObject global, Set<String> variables, Set<String> functions) {
+        for (String name : variables) {
             if (!functions.contains(name)) {
                 checkVar(global, name);
             }

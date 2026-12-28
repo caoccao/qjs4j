@@ -23,11 +23,11 @@ final class ThrowStatementCompiler {
     private ThrowStatementCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, ThrowStatement throwStmt) {
+    static void compile(CompilerContext compilerContext, ThrowStatement throwStatement) {
         if (compilerContext.evalReturnLocalIndex >= 0) {
             compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
-        compilerContext.compileExpression(throwStmt.getArgument());
+        compilerContext.compileExpression(throwStatement.getArgument());
         // A scope with resources has a handler that disposes them with this error.
         compilerContext.emitter.emitOpcode(Opcode.THROW);
     }

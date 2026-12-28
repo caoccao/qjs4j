@@ -67,8 +67,8 @@ public enum JSTypedArrayKind {
             JSContext::createJSUint8ClampedArray, JSUint8ClampedArray::new, false, false);
 
     /** Global property insertion order is observable through Reflect.ownKeys(globalThis). */
-    public static final List<JSTypedArrayKind> INSTALLATION_ORDER = List.of(INT8, UINT8, UINT8_CLAMPED, INT16, UINT16,
-            INT32, UINT32, FLOAT16, FLOAT32, FLOAT64, BIGINT64, BIGUINT64);
+    public static final List<JSTypedArrayKind> INSTALLATION_ORDER = List.of(UINT8, INT8, UINT16, INT16, UINT32, INT32,
+            BIGUINT64, BIGINT64, UINT8_CLAMPED, FLOAT32, FLOAT64, FLOAT16);
     private final LengthFactory arrays;
     public final boolean atomic;
     private final ViewFactory bufferViews;
@@ -250,21 +250,6 @@ public enum JSTypedArrayKind {
 
     private JSTypedArray view(JSContext context, IJSArrayBuffer buffer, long byteOffset, long length) {
         return bufferViews.create(context, buffer, byteOffset, length);
-    }
-
-    /** Store the low bits for integer elements, or the rounded value for floating-point elements. */
-    public void writeNumber(JSByteBuffer buffer, long index, double value) {
-        long offset = index * bytesPerElement;
-        switch (this) {
-            case INT8, UINT8 -> buffer.put(offset, (byte) JSTypeConversions.toInt32(value));
-            case INT16, UINT16 -> buffer.putShort(offset, (short) JSTypeConversions.toInt32(value));
-            case INT32, UINT32 -> buffer.putInt(offset, JSTypeConversions.toInt32(value));
-            case UINT8_CLAMPED -> buffer.put(offset, (byte) JSTypeConversions.toUint8Clamp(value));
-            case FLOAT16 -> buffer.putShort(offset, Float16.toHalf(value));
-            case FLOAT32 -> buffer.putFloat(offset, (float) value);
-            case FLOAT64 -> buffer.putDouble(offset, value);
-            case BIGINT64, BIGUINT64 -> buffer.putLong(offset, (long) value);
-        }
     }
 
     /**

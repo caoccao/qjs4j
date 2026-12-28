@@ -90,7 +90,7 @@ public final class GlobalEval {
         // own vars are in when the caller is sloppy eval code too (ES2024 PerformEval step 16). A script has the
         // global object for one, and so has the code of an indirect eval.
         StackFrame varFrame = callerFrame.getVariableEnvironmentFrame();
-        boolean varsInFunction = !varFrame.isProgram();
+        boolean variablesInFunction = !varFrame.isProgram();
         // Null when the source has an early error, which running the code reports.
         Program.GlobalDeclarations declarations = evalCode.getDeclarations();
         EvalCallerBindings bindings = new EvalCallerBindings(callerFrame);
@@ -127,7 +127,7 @@ public final class GlobalEval {
                     varNames.removeAll(blockedAnnexBFunctionNames);
                 }
                 variableObjectFunctionNames = findVariableObjectFunctions(declarations, varNames, varPathBindings);
-                if (varsInFunction) {
+                if (variablesInFunction) {
                     varPathBindings.get(varPathBindings.size() - 1).declareVariables(varNames);
                 }
             }
@@ -136,7 +136,7 @@ public final class GlobalEval {
             JSObject variableObject = environment.peekVariableObject();
             if (variableObject != null) {
                 initializeVariableObjectFunctions(context, variableObjectFunctionNames, variableObject,
-                        varsInFunction ? varFrame : null);
+                        variablesInFunction ? varFrame : null);
             }
             return result == null || context.hasPendingException() ? JSUndefined.INSTANCE : result;
         } catch (JSException e) {

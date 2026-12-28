@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSSet;
+import com.caoccao.qjs4j.core.JSNull;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.exceptions.JSException;
@@ -41,13 +42,19 @@ import java.util.function.Function;
  * created and filled afterwards, so a revisit yields the same Java object and the depth costs heap rather than stack.
  * <ul>
  * <li>array → {@link List}, integral numbers as {@link Integer}/{@link Long}</li>
- * <li>object → {@link LinkedHashMap} of string keys, entries whose value converts to null left out</li>
+ * <li>object → {@link LinkedHashMap} of its string-keyed properties; one that is null has a null value as with Javet,
+ * and one that is undefined, is a built-in function or has a symbol as its key is left out</li>
  * <li>{@code Map} → {@link LinkedHashMap}, {@code Set} → {@link LinkedHashSet}, integral numbers as for arrays</li>
  * <li>{@code Date} → {@link ZonedDateTime} in the system time zone, as Javet converts it, or null for an invalid
  * date</li>
  * <li>{@code RegExp} → its {@code /source/flags} text</li>
  * <li>any other object whose class converts itself (functions, primitive wrappers) → its own conversion</li>
  * </ul>
+ * <p>
+ * The result has what Java's collections can tell apart. In an array, a map or a set, undefined is null too, and keys
+ * and elements that are equal by value in Java are one, so {@code new Set([[], []])} converts to a set with one
+ * element. An embedder that needs the entries as JavaScript has them reads them from {@link JSMap#entries()},
+ * {@link JSSet#values()} and {@link JSObject#get(JSPropertyKey)}.
  * <p>
  * A map key or set element is hashed by value, as Java's hashed collections hash it, so everything it reaches must be
  * complete before it is inserted: maps and sets are populated last, each after every container its keys reach. A key
@@ -63,7 +70,17 @@ public final class JavaObjectConverter {
      * Whether a class leaves {@code toJavaObject()} to this converter: it does unless it overrides the method below
      * {@link JSObject} and {@link JSArray}.
      */
-    private static final Map<Class<?>, Boolean> CONVERTED_HERE = new WeakHashMap<>();
+    private static final ClassValue<Boolean> CONVERTED_HERE = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                Class<?> declaringClass = type.getMethod("toJavaObject").getDeclaringClass();
+                return declaringClass == JSObject.class || declaringClass == JSArray.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
     /**
      * The Java object for every JavaScript object met: a leaf's conversion as soon as it is met, a container's once the
      * graph has been read.
@@ -148,7 +165,7 @@ public final class JavaObjectConverter {
             addNode(object, Kind.MAP);
         } else if (object instanceof JSSet) {
             addNode(object, Kind.SET);
-        } else if (!isConvertedHere(object.getClass())) {
+        } else if (!CONVERTED_HERE.get(object.getClass())) {
             converted.put(object, leafConverter.apply(object));
         } else {
             addNode(object, object instanceof JSArray ? Kind.ARRAY : Kind.OBJECT);
@@ -168,7 +185,7 @@ public final class JavaObjectConverter {
                 for (int i = 0; i < node.values.size(); i++) {
                     JSValue value = node.values.get(i);
                     Object javaValue = value instanceof JSObject object ? converted.get(object) : value.toJavaObject();
-                    if (javaValue != null) {
+                    if (javaValue != null || value instanceof JSNull) {
                         map.put(node.propertyNames.get(i), javaValue);
                     }
                 }
@@ -304,12 +321,17 @@ public final class JavaObjectConverter {
             JSArray array = (JSArray) object;
             long length = array.getLength();
             for (long i = 0; i < length; i++) {
-                addValue(node, array.get(i));
+                JSValue value = array.get(i);
+                throwPendingException(array);
+                addValue(node, value);
             }
         } else if (node.kind == Kind.OBJECT) {
             List<JSPropertyKey> keys = object.getOwnPropertyKeys();
             throwPendingException(object);
             for (JSPropertyKey key : keys) {
+                if (key.isSymbol()) {
+                    continue;
+                }
                 JSValue value = object.get(key);
                 throwPendingException(object);
                 node.propertyNames.add(key.toPropertyString());
@@ -346,22 +368,6 @@ public final class JavaObjectConverter {
         return converter.converted.get(root);
     }
 
-    private static boolean isConvertedHere(Class<?> type) {
-        synchronized (CONVERTED_HERE) {
-            Boolean result = CONVERTED_HERE.get(type);
-            if (result == null) {
-                try {
-                    Class<?> declaringClass = type.getMethod("toJavaObject").getDeclaringClass();
-                    result = declaringClass == JSObject.class || declaringClass == JSArray.class;
-                } catch (NoSuchMethodException e) {
-                    result = false;
-                }
-                CONVERTED_HERE.put(type, result);
-            }
-            return result;
-        }
-    }
-
     /** Give the host the error of a getter or a proxy trap. */
     private static void throwPendingException(JSObject object) {
         JSContext context = object.getContext();
@@ -381,6 +387,7 @@ public final class JavaObjectConverter {
                 if (numberValue >= Integer.MIN_VALUE && numberValue <= Integer.MAX_VALUE) {
                     return (int) numberValue;
                 }
+                // Long.MAX_VALUE becomes 2^63 as a double, the first number that long does not have.
                 if (numberValue >= -0x1p63 && numberValue < 0x1p63) {
                     return (long) numberValue;
                 }

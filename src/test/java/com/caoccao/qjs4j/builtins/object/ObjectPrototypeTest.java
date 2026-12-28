@@ -78,18 +78,18 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testDefineGetter() {
-        JSObject obj = new JSObject(context);
+        JSObject object = new JSObject(context);
         JSNativeFunction getter = new JSNativeFunction(context, "testGetter", 0,
-                (ctx, thisArg, args) -> new JSString("getter value"));
+                (context, thisArg, args) -> new JSString("getter value"));
 
         // Normal case: define getter
-        var __defineGetter__ = builtin(ObjectPrototype::__defineGetter__, obj);
+        var __defineGetter__ = builtin(ObjectPrototype::__defineGetter__, object);
         assertThat(__defineGetter__.call("prop", getter)).isEqualTo(JSUndefined.INSTANCE);
 
         // Verify getter was defined
-        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
-        assertThat(desc).isNotNull();
-        assertThat(desc.getGetter()).isEqualTo(getter);
+        JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
+        assertThat(descriptor).isNotNull();
+        assertThat(descriptor.getGetter()).isEqualTo(getter);
 
         // Edge case: non-function getter
         assertPendingTypeError(__defineGetter__.call("badProp", "not a function"));
@@ -103,7 +103,7 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testDefineProperty() {
-        JSObject obj = new JSObject(context);
+        JSObject object = new JSObject(context);
 
         // Normal case: define data property
         JSObject descriptor = new JSObject(context);
@@ -113,11 +113,11 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         descriptor.set("configurable", JSBoolean.TRUE);
 
         var defineProperty = builtin(ObjectPrototype::defineProperty);
-        assertThat(defineProperty.call(obj, "testProp", descriptor)).isEqualTo(obj);
-        assertStringValue(obj.get("testProp"), "test");
+        assertThat(defineProperty.call(object, "testProp", descriptor)).isEqualTo(object);
+        assertStringValue(object.get("testProp"), "test");
 
         // Edge case: not enough arguments
-        assertPendingTypeError(defineProperty.call(obj, "prop"));
+        assertPendingTypeError(defineProperty.call(object, "prop"));
 
         // Edge case: first argument not object
         assertPendingTypeError(defineProperty.call("not object", "prop", descriptor));
@@ -125,18 +125,18 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testDefineSetter() {
-        JSObject obj = new JSObject(context);
+        JSObject object = new JSObject(context);
         JSNativeFunction setter = new JSNativeFunction(context, "testSetter", 1,
-                (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
 
         // Normal case: define setter
-        var __defineSetter__ = builtin(ObjectPrototype::__defineSetter__, obj);
+        var __defineSetter__ = builtin(ObjectPrototype::__defineSetter__, object);
         assertThat(__defineSetter__.call("prop", setter)).isEqualTo(JSUndefined.INSTANCE);
 
         // Verify setter was defined
-        JSPropertyDescriptor desc = obj.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
-        assertThat(desc).isNotNull();
-        assertThat(desc.getSetter()).isEqualTo(setter);
+        JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(JSPropertyKey.fromString("prop"));
+        assertThat(descriptor).isNotNull();
+        assertThat(descriptor.getSetter()).isEqualTo(setter);
 
         // Edge case: non-function setter
         assertPendingTypeError(__defineSetter__.call("badProp", 42));
@@ -150,18 +150,18 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testEntries() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSString("hello"));
+        JSObject object = new JSObject(context);
+        object.set("a", new JSNumber(1));
+        object.set("b", new JSString("hello"));
 
         // Normal case: object with properties
         var entriesMethod = builtin(ObjectPrototype::entries);
-        assertThat(entriesMethod.call(obj)).isInstanceOfSatisfying(JSArray.class,
+        assertThat(entriesMethod.call(object)).isInstanceOfSatisfying(JSArray.class,
                 entries -> assertThat(entries.getLength()).isGreaterThanOrEqualTo(2));
 
         // Normal case: empty object
-        JSObject emptyObj = new JSObject(context);
-        assertThat(entriesMethod.call(emptyObj)).isInstanceOfSatisfying(JSArray.class,
+        JSObject emptyObject = new JSObject(context);
+        assertThat(entriesMethod.call(emptyObject)).isInstanceOfSatisfying(JSArray.class,
                 emptyEntries -> assertThat(emptyEntries.getLength()).isEqualTo(0));
 
         // Edge case: null
@@ -174,20 +174,20 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testHasOwnProperty() {
-        JSObject obj = numberedProperties("a", "b");
+        JSObject object = numberedProperties("a", "b");
 
         // Normal case: has property
         var hasOwnPropertyMethod = nativeMethod(ObjectPrototype::hasOwnProperty);
-        assertThat(hasOwnPropertyMethod.call(obj, "a")).isEqualTo(JSBoolean.TRUE);
+        assertThat(hasOwnPropertyMethod.call(object, "a")).isEqualTo(JSBoolean.TRUE);
 
         // Normal case: doesn't have property
-        assertThat(hasOwnPropertyMethod.call(obj, "c")).isEqualTo(JSBoolean.FALSE);
+        assertThat(hasOwnPropertyMethod.call(object, "c")).isEqualTo(JSBoolean.FALSE);
 
         // Normal case: numeric property
-        assertThat(hasOwnPropertyMethod.call(obj, 1)).isEqualTo(JSBoolean.FALSE); // "1" != "a"
+        assertThat(hasOwnPropertyMethod.call(object, 1)).isEqualTo(JSBoolean.FALSE); // "1" != "a"
 
         // Edge case: no arguments
-        assertThat(hasOwnPropertyMethod.call(obj)).isEqualTo(JSBoolean.FALSE);
+        assertThat(hasOwnPropertyMethod.call(object)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: called on non-object primitive (should ToObject per spec)
         assertThat(hasOwnPropertyMethod.call("string", "length")).isEqualTo(JSBoolean.TRUE); // String wrapper has
@@ -219,20 +219,20 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testIsPrototypeOf() {
-        JSObject proto = new JSObject(context);
-        JSObject obj = new JSObject(context, proto);
-        JSObject child = new JSObject(context, obj);
+        JSObject prototype = new JSObject(context);
+        JSObject object = new JSObject(context, prototype);
+        JSObject child = new JSObject(context, object);
 
         // Normal case: direct prototype
-        BuiltinAssertions isPrototypeOf = builtin(ObjectPrototype::isPrototypeOf, proto);
-        isPrototypeOf.expectValue(JSBoolean.TRUE, obj);
+        BuiltinAssertions isPrototypeOf = builtin(ObjectPrototype::isPrototypeOf, prototype);
+        isPrototypeOf.expectValue(JSBoolean.TRUE, object);
 
         // Normal case: prototype chain
         isPrototypeOf.expectValue(JSBoolean.TRUE, child);
 
         // Normal case: same level (not in chain)
         var isPrototypeOfMethod = nativeMethod(ObjectPrototype::isPrototypeOf);
-        assertThat(isPrototypeOfMethod.call(obj, proto)).isEqualTo(JSBoolean.FALSE);
+        assertThat(isPrototypeOfMethod.call(object, prototype)).isEqualTo(JSBoolean.FALSE);
 
         // Normal case: no relationship
         JSObject unrelated = new JSObject(context);
@@ -242,21 +242,21 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         isPrototypeOf.expectValue(JSBoolean.FALSE, "test");
 
         // Edge case: null thisArg
-        assertPendingTypeError(isPrototypeOfMethod.call(JSNull.INSTANCE, obj));
+        assertPendingTypeError(isPrototypeOfMethod.call(JSNull.INSTANCE, object));
     }
 
     @Test
     public void testKeys() {
-        JSObject obj = numberedProperties("a", "b", "c");
+        JSObject object = numberedProperties("a", "b", "c");
 
         // Normal case: object with properties
         var keysMethod = builtin(ObjectPrototype::keys);
-        assertThat(keysMethod.call(obj)).isInstanceOfSatisfying(JSArray.class,
+        assertThat(keysMethod.call(object)).isInstanceOfSatisfying(JSArray.class,
                 keys -> assertThat(keys.getLength()).isGreaterThanOrEqualTo(3)); // May include prototype properties
 
         // Normal case: empty object
-        JSObject emptyObj = new JSObject(context);
-        assertThat(keysMethod.call(emptyObj)).isInstanceOfSatisfying(JSArray.class,
+        JSObject emptyObject = new JSObject(context);
+        assertThat(keysMethod.call(emptyObject)).isInstanceOfSatisfying(JSArray.class,
                 emptyKeys -> assertThat(emptyKeys.getLength()).isEqualTo(0));
 
         // Edge case: null
@@ -272,26 +272,26 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testLookupGetter() {
-        JSObject proto = new JSObject(context);
-        JSNativeFunction protoGetter = new JSNativeFunction(context, "protoGetter", 0,
-                (ctx, thisArg, args) -> new JSString("proto value"));
+        JSObject prototype = new JSObject(context);
+        JSNativeFunction prototypeGetter = new JSNativeFunction(context, "protoGetter", 0,
+                (context, thisArg, args) -> new JSString("proto value"));
         var __defineGetter__ = nativeMethod(ObjectPrototype::__defineGetter__);
-        __defineGetter__.call(proto, "protoProp", protoGetter);
+        __defineGetter__.call(prototype, "protoProp", prototypeGetter);
 
-        JSObject obj = new JSObject(context, proto);
-        JSNativeFunction objGetter = new JSNativeFunction(context, "objGetter", 0,
-                (ctx, thisArg, args) -> new JSString("obj value"));
-        __defineGetter__.call(obj, "objProp", objGetter);
+        JSObject object = new JSObject(context, prototype);
+        JSNativeFunction objectGetter = new JSNativeFunction(context, "objGetter", 0,
+                (context, thisArg, args) -> new JSString("obj value"));
+        __defineGetter__.call(object, "objProp", objectGetter);
 
         // Normal case: lookup own getter
-        var __lookupGetter__ = builtin(ObjectPrototype::__lookupGetter__, obj);
-        assertThat(__lookupGetter__.call("objProp")).isEqualTo(objGetter);
+        var __lookupGetter__ = builtin(ObjectPrototype::__lookupGetter__, object);
+        assertThat(__lookupGetter__.call("objProp")).isEqualTo(objectGetter);
 
         // Normal case: lookup getter from prototype
-        assertThat(__lookupGetter__.call("protoProp")).isEqualTo(protoGetter);
+        assertThat(__lookupGetter__.call("protoProp")).isEqualTo(prototypeGetter);
 
         // Normal case: property without getter
-        obj.set("dataProp", new JSString("data"));
+        object.set("dataProp", new JSString("data"));
         assertThat(__lookupGetter__.call("dataProp")).isEqualTo(JSUndefined.INSTANCE);
 
         // Normal case: non-existent property
@@ -306,26 +306,26 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testLookupSetter() {
-        JSObject proto = new JSObject(context);
-        JSNativeFunction protoSetter = new JSNativeFunction(context, "protoSetter", 1,
-                (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+        JSObject prototype = new JSObject(context);
+        JSNativeFunction prototypeSetter = new JSNativeFunction(context, "protoSetter", 1,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
         var __defineSetter__ = nativeMethod(ObjectPrototype::__defineSetter__);
-        __defineSetter__.call(proto, "protoProp", protoSetter);
+        __defineSetter__.call(prototype, "protoProp", prototypeSetter);
 
-        JSObject obj = new JSObject(context, proto);
-        JSNativeFunction objSetter = new JSNativeFunction(context, "objSetter", 1,
-                (ctx, thisArg, args) -> JSUndefined.INSTANCE);
-        __defineSetter__.call(obj, "objProp", objSetter);
+        JSObject object = new JSObject(context, prototype);
+        JSNativeFunction objectSetter = new JSNativeFunction(context, "objSetter", 1,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
+        __defineSetter__.call(object, "objProp", objectSetter);
 
         // Normal case: lookup own setter
-        var __lookupSetter__ = builtin(ObjectPrototype::__lookupSetter__, obj);
-        assertThat(__lookupSetter__.call("objProp")).isEqualTo(objSetter);
+        var __lookupSetter__ = builtin(ObjectPrototype::__lookupSetter__, object);
+        assertThat(__lookupSetter__.call("objProp")).isEqualTo(objectSetter);
 
         // Normal case: lookup setter from prototype
-        assertThat(__lookupSetter__.call("protoProp")).isEqualTo(protoSetter);
+        assertThat(__lookupSetter__.call("protoProp")).isEqualTo(prototypeSetter);
 
         // Normal case: property without setter
-        obj.set("dataProp", new JSString("data"));
+        object.set("dataProp", new JSString("data"));
         assertThat(__lookupSetter__.call("dataProp")).isEqualTo(JSUndefined.INSTANCE);
 
         // Normal case: non-existent property
@@ -340,11 +340,11 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testPropertyIsEnumerable() {
-        JSObject obj = new JSObject(context);
-        obj.set("enumProp", new JSString("value"));
+        JSObject object = new JSObject(context);
+        object.set("enumProp", new JSString("value"));
 
         // Normal case: enumerable property
-        var propertyIsEnumerable = builtin(ObjectPrototype::propertyIsEnumerable, obj);
+        var propertyIsEnumerable = builtin(ObjectPrototype::propertyIsEnumerable, object);
         assertThat(propertyIsEnumerable.call("enumProp")).isEqualTo(JSBoolean.TRUE);
 
         // Normal case: non-existent property
@@ -356,36 +356,36 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testProtoAccessor() {
-        JSObject proto = new JSObject(context);
-        proto.set("protoProperty", new JSString("from proto"));
-        JSObject obj = new JSObject(context, proto);
+        JSObject prototype = new JSObject(context);
+        prototype.set("protoProperty", new JSString("from proto"));
+        JSObject object = new JSObject(context, prototype);
 
         // Normal case: get __proto__
         var __proto__Getter = nativeMethod(ObjectPrototype::__proto__Getter);
-        assertThat(__proto__Getter.call(obj)).isEqualTo(proto);
+        assertThat(__proto__Getter.call(object)).isEqualTo(prototype);
 
         // Normal case: set __proto__ to another object
-        JSObject newProto = new JSObject(context);
-        newProto.set("newProperty", new JSString("from new proto"));
-        var __proto__Setter = builtin(ObjectPrototype::__proto__Setter, obj);
-        assertThat(__proto__Setter.call(newProto)).isEqualTo(JSUndefined.INSTANCE);
-        assertThat(obj.getPrototype()).isEqualTo(newProto);
+        JSObject newPrototype = new JSObject(context);
+        newPrototype.set("newProperty", new JSString("from new proto"));
+        var __proto__Setter = builtin(ObjectPrototype::__proto__Setter, object);
+        assertThat(__proto__Setter.call(newPrototype)).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(object.getPrototype()).isEqualTo(newPrototype);
 
         // Normal case: set __proto__ to null
         assertThat(__proto__Setter.call(JSNull.INSTANCE)).isEqualTo(JSUndefined.INSTANCE);
-        assertThat(obj.getPrototype()).isNull();
+        assertThat(object.getPrototype()).isNull();
 
         // Edge case: get __proto__ on non-object primitive (should ToObject per spec)
         assertThat(__proto__Getter.call("test")).isInstanceOf(JSObject.class); // Returns String.prototype
 
         // Edge case: set __proto__ on non-object
         var __proto__SetterMethod = nativeMethod(ObjectPrototype::__proto__Setter);
-        assertThat(__proto__SetterMethod.call("test", proto)).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(__proto__SetterMethod.call("test", prototype)).isEqualTo(JSUndefined.INSTANCE);
 
         // Edge case: set __proto__ to primitive (should be ignored)
-        JSObject testObj = new JSObject(context, proto);
-        assertThat(__proto__SetterMethod.call(testObj, "not an object")).isEqualTo(JSUndefined.INSTANCE);
-        assertThat(testObj.getPrototype()).isEqualTo(proto); // Should remain unchanged
+        JSObject testObject = new JSObject(context, prototype);
+        assertThat(__proto__SetterMethod.call(testObject, "not an object")).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(testObject.getPrototype()).isEqualTo(prototype); // Should remain unchanged
     }
 
     @Test
@@ -413,11 +413,11 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToLocaleString() {
-        JSObject obj = context.createJSObject();
+        JSObject object = context.createJSObject();
 
         // Normal case: object without custom toString
         var toLocaleString = nativeMethod(ObjectPrototype::toLocaleString);
-        assertStringValue(toLocaleString.call(obj), "[object Object]");
+        assertStringValue(toLocaleString.call(object), "[object Object]");
 
         // Edge case: null thisArg
         assertPendingTypeError(toLocaleString.call(JSNull.INSTANCE));
@@ -433,17 +433,17 @@ public class ObjectPrototypeTest extends BaseJavetTest {
         assertStringValue(toString.call(JSNull.INSTANCE), "[object Null]");
 
         // Normal case: object
-        JSObject obj = new JSObject(context);
-        assertStringValue(toString.call(obj), "[object Object]");
+        JSObject object = new JSObject(context);
+        assertStringValue(toString.call(object), "[object Object]");
 
         // Normal case: array
-        JSArray arr = new JSArray(context);
-        assertStringValue(toString.call(arr), "[object Array]");
+        JSArray array = new JSArray(context);
+        assertStringValue(toString.call(array), "[object Array]");
 
         // Normal case: function
-        JSFunction func = new JSNativeFunction(context, "test", 0,
+        JSFunction function = new JSNativeFunction(context, "test", 0,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
-        assertStringValue(toString.call(func), "[object Function]");
+        assertStringValue(toString.call(function), "[object Function]");
 
         // Normal case: string
         assertStringValue(toString.call("test"), "[object String]");
@@ -468,16 +468,16 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testValueOf() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
+        JSObject object = new JSObject(context);
+        object.set("a", new JSNumber(1));
 
         // Normal case: object
         var valueOf = nativeMethod(ObjectPrototype::valueOf);
-        assertThat(valueOf.call(obj)).isEqualTo(obj);
+        assertThat(valueOf.call(object)).isEqualTo(object);
 
         // Normal case: primitive (should ToObject - return a wrapper)
-        JSString str = new JSString("hello");
-        assertThat(valueOf.call(str)).isInstanceOf(JSObject.class);
+        JSString string = new JSString("hello");
+        assertThat(valueOf.call(string)).isInstanceOf(JSObject.class);
 
         // Normal case: null (should throw TypeError per spec)
         assertPendingTypeError(valueOf.call(JSNull.INSTANCE));
@@ -485,19 +485,19 @@ public class ObjectPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testValues() {
-        JSObject obj = new JSObject(context);
-        obj.set("a", new JSNumber(1));
-        obj.set("b", new JSString("hello"));
-        obj.set("c", JSBoolean.TRUE);
+        JSObject object = new JSObject(context);
+        object.set("a", new JSNumber(1));
+        object.set("b", new JSString("hello"));
+        object.set("c", JSBoolean.TRUE);
 
         // Normal case: object with properties
         var valuesMethod = builtin(ObjectPrototype::values);
-        assertThat(valuesMethod.call(obj)).isInstanceOfSatisfying(JSArray.class,
+        assertThat(valuesMethod.call(object)).isInstanceOfSatisfying(JSArray.class,
                 values -> assertThat(values.getLength()).isGreaterThanOrEqualTo(3));
 
         // Normal case: empty object
-        JSObject emptyObj = new JSObject(context);
-        assertThat(valuesMethod.call(emptyObj)).isInstanceOfSatisfying(JSArray.class,
+        JSObject emptyObject = new JSObject(context);
+        assertThat(valuesMethod.call(emptyObject)).isInstanceOfSatisfying(JSArray.class,
                 emptyValues -> assertThat(emptyValues.getLength()).isEqualTo(0));
 
         // Edge case: null

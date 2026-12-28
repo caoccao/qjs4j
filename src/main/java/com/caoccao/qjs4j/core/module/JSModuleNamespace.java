@@ -40,8 +40,8 @@ public abstract sealed class JSModuleNamespace extends JSObject
 
     // ES2024 10.4.6.1 [[SetPrototypeOf]]: the prototype is null and stays so.
     @Override
-    public final SetPrototypeResult setPrototypeChecked(JSObject proto) {
-        return proto == null ? SetPrototypeResult.SUCCESS : SetPrototypeResult.NOT_EXTENSIBLE;
+    public final SetPrototypeResult setPrototypeChecked(JSObject prototype) {
+        return prototype == null ? SetPrototypeResult.SUCCESS : SetPrototypeResult.NOT_EXTENSIBLE;
     }
 
     @Override

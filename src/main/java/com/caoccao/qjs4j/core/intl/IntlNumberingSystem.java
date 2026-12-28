@@ -89,12 +89,12 @@ public final class IntlNumberingSystem {
         }
         StringBuilder builder = new StringBuilder(text.length());
         for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c >= '0' && c <= '9') {
-                int digit = c - '0';
+            char character = text.charAt(i);
+            if (character >= '0' && character <= '9') {
+                int digit = character - '0';
                 builder.appendCodePoint(hanidec ? HANIDEC.charAt(digit) : zero + digit);
             } else {
-                builder.append(c);
+                builder.append(character);
             }
         }
         return builder.toString();

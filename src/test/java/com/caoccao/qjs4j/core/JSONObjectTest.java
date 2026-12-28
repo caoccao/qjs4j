@@ -29,15 +29,15 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 public class JSONObjectTest extends BaseJavetTest {
 
-    private void assertIndentation(JSObject obj, JSValue space, String indent) {
+    private void assertIndentation(JSObject object, JSValue space, String indent) {
         String expected = indent.isEmpty()
                 ? "{\"name\":\"test\",\"value\":123}"
                 : "{\n" + indent + "\"name\": \"test\",\n" + indent + "\"value\": 123\n}";
-        assertThat(stringifyIndented(obj, space)).as("indent %s", space).isEqualTo(expected);
+        assertThat(stringifyIndented(object, space)).as("indent %s", space).isEqualTo(expected);
     }
 
     private JSFunction doubleNumbers(String name) {
-        return new JSNativeFunction(context, name, 2, (ctx, receiver,
+        return new JSNativeFunction(context, name, 2, (context, receiver,
                 args) -> args[1] instanceof JSNumber number ? new JSNumber(number.value() * 2) : args[1]);
     }
 
@@ -50,7 +50,7 @@ public class JSONObjectTest extends BaseJavetTest {
         plain.parse();
         assertThat(sources.get(plain)).isNull();
 
-        JSFunction identity = new JSNativeFunction(context, "reviver", 2, (ctx, receiver, args) -> args[1]);
+        JSFunction identity = new JSNativeFunction(context, "reviver", 2, (context, receiver, args) -> args[1]);
         JSONParser tracked = new JSONParser(context, text, identity);
         tracked.parse();
         assertThat((Map<?, ?>) sources.get(tracked)).isNotEmpty();
@@ -125,7 +125,7 @@ public class JSONObjectTest extends BaseJavetTest {
         assertThat(stringified.isString()).isTrue();
 
         // Parse again to ensure round-trip works
-        JSObject reparsedObj = parse(stringified).asObject().orElseThrow();
+        JSObject reparsedObject = parse(stringified).asObject().orElseThrow();
     }
 
     @Test
@@ -153,17 +153,17 @@ public class JSONObjectTest extends BaseJavetTest {
 
         assertThat(parse("[]").asArray().orElseThrow().getLength()).isEqualTo(0);
 
-        JSArray arr = parse("[1, \"two\", true]").asArray().orElseThrow();
-        assertThat(arr.getLength()).isEqualTo(3);
-        assertNumberValue(arr.get(0), 1.0);
-        assertStringValue(arr.get(1), "two");
-        assertThat(arr.get(2)).isEqualTo(JSBoolean.TRUE);
+        JSArray array = parse("[1, \"two\", true]").asArray().orElseThrow();
+        assertThat(array.getLength()).isEqualTo(3);
+        assertNumberValue(array.get(0), 1.0);
+        assertStringValue(array.get(1), "two");
+        assertThat(array.get(2)).isEqualTo(JSBoolean.TRUE);
 
         parse("{}").asObject().orElseThrow();
 
-        JSObject obj = parse("{\"name\": \"test\", \"value\": 123}").asObject().orElseThrow();
-        assertStringValue(obj.get("name"), "test");
-        assertNumberValue(obj.get("value"), 123.0);
+        JSObject object = parse("{\"name\": \"test\", \"value\": 123}").asObject().orElseThrow();
+        assertStringValue(object.get("name"), "test");
+        assertNumberValue(object.get("value"), 123.0);
 
         assertThat(parse("{\"data\": {\"nested\": true}}").asObject().orElseThrow().get("data").asObject().orElseThrow()
                 .get("nested")).isEqualTo(JSBoolean.TRUE);
@@ -297,11 +297,11 @@ public class JSONObjectTest extends BaseJavetTest {
 
         JSFunction reviver = doubleNumbers("reviver");
 
-        JSObject obj = parse(new JSString(json), reviver).asObject().orElseThrow();
+        JSObject object = parse(new JSString(json), reviver).asObject().orElseThrow();
 
-        assertNumberValue(obj.get("a"), 2.0);
-        assertNumberValue(obj.get("b"), 4.0);
-        assertNumberValue(obj.get("c"), 6.0);
+        assertNumberValue(object.get("a"), 2.0);
+        assertNumberValue(object.get("b"), 4.0);
+        assertNumberValue(object.get("c"), 6.0);
     }
 
     @Test
@@ -324,9 +324,9 @@ public class JSONObjectTest extends BaseJavetTest {
 
         JSFunction reviver = doubleNumbers("reviver");
 
-        JSArray arr = parse(new JSString(json), reviver).asArray().orElseThrow();
+        JSArray array = parse(new JSString(json), reviver).asArray().orElseThrow();
 
-        assertNumberElements(arr, 0, 2.0, 4.0);
+        assertNumberElements(array, 0, 2.0, 4.0);
     }
 
     @Test
@@ -356,11 +356,11 @@ public class JSONObjectTest extends BaseJavetTest {
             return value;
         });
 
-        JSObject obj = parse(new JSString(json), reviver).asObject().orElseThrow();
+        JSObject object = parse(new JSString(json), reviver).asObject().orElseThrow();
 
-        assertStringValue(obj.get("name"), "Alice");
-        assertNumberValue(obj.get("age"), 30.0);
-        assertThat(obj.get("internal")).isInstanceOf(JSUndefined.class);
+        assertStringValue(object.get("name"), "Alice");
+        assertNumberValue(object.get("age"), 30.0);
+        assertThat(object.get("internal")).isInstanceOf(JSUndefined.class);
     }
 
     @Test
@@ -385,8 +385,8 @@ public class JSONObjectTest extends BaseJavetTest {
             String key = args[0].asString().map(JSString::value).orElseThrow();
             JSValue value = args[1];
 
-            if (key.equals("age") && value instanceof JSNumber num) {
-                return new JSString((int) num.value() + " years");
+            if (key.equals("age") && value instanceof JSNumber number) {
+                return new JSString((int) number.value() + " years");
             }
             return value;
         });
@@ -523,8 +523,8 @@ public class JSONObjectTest extends BaseJavetTest {
         original.set("boolean", JSBoolean.TRUE);
         original.set("null", JSNull.INSTANCE);
 
-        JSArray arr = new JSArray(context, new JSString("item1"), new JSNumber(2));
-        original.set("array", arr);
+        JSArray array = new JSArray(context, new JSString("item1"), new JSNumber(2));
+        original.set("array", array);
 
         // Stringify
         JSValue jsonString = stringify(original);
@@ -532,16 +532,16 @@ public class JSONObjectTest extends BaseJavetTest {
         assertThat(jsonString.asString().isPresent()).isTrue();
 
         // Parse back
-        JSObject parsedObj = parse(jsonString).asObject().orElseThrow();
-        assertStringValue(parsedObj.get("string"), "hello");
-        assertNumberValue(parsedObj.get("number"), 42.0);
-        assertThat(parsedObj.get("boolean")).isEqualTo(JSBoolean.TRUE);
-        assertThat(parsedObj.get("null")).isEqualTo(JSNull.INSTANCE);
+        JSObject parsedObject = parse(jsonString).asObject().orElseThrow();
+        assertStringValue(parsedObject.get("string"), "hello");
+        assertNumberValue(parsedObject.get("number"), 42.0);
+        assertThat(parsedObject.get("boolean")).isEqualTo(JSBoolean.TRUE);
+        assertThat(parsedObject.get("null")).isEqualTo(JSNull.INSTANCE);
 
-        JSArray parsedArr = parsedObj.get("array").asArray().orElseThrow();
-        assertThat(parsedArr.getLength()).isEqualTo(2);
-        assertStringValue(parsedArr.get(0), "item1");
-        assertNumberValue(parsedArr.get(1), 2.0);
+        JSArray parsedArray = parsedObject.get("array").asArray().orElseThrow();
+        assertThat(parsedArray.getLength()).isEqualTo(2);
+        assertStringValue(parsedArray.get(0), "item1");
+        assertNumberValue(parsedArray.get(1), 2.0);
     }
 
     @Test
@@ -690,26 +690,26 @@ public class JSONObjectTest extends BaseJavetTest {
 
     @Test
     public void testStringifyForIndent() {
-        JSObject obj = new JSObject(context);
-        obj.set("name", new JSString("test"));
-        obj.set("value", new JSNumber(123));
+        JSObject object = new JSObject(context);
+        object.set("name", new JSString("test"));
+        object.set("value", new JSNumber(123));
 
         for (int width : new int[]{0, 1, 2, 4, 10, 20}) {
-            assertIndentation(obj, JSNumber.of(width), " ".repeat(Math.min(width, 10)));
+            assertIndentation(object, JSNumber.of(width), " ".repeat(Math.min(width, 10)));
         }
         for (String space : new String[]{"", " ", "  ", "\t", "abcdefghijk"}) {
-            assertIndentation(obj, new JSString(space), space.substring(0, Math.min(space.length(), 10)));
+            assertIndentation(object, new JSString(space), space.substring(0, Math.min(space.length(), 10)));
         }
 
-        JSArray testArr = new JSArray(context, new JSNumber(1), new JSString("test"), JSBoolean.TRUE);
+        JSArray testArray = new JSArray(context, new JSNumber(1), new JSString("test"), JSBoolean.TRUE);
 
-        assertThat(stringifyIndented(testArr, JSNumber.of(2))).isEqualTo("[\n  1,\n  \"test\",\n  true\n]");
+        assertThat(stringifyIndented(testArray, JSNumber.of(2))).isEqualTo("[\n  1,\n  \"test\",\n  true\n]");
 
         JSObject nested = new JSObject(context);
         nested.set("inner", new JSString("value"));
         JSObject outer = new JSObject(context);
         outer.set("nested", nested);
-        outer.set("array", testArr);
+        outer.set("array", testArray);
 
         assertThat(stringifyIndented(outer, JSNumber.of(4)))
                 .contains("{\n    \"nested\": {\n        \"inner\": \"value\"\n    }");
@@ -717,45 +717,46 @@ public class JSONObjectTest extends BaseJavetTest {
 
     @Test
     public void testStringifyForObjects() {
-        JSArray emptyArr = new JSArray(context);
-        assertStringValue(stringify(emptyArr), "[]");
+        JSArray emptyArray = new JSArray(context);
+        assertStringValue(stringify(emptyArray), "[]");
 
-        JSArray arr = new JSArray(context, new JSNumber(1), new JSString("two"), JSBoolean.TRUE);
-        assertStringValue(stringify(arr), "[1,\"two\",true]");
+        JSArray array = new JSArray(context, new JSNumber(1), new JSString("two"), JSBoolean.TRUE);
+        assertStringValue(stringify(array), "[1,\"two\",true]");
 
-        JSObject emptyObj = new JSObject(context);
-        assertStringValue(stringify(emptyObj), "{}");
+        JSObject emptyObject = new JSObject(context);
+        assertStringValue(stringify(emptyObject), "{}");
 
-        JSObject obj = new JSObject(context);
-        obj.set("name", new JSString("test"));
-        obj.set("value", new JSNumber(123));
-        JSValue result = stringify(obj);
+        JSObject object = new JSObject(context);
+        object.set("name", new JSString("test"));
+        object.set("value", new JSNumber(123));
+        JSValue result = stringify(object);
         // Note: property order may vary
-        String jsonStr = result.asString().map(JSString::value).orElseThrow();
-        assertThat(jsonStr.contains("\"name\":\"test\"")).isTrue();
-        assertThat(jsonStr.contains("\"value\":123")).isTrue();
+        String jsonString = result.asString().map(JSString::value).orElseThrow();
+        assertThat(jsonString.contains("\"name\":\"test\"")).isTrue();
+        assertThat(jsonString.contains("\"value\":123")).isTrue();
 
-        JSObject nestedObj = new JSObject(context);
-        nestedObj.set("nested", JSBoolean.TRUE);
-        JSObject parentObj = new JSObject(context);
-        parentObj.set("data", nestedObj);
-        result = stringify(parentObj);
-        jsonStr = result.asString().map(JSString::value).orElseThrow();
-        assertThat(jsonStr.contains("\"data\":{\"nested\":true}")).isTrue();
+        JSObject nestedObject = new JSObject(context);
+        nestedObject.set("nested", JSBoolean.TRUE);
+        JSObject parentObject = new JSObject(context);
+        parentObject.set("data", nestedObject);
+        result = stringify(parentObject);
+        jsonString = result.asString().map(JSString::value).orElseThrow();
+        assertThat(jsonString.contains("\"data\":{\"nested\":true}")).isTrue();
 
         assertThat(stringify(JSUndefined.INSTANCE).isUndefined()).isTrue();
 
-        JSFunction func = new JSNativeFunction(context, "test", 0, (context, thisArg, args) -> JSUndefined.INSTANCE);
-        assertThat(stringify(func).isUndefined()).isTrue();
+        JSFunction function = new JSNativeFunction(context, "test", 0,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
+        assertThat(stringify(function).isUndefined()).isTrue();
 
         assertThat(stringify().isUndefined()).isTrue();
 
-        JSObject objWithUndefined = new JSObject(context);
-        objWithUndefined.set("defined", new JSString("value"));
-        objWithUndefined.set("undefined", JSUndefined.INSTANCE);
-        result = stringify(objWithUndefined);
-        jsonStr = result.asString().map(JSString::value).orElseThrow();
-        assertThat(jsonStr.contains("\"defined\":\"value\"")).isTrue();
+        JSObject objectWithUndefined = new JSObject(context);
+        objectWithUndefined.set("defined", new JSString("value"));
+        objectWithUndefined.set("undefined", JSUndefined.INSTANCE);
+        result = stringify(objectWithUndefined);
+        jsonString = result.asString().map(JSString::value).orElseThrow();
+        assertThat(jsonString.contains("\"defined\":\"value\"")).isTrue();
         // Note: simplified implementation may or may not include undefined values
     }
 
@@ -773,22 +774,22 @@ public class JSONObjectTest extends BaseJavetTest {
     @Test
     public void testStringifyForReplacer() {
         // Test replacer function that converts BigInts to strings
-        JSObject objWithBigInt = new JSObject(context);
-        objWithBigInt.set("num", new JSNumber(123)); // Using number instead of BigInt for testing
-        objWithBigInt.set("str", new JSString("test"));
+        JSObject objectWithBigInt = new JSObject(context);
+        objectWithBigInt.set("num", new JSNumber(123)); // Using number instead of BigInt for testing
+        objectWithBigInt.set("str", new JSString("test"));
 
         // Create a replacer function that doubles numbers
         JSFunction replacer = new JSNativeFunction(context, "replacer", 2, (context, thisArg, args) -> {
             JSValue value = args[1];
-            if (value instanceof JSNumber num) {
-                return new JSNumber(num.value() * 2);
+            if (value instanceof JSNumber number) {
+                return new JSNumber(number.value() * 2);
             }
             return value;
         });
 
-        String jsonStr = stringify(objWithBigInt, replacer).asString().map(JSString::value).orElseThrow();
-        assertThat(jsonStr).contains("\"num\":246");
-        assertThat(jsonStr).contains("\"str\":\"test\"");
+        String jsonString = stringify(objectWithBigInt, replacer).asString().map(JSString::value).orElseThrow();
+        assertThat(jsonString).contains("\"num\":246");
+        assertThat(jsonString).contains("\"str\":\"test\"");
     }
 
     @Test
@@ -868,41 +869,41 @@ public class JSONObjectTest extends BaseJavetTest {
     @Test
     public void testStringifyWithReplacerAndToJSON() {
         // Test that toJSON is called before replacer
-        JSObject obj = new JSObject(context);
-        obj.set("value", new JSNumber(10));
+        JSObject object = new JSObject(context);
+        object.set("value", new JSNumber(10));
 
         // Add a toJSON method that returns a different value
         JSFunction toJSON = new JSNativeFunction(context, "toJSON", 0, (context, thisArg, args) -> {
             return new JSNumber(20);
         });
-        obj.set("toJSON", toJSON);
+        object.set("toJSON", toJSON);
 
         JSFunction replacer = doubleNumbers("replacer");
 
-        String jsonStr = stringify(obj, replacer).asString().map(JSString::value).orElseThrow();
+        String jsonString = stringify(object, replacer).asString().map(JSString::value).orElseThrow();
 
         // toJSON returns 20, then replacer doubles it to 40
-        assertThat(jsonStr).isEqualTo("40");
+        assertThat(jsonString).isEqualTo("40");
     }
 
     @Test
     public void testStringifyWithReplacerArray() {
         // Test replacer array (property whitelist)
-        JSObject obj = new JSObject(context);
-        obj.set("name", new JSString("Alice"));
-        obj.set("age", new JSNumber(30));
-        obj.set("internal", new JSString("secret"));
-        obj.set("password", new JSString("12345"));
+        JSObject object = new JSObject(context);
+        object.set("name", new JSString("Alice"));
+        object.set("age", new JSNumber(30));
+        object.set("internal", new JSString("secret"));
+        object.set("password", new JSString("12345"));
 
         // Create a replacer array with only allowed properties
         JSArray replacer = new JSArray(context, new JSString("name"), new JSString("age"));
 
-        String jsonStr = stringify(obj, replacer).asString().map(JSString::value).orElseThrow();
+        String jsonString = stringify(object, replacer).asString().map(JSString::value).orElseThrow();
 
-        assertThat(jsonStr).contains("\"name\":\"Alice\"");
-        assertThat(jsonStr).contains("\"age\":30");
-        assertThat(jsonStr).doesNotContain("internal");
-        assertThat(jsonStr).doesNotContain("password");
+        assertThat(jsonString).contains("\"name\":\"Alice\"");
+        assertThat(jsonString).contains("\"age\":30");
+        assertThat(jsonString).doesNotContain("internal");
+        assertThat(jsonString).doesNotContain("password");
     }
 
     @Test
@@ -920,13 +921,13 @@ public class JSONObjectTest extends BaseJavetTest {
         // Only allow "data" and "x", "y" properties
         JSArray replacer = new JSArray(context, new JSString("data"), new JSString("x"), new JSString("y"));
 
-        String jsonStr = stringify(outer, replacer).asString().map(JSString::value).orElseThrow();
+        String jsonString = stringify(outer, replacer).asString().map(JSString::value).orElseThrow();
 
-        assertThat(jsonStr).contains("\"data\":");
-        assertThat(jsonStr).contains("\"x\":1");
-        assertThat(jsonStr).contains("\"y\":2");
-        assertThat(jsonStr).doesNotContain("\"z\"");
-        assertThat(jsonStr).doesNotContain("extra");
+        assertThat(jsonString).contains("\"data\":");
+        assertThat(jsonString).contains("\"x\":1");
+        assertThat(jsonString).contains("\"y\":2");
+        assertThat(jsonString).doesNotContain("\"z\"");
+        assertThat(jsonString).doesNotContain("extra");
     }
 
     @Test
@@ -942,21 +943,21 @@ public class JSONObjectTest extends BaseJavetTest {
     @Test
     public void testStringifyWithReplacerArrayNumbers() {
         // Test that replacer array can contain numbers (for array indices)
-        JSArray arr = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
+        JSArray array = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
 
-        JSObject obj = new JSObject(context);
-        obj.set("0", new JSString("zero"));
-        obj.set("1", new JSString("one"));
-        obj.set("2", new JSString("two"));
+        JSObject object = new JSObject(context);
+        object.set("0", new JSString("zero"));
+        object.set("1", new JSString("one"));
+        object.set("2", new JSString("two"));
 
         // Replacer array with numbers
         JSArray replacer = nativeArray(0, 2);
 
-        String jsonStr = stringify(obj, replacer).asString().map(JSString::value).orElseThrow();
+        String jsonString = stringify(object, replacer).asString().map(JSString::value).orElseThrow();
 
-        assertThat(jsonStr).contains("\"0\":\"zero\"");
-        assertThat(jsonStr).contains("\"2\":\"two\"");
-        assertThat(jsonStr).doesNotContain("\"1\"");
+        assertThat(jsonString).contains("\"0\":\"zero\"");
+        assertThat(jsonString).contains("\"2\":\"two\"");
+        assertThat(jsonString).doesNotContain("\"1\"");
     }
 
     @Test
@@ -973,10 +974,10 @@ public class JSONObjectTest extends BaseJavetTest {
     @Test
     public void testStringifyWithReplacerFunction() {
         // Test replacer function
-        JSObject obj = new JSObject(context);
-        obj.set("name", new JSString("test"));
-        obj.set("value", new JSNumber(100));
-        obj.set("active", JSBoolean.TRUE);
+        JSObject object = new JSObject(context);
+        object.set("name", new JSString("test"));
+        object.set("value", new JSNumber(100));
+        object.set("active", JSBoolean.TRUE);
 
         // Create a replacer that filters out boolean values
         JSFunction replacer = new JSNativeFunction(context, "replacer", 2, (context, thisArg, args) -> {
@@ -989,11 +990,11 @@ public class JSONObjectTest extends BaseJavetTest {
             return value;
         });
 
-        String jsonStr = stringify(obj, replacer).asString().map(JSString::value).orElseThrow();
+        String jsonString = stringify(object, replacer).asString().map(JSString::value).orElseThrow();
 
-        assertThat(jsonStr).contains("\"name\":\"test\"");
-        assertThat(jsonStr).contains("\"value\":100");
-        assertThat(jsonStr).doesNotContain("active");
+        assertThat(jsonString).contains("\"name\":\"test\"");
+        assertThat(jsonString).contains("\"value\":100");
+        assertThat(jsonString).doesNotContain("active");
     }
 
     @Test
@@ -1016,16 +1017,16 @@ public class JSONObjectTest extends BaseJavetTest {
     @Test
     public void testStringifyWithToJSON() {
         // Test toJSON method support
-        JSObject obj = new JSObject(context);
-        obj.set("value", new JSNumber(42));
+        JSObject object = new JSObject(context);
+        object.set("value", new JSNumber(42));
 
         // Add a toJSON method
         JSFunction toJSON = new JSNativeFunction(context, "toJSON", 0, (context, thisArg, args) -> {
             return new JSString("custom");
         });
-        obj.set("toJSON", toJSON);
+        object.set("toJSON", toJSON);
 
-        assertThat(stringify(obj).asString().map(JSString::value).orElseThrow()).isEqualTo("\"custom\"");
+        assertThat(stringify(object).asString().map(JSString::value).orElseThrow()).isEqualTo("\"custom\"");
     }
 
     @Test

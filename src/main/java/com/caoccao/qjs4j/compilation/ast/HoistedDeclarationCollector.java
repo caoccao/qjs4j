@@ -83,7 +83,7 @@ public final class HoistedDeclarationCollector {
             if (handler != null) {
                 int mark = mark();
                 collectStatement(handler.getBody());
-                exitCatch(mark, handler.getParam());
+                exitCatch(mark, handler.getParameter());
             }
             collectStatement(guarded.getFinalizer());
         } else if (statement instanceof WithStatement with) {

@@ -70,30 +70,30 @@ public class DateNowCallTest extends BaseJavetTest {
     public void testClockReadAndInterrupt() {
         JSBytecodeFunction read = (JSBytecodeFunction) context.eval("(function (o) { const n = o.now(); return n; })");
         JSValue[] args = {context.eval("Date")};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            JSNumber first = (JSNumber) vm.execute(read, JSUndefined.INSTANCE, args);
+            JSNumber first = (JSNumber) virtualMachine.execute(read, JSUndefined.INSTANCE, args);
             int entry = 1 + read.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            vm.interruptCounter = entry + 100;
+            virtualMachine.interruptCounter = entry + 100;
             context.getRuntime().requestInterrupt();
             try {
-                assertThatThrownBy(() -> vm.execute(read, JSUndefined.INSTANCE, args))
+                assertThatThrownBy(() -> virtualMachine.execute(read, JSUndefined.INSTANCE, args))
                         .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
             } finally {
                 context.getRuntime().clearInterrupt();
             }
-            assertThat(vm.interruptCounter).isEqualTo(99);
-            assertThat(vm.valueStack.getStackTop()).isZero();
-            assertThat(vm.valueStack.stack[0]).isNull();
-            assertThat(vm.getCurrentFrame()).isNull();
+            assertThat(virtualMachine.interruptCounter).isEqualTo(99);
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+            assertThat(virtualMachine.valueStack.stack[0]).isNull();
+            assertThat(virtualMachine.getCurrentFrame()).isNull();
             long start = System.currentTimeMillis();
-            JSNumber next = (JSNumber) vm.execute(read, JSUndefined.INSTANCE, args);
+            JSNumber next = (JSNumber) virtualMachine.execute(read, JSUndefined.INSTANCE, args);
             long end = System.currentTimeMillis();
             assertThat(next.value()).isBetween((double) Math.min(start, end), (double) Math.max(start, end));
             assertThat(first.value()).isPositive();
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -101,8 +101,8 @@ public class DateNowCallTest extends BaseJavetTest {
     public void testHostCallbackOwnsArguments() {
         JSObject source = context.createJSObject();
         List<JSValue[]> arguments = new ArrayList<>();
-        JSNativeFunction host = new JSNativeFunction(context, "now", 0, (cx, receiver, args) -> {
-            assertThat(cx.getVirtualMachine().nativeCallFrame).isNotNull();
+        JSNativeFunction host = new JSNativeFunction(context, "now", 0, (context, receiver, args) -> {
+            assertThat(context.getVirtualMachine().nativeCallFrame).isNotNull();
             assertThat(receiver).isSameAs(source);
             arguments.add(args);
             return receiver;

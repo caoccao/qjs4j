@@ -85,8 +85,8 @@ public final class TemporalZonedDateTimePrototype {
         }
         JSValue otherArg = JSValue.argumentOrUndefined(args, 0);
         JSTemporalZonedDateTime other;
-        if (otherArg instanceof JSTemporalZonedDateTime otherZdt) {
-            other = otherZdt;
+        if (otherArg instanceof JSTemporalZonedDateTime otherZonedDateTime) {
+            other = otherZonedDateTime;
         } else {
             other = TemporalZonedDateTimeConstructor.toTemporalZonedDateTimeObject(context, otherArg);
             if (context.hasPendingException()) {
@@ -130,31 +130,31 @@ public final class TemporalZonedDateTimePrototype {
             return JSUndefined.INSTANCE;
         }
 
-        BigInteger transitionEpochNs;
+        BigInteger transitionEpochNanoseconds;
         if ("next".equals(direction)) {
-            transitionEpochNs = TemporalTimeZone.getNextTransition(zonedDateTime.getEpochNanoseconds(),
+            transitionEpochNanoseconds = TemporalTimeZone.getNextTransition(zonedDateTime.getEpochNanoseconds(),
                     zonedDateTime.getTimeZoneId());
         } else {
-            transitionEpochNs = TemporalTimeZone.getPreviousTransition(zonedDateTime.getEpochNanoseconds(),
+            transitionEpochNanoseconds = TemporalTimeZone.getPreviousTransition(zonedDateTime.getEpochNanoseconds(),
                     zonedDateTime.getTimeZoneId());
         }
 
-        if (transitionEpochNs == null) {
+        if (transitionEpochNanoseconds == null) {
             return JSNull.INSTANCE;
         }
         if ("next".equals(direction)) {
-            if (transitionEpochNs.compareTo(zonedDateTime.getEpochNanoseconds()) <= 0) {
+            if (transitionEpochNanoseconds.compareTo(zonedDateTime.getEpochNanoseconds()) <= 0) {
                 return JSNull.INSTANCE;
             }
         } else if ("previous".equals(direction)) {
-            if (transitionEpochNs.compareTo(zonedDateTime.getEpochNanoseconds()) >= 0) {
+            if (transitionEpochNanoseconds.compareTo(zonedDateTime.getEpochNanoseconds()) >= 0) {
                 return JSNull.INSTANCE;
             }
         }
-        if (!TemporalUtils.isValidEpochNanoseconds(transitionEpochNs)) {
+        if (!TemporalUtils.isValidEpochNanoseconds(transitionEpochNanoseconds)) {
             return JSNull.INSTANCE;
         }
-        return JSTemporalZonedDateTime.create(context, transitionEpochNs, zonedDateTime.getTimeZoneId(),
+        return JSTemporalZonedDateTime.create(context, transitionEpochNanoseconds, zonedDateTime.getTimeZoneId(),
                 zonedDateTime.getCalendarId());
     }
 
@@ -244,12 +244,12 @@ public final class TemporalZonedDateTimePrototype {
         if (zonedDateTime == null) {
             return JSUndefined.INSTANCE;
         }
-        BigInteger epochNs = TemporalTimeZone.startOfDayToEpochNs(zonedDateTime.toLocalDateTime().date(),
-                zonedDateTime.getTimeZoneId());
-        if (!TemporalOffsetInterpretation.requireInstant(context, epochNs, zonedDateTime.getTimeZoneId())) {
+        BigInteger epochNanoseconds = TemporalTimeZone
+                .startOfDayToEpochNanoseconds(zonedDateTime.toLocalDateTime().date(), zonedDateTime.getTimeZoneId());
+        if (!TemporalOffsetInterpretation.requireInstant(context, epochNanoseconds, zonedDateTime.getTimeZoneId())) {
             return JSUndefined.INSTANCE;
         }
-        return JSTemporalZonedDateTime.create(context, epochNs, zonedDateTime.getTimeZoneId(),
+        return JSTemporalZonedDateTime.create(context, epochNanoseconds, zonedDateTime.getTimeZoneId(),
                 zonedDateTime.getCalendarId());
     }
 
@@ -329,7 +329,8 @@ public final class TemporalZonedDateTimePrototype {
         }
         int offsetSeconds = TemporalTimeZone.getOffsetSecondsFor(roundedEpochNanoseconds,
                 zonedDateTime.getTimeZoneId());
-        IsoDateTime localDateTime = IsoDateTime.createFromEpochNsAndOffset(roundedEpochNanoseconds, offsetSeconds);
+        IsoDateTime localDateTime = IsoDateTime.createFromEpochNanosecondsAndOffset(roundedEpochNanoseconds,
+                offsetSeconds);
         StringBuilder stringBuilder = new StringBuilder(toStringSettings.format(localDateTime));
         if ("auto".equals(toStringSettings.offsetOption())) {
             stringBuilder.append(TemporalTimeZone.formatOffsetRoundedToMinute(offsetSeconds));
@@ -358,8 +359,9 @@ public final class TemporalZonedDateTimePrototype {
     }
 
     public static JSValue withCalendar(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RECEIVER.withCalendar(context, thisArg, args, (ctx, zonedDateTime, calendarId) -> JSTemporalZonedDateTime
-                .create(ctx, zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId(), calendarId));
+        return RECEIVER.withCalendar(context, thisArg, args,
+                (childContext, zonedDateTime, calendarId) -> JSTemporalZonedDateTime.create(childContext,
+                        zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId(), calendarId));
     }
 
     private static JSValue withFields(JSContext context, JSTemporalZonedDateTime zonedDateTime, JSObject source,
@@ -404,9 +406,9 @@ public final class TemporalZonedDateTimePrototype {
             if (!resultLocalDateTime.requireInRange(context)) {
                 return JSUndefined.INSTANCE;
             }
-            epochNanoseconds = resultLocalDateTime.toEpochNs(zonedDateTime.getTimeZoneId());
+            epochNanoseconds = resultLocalDateTime.toEpochNanoseconds(zonedDateTime.getTimeZoneId());
         } else {
-            epochNanoseconds = TemporalTimeZone.startOfDayToEpochNs(localDateTime.date(),
+            epochNanoseconds = TemporalTimeZone.startOfDayToEpochNanoseconds(localDateTime.date(),
                     zonedDateTime.getTimeZoneId());
         }
         if (!TemporalOffsetInterpretation.requireInstant(context, epochNanoseconds, zonedDateTime.getTimeZoneId())) {

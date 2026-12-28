@@ -31,10 +31,10 @@ final class LabeledStatementCompiler {
      * label;' jumps past the labeled body. For labeled loops (while/for/for-in/for-of), the label is attached to the
      * loop's LoopContext so labeled break/continue work on the loop.
      */
-    static void compile(CompilerContext compilerContext, LabeledStatement labeledStmt) {
+    static void compile(CompilerContext compilerContext, LabeledStatement labeledStatement) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        String labelName = labeledStmt.getLabel().getName();
-        Statement body = labeledStmt.getBody();
+        String labelName = labeledStatement.getLabel().getName();
+        Statement body = labeledStatement.getBody();
 
         // In strict mode, function declarations are not allowed as labeled statement body
         // (they must be at top level or inside a block). Per ES2024 B.3.3 Note.
@@ -55,7 +55,7 @@ final class LabeledStatementCompiler {
             LoopContext labelContext = new LoopContext(emitter.currentOffset(),
                     compilerContext.scopeManager.getScopeDepth(), compilerContext.scopeManager.getScopeDepth(),
                     labelName);
-            labelContext.isRegularStmt = true;
+            labelContext.isRegularStatement = true;
             compilerContext.loopManager.pushLoop(labelContext);
 
             // Body can be null for empty statements (label: ;)
@@ -65,8 +65,8 @@ final class LabeledStatementCompiler {
 
             // Patch all break positions to jump here
             int breakTarget = emitter.currentOffset();
-            for (int pos : labelContext.breakPositions) {
-                emitter.patchJump(pos, breakTarget);
+            for (int position : labelContext.breakPositions) {
+                emitter.patchJump(position, breakTarget);
             }
             compilerContext.loopManager.popLoop();
         }
@@ -76,10 +76,10 @@ final class LabeledStatementCompiler {
      * Compile a labeled loop: the label is attached to the loop's LoopContext. This is needed so that 'break label;'
      * and 'continue label;' work on the loop.
      */
-    private static void compileLabeledLoop(CompilerContext compilerContext, String labelName, Statement loopStmt) {
+    private static void compileLabeledLoop(CompilerContext compilerContext, String labelName, Statement loopStatement) {
         // We temporarily store the label name so the loop compilation methods can pick it up
         compilerContext.loopManager.setPendingLabel(labelName);
-        compilerContext.compileStatement(loopStmt);
+        compilerContext.compileStatement(loopStatement);
         compilerContext.loopManager.clearPendingLabel();
     }
 }

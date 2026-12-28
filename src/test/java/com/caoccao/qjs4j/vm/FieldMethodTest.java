@@ -107,17 +107,17 @@ public class FieldMethodTest extends BaseJavetTest {
                 counter
                 """);
         JSBytecodeFunction function = (JSBytecodeFunction) receiver.get("inc");
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         int cost = 1 + function.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
         StackFrame caller = new StackFrame(function, receiver, JSValue.NO_ARGS, 0, null, JSUndefined.INSTANCE, 0);
-        vm.activateFrame(caller, null, 0, 0, false, null, false);
-        vm.interruptCounter = cost;
+        virtualMachine.activateFrame(caller, null, 0, 0, false, null, false);
+        virtualMachine.interruptCounter = cost;
         assertThat(Interpreter.tryFieldMethod(caller, function, receiver, caller.sp)).isNull();
-        assertThat(vm.interruptCounter).isEqualTo(cost);
+        assertThat(virtualMachine.interruptCounter).isEqualTo(cost);
         assertNumberValue(receiver.get("x"), 1);
-        vm.interruptCounter = cost + 1;
+        virtualMachine.interruptCounter = cost + 1;
         assertThat(Interpreter.tryFieldMethod(caller, function, receiver, caller.sp)).isSameAs(JSUndefined.INSTANCE);
-        assertThat(vm.interruptCounter).isEqualTo(1);
+        assertThat(virtualMachine.interruptCounter).isEqualTo(1);
         assertNumberValue(receiver.get("x"), 2);
     }
 

@@ -83,8 +83,8 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
      */
     public int getLastIndex() {
         JSValue lastIndexValue = get("lastIndex");
-        if (lastIndexValue instanceof JSNumber num) {
-            return (int) num.value();
+        if (lastIndexValue instanceof JSNumber number) {
+            return (int) number.value();
         }
         return 0;
     }

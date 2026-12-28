@@ -74,8 +74,9 @@ public class RegExpProgramDecoderTest extends RegExpTestBase {
     @Test
     public void testFirstCharactersOfAMatch() {
         RegExpCharacterSet first = decode("(?:a|[x-z]+|\\b\\d{2}|B?C)", "").first();
-        for (char ch = 0; ch < 0x200; ch++) {
-            assertThat(first.contains(ch)).as("U+%04X", (int) ch).isEqualTo("axyz0123456789BC".indexOf(ch) >= 0);
+        for (char character = 0; character < 0x200; character++) {
+            assertThat(first.contains(character)).as("U+%04X", (int) character)
+                    .isEqualTo("axyz0123456789BC".indexOf(character) >= 0);
         }
         assertThat(decode("k", "iu").first().contains(0x212A)).isTrue();
         for (String pattern : new String[]{"", "a*", "a|", "\\b", "(?=a)", "(a)?\\1"}) {

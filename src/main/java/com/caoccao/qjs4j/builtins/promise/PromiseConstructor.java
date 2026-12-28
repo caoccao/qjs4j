@@ -198,9 +198,9 @@ public final class PromiseConstructor {
         }
 
         JSObject result = context.createJSObject();
-        result.set(JSPropertyKey.PROMISE, promiseCapability.promise());
-        result.set(JSPropertyKey.RESOLVE, promiseCapability.resolve());
-        result.set(JSPropertyKey.REJECT, promiseCapability.reject());
+        result.createDataProperty(JSPropertyKey.PROMISE, promiseCapability.promise());
+        result.createDataProperty(JSPropertyKey.RESOLVE, promiseCapability.resolve());
+        result.createDataProperty(JSPropertyKey.REJECT, promiseCapability.reject());
         return result;
     }
 

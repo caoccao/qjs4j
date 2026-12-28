@@ -58,25 +58,25 @@ public final class BigIntConstructor {
         // Step 3: Return the value from ToBigInt(prim) conversion table.
         if (arg instanceof JSBigInt bigInt) {
             return bigInt;
-        } else if (arg instanceof JSNumber num) {
-            double value = num.value();
+        } else if (arg instanceof JSNumber number) {
+            double value = number.value();
             // Check if value is an integer
             if (value != Math.floor(value) || Double.isInfinite(value) || Double.isNaN(value)) {
                 return context.throwRangeError(
-                        "The number " + num + " cannot be converted to a BigInt because it is not an integer");
+                        "The number " + number + " cannot be converted to a BigInt because it is not an integer");
             }
             // Use BigDecimal for exact conversion to handle values outside long range
             BigInteger bigIntValue = new BigDecimal(value).toBigInteger();
             return new JSBigInt(bigIntValue);
-        } else if (arg instanceof JSString str) {
-            String strValue = str.value().trim();
-            JSBigInt parsed = JSTypeConversions.stringToBigInt(strValue);
+        } else if (arg instanceof JSString string) {
+            String stringValue = string.value().trim();
+            JSBigInt parsed = JSTypeConversions.stringToBigInt(stringValue);
             if (parsed == null) {
-                return context.throwSyntaxError("Cannot convert " + strValue + " to a BigInt");
+                return context.throwSyntaxError("Cannot convert " + stringValue + " to a BigInt");
             }
             return parsed;
-        } else if (arg instanceof JSBoolean bool) {
-            return new JSBigInt(bool.value() ? 1L : 0L);
+        } else if (arg instanceof JSBoolean booleanValue) {
+            return new JSBigInt(booleanValue.value() ? 1L : 0L);
         } else if (arg instanceof JSSymbol symbol) {
             return context.throwTypeError("Cannot convert " + symbol.toJavaObject() + " to a BigInt");
         } else if (arg instanceof JSUndefined) {

@@ -28,8 +28,8 @@ import java.util.function.Function;
 
 /** The expression and binding productions for array and object literals. */
 final class ObjectAndArrayParser extends GrammarProduction {
-    ObjectAndArrayParser(ParserContext context) {
-        super(context);
+    ObjectAndArrayParser(ParserContext parserContext) {
+        super(parserContext);
     }
 
     /** Elisions and trailing commas use the same grammar in both forms. */
@@ -227,7 +227,7 @@ final class ObjectAndArrayParser extends GrammarProduction {
                     throw new JSSyntaxErrorException("Unexpected reserved word");
                 }
                 if (JSKeyword.AWAIT.equals(keyId.getName())) {
-                    if (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInit) {
+                    if (parserContext.isAwaitExpressionAllowed() || parserContext.inClassStaticInitializer) {
                         throw new JSSyntaxErrorException("Unexpected reserved word");
                     }
                     parserContext.awaitIsIdentifier = true;
@@ -290,12 +290,12 @@ final class ObjectAndArrayParser extends GrammarProduction {
                 }
             }
             if (tokens.match(TokenType.ELLIPSIS)) {
-                SourceLocation restLoc = tokens.consumeLocation();
+                SourceLocation restLocation = tokens.consumeLocation();
                 if (tokens.match(TokenType.LBRACE) || tokens.match(TokenType.LBRACKET)) {
                     throw new JSSyntaxErrorException("`...` must be followed by an identifier in declaration contexts");
                 }
                 Pattern restArgument = parseNestedPattern();
-                restElement = new RestElement(restArgument, restLoc);
+                restElement = new RestElement(restArgument, restLocation);
                 if (tokens.match(TokenType.COMMA)) {
                     throw new JSSyntaxErrorException("Rest element must be last element");
                 }

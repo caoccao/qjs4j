@@ -37,24 +37,25 @@ final class ConditionalCompiler {
     private ConditionalCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, ConditionalExpression condExpr) {
+    static void compile(CompilerContext compilerContext, ConditionalExpression conditionalExpression) {
         compilerContext.pushState();
         compilerContext.emitTailCalls = false;
-        int other = compileJumpIfFalse(compilerContext, condExpr.getTest());
+        int other = compileJumpIfFalse(compilerContext, conditionalExpression.getTest());
         compilerContext.popState();
-        compileBranches(compilerContext, other, condExpr.getConsequent(), condExpr.getAlternate());
+        compileBranches(compilerContext, other, conditionalExpression.getConsequent(),
+                conditionalExpression.getAlternate());
     }
 
-    static void compile(CompilerContext compilerContext, IfStatement ifStmt) {
+    static void compile(CompilerContext compilerContext, IfStatement ifStatement) {
         BytecodeEmitter emitter = compilerContext.emitter;
         // In strict mode, function declarations are not allowed as direct body of if/else
         // (they must be at top level or inside a block). Per ES2024 B.3.3 Note.
         if (compilerContext.strictMode) {
-            if (ifStmt.getConsequent() instanceof FunctionDeclaration
-                    || ifStmt.getAlternate() instanceof FunctionDeclaration) {
+            if (ifStatement.getConsequent() instanceof FunctionDeclaration
+                    || ifStatement.getAlternate() instanceof FunctionDeclaration) {
                 throw new JSSyntaxErrorException(
                         "In strict mode code, functions can only be declared at top level or inside a block.",
-                        ifStmt.getLocation());
+                        ifStatement.getLocation());
             }
         }
 
@@ -64,24 +65,25 @@ final class ConditionalCompiler {
             emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
-        int other = compileJumpIfFalse(compilerContext, ifStmt.getTest());
-        compileBranches(compilerContext, other, ifStmt.getConsequent(), ifStmt.getAlternate());
+        int other = compileJumpIfFalse(compilerContext, ifStatement.getTest());
+        compileBranches(compilerContext, other, ifStatement.getConsequent(), ifStatement.getAlternate());
     }
 
-    private static void compileBranch(CompilerContext context, ASTNode branch) {
+    private static void compileBranch(CompilerContext compilerContext, ASTNode branch) {
         if (branch instanceof Statement statement) {
-            compileImplicitBlockStatement(context, statement);
+            compileImplicitBlockStatement(compilerContext, statement);
         } else {
-            context.compileExpression((Expression) branch);
+            compilerContext.compileExpression((Expression) branch);
         }
     }
 
-    private static void compileBranches(CompilerContext context, int other, ASTNode consequent, ASTNode alternate) {
-        BytecodeEmitter emitter = context.emitter;
-        compileBranch(context, consequent);
+    private static void compileBranches(CompilerContext compilerContext, int other, ASTNode consequent,
+            ASTNode alternate) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        compileBranch(compilerContext, consequent);
         if (alternate != null) {
             other = emitter.beginAlternate(other);
-            compileBranch(context, alternate);
+            compileBranch(compilerContext, alternate);
         }
         emitter.patchJumpToHere(other);
     }
@@ -91,34 +93,34 @@ final class ConditionalCompiler {
      * declarations in if-statement positions are treated as if wrapped in a block. This ensures the function binding is
      * block-scoped and does not overwrite outer let/const bindings when Annex B is skipped.
      */
-    private static void compileImplicitBlockStatement(CompilerContext compilerContext, Statement stmt) {
-        if (stmt instanceof FunctionDeclaration funcDecl && funcDecl.getId() != null) {
+    private static void compileImplicitBlockStatement(CompilerContext compilerContext, Statement statement) {
+        if (statement instanceof FunctionDeclaration functionDeclaration && functionDeclaration.getId() != null) {
             // Per ES2024 B.3.3, function declarations in if-statement positions
             // are treated as if wrapped in a block scope.
             compilerContext.scopeManager.enterScope();
-            compilerContext.scopeManager.currentScope().declareLocal(funcDecl.getId().getName());
-            FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
+            compilerContext.scopeManager.currentScope().declareLocal(functionDeclaration.getId().getName());
+            FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
             UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
             compilerContext.scopeManager.exitScope();
         } else {
-            StatementCompiler.compileNestedStatement(compilerContext, stmt);
+            StatementCompiler.compileNestedStatement(compilerContext, statement);
         }
     }
 
     /** Emit the test once, returning the jump to patch to the false branch. */
-    static int compileJumpIfFalse(CompilerContext context, Expression test) {
+    static int compileJumpIfFalse(CompilerContext compilerContext, Expression test) {
         if (test instanceof BinaryExpression comparison
                 && (comparison.getOperator() == BinaryOperator.STRICT_EQ
                         || comparison.getOperator() == BinaryOperator.STRICT_NE)
                 && isZero(comparison.getRight()) && comparison.getLeft() instanceof BinaryExpression operation
                 && producesInteger(operation)) {
             // The only falsy integer is zero. Keep the operation itself, including all conversions and errors.
-            context.compileExpression(operation);
-            return context.emitter
+            compilerContext.compileExpression(operation);
+            return compilerContext.emitter
                     .emitJump(comparison.getOperator() == BinaryOperator.STRICT_EQ ? Opcode.IF_TRUE : Opcode.IF_FALSE);
         }
-        context.compileExpression(test);
-        return context.emitter.emitJump(Opcode.IF_FALSE);
+        compilerContext.compileExpression(test);
+        return compilerContext.emitter.emitJump(Opcode.IF_FALSE);
     }
 
     private static boolean isZero(Expression expression) {

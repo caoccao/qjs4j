@@ -124,9 +124,9 @@ public final class JSMap extends JSKeyedCollection {
         if (context.hasPendingException()) {
             return CollectionInitializer.returnAbruptResult(context, prototype);
         }
-        JSMap mapObj = context.createJSMap();
-        mapObj.setPrototype(prototype);
-        return CollectionInitializer.initializeFromIterable(context, mapObj, args, true);
+        JSMap mapObject = context.createJSMap();
+        mapObject.setPrototype(prototype);
+        return CollectionInitializer.initializeFromIterable(context, mapObject, args, true);
     }
 
     public static final class IterationCursor {

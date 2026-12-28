@@ -55,31 +55,31 @@ final class SortOperations {
         if (x instanceof JSBigInt xBig && y instanceof JSBigInt yBig) {
             return xBig.value().compareTo(yBig.value());
         }
-        double dx = ((JSNumber) x).value();
-        double dy = ((JSNumber) y).value();
-        if (Double.isNaN(dx) && Double.isNaN(dy)) {
+        double xValue = ((JSNumber) x).value();
+        double yValue = ((JSNumber) y).value();
+        if (Double.isNaN(xValue) && Double.isNaN(yValue)) {
             return 0;
         }
-        if (Double.isNaN(dx)) {
+        if (Double.isNaN(xValue)) {
             return 1;
         }
-        if (Double.isNaN(dy)) {
+        if (Double.isNaN(yValue)) {
             return -1;
         }
-        if (dx < dy) {
+        if (xValue < yValue) {
             return -1;
         }
-        if (dx > dy) {
+        if (xValue > yValue) {
             return 1;
         }
-        if (dx == 0 && dy == 0) {
+        if (xValue == 0 && yValue == 0) {
             // +0 > -0 per spec
-            boolean xNeg = (Double.doubleToRawLongBits(dx) & 0x8000000000000000L) != 0;
-            boolean yNeg = (Double.doubleToRawLongBits(dy) & 0x8000000000000000L) != 0;
-            if (xNeg && !yNeg) {
+            boolean xNegative = (Double.doubleToRawLongBits(xValue) & 0x8000000000000000L) != 0;
+            boolean yNegative = (Double.doubleToRawLongBits(yValue) & 0x8000000000000000L) != 0;
+            if (xNegative && !yNegative) {
                 return -1;
             }
-            if (!xNeg && yNeg) {
+            if (!xNegative && yNegative) {
                 return 1;
             }
         }
@@ -146,6 +146,42 @@ final class SortOperations {
         return false;
     }
 
+    /**
+     * Sort {@code [from, to)} of a typed array's elements as V8 does with a comparison function
+     * ({@code TypedArrayMergeSort} in {@code typed-array-sort.tq}), so that the function sees the same pairs in the
+     * same order. V8 has another algorithm for ordinary arrays, which is {@link TimSort}.
+     *
+     * @param source
+     *            the elements, which this uses as its work space
+     * @param target
+     *            the same elements, sorted afterwards
+     * @return false with an exception pending
+     */
+    private static boolean mergeSort(JSContext context, JSValue[] source, int from, int to, JSValue[] target,
+            Comparator<JSValue> comparator) {
+        int middle = from + (to - from >>> 1);
+        // The arrays swap their roles at every level, which saves copying the merged half back.
+        if (middle - from > 1 && !mergeSort(context, target, from, middle, source, comparator)
+                || to - middle > 1 && !mergeSort(context, target, middle, to, source, comparator)) {
+            return false;
+        }
+        int left = from;
+        int right = middle;
+        for (int i = from; i < to; i++) {
+            if (left < middle && right < to) {
+                context.checkExecutionInterrupt();
+                int order = comparator.compare(source[left], source[right]);
+                if (context.hasPendingException()) {
+                    return false;
+                }
+                target[i] = order <= 0 ? source[left++] : source[right++];
+            } else {
+                target[i] = left < middle ? source[left++] : source[right++];
+            }
+        }
+        return true;
+    }
+
     private static int requireWorkspaceLength(JSContext context, long length) {
         if (length > Integer.MAX_VALUE - 8L) {
             throw new JSException(context.throwRangeError("Invalid array length"));
@@ -160,23 +196,24 @@ final class SortOperations {
             return context.getPendingException();
         }
 
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, copy ? "toSorted" : "sort");
-        long length = ArrayPrototype.checkedLength(context, obj);
+        JSObject object = ArrayPrototype.requireArrayLike(context, thisArg, copy ? "toSorted" : "sort");
+        long length = ArrayPrototype.checkedLength(context, object);
         if (length < 0) {
             return context.getPendingException();
         }
 
-        if (copy && length > 0xFFFF_FFFFL) {
-            return context.throwRangeError("Invalid array length");
+        if (copy) {
+            // The result has an element for every index, so it has to fit before anything is read.
+            requireWorkspaceLength(context, length);
         }
         // sort skips holes. toSorted reads through them, materializing undefined.
         List<JSValue> sortableElements = new ArrayList<>();
-        int undefinedCount = 0;
+        long undefinedCount = 0;
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
             JSValue value = copy
-                    ? ArrayPrototype.getElement(context, obj, i)
-                    : ArrayLikeElements.getPresent(context, obj, i);
+                    ? ArrayPrototype.getElement(context, object, i)
+                    : ArrayLikeElements.getPresent(context, object, i);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -202,7 +239,7 @@ final class SortOperations {
         if (copy) {
             if (undefinedCount > 0) {
                 int definedCount = sorted.length;
-                sorted = Arrays.copyOf(sorted, definedCount + undefinedCount);
+                sorted = Arrays.copyOf(sorted, (int) (definedCount + undefinedCount));
                 Arrays.fill(sorted, definedCount, sorted.length, JSUndefined.INSTANCE);
             }
             if (sorted.length <= JSArray.MAX_DENSE_SIZE) {
@@ -217,8 +254,9 @@ final class SortOperations {
         }
 
         // Phase 3: Write back sorted elements, then undefined values, then delete holes.
-        if (obj instanceof JSArray array && array.writeSortedDense(length, sorted, undefinedCount)) {
-            return obj;
+        if (object instanceof JSArray array && undefinedCount <= Integer.MAX_VALUE
+                && array.writeSortedDense(length, sorted, (int) undefinedCount)) {
+            return object;
         }
         long writeIndex = 0;
 
@@ -226,17 +264,17 @@ final class SortOperations {
         for (JSValue value : sorted) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
-            if (!PropertyOperations.setOrThrow(context, obj, key, value)) {
+            if (!PropertyOperations.setOrThrow(context, object, key, value)) {
                 return context.getPendingException();
             }
             writeIndex++;
         }
 
         // Write undefined values after sorted elements
-        for (int i = 0; i < undefinedCount; i++) {
+        for (long i = 0; i < undefinedCount; i++) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(writeIndex);
-            if (!PropertyOperations.setOrThrow(context, obj, key, JSUndefined.INSTANCE)) {
+            if (!PropertyOperations.setOrThrow(context, object, key, JSUndefined.INSTANCE)) {
                 return context.getPendingException();
             }
             writeIndex++;
@@ -246,12 +284,12 @@ final class SortOperations {
         for (long i = writeIndex; i < length; i++) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(i);
-            if (!PropertyOperations.deleteOrThrow(context, obj, key)) {
+            if (!PropertyOperations.deleteOrThrow(context, object, key)) {
                 return context.getPendingException();
             }
         }
 
-        return obj;
+        return object;
     }
 
     private static JSValue sortElements(JSContext context, JSTypedArray typedArray, JSTypedArray target, long length,
@@ -263,11 +301,10 @@ final class SortOperations {
             elements[(int) i] = typedArray.getJSElement(i);
         }
 
-        // Sort
-        Comparator<JSValue> comparator = compareArg instanceof JSUndefined
-                ? SortOperations::compareTypedArrayElements
-                : callbackComparator(context, compareArg, elements.length);
-        if (!stableSort(context, elements, comparator)) {
+        if (compareArg instanceof JSUndefined) {
+            stableSort(context, elements, SortOperations::compareTypedArrayElements);
+        } else if (!mergeSort(context, elements.clone(), 0, elements.length, elements,
+                callbackComparator(context, compareArg, elements.length))) {
             return context.getPendingException();
         }
 

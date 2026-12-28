@@ -90,11 +90,11 @@ public final class TemporalPlainMonthDayConstructor {
             }
             return JSTemporalPlainMonthDay.create(context, plainMonthDay.getIsoDate(), plainMonthDay.getCalendarId());
         }
-        if (item instanceof JSObject itemObj) {
-            return TemporalCalendarFields.monthDayFromFields(context, itemObj, options);
+        if (item instanceof JSObject itemObject) {
+            return TemporalCalendarFields.monthDayFromFields(context, itemObject, options);
         }
-        if (item instanceof JSString itemStr) {
-            return monthDayFromString(context, itemStr.value(), options);
+        if (item instanceof JSString itemString) {
+            return monthDayFromString(context, itemString.value(), options);
         }
         return TemporalError.MONTH_DAY_ARGUMENT.undefined(context);
     }

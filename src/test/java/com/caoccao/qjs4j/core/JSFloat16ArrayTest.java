@@ -113,24 +113,24 @@ public class JSFloat16ArrayTest extends BaseTest {
     @Test
     public void testGlobalConstructor() {
         // Verify Float16Array is registered in global object
-        JSValue float16ArrayCtor = context.getGlobalObject().get("Float16Array");
+        JSValue float16ArrayConstructor = context.getGlobalObject().get("Float16Array");
 
-        assertThat(float16ArrayCtor).isNotNull();
-        assertThat(float16ArrayCtor.isObject()).isTrue();
+        assertThat(float16ArrayConstructor).isNotNull();
+        assertThat(float16ArrayConstructor.isObject()).isTrue();
 
         // Verify BYTES_PER_ELEMENT is set
-        JSValue bytesPerElement = float16ArrayCtor.asObject().orElseThrow().get("BYTES_PER_ELEMENT");
+        JSValue bytesPerElement = float16ArrayConstructor.asObject().orElseThrow().get("BYTES_PER_ELEMENT");
         assertThat(bytesPerElement.isNumber()).isTrue();
         assertThat(bytesPerElement.asNumber().map(JSNumber::value).orElseThrow().intValue()).isEqualTo(2);
 
         // Verify prototype
-        JSValue prototype = float16ArrayCtor.asObject().orElseThrow().get("prototype");
+        JSValue prototype = float16ArrayConstructor.asObject().orElseThrow().get("prototype");
         assertThat(prototype.isObject()).isTrue();
 
         // Verify prototype.BYTES_PER_ELEMENT
-        JSValue protoBytesPerElement = prototype.asObject().orElseThrow().get("BYTES_PER_ELEMENT");
-        assertThat(protoBytesPerElement.isNumber()).isTrue();
-        assertThat(protoBytesPerElement.asNumber().map(JSNumber::value).orElseThrow().intValue()).isEqualTo(2);
+        JSValue prototypeBytesPerElement = prototype.asObject().orElseThrow().get("BYTES_PER_ELEMENT");
+        assertThat(prototypeBytesPerElement.isNumber()).isTrue();
+        assertThat(prototypeBytesPerElement.asNumber().map(JSNumber::value).orElseThrow().intValue()).isEqualTo(2);
     }
 
     @Test

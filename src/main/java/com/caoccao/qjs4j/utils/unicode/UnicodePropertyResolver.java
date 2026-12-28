@@ -34,7 +34,7 @@ public final class UnicodePropertyResolver {
     private static final int SCRIPT_INHERITED = 59;
     private static final int SCRIPT_UNKNOWN = 0;
 
-    private final Map<String, int[]> gcCache = new HashMap<>();
+    private final Map<String, int[]> categoryCache = new HashMap<>();
     private final Map<String, int[]> propertyCache = new HashMap<>();
     private final Map<String, int[]> scriptCache = new HashMap<>();
 
@@ -61,26 +61,26 @@ public final class UnicodePropertyResolver {
      * Resolve a General Category name (or alias) to code point ranges. Returns null if the name is not recognized.
      */
     public int[] resolveGeneralCategory(String name) {
-        int[] cached = gcCache.get(name);
+        int[] cached = categoryCache.get(name);
         if (cached != null) {
             return cached;
         }
 
-        int gcIndex = findName(GC_NAME_TABLE, name);
-        if (gcIndex < 0) {
+        int categoryIndex = findName(GC_NAME_TABLE, name);
+        if (categoryIndex < 0) {
             return null;
         }
 
-        long gcMask;
-        if (gcIndex >= 30) {
+        long categoryMask;
+        if (categoryIndex >= 30) {
             // Composite categories: LC, L, M, N, S, P, Z, C
-            gcMask = getCompositeGcMask(gcIndex);
+            categoryMask = getCompositeCategoryMask(categoryIndex);
         } else {
-            gcMask = 1L << gcIndex;
+            categoryMask = 1L << categoryIndex;
         }
 
-        int[] ranges = decodeGeneralCategory(gcMask);
-        gcCache.put(name, ranges);
+        int[] ranges = decodeGeneralCategory(categoryMask);
+        categoryCache.put(name, ranges);
         return ranges;
     }
 
@@ -139,28 +139,28 @@ public final class UnicodePropertyResolver {
         }
 
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
-        for (int idx = 0; idx < CASE_CONV_TABLE1.length; idx++) {
-            int v = CASE_CONV_TABLE1[idx];
-            int type = (v >> 4) & 0xF;
-            int code = v >>> 15;
-            int len = (v >> 8) & 0x7F;
+        for (int index = 0; index < CASE_CONVERSION_TABLE.length; index++) {
+            int entry = CASE_CONVERSION_TABLE[index];
+            int type = (entry >> 4) & 0xF;
+            int code = entry >>> 15;
+            int length = (entry >> 8) & 0x7F;
 
             if (((mask >> type) & 1) != 0) {
                 if (type == RUN_TYPE_UL) {
                     if ((caseMask & CASE_U) != 0 && (caseMask & (CASE_L | CASE_F)) != 0) {
                         // Both upper and lower/fold: add entire range
-                        ranges.add(code, code + len - 1);
+                        ranges.add(code, code + length - 1);
                     } else {
                         // Only upper or only lower/fold: add alternating code points
                         int start = code + (((caseMask & CASE_U) != 0) ? 1 : 0);
-                        for (int i = start; i < code + len; i += 2) {
+                        for (int i = start; i < code + length; i += 2) {
                             ranges.add(i, i);
                         }
                     }
                 } else if (type == RUN_TYPE_LSU) {
                     if ((caseMask & CASE_U) != 0 && (caseMask & (CASE_L | CASE_F)) != 0) {
                         // Both: add entire range
-                        ranges.add(code, code + len - 1);
+                        ranges.add(code, code + length - 1);
                     } else {
                         if ((caseMask & CASE_U) == 0) {
                             ranges.add(code, code);
@@ -172,7 +172,7 @@ public final class UnicodePropertyResolver {
                     }
                 } else {
                     // Default: add entire range
-                    ranges.add(code, code + len - 1);
+                    ranges.add(code, code + length - 1);
                 }
             }
         }
@@ -184,34 +184,35 @@ public final class UnicodePropertyResolver {
      * Decode a binary property table into ranges [start, end, start, end, ...] where ranges are inclusive on both ends.
      * Ported from QuickJS unicode_prop1().
      */
-    private static int[] decodeBinaryProperty(int propIndex) {
-        if (propIndex < 0 || propIndex >= PROP_TABLES.length) {
+    private static int[] decodeBinaryProperty(int propertyIndex) {
+        if (propertyIndex < 0 || propertyIndex >= PROPERTY_TABLES.length) {
             return new int[0];
         }
-        byte[] table = PROP_TABLES[propIndex];
+        byte[] table = PROPERTY_TABLES[propertyIndex];
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
-        int pos = 0;
+        int position = 0;
         int codePoint = 0;
         boolean bit = false;
 
-        while (pos < table.length) {
+        while (position < table.length) {
             int start = codePoint;
-            int b = table[pos++] & 0xFF;
-            if (b < 64) {
+            int lead = table[position++] & 0xFF;
+            if (lead < 64) {
                 // Two packed 3-bit lengths
-                codePoint += (b >> 3) + 1;
+                codePoint += (lead >> 3) + 1;
                 if (bit) {
                     ranges.add(start, codePoint - 1);
                 }
                 bit = !bit;
                 start = codePoint;
-                codePoint += (b & 7) + 1;
-            } else if (b >= 0x80) {
-                codePoint += (b - 0x80) + 1;
-            } else if (b < 0x60) {
-                codePoint += (((b - 0x40) << 8) | (table[pos++] & 0xFF)) + 1;
+                codePoint += (lead & 7) + 1;
+            } else if (lead >= 0x80) {
+                codePoint += (lead - 0x80) + 1;
+            } else if (lead < 0x60) {
+                codePoint += (((lead - 0x40) << 8) | (table[position++] & 0xFF)) + 1;
             } else {
-                codePoint += (((b - 0x60) << 16) | ((table[pos++] & 0xFF) << 8) | (table[pos++] & 0xFF)) + 1;
+                codePoint += (((lead - 0x60) << 16) | ((table[position++] & 0xFF) << 8) | (table[position++] & 0xFF))
+                        + 1;
             }
             if (bit) {
                 ranges.add(start, codePoint - 1);
@@ -223,47 +224,48 @@ public final class UnicodePropertyResolver {
     }
 
     /**
-     * Decode the General Category table for a given GC bitmask. Returns ranges [start, end, start, end, ...]
+     * Decode the General Category table for a given bitmask of categories. Returns ranges [start, end, start, end, ...]
      * (inclusive). Ported from QuickJS unicode_general_category1().
      */
-    private static int[] decodeGeneralCategory(long gcMask) {
+    private static int[] decodeGeneralCategory(long categoryMask) {
         byte[] table = GC_TABLE;
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
-        int pos = 0;
+        int position = 0;
         int codePoint = 0;
 
-        while (pos < table.length) {
-            int b = table[pos++] & 0xFF;
-            int n = b >> 5;
-            int v = b & 0x1F;
-            if (n == 7) {
-                int extra = table[pos++] & 0xFF;
+        while (position < table.length) {
+            int lead = table[position++] & 0xFF;
+            int runLength = lead >> 5;
+            int category = lead & 0x1F;
+            if (runLength == 7) {
+                int extra = table[position++] & 0xFF;
                 if (extra < 128) {
-                    n = extra + 7;
+                    runLength = extra + 7;
                 } else if (extra < 128 + 64) {
-                    n = ((extra - 128) << 8) | (table[pos++] & 0xFF);
-                    n += 7 + 128;
+                    runLength = ((extra - 128) << 8) | (table[position++] & 0xFF);
+                    runLength += 7 + 128;
                 } else {
-                    n = ((extra - 128 - 64) << 16) | ((table[pos++] & 0xFF) << 8) | (table[pos++] & 0xFF);
-                    n += 7 + 128 + (1 << 14);
+                    runLength = ((extra - 128 - 64) << 16) | ((table[position++] & 0xFF) << 8)
+                            | (table[position++] & 0xFF);
+                    runLength += 7 + 128 + (1 << 14);
                 }
             }
             int start = codePoint;
-            codePoint += n + 1;
-            if (v == 31) {
+            codePoint += runLength + 1;
+            if (category == 31) {
                 // Run of alternating Lu/Ll
-                long b2 = gcMask & ((1L << GC_LU) | (1L << GC_LL));
-                if (b2 != 0) {
-                    if (b2 == ((1L << GC_LU) | (1L << GC_LL))) {
+                long letterMask = categoryMask & ((1L << GC_LU) | (1L << GC_LL));
+                if (letterMask != 0) {
+                    if (letterMask == ((1L << GC_LU) | (1L << GC_LL))) {
                         ranges.addSorted(start, codePoint - 1);
                     } else {
-                        int s = start + (((gcMask & (1L << GC_LL)) != 0) ? 1 : 0);
-                        for (; s < codePoint; s += 2) {
-                            ranges.addSorted(s, s);
+                        int letter = start + (((categoryMask & (1L << GC_LL)) != 0) ? 1 : 0);
+                        for (; letter < codePoint; letter += 2) {
+                            ranges.addSorted(letter, letter);
                         }
                     }
                 }
-            } else if (((gcMask >> v) & 1) != 0) {
+            } else if (((categoryMask >> category) & 1) != 0) {
                 ranges.addSorted(start, codePoint - 1);
             }
         }
@@ -286,15 +288,15 @@ public final class UnicodePropertyResolver {
         }
 
         boolean isCommon = (scriptIndex == SCRIPT_COMMON || scriptIndex == SCRIPT_INHERITED);
-        int[] extRanges = decodeScriptExtensions(scriptIndex, isCommon);
+        int[] extensionRanges = decodeScriptExtensions(scriptIndex, isCommon);
 
         if (isCommon) {
             // For Common/Inherited: remove code points that have script extensions
-            int[] invertedExt = invertRanges(extRanges);
-            return intersectRanges(baseRanges, invertedExt);
+            int[] invertedExtensions = invertRanges(extensionRanges);
+            return intersectRanges(baseRanges, invertedExtensions);
         } else {
             // For other scripts: union base with extensions
-            return unionRanges(baseRanges, extRanges);
+            return unionRanges(baseRanges, extensionRanges);
         }
     }
 
@@ -305,23 +307,23 @@ public final class UnicodePropertyResolver {
     private static int[] decodeScriptBase(int scriptIndex) {
         byte[] table = SCRIPT_TABLE;
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
-        int pos = 0;
+        int position = 0;
         int codePoint = 0;
 
-        while (pos < table.length) {
-            int b = table[pos++] & 0xFF;
-            int type = b >> 7;
-            int n = b & 0x7F;
-            if (n >= 96 && n < 112) {
-                n = ((n - 96) << 8) | (table[pos++] & 0xFF);
-                n += 96;
-            } else if (n >= 112) {
-                n = ((n - 112) << 16) | ((table[pos++] & 0xFF) << 8) | (table[pos++] & 0xFF);
-                n += 96 + (1 << 12);
+        while (position < table.length) {
+            int lead = table[position++] & 0xFF;
+            int type = lead >> 7;
+            int runLength = lead & 0x7F;
+            if (runLength >= 96 && runLength < 112) {
+                runLength = ((runLength - 96) << 8) | (table[position++] & 0xFF);
+                runLength += 96;
+            } else if (runLength >= 112) {
+                runLength = ((runLength - 112) << 16) | ((table[position++] & 0xFF) << 8) | (table[position++] & 0xFF);
+                runLength += 96 + (1 << 12);
             }
-            int nextCodePoint = codePoint + n + 1;
+            int nextCodePoint = codePoint + runLength + 1;
             if (type != 0) {
-                int scriptId = table[pos++] & 0xFF;
+                int scriptId = table[position++] & 0xFF;
                 if (scriptId == scriptIndex || scriptIndex == SCRIPT_UNKNOWN) {
                     ranges.addSorted(codePoint, nextCodePoint - 1);
                 }
@@ -338,38 +340,38 @@ public final class UnicodePropertyResolver {
      * scripts: collects code points where the script appears in extensions.
      */
     private static int[] decodeScriptExtensions(int scriptIndex, boolean isCommon) {
-        byte[] table = SCRIPT_EXT_TABLE;
+        byte[] table = SCRIPT_EXTENSIONS_TABLE;
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
-        int pos = 0;
+        int position = 0;
         int codePoint = 0;
 
-        while (pos < table.length) {
-            int b = table[pos++] & 0xFF;
-            int n;
-            if (b < 128) {
-                n = b;
-            } else if (b < 128 + 64) {
-                n = ((b - 128) << 8) | (table[pos++] & 0xFF);
-                n += 128;
+        while (position < table.length) {
+            int lead = table[position++] & 0xFF;
+            int runLength;
+            if (lead < 128) {
+                runLength = lead;
+            } else if (lead < 128 + 64) {
+                runLength = ((lead - 128) << 8) | (table[position++] & 0xFF);
+                runLength += 128;
             } else {
-                n = ((b - 128 - 64) << 16) | ((table[pos++] & 0xFF) << 8) | (table[pos++] & 0xFF);
-                n += 128 + (1 << 14);
+                runLength = ((lead - 128 - 64) << 16) | ((table[position++] & 0xFF) << 8) | (table[position++] & 0xFF);
+                runLength += 128 + (1 << 14);
             }
-            int nextCodePoint = codePoint + n + 1;
-            int extCount = table[pos++] & 0xFF;
+            int nextCodePoint = codePoint + runLength + 1;
+            int extensionCount = table[position++] & 0xFF;
             if (isCommon) {
-                if (extCount != 0) {
+                if (extensionCount != 0) {
                     ranges.addSorted(codePoint, nextCodePoint - 1);
                 }
             } else {
-                for (int i = 0; i < extCount; i++) {
-                    if ((table[pos + i] & 0xFF) == scriptIndex) {
+                for (int i = 0; i < extensionCount; i++) {
+                    if ((table[position + i] & 0xFF) == scriptIndex) {
                         ranges.addSorted(codePoint, nextCodePoint - 1);
                         break;
                     }
                 }
             }
-            pos += extCount;
+            position += extensionCount;
             codePoint = nextCodePoint;
         }
 
@@ -403,10 +405,10 @@ public final class UnicodePropertyResolver {
     }
 
     /**
-     * Get composite GC bitmask for multi-category groups.
+     * Get the composite bitmask for multi-category groups.
      */
-    private static long getCompositeGcMask(int gcIndex) {
-        return switch (gcIndex) {
+    private static long getCompositeCategoryMask(int categoryIndex) {
+        return switch (categoryIndex) {
             case 30 -> // LC = Cased_Letter = Lu|Ll|Lt
                 (1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT);
             case 31 -> // L = Letter = Lu|Ll|Lt|Lm|Lo
@@ -431,26 +433,26 @@ public final class UnicodePropertyResolver {
     /**
      * Intersection of two sorted range arrays.
      */
-    public static int[] intersectRanges(int[] a, int[] b) {
-        if (a == null || a.length == 0 || b == null || b.length == 0) {
+    public static int[] intersectRanges(int[] first, int[] second) {
+        if (first == null || first.length == 0 || second == null || second.length == 0) {
             return new int[0];
         }
         UnicodeRangeBuilder result = new UnicodeRangeBuilder();
         int i = 0;
         int j = 0;
-        while (i < a.length && j < b.length) {
-            int aStart = a[i];
-            int aEnd = a[i + 1];
-            int bStart = b[j];
-            int bEnd = b[j + 1];
+        while (i < first.length && j < second.length) {
+            int firstStart = first[i];
+            int firstEnd = first[i + 1];
+            int secondStart = second[j];
+            int secondEnd = second[j + 1];
 
-            int overlapStart = Math.max(aStart, bStart);
-            int overlapEnd = Math.min(aEnd, bEnd);
+            int overlapStart = Math.max(firstStart, secondStart);
+            int overlapEnd = Math.min(firstEnd, secondEnd);
             if (overlapStart <= overlapEnd) {
                 result.add(overlapStart, overlapEnd);
             }
 
-            if (aEnd < bEnd) {
+            if (firstEnd < secondEnd) {
                 i += 2;
             } else {
                 j += 2;
@@ -467,31 +469,31 @@ public final class UnicodePropertyResolver {
             return new int[]{0, 0x10FFFF};
         }
         UnicodeRangeBuilder result = new UnicodeRangeBuilder();
-        int prev = 0;
+        int previous = 0;
         for (int i = 0; i < ranges.length; i += 2) {
             int start = ranges[i];
             int end = ranges[i + 1];
-            if (prev < start) {
-                result.add(prev, start - 1);
+            if (previous < start) {
+                result.add(previous, start - 1);
             }
-            prev = end + 1;
+            previous = end + 1;
         }
-        if (prev <= 0x10FFFF) {
-            result.add(prev, 0x10FFFF);
+        if (previous <= 0x10FFFF) {
+            result.add(previous, 0x10FFFF);
         }
         return result.toArray();
     }
 
     private static SequencePropertyResult resolveBasicEmoji() {
         // Basic_Emoji1: single code points (length-1 sequences -> codePointRanges)
-        int[] ranges1 = decodeBinaryProperty(PROP_BASIC_EMOJI1);
+        int[] ranges1 = decodeBinaryProperty(PROPERTY_BASIC_EMOJI1);
 
-        // Basic_Emoji2: each code point c becomes sequence [c, 0xFE0F]
-        int[] ranges2 = decodeBinaryProperty(PROP_BASIC_EMOJI2);
+        // Basic_Emoji2: each code point becomes the sequence [codePoint, 0xFE0F]
+        int[] ranges2 = decodeBinaryProperty(PROPERTY_BASIC_EMOJI2);
         List<int[]> sequences = new ArrayList<>();
         for (int i = 0; i < ranges2.length; i += 2) {
-            for (int c = ranges2[i]; c <= ranges2[i + 1]; c++) {
-                sequences.add(new int[]{c, 0xFE0F});
+            for (int codePoint = ranges2[i]; codePoint <= ranges2[i + 1]; codePoint++) {
+                sequences.add(new int[]{codePoint, 0xFE0F});
             }
         }
 
@@ -503,15 +505,15 @@ public final class UnicodePropertyResolver {
      * exists.
      */
     public static int[] resolveBinaryPropertyUncached(String name) {
-        int propIndex = findName(PROP_NAME_TABLE, name);
-        if (propIndex < 0) {
+        int propertyIndex = findName(PROPERTY_NAME_TABLE, name);
+        if (propertyIndex < 0) {
             return null;
         }
-        propIndex += PROP_ASCII_HEX_DIGIT;
-        return resolvePropertyByIndex(propIndex);
+        propertyIndex += PROPERTY_ASCII_HEX_DIGIT;
+        return resolvePropertyByIndex(propertyIndex);
     }
 
-    private static int[] resolveDerivedProperty(int propIndex) {
+    private static int[] resolveDerivedProperty(int propertyIndex) {
         // These match the QuickJS enum values after the table entries
         // We need to compute them using composition
         // The enum values for these in QuickJS are:
@@ -523,138 +525,139 @@ public final class UnicodePropertyResolver {
         // ID_Compat_Math_Start=71, ID_Compat_Math_Continue=72, InCB=73,
         // Lowercase=74, Math=75, Uppercase=76, XID_Continue=77, XID_Start=78
 
-        // However, the PROP_NAME_TABLE maps from name to these by offset from ASCII_Hex_Digit.
-        // So name index 36 = "ASCII" -> propIndex = 36 + 21 = 57
+        // However, the PROPERTY_NAME_TABLE maps from name to these by offset from ASCII_Hex_Digit.
+        // So name index 36 = "ASCII" -> propertyIndex = 36 + 21 = 57
         // Let me use a switch on the name directly instead.
-        // Actually, the propIndex values here already account for the offset.
-        // Let me check: PROP_NAME_TABLE has entries starting at index 0.
-        // findName returns the position in PROP_NAME_TABLE.
-        // We add PROP_ASCII_HEX_DIGIT (21).
-        // So "ASCII" is at PROP_NAME_TABLE[36] -> propIndex = 36 + 21 = 57.
+        // Actually, the propertyIndex values here already account for the offset.
+        // Let me check: PROPERTY_NAME_TABLE has entries starting at index 0.
+        // findName returns the position in PROPERTY_NAME_TABLE.
+        // We add PROPERTY_ASCII_HEX_DIGIT (21).
+        // So "ASCII" is at PROPERTY_NAME_TABLE[36] -> propertyIndex = 36 + 21 = 57.
         // That matches the enum. Good.
 
-        // ASCII (propIndex = 57)
-        if (propIndex == 57) {
+        // ASCII (propertyIndex = 57)
+        if (propertyIndex == 57) {
             return new int[]{0x00, 0x7F};
         }
-        // Any (propIndex = 59)
-        if (propIndex == 59) {
+        // Any (propertyIndex = 59)
+        if (propertyIndex == 59) {
             return new int[]{0x00, 0x10FFFF};
         }
-        // Assigned (propIndex = 60) = NOT Cn
-        if (propIndex == 60) {
-            int[] cn = decodeGeneralCategory(1L << GC_CN);
-            return invertRanges(cn);
+        // Assigned (propertyIndex = 60) = NOT Cn
+        if (propertyIndex == 60) {
+            int[] unassigned = decodeGeneralCategory(1L << GC_CN);
+            return invertRanges(unassigned);
         }
-        // Math (propIndex = 75) = Sm | Other_Math
-        if (propIndex == 75) {
-            int[] sm = decodeGeneralCategory(1L << GC_SM);
-            int[] otherMath = decodeBinaryProperty(PROP_OTHER_MATH);
-            return unionRanges(sm, otherMath);
+        // Math (propertyIndex = 75) = Sm | Other_Math
+        if (propertyIndex == 75) {
+            int[] mathSymbols = decodeGeneralCategory(1L << GC_SM);
+            int[] otherMath = decodeBinaryProperty(PROPERTY_OTHER_MATH);
+            return unionRanges(mathSymbols, otherMath);
         }
-        // Lowercase (propIndex = 74) = Ll | Other_Lowercase
-        if (propIndex == 74) {
-            int[] ll = decodeGeneralCategory(1L << GC_LL);
-            int[] otherLowercase = decodeBinaryProperty(PROP_OTHER_LOWERCASE);
-            return unionRanges(ll, otherLowercase);
+        // Lowercase (propertyIndex = 74) = Ll | Other_Lowercase
+        if (propertyIndex == 74) {
+            int[] lowercaseLetters = decodeGeneralCategory(1L << GC_LL);
+            int[] otherLowercase = decodeBinaryProperty(PROPERTY_OTHER_LOWERCASE);
+            return unionRanges(lowercaseLetters, otherLowercase);
         }
-        // Uppercase (propIndex = 76) = Lu | Other_Uppercase
-        if (propIndex == 76) {
-            int[] lu = decodeGeneralCategory(1L << GC_LU);
-            int[] otherUppercase = decodeBinaryProperty(PROP_OTHER_UPPERCASE);
-            return unionRanges(lu, otherUppercase);
+        // Uppercase (propertyIndex = 76) = Lu | Other_Uppercase
+        if (propertyIndex == 76) {
+            int[] uppercaseLetters = decodeGeneralCategory(1L << GC_LU);
+            int[] otherUppercase = decodeBinaryProperty(PROPERTY_OTHER_UPPERCASE);
+            return unionRanges(uppercaseLetters, otherUppercase);
         }
-        // Cased (propIndex = 61) = Lu|Ll|Lt | Other_Uppercase | Other_Lowercase
-        if (propIndex == 61) {
+        // Cased (propertyIndex = 61) = Lu|Ll|Lt | Other_Uppercase | Other_Lowercase
+        if (propertyIndex == 61) {
             int[] base = decodeGeneralCategory((1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT));
-            int[] otherUpper = decodeBinaryProperty(PROP_OTHER_UPPERCASE);
-            int[] otherLower = decodeBinaryProperty(PROP_OTHER_LOWERCASE);
+            int[] otherUpper = decodeBinaryProperty(PROPERTY_OTHER_UPPERCASE);
+            int[] otherLower = decodeBinaryProperty(PROPERTY_OTHER_LOWERCASE);
             return unionRanges(unionRanges(base, otherUpper), otherLower);
         }
-        // Alphabetic (propIndex = 58) = Lu|Ll|Lt|Lm|Lo|Nl | Other_Uppercase | Other_Lowercase | Other_Alphabetic
-        if (propIndex == 58) {
+        // Alphabetic (propertyIndex = 58) = Lu|Ll|Lt|Lm|Lo|Nl | Other_Uppercase | Other_Lowercase | Other_Alphabetic
+        if (propertyIndex == 58) {
             int[] base = decodeGeneralCategory(
                     (1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT) | (1L << GC_LM) | (1L << GC_LO) | (1L << GC_NL));
-            int[] otherUpper = decodeBinaryProperty(PROP_OTHER_UPPERCASE);
-            int[] otherLower = decodeBinaryProperty(PROP_OTHER_LOWERCASE);
-            int[] otherAlpha = decodeBinaryProperty(PROP_OTHER_ALPHABETIC);
+            int[] otherUpper = decodeBinaryProperty(PROPERTY_OTHER_UPPERCASE);
+            int[] otherLower = decodeBinaryProperty(PROPERTY_OTHER_LOWERCASE);
+            int[] otherAlpha = decodeBinaryProperty(PROPERTY_OTHER_ALPHABETIC);
             return unionRanges(unionRanges(unionRanges(base, otherUpper), otherLower), otherAlpha);
         }
-        // Grapheme_Base (propIndex = 68) = NOT (Cc|Cf|Cs|Co|Cn|Zl|Zp|Me|Mn | Other_Grapheme_Extend)
-        if (propIndex == 68) {
+        // Grapheme_Base (propertyIndex = 68) = NOT (Cc|Cf|Cs|Co|Cn|Zl|Zp|Me|Mn | Other_Grapheme_Extend)
+        if (propertyIndex == 68) {
             long mask = (1L << GC_CC) | (1L << GC_CF) | (1L << GC_CS) | (1L << GC_CO) | (1L << GC_CN) | (1L << GC_ZL)
                     | (1L << GC_ZP) | (1L << GC_ME) | (1L << GC_MN);
             int[] excluded = decodeGeneralCategory(mask);
-            int[] otherGraphemeExtend = decodeBinaryProperty(PROP_OTHER_GRAPHEME_EXTEND);
+            int[] otherGraphemeExtend = decodeBinaryProperty(PROPERTY_OTHER_GRAPHEME_EXTEND);
             int[] combined = unionRanges(excluded, otherGraphemeExtend);
             return invertRanges(combined);
         }
-        // Grapheme_Extend (propIndex = 69) = Me|Mn | Other_Grapheme_Extend
-        if (propIndex == 69) {
-            int[] meMn = decodeGeneralCategory((1L << GC_ME) | (1L << GC_MN));
-            int[] otherGraphemeExtend = decodeBinaryProperty(PROP_OTHER_GRAPHEME_EXTEND);
-            return unionRanges(meMn, otherGraphemeExtend);
+        // Grapheme_Extend (propertyIndex = 69) = Me|Mn | Other_Grapheme_Extend
+        if (propertyIndex == 69) {
+            int[] marks = decodeGeneralCategory((1L << GC_ME) | (1L << GC_MN));
+            int[] otherGraphemeExtend = decodeBinaryProperty(PROPERTY_OTHER_GRAPHEME_EXTEND);
+            return unionRanges(marks, otherGraphemeExtend);
         }
-        // ID_Continue (propIndex = 70) = ID_Start XOR ID_Continue1
-        if (propIndex == 70) {
-            int[] idStart = decodeBinaryProperty(PROP_ID_START);
-            int[] idContinue1 = decodeBinaryProperty(PROP_ID_CONTINUE1);
+        // ID_Continue (propertyIndex = 70) = ID_Start XOR ID_Continue1
+        if (propertyIndex == 70) {
+            int[] idStart = decodeBinaryProperty(PROPERTY_ID_START);
+            int[] idContinue1 = decodeBinaryProperty(PROPERTY_ID_CONTINUE1);
             return xorRanges(idStart, idContinue1);
         }
-        // XID_Start (propIndex = 78)
-        if (propIndex == 78) {
-            long gcMask = (1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT) | (1L << GC_LM) | (1L << GC_LO) | (1L << GC_NL);
-            int[] base = decodeGeneralCategory(gcMask);
-            int[] otherIdStart = decodeBinaryProperty(PROP_OTHER_ID_START);
-            int[] patSyntax = decodeBinaryProperty(PROP_PATTERN_SYNTAX);
-            int[] patWS = decodeBinaryProperty(PROP_PATTERN_WHITE_SPACE);
-            int[] xidStart1 = decodeBinaryProperty(PROP_XID_START1);
+        // XID_Start (propertyIndex = 78)
+        if (propertyIndex == 78) {
+            long categoryMask = (1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT) | (1L << GC_LM) | (1L << GC_LO)
+                    | (1L << GC_NL);
+            int[] base = decodeGeneralCategory(categoryMask);
+            int[] otherIdStart = decodeBinaryProperty(PROPERTY_OTHER_ID_START);
+            int[] patternSyntax = decodeBinaryProperty(PROPERTY_PATTERN_SYNTAX);
+            int[] patternWhitespace = decodeBinaryProperty(PROPERTY_PATTERN_WHITE_SPACE);
+            int[] xidStart1 = decodeBinaryProperty(PROPERTY_XID_START1);
             int[] result = unionRanges(base, otherIdStart);
-            int[] excluded = invertRanges(unionRanges(unionRanges(patSyntax, patWS), xidStart1));
+            int[] excluded = invertRanges(unionRanges(unionRanges(patternSyntax, patternWhitespace), xidStart1));
             return intersectRanges(result, excluded);
         }
-        // XID_Continue (propIndex = 77)
-        if (propIndex == 77) {
-            long gcMask = (1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT) | (1L << GC_LM) | (1L << GC_LO) | (1L << GC_NL)
-                    | (1L << GC_MN) | (1L << GC_MC) | (1L << GC_ND) | (1L << GC_PC);
-            int[] base = decodeGeneralCategory(gcMask);
-            int[] otherIdStart = decodeBinaryProperty(PROP_OTHER_ID_START);
-            int[] otherIdContinue = decodeBinaryProperty(PROP_OTHER_ID_CONTINUE);
-            int[] patSyntax = decodeBinaryProperty(PROP_PATTERN_SYNTAX);
-            int[] patWS = decodeBinaryProperty(PROP_PATTERN_WHITE_SPACE);
-            int[] xidContinue1 = decodeBinaryProperty(PROP_XID_CONTINUE1);
+        // XID_Continue (propertyIndex = 77)
+        if (propertyIndex == 77) {
+            long categoryMask = (1L << GC_LU) | (1L << GC_LL) | (1L << GC_LT) | (1L << GC_LM) | (1L << GC_LO)
+                    | (1L << GC_NL) | (1L << GC_MN) | (1L << GC_MC) | (1L << GC_ND) | (1L << GC_PC);
+            int[] base = decodeGeneralCategory(categoryMask);
+            int[] otherIdStart = decodeBinaryProperty(PROPERTY_OTHER_ID_START);
+            int[] otherIdContinue = decodeBinaryProperty(PROPERTY_OTHER_ID_CONTINUE);
+            int[] patternSyntax = decodeBinaryProperty(PROPERTY_PATTERN_SYNTAX);
+            int[] patternWhitespace = decodeBinaryProperty(PROPERTY_PATTERN_WHITE_SPACE);
+            int[] xidContinue1 = decodeBinaryProperty(PROPERTY_XID_CONTINUE1);
             int[] result = unionRanges(unionRanges(base, otherIdStart), otherIdContinue);
-            int[] excluded = invertRanges(unionRanges(unionRanges(patSyntax, patWS), xidContinue1));
+            int[] excluded = invertRanges(unionRanges(unionRanges(patternSyntax, patternWhitespace), xidContinue1));
             return intersectRanges(result, excluded);
         }
-        // Changes_When_Uppercased (propIndex = 67) - use case conversion table
-        // Changes_When_Lowercased (propIndex = 64)
-        // Changes_When_Casemapped (propIndex = 63)
-        // Changes_When_Titlecased (propIndex = 66) = Changes_When_Uppercased XOR Changes_When_Titlecased1
-        // Changes_When_Casefolded (propIndex = 62) = case_fold XOR Changes_When_Casefolded1
-        // Changes_When_NFKC_Casefolded (propIndex = 65) = case_fold XOR Changes_When_NFKC_Casefolded1
-        if (propIndex == 67) {
+        // Changes_When_Uppercased (propertyIndex = 67) - use case conversion table
+        // Changes_When_Lowercased (propertyIndex = 64)
+        // Changes_When_Casemapped (propertyIndex = 63)
+        // Changes_When_Titlecased (propertyIndex = 66) = Changes_When_Uppercased XOR Changes_When_Titlecased1
+        // Changes_When_Casefolded (propertyIndex = 62) = case_fold XOR Changes_When_Casefolded1
+        // Changes_When_NFKC_Casefolded (propertyIndex = 65) = case_fold XOR Changes_When_NFKC_Casefolded1
+        if (propertyIndex == 67) {
             return buildCaseChangeRanges(CASE_U);
         }
-        if (propIndex == 64) {
+        if (propertyIndex == 64) {
             return buildCaseChangeRanges(CASE_L);
         }
-        if (propIndex == 63) {
+        if (propertyIndex == 63) {
             return buildCaseChangeRanges(CASE_U | CASE_L | CASE_F);
         }
-        if (propIndex == 66) {
+        if (propertyIndex == 66) {
             int[] upper = buildCaseChangeRanges(CASE_U);
-            int[] titlecased1 = decodeBinaryProperty(PROP_CHANGES_WHEN_TITLECASED1);
+            int[] titlecased1 = decodeBinaryProperty(PROPERTY_CHANGES_WHEN_TITLECASED1);
             return xorRanges(upper, titlecased1);
         }
-        if (propIndex == 62) {
+        if (propertyIndex == 62) {
             int[] fold = buildCaseChangeRanges(CASE_F);
-            int[] casefolded1 = decodeBinaryProperty(PROP_CHANGES_WHEN_CASEFOLDED1);
+            int[] casefolded1 = decodeBinaryProperty(PROPERTY_CHANGES_WHEN_CASEFOLDED1);
             return xorRanges(fold, casefolded1);
         }
-        if (propIndex == 65) {
+        if (propertyIndex == 65) {
             int[] fold = buildCaseChangeRanges(CASE_F);
-            int[] nfkcCasefolded1 = decodeBinaryProperty(PROP_CHANGES_WHEN_NFKC_CASEFOLDED1);
+            int[] nfkcCasefolded1 = decodeBinaryProperty(PROPERTY_CHANGES_WHEN_NFKC_CASEFOLDED1);
             return xorRanges(fold, nfkcCasefolded1);
         }
 
@@ -662,73 +665,73 @@ public final class UnicodePropertyResolver {
     }
 
     private static SequencePropertyResult resolveEmojiKeycapSequence() {
-        // Each code point c becomes sequence [c, 0xFE0F, 0x20E3]
-        int[] ranges = decodeBinaryProperty(PROP_EMOJI_KEYCAP_SEQUENCE);
+        // Each code point becomes the sequence [codePoint, 0xFE0F, 0x20E3]
+        int[] ranges = decodeBinaryProperty(PROPERTY_EMOJI_KEYCAP_SEQUENCE);
         List<int[]> sequences = new ArrayList<>();
         for (int i = 0; i < ranges.length; i += 2) {
-            for (int c = ranges[i]; c <= ranges[i + 1]; c++) {
-                sequences.add(new int[]{c, 0xFE0F, 0x20E3});
+            for (int codePoint = ranges[i]; codePoint <= ranges[i + 1]; codePoint++) {
+                sequences.add(new int[]{codePoint, 0xFE0F, 0x20E3});
             }
         }
         return new SequencePropertyResult(new int[0], sequences);
     }
 
-    private static int[] resolvePropertyByIndex(int propIndex) {
-        switch (propIndex) {
-            case PROP_ASCII_HEX_DIGIT :
-            case PROP_BIDI_CONTROL :
-            case PROP_DASH :
-            case PROP_DEPRECATED :
-            case PROP_DIACRITIC :
-            case PROP_EXTENDER :
-            case PROP_HEX_DIGIT :
-            case PROP_IDS_UNARY_OPERATOR :
-            case PROP_IDS_BINARY_OPERATOR :
-            case PROP_IDS_TRINARY_OPERATOR :
-            case PROP_IDEOGRAPHIC :
-            case PROP_JOIN_CONTROL :
-            case PROP_LOGICAL_ORDER_EXCEPTION :
-            case PROP_MODIFIER_COMBINING_MARK :
-            case PROP_NONCHARACTER_CODE_POINT :
-            case PROP_PATTERN_SYNTAX :
-            case PROP_PATTERN_WHITE_SPACE :
-            case PROP_QUOTATION_MARK :
-            case PROP_RADICAL :
-            case PROP_REGIONAL_INDICATOR :
-            case PROP_SENTENCE_TERMINAL :
-            case PROP_SOFT_DOTTED :
-            case PROP_TERMINAL_PUNCTUATION :
-            case PROP_UNIFIED_IDEOGRAPH :
-            case PROP_VARIATION_SELECTOR :
-            case PROP_WHITE_SPACE :
-            case PROP_BIDI_MIRRORED :
-            case PROP_EMOJI :
-            case PROP_EMOJI_COMPONENT :
-            case PROP_EMOJI_MODIFIER :
-            case PROP_EMOJI_MODIFIER_BASE :
-            case PROP_EMOJI_PRESENTATION :
-            case PROP_EXTENDED_PICTOGRAPHIC :
-            case PROP_DEFAULT_IGNORABLE_CODE_POINT :
-            case PROP_HYPHEN :
-            case PROP_OTHER_MATH :
-            case PROP_OTHER_ALPHABETIC :
-            case PROP_OTHER_LOWERCASE :
-            case PROP_OTHER_UPPERCASE :
-            case PROP_OTHER_GRAPHEME_EXTEND :
-            case PROP_OTHER_DEFAULT_IGNORABLE_CODE_POINT :
-            case PROP_OTHER_ID_START :
-            case PROP_OTHER_ID_CONTINUE :
-            case PROP_PREPENDED_CONCATENATION_MARK :
-            case PROP_ID_CONTINUE1 :
-            case PROP_XID_START1 :
-            case PROP_XID_CONTINUE1 :
-            case PROP_CHANGES_WHEN_TITLECASED1 :
-            case PROP_CHANGES_WHEN_CASEFOLDED1 :
-            case PROP_CHANGES_WHEN_NFKC_CASEFOLDED1 :
-            case PROP_ID_START :
-            case PROP_CASE_IGNORABLE :
+    private static int[] resolvePropertyByIndex(int propertyIndex) {
+        switch (propertyIndex) {
+            case PROPERTY_ASCII_HEX_DIGIT :
+            case PROPERTY_BIDI_CONTROL :
+            case PROPERTY_DASH :
+            case PROPERTY_DEPRECATED :
+            case PROPERTY_DIACRITIC :
+            case PROPERTY_EXTENDER :
+            case PROPERTY_HEX_DIGIT :
+            case PROPERTY_IDS_UNARY_OPERATOR :
+            case PROPERTY_IDS_BINARY_OPERATOR :
+            case PROPERTY_IDS_TRINARY_OPERATOR :
+            case PROPERTY_IDEOGRAPHIC :
+            case PROPERTY_JOIN_CONTROL :
+            case PROPERTY_LOGICAL_ORDER_EXCEPTION :
+            case PROPERTY_MODIFIER_COMBINING_MARK :
+            case PROPERTY_NONCHARACTER_CODE_POINT :
+            case PROPERTY_PATTERN_SYNTAX :
+            case PROPERTY_PATTERN_WHITE_SPACE :
+            case PROPERTY_QUOTATION_MARK :
+            case PROPERTY_RADICAL :
+            case PROPERTY_REGIONAL_INDICATOR :
+            case PROPERTY_SENTENCE_TERMINAL :
+            case PROPERTY_SOFT_DOTTED :
+            case PROPERTY_TERMINAL_PUNCTUATION :
+            case PROPERTY_UNIFIED_IDEOGRAPH :
+            case PROPERTY_VARIATION_SELECTOR :
+            case PROPERTY_WHITE_SPACE :
+            case PROPERTY_BIDI_MIRRORED :
+            case PROPERTY_EMOJI :
+            case PROPERTY_EMOJI_COMPONENT :
+            case PROPERTY_EMOJI_MODIFIER :
+            case PROPERTY_EMOJI_MODIFIER_BASE :
+            case PROPERTY_EMOJI_PRESENTATION :
+            case PROPERTY_EXTENDED_PICTOGRAPHIC :
+            case PROPERTY_DEFAULT_IGNORABLE_CODE_POINT :
+            case PROPERTY_HYPHEN :
+            case PROPERTY_OTHER_MATH :
+            case PROPERTY_OTHER_ALPHABETIC :
+            case PROPERTY_OTHER_LOWERCASE :
+            case PROPERTY_OTHER_UPPERCASE :
+            case PROPERTY_OTHER_GRAPHEME_EXTEND :
+            case PROPERTY_OTHER_DEFAULT_IGNORABLE_CODE_POINT :
+            case PROPERTY_OTHER_ID_START :
+            case PROPERTY_OTHER_ID_CONTINUE :
+            case PROPERTY_PREPENDED_CONCATENATION_MARK :
+            case PROPERTY_ID_CONTINUE1 :
+            case PROPERTY_XID_START1 :
+            case PROPERTY_XID_CONTINUE1 :
+            case PROPERTY_CHANGES_WHEN_TITLECASED1 :
+            case PROPERTY_CHANGES_WHEN_CASEFOLDED1 :
+            case PROPERTY_CHANGES_WHEN_NFKC_CASEFOLDED1 :
+            case PROPERTY_ID_START :
+            case PROPERTY_CASE_IGNORABLE :
                 // Direct table lookup
-                return decodeBinaryProperty(propIndex);
+                return decodeBinaryProperty(propertyIndex);
             default :
                 // Handled below as special/derived properties
                 break;
@@ -737,7 +740,7 @@ public final class UnicodePropertyResolver {
         // Special cases that match QuickJS enum values beyond the table
         // The property name table has indices starting at ASCII_Hex_Digit (21)
         // but the following derived properties have higher enum values
-        return resolveDerivedProperty(propIndex);
+        return resolveDerivedProperty(propertyIndex);
     }
 
     private static SequencePropertyResult resolveRgiEmoji() {
@@ -770,27 +773,28 @@ public final class UnicodePropertyResolver {
     }
 
     private static SequencePropertyResult resolveRgiEmojiFlagSequence() {
-        // Each code point c encodes a pair: c0=c/26, c1=c%26 -> [0x1F1E6+c0, 0x1F1E6+c1]
-        int[] ranges = decodeBinaryProperty(PROP_RGI_EMOJI_FLAG_SEQUENCE);
+        // Each code point encodes two letters, codePoint / 26 and codePoint % 26, as regional indicators from 0x1F1E6
+        // on
+        int[] ranges = decodeBinaryProperty(PROPERTY_RGI_EMOJI_FLAG_SEQUENCE);
         List<int[]> sequences = new ArrayList<>();
         for (int i = 0; i < ranges.length; i += 2) {
-            for (int c = ranges[i]; c <= ranges[i + 1]; c++) {
-                int c0 = c / 26;
-                int c1 = c % 26;
-                sequences.add(new int[]{0x1F1E6 + c0, 0x1F1E6 + c1});
+            for (int codePoint = ranges[i]; codePoint <= ranges[i + 1]; codePoint++) {
+                int firstLetter = codePoint / 26;
+                int secondLetter = codePoint % 26;
+                sequences.add(new int[]{0x1F1E6 + firstLetter, 0x1F1E6 + secondLetter});
             }
         }
         return new SequencePropertyResult(new int[0], sequences);
     }
 
     private static SequencePropertyResult resolveRgiEmojiModifierSequence() {
-        // Each code point c paired with each of 5 skin tone modifiers
-        int[] ranges = decodeBinaryProperty(PROP_EMOJI_MODIFIER_BASE);
+        // Each code point paired with each of 5 skin tone modifiers
+        int[] ranges = decodeBinaryProperty(PROPERTY_EMOJI_MODIFIER_BASE);
         List<int[]> sequences = new ArrayList<>();
         for (int i = 0; i < ranges.length; i += 2) {
-            for (int c = ranges[i]; c <= ranges[i + 1]; c++) {
+            for (int codePoint = ranges[i]; codePoint <= ranges[i + 1]; codePoint++) {
                 for (int j = 0; j < 5; j++) {
-                    sequences.add(new int[]{c, 0x1F3FB + j});
+                    sequences.add(new int[]{codePoint, 0x1F3FB + j});
                 }
             }
         }
@@ -806,13 +810,13 @@ public final class UnicodePropertyResolver {
         for (int i = 0; i <= data.length; i++) {
             if (i == data.length || data[i] == 0) {
                 if (i > start) {
-                    int[] seq = new int[1 + (i - start) + 1]; // 0x1F3F4 + tag bytes + 0xE007F
-                    seq[0] = 0x1F3F4;
+                    int[] sequence = new int[1 + (i - start) + 1]; // 0x1F3F4 + tag bytes + 0xE007F
+                    sequence[0] = 0x1F3F4;
                     for (int j = start; j < i; j++) {
-                        seq[1 + (j - start)] = (data[j] & 0xFF) + 0xE0000;
+                        sequence[1 + (j - start)] = (data[j] & 0xFF) + 0xE0000;
                     }
-                    seq[seq.length - 1] = 0xE007F;
-                    sequences.add(seq);
+                    sequence[sequence.length - 1] = 0xE007F;
+                    sequences.add(sequence);
                 }
                 start = i + 1;
             }
@@ -824,84 +828,84 @@ public final class UnicodePropertyResolver {
      * Decode RGI Emoji ZWJ Sequences from the compact byte encoding. Ported directly from QuickJS
      * {@code unicode_sequence_prop1} case {@code UNICODE_SEQUENCE_PROP_RGI_Emoji_ZWJ_Sequence} in libunicode.c.
      * <p>
-     * Uses a flat seq[] array with placeholder slots, exactly matching QuickJS.
+     * Uses a flat array with placeholder slots, exactly matching QuickJS.
      */
     private static SequencePropertyResult resolveRgiEmojiZwjSequence() {
-        byte[] tab = UnicodePropertyTablesData.RGI_EMOJI_ZWJ_SEQUENCE;
+        byte[] table = UnicodePropertyTablesData.RGI_EMOJI_ZWJ_SEQUENCE;
         List<int[]> sequences = new ArrayList<>();
-        int i = 0;
+        int offset = 0;
 
-        while (i < tab.length) {
-            int len = tab[i++] & 0xFF;
-            int[] seq = new int[len * 4]; // max possible size: code + modifier + FE0F + ZWJ per entry
-            int k = 0;
-            int mod = 0;
-            int modCount = 0;
-            int[] modPos = new int[2];
-            int hcPos = -1;
+        while (offset < table.length) {
+            int length = table[offset++] & 0xFF;
+            int[] sequence = new int[length * 4]; // max possible size: code + modifier + FE0F + ZWJ per entry
+            int size = 0;
+            int modifierMode = 0;
+            int modifierCount = 0;
+            int[] modifierPositions = new int[2];
+            int hairPosition = -1;
 
-            for (int j = 0; j < len; j++) {
-                int codeLo = tab[i++] & 0xFF;
-                int codeHi = tab[i++] & 0xFF;
-                int codeVal = codeLo | (codeHi << 8);
+            for (int j = 0; j < length; j++) {
+                int low = table[offset++] & 0xFF;
+                int high = table[offset++] & 0xFF;
+                int encoded = low | (high << 8);
 
-                boolean presFlag = (codeVal >> 15) != 0;
-                int mod1 = (codeVal >> 13) & 3;
-                int code = codeVal & 0x1FFF;
+                boolean hasEmojiPresentation = (encoded >> 15) != 0;
+                int entryModifierMode = (encoded >> 13) & 3;
+                int code = encoded & 0x1FFF;
 
-                int c;
+                int codePoint;
                 if (code < 0x1000) {
-                    c = code + 0x2000;
+                    codePoint = code + 0x2000;
                 } else {
-                    c = 0x1F000 + (code - 0x1000);
+                    codePoint = 0x1F000 + (code - 0x1000);
                 }
 
-                if (c == 0x1F9B0) {
-                    hcPos = k;
+                if (codePoint == 0x1F9B0) {
+                    hairPosition = size;
                 }
-                seq[k++] = c;
-                if (mod1 != 0) {
-                    mod = mod1;
-                    modPos[modCount++] = k;
-                    seq[k++] = 0; // placeholder, filled later
+                sequence[size++] = codePoint;
+                if (entryModifierMode != 0) {
+                    modifierMode = entryModifierMode;
+                    modifierPositions[modifierCount++] = size;
+                    sequence[size++] = 0; // placeholder, filled later
                 }
-                if (presFlag) {
-                    seq[k++] = 0xFE0F;
+                if (hasEmojiPresentation) {
+                    sequence[size++] = 0xFE0F;
                 }
-                if (j < len - 1) {
-                    seq[k++] = 0x200D;
+                if (j < length - 1) {
+                    sequence[size++] = 0x200D;
                 }
             }
 
             // Generate all variants
-            int numMod;
-            switch (mod) {
-                case 1 -> numMod = 5;
-                case 2 -> numMod = 25;
-                case 3 -> numMod = 20;
-                default -> numMod = 1;
+            int modifierVariants;
+            switch (modifierMode) {
+                case 1 -> modifierVariants = 5;
+                case 2 -> modifierVariants = 25;
+                case 3 -> modifierVariants = 20;
+                default -> modifierVariants = 1;
             }
-            int numHc = (hcPos >= 0) ? 4 : 1;
+            int hairVariants = (hairPosition >= 0) ? 4 : 1;
 
-            for (int hcIdx = 0; hcIdx < numHc; hcIdx++) {
-                for (int modIdx = 0; modIdx < numMod; modIdx++) {
-                    if (hcPos >= 0) {
-                        seq[hcPos] = 0x1F9B0 + hcIdx;
+            for (int hairVariant = 0; hairVariant < hairVariants; hairVariant++) {
+                for (int modifierVariant = 0; modifierVariant < modifierVariants; modifierVariant++) {
+                    if (hairPosition >= 0) {
+                        sequence[hairPosition] = 0x1F9B0 + hairVariant;
                     }
-                    switch (mod) {
-                        case 1 -> seq[modPos[0]] = 0x1F3FB + modIdx;
+                    switch (modifierMode) {
+                        case 1 -> sequence[modifierPositions[0]] = 0x1F3FB + modifierVariant;
                         case 2, 3 -> {
-                            int i0 = modIdx / 5;
-                            int i1 = modIdx % 5;
-                            if (mod == 3 && i0 >= i1) {
-                                i0++;
+                            int firstModifier = modifierVariant / 5;
+                            int secondModifier = modifierVariant % 5;
+                            if (modifierMode == 3 && firstModifier >= secondModifier) {
+                                firstModifier++;
                             }
-                            seq[modPos[0]] = 0x1F3FB + i0;
-                            seq[modPos[1]] = 0x1F3FB + i1;
+                            sequence[modifierPositions[0]] = 0x1F3FB + firstModifier;
+                            sequence[modifierPositions[1]] = 0x1F3FB + secondModifier;
                         }
                     }
-                    int[] result = new int[k];
-                    System.arraycopy(seq, 0, result, 0, k);
+                    int[] result = new int[size];
+                    System.arraycopy(sequence, 0, result, 0, size);
                     sequences.add(result);
                 }
             }
@@ -939,22 +943,22 @@ public final class UnicodePropertyResolver {
     /**
      * Union of two sorted range arrays.
      */
-    public static int[] unionRanges(int[] a, int[] b) {
-        if (a == null || a.length == 0) {
-            return b;
+    public static int[] unionRanges(int[] first, int[] second) {
+        if (first == null || first.length == 0) {
+            return second;
         }
-        if (b == null || b.length == 0) {
-            return a;
+        if (second == null || second.length == 0) {
+            return first;
         }
         UnicodeRangeBuilder result = new UnicodeRangeBuilder();
         int i = 0;
         int j = 0;
-        while (i < a.length || j < b.length) {
-            if (j == b.length || i < a.length && a[i] <= b[j]) {
-                result.addSorted(a[i], a[i + 1]);
+        while (i < first.length || j < second.length) {
+            if (j == second.length || i < first.length && first[i] <= second[j]) {
+                result.addSorted(first[i], first[i + 1]);
                 i += 2;
             } else {
-                result.addSorted(b[j], b[j + 1]);
+                result.addSorted(second[j], second[j + 1]);
                 j += 2;
             }
         }
@@ -964,14 +968,14 @@ public final class UnicodePropertyResolver {
     /**
      * Symmetric difference (XOR) of two sorted range arrays.
      */
-    public static int[] xorRanges(int[] a, int[] b) {
-        int[] aOrB = unionRanges(a, b);
-        int[] aAndB = intersectRanges(a, b);
-        if (aAndB.length == 0) {
-            return aOrB;
+    public static int[] xorRanges(int[] first, int[] second) {
+        int[] union = unionRanges(first, second);
+        int[] intersection = intersectRanges(first, second);
+        if (intersection.length == 0) {
+            return union;
         }
-        int[] notAAndB = invertRanges(aAndB);
-        return intersectRanges(aOrB, notAAndB);
+        int[] outsideIntersection = invertRanges(intersection);
+        return intersectRanges(union, outsideIntersection);
     }
 
     /**

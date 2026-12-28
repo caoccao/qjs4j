@@ -53,13 +53,13 @@ public final class NumericRecursion {
         taken = decode(code, FALL_THROUGH + code.readI32(BRANCH + 1));
     }
 
-    public JSNumber evaluate(VirtualMachine vm, JSBytecodeFunction function, JSNumber argument, int pc, int depth,
-            int space) {
-        return evaluate(vm, function, argument, pc == FALL_THROUGH ? fallThrough : taken, depth, space);
+    public JSNumber evaluate(VirtualMachine virtualMachine, JSBytecodeFunction function, JSNumber argument, int pc,
+            int depth, int space) {
+        return evaluate(virtualMachine, function, argument, pc == FALL_THROUGH ? fallThrough : taken, depth, space);
     }
 
-    private JSNumber evaluate(VirtualMachine vm, JSBytecodeFunction function, JSNumber argument, Term[] terms,
-            int depth, int space) {
+    private JSNumber evaluate(VirtualMachine virtualMachine, JSBytecodeFunction function, JSNumber argument,
+            Term[] terms, int depth, int space) {
         if (terms == null) {
             return null;
         }
@@ -73,21 +73,22 @@ public final class NumericRecursion {
             } else {
                 // Leave room for the callee, receiver and two operands. Reserve the outer call's charge too.
                 int available = result == null ? space : space - 1;
-                if (depth <= 1 || available < 4 || vm.interruptCounter <= 2 * charge) {
+                if (depth <= 1 || available < 4 || virtualMachine.interruptCounter <= 2 * charge) {
                     return null;
                 }
-                VarRef[] refs = function.getVarRefs();
+                VarRef[] varRefs = function.getVarRefs();
                 int index = term.capture;
-                if (refs == null || index >= refs.length || refs[index] == null || refs[index].get() != function) {
+                if (varRefs == null || index >= varRefs.length || varRefs[index] == null
+                        || varRefs[index].get() != function) {
                     return null;
                 }
-                JSNumber next = Interpreter.binaryNumber(term.argumentOp, argument.value(), term.literal);
+                JSNumber next = Interpreter.binaryNumber(term.argumentOpcode, argument.value(), term.literal);
                 if (next == null) {
                     return null;
                 }
-                vm.interruptCounter -= charge;
+                virtualMachine.interruptCounter -= charge;
                 boolean jump = Interpreter.compare(comparison, next.value(), limit) == jumpIfTrue;
-                operand = evaluate(vm, function, next, jump ? taken : fallThrough, depth - 1, available);
+                operand = evaluate(virtualMachine, function, next, jump ? taken : fallThrough, depth - 1, available);
                 if (operand == null) {
                     return null;
                 }
@@ -104,38 +105,38 @@ public final class NumericRecursion {
         ArrayList<Term> terms = new ArrayList<>();
         int end = code.getLength();
         while (pc >= 0 && pc < end) {
-            int op = code.readOpcode(pc);
-            if (op == OpcodeCodes.GOTO && pc <= end - OpcodeCodes.SIZE_I32) {
+            int opcode = code.readOpcode(pc);
+            if (opcode == OpcodeCodes.GOTO && pc <= end - OpcodeCodes.SIZE_I32) {
                 int target = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
                 if (target <= pc || target >= end || code.readOpcode(target) != OpcodeCodes.RETURN) {
                     return null;
                 }
-                op = OpcodeCodes.RETURN;
+                opcode = OpcodeCodes.RETURN;
             }
-            if (op == OpcodeCodes.RETURN) {
+            if (opcode == OpcodeCodes.RETURN) {
                 return terms.isEmpty() ? null : terms.toArray(Term[]::new);
             }
             int capture = -1;
-            int argumentOp = 0;
+            int argumentOpcode = 0;
             int literal = 0;
-            if (op == OpcodeCodes.GET_LOC && pc <= end - OpcodeCodes.SIZE_U16 && code.readU16(pc + 1) == 0) {
+            if (opcode == OpcodeCodes.GET_LOC && pc <= end - OpcodeCodes.SIZE_U16 && code.readU16(pc + 1) == 0) {
                 pc += OpcodeCodes.SIZE_U16;
-            } else if (op == OpcodeCodes.PUSH_I32 && pc <= end - OpcodeCodes.SIZE_I32) {
+            } else if (opcode == OpcodeCodes.PUSH_I32 && pc <= end - OpcodeCodes.SIZE_I32) {
                 literal = code.readI32(pc + 1);
                 pc += OpcodeCodes.SIZE_I32;
-            } else if (op == OpcodeCodes.GET_VAR_REF_CHECK || op == OpcodeCodes.GET_VAR_REF) {
-                int param = pc + OpcodeCodes.SIZE_U16 + 1;
-                int value = param + OpcodeCodes.SIZE_U16;
+            } else if (opcode == OpcodeCodes.GET_VAR_REF_CHECK || opcode == OpcodeCodes.GET_VAR_REF) {
+                int parameter = pc + OpcodeCodes.SIZE_U16 + 1;
+                int value = parameter + OpcodeCodes.SIZE_U16;
                 int call = value + OpcodeCodes.SIZE_I32 + 1;
-                if (pc > end - SELF_CALL_BYTES || code.readOpcode(param - 1) != OpcodeCodes.UNDEFINED
-                        || code.readOpcode(param) != OpcodeCodes.GET_LOC || code.readU16(param + 1) != 0
+                if (pc > end - SELF_CALL_BYTES || code.readOpcode(parameter - 1) != OpcodeCodes.UNDEFINED
+                        || code.readOpcode(parameter) != OpcodeCodes.GET_LOC || code.readU16(parameter + 1) != 0
                         || code.readOpcode(value) != OpcodeCodes.PUSH_I32 || code.readOpcode(call) != OpcodeCodes.CALL
                         || code.readU16(call + 1) != 1) {
                     return null;
                 }
                 capture = code.readU16(pc + 1);
-                argumentOp = code.readOpcode(call - 1);
-                if (!isBinary(argumentOp)) {
+                argumentOpcode = code.readOpcode(call - 1);
+                if (!isBinary(argumentOpcode)) {
                     return null;
                 }
                 literal = code.readI32(value + 1);
@@ -153,7 +154,7 @@ public final class NumericRecursion {
                     return null;
                 }
             }
-            terms.add(new Term(op, capture, argumentOp, literal, combine));
+            terms.add(new Term(opcode, capture, argumentOpcode, literal, combine));
         }
         return null;
     }
@@ -168,6 +169,6 @@ public final class NumericRecursion {
         };
     }
 
-    private record Term(int opcode, int capture, int argumentOp, int literal, int combine) {
+    private record Term(int opcode, int capture, int argumentOpcode, int literal, int combine) {
     }
 }

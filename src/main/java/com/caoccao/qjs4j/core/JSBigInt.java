@@ -129,14 +129,14 @@ public final class JSBigInt extends JSValue {
 
     public JSBigInt power(JSBigInt exponent) {
         if (small && exponent.small && exponent.smallValue >= 0) {
-            int n = exponent.smallValue;
+            int power = exponent.smallValue;
             int bits = Long.SIZE - Long.numberOfLeadingZeros(Math.abs((long) smallValue));
-            // Every intermediate exponent is a prefix of n. This bound keeps every product in a signed long.
-            if ((long) bits * n < Long.SIZE) {
+            // Every intermediate exponent is a prefix of power. This bound keeps every product in a signed long.
+            if ((long) bits * power < Long.SIZE) {
                 long result = 1;
-                for (int mask = Integer.highestOneBit(n); mask != 0; mask >>>= 1) {
+                for (int mask = Integer.highestOneBit(power); mask != 0; mask >>>= 1) {
                     result *= result;
-                    if ((n & mask) != 0) {
+                    if ((power & mask) != 0) {
                         result *= smallValue;
                     }
                 }

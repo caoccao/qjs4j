@@ -148,8 +148,8 @@ public class RegExpResourceBoundTest extends BaseJavetTest {
         List<String> expected = new ArrayList<>();
         int[] ranges = property.codePointRanges();
         for (int i = 0; i < ranges.length; i += 2) {
-            for (int cp = ranges[i]; cp <= ranges[i + 1]; cp++)
-                expected.add(Character.toString(cp));
+            for (int codePoint = ranges[i]; codePoint <= ranges[i + 1]; codePoint++)
+                expected.add(Character.toString(codePoint));
         }
         for (int[] sequence : property.sequences())
             expected.add(new String(sequence, 0, sequence.length));

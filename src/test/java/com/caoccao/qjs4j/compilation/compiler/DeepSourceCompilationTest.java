@@ -158,18 +158,17 @@ public class DeepSourceCompilationTest extends BaseJavetTest {
         // matches by recursion: one frame per character of a specifier or binding name.
         String longName = "a".repeat(200_000);
         assertThatThrownBy(() -> context.eval("import x from './" + longName + "';", "long.mjs", true))
-                .isInstanceOfSatisfying(JSException.class, e -> assertThat(e.getMessage())
+                .isInstanceOfSatisfying(JSException.class, exception -> assertThat(exception.getMessage())
                         .startsWith("TypeError: Cannot find module './" + longName.substring(0, 10)));
         assertThatThrownBy(() -> resetContext().eval("import '" + "\\\\a".repeat(100_000) + "';", "long.mjs", true))
-                .isInstanceOfSatisfying(JSException.class,
-                        e -> assertThat(e.getMessage()).startsWith("TypeError: Cannot find module '\\a\\a"));
+                .isInstanceOfSatisfying(JSException.class, exception -> assertThat(exception.getMessage())
+                        .startsWith("TypeError: Cannot find module '\\a\\a"));
         assertThatThrownBy(
                 () -> resetContext().eval("import * as " + longName + " from './missing.mjs';", "long.mjs", true))
-                .isInstanceOfSatisfying(JSException.class,
-                        e -> assertThat(e.getMessage()).isEqualTo("TypeError: Cannot find module './missing.mjs'"));
-        moduleMode = true;
-        assertStringWithJavet("export class " + "A".repeat(200_000) + " {}\nString('ok');",
-                "export function " + "f".repeat(200_000) + "() {}\nString('ok');");
+                .isInstanceOfSatisfying(JSException.class, exception -> assertThat(exception.getMessage())
+                        .isEqualTo("TypeError: Cannot find module './missing.mjs'"));
+        assertModuleResultWithJavet("export class " + "A".repeat(200_000) + " {}\nglobalThis.result = 'class';",
+                "export function " + "f".repeat(200_000) + "() {}\nglobalThis.result = 'function';");
     }
 
     @Test

@@ -33,18 +33,18 @@ public class FunctionExpressionCompilerTest extends BaseTest {
         List<Opcode> opcodes = new ArrayList<>();
         int pc = 0;
         while (pc < bytecode.getLength()) {
-            int opcode = bytecode.readOpcode(pc);
-            Opcode op = Opcode.fromInt(opcode);
-            int step = op.getSize();
-            if (op == Opcode.INVALID && pc + 1 < bytecode.getLength()) {
-                int extendedOpcode = 0x100 + bytecode.readU8(pc + 1);
-                Opcode extendedOp = Opcode.fromInt(extendedOpcode);
-                if (extendedOp != Opcode.INVALID) {
-                    op = extendedOp;
-                    step = extendedOp.getSize() + 1;
+            int code = bytecode.readOpcode(pc);
+            Opcode opcode = Opcode.fromInt(code);
+            int step = opcode.getSize();
+            if (opcode == Opcode.INVALID && pc + 1 < bytecode.getLength()) {
+                int extendedCode = 0x100 + bytecode.readU8(pc + 1);
+                Opcode extendedOpcode = Opcode.fromInt(extendedCode);
+                if (extendedOpcode != Opcode.INVALID) {
+                    opcode = extendedOpcode;
+                    step = extendedOpcode.getSize() + 1;
                 }
             }
-            opcodes.add(op);
+            opcodes.add(opcode);
             pc += step;
         }
         return opcodes;
@@ -101,7 +101,7 @@ public class FunctionExpressionCompilerTest extends BaseTest {
     }
 
     @Test
-    void testAsyncSingleParamArrowExpressionStatementParses() {
+    void testAsyncSingleParameterArrowExpressionStatementParses() {
         assertThat(context.eval("async x => x;")).isInstanceOfSatisfying(JSBytecodeFunction.class, function -> {
             assertThat(function.isAsync()).isTrue();
             assertThat(function.isArrow()).isTrue();

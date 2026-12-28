@@ -1,6 +1,6 @@
 // © 2016 and later: Unicode, Inc. and others.
 // License & terms of use: http://www.unicode.org/copyright.html
-// The formats of numbers and dates of ICU 78 for the locales whose data Chrome's copy of ICU leaves out, as derb prints
+// The formats of numbers, dates, lists and relative times of ICU 78 for the locales whose data Chrome's copy of ICU leaves out, as derb prints
 // them.
 ku{
     calendar{
@@ -843,6 +843,45 @@ ku{
     fields{
         day{
             dn{"roj"}
+            relative{
+                -1{"duh"}
+                0{"îro"}
+                1{"sibê"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} rojê"}
+                    other{"piştî {0} rojan"}
+                }
+                past{
+                    one{"berî {0} rojê"}
+                    other{"berî {0} rojan"}
+                }
+            }
+        }
+        day-narrow{
+            relativeTime{
+                future{
+                    one{"piştî {0} rojê"}
+                    other{"piştî {0} rojan"}
+                }
+                past{
+                    one{"berî {0} rojê"}
+                    other{"berî {0} rojan"}
+                }
+            }
+        }
+        day-short{
+            relativeTime{
+                future{
+                    one{"piştî {0} rojê"}
+                    other{"piştî {0} rojan"}
+                }
+                past{
+                    one{"berî {0} rojê"}
+                    other{"berî {0} rojan"}
+                }
+            }
         }
         dayOfYear{
             dn{"roja salê"}
@@ -859,41 +898,649 @@ ku{
         era-short{
             dn{"çax"}
         }
+        fri{
+            relative{
+                -1{"înîya borî"}
+                0{"ev înî"}
+                1{"înîya were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} înîyê"}
+                    other{"piştî {0} înîyan"}
+                }
+                past{
+                    one{"berî {0} înîyê"}
+                    other{"berî {0} înîyan"}
+                }
+            }
+        }
+        fri-narrow{
+            relative{
+                -1{"înîya borî"}
+                0{"ev înî"}
+                1{"înîya were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} înîyê"}
+                    other{"piştî {0} înîyan"}
+                }
+                past{
+                    one{"berî {0} înîyê"}
+                    other{"berî {0} înîyan"}
+                }
+            }
+        }
+        fri-short{
+            relative{
+                -1{"înîya borî"}
+                0{"ev înî"}
+                1{"înîya were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} înîyê"}
+                    other{"piştî {0} înîyan"}
+                }
+                past{
+                    one{"berî {0} înîyê"}
+                    other{"berî {0} înîyan"}
+                }
+            }
+        }
         hour{
             dn{"saet"}
+            relative{
+                0{"ev saet"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} saetê"}
+                    other{"piştî {0} saetan"}
+                }
+                past{
+                    one{"berî {0} saetê"}
+                    other{"berî {0} saetan"}
+                }
+            }
+        }
+        hour-narrow{
+            relative{
+                0{"ev saet"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} saetê"}
+                    other{"piştî {0} saetan"}
+                }
+                past{
+                    one{"berî {0} saetê"}
+                    other{"berî {0} saetan"}
+                }
+            }
         }
         hour-short{
             dn{"sa."}
+            relative{
+                0{"ev saet"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} saetê"}
+                    other{"piştî {0} saetan"}
+                }
+                past{
+                    one{"berî {0} saetê"}
+                    other{"berî {0} saetan"}
+                }
+            }
         }
         minute{
             dn{"deqîqe"}
+            relative{
+                0{"ev deqîqe"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} deqîqeyê"}
+                    other{"piştî {0} deqîqeyan"}
+                }
+                past{
+                    one{"berî {0} deqîqeyê"}
+                    other{"berî {0} deqîqeyan"}
+                }
+            }
+        }
+        minute-narrow{
+            relative{
+                0{"ev deqîqe"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} dq."}
+                    other{"piştî {0} dq."}
+                }
+            }
         }
         minute-short{
             dn{"dq."}
+            relative{
+                0{"ev deqîqe"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} dq."}
+                    other{"piştî {0} dq."}
+                }
+                past{
+                    one{"berî {0} dq."}
+                    other{"berî {0} dq."}
+                }
+            }
+        }
+        mon{
+            relative{
+                -1{"duşema borî"}
+                0{"ev duşem"}
+                1{"duşema were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} duşemê"}
+                    other{"piştî {0} duşeman"}
+                }
+                past{
+                    one{"berî {0} duşemê"}
+                    other{"berî {0} duşeman"}
+                }
+            }
+        }
+        mon-narrow{
+            relative{
+                -1{"dşm. borî"}
+                0{"ev dşm."}
+                1{"dşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} dşm."}
+                    other{"piştî {0} dşm."}
+                }
+                past{
+                    one{"berî {0} dşm."}
+                    other{"berî {0} dşm."}
+                }
+            }
+        }
+        mon-short{
+            relative{
+                -1{"dşm. borî"}
+                0{"ev dşm."}
+                1{"dşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} dşm."}
+                    other{"piştî {0} dşm."}
+                }
+                past{
+                    one{"berî {0} dşm."}
+                    other{"berî {0} dşm."}
+                }
+            }
         }
         month{
             dn{"meh"}
+            relative{
+                -1{"meha borî"}
+                0{"ev meh"}
+                1{"meha were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} mehê"}
+                    other{"piştî {0} mehan"}
+                }
+                past{
+                    one{"berî {0} mehê"}
+                    other{"berî {0} mehan"}
+                }
+            }
+        }
+        month-narrow{
+            relative{
+                -1{"meha borî"}
+                0{"ev meh"}
+                1{"meha were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} mehê"}
+                    other{"piştî {0} mehan"}
+                }
+                past{
+                    one{"berî {0} mehê"}
+                    other{"berî {0} mehan"}
+                }
+            }
+        }
+        month-short{
+            relative{
+                -1{"meha borî"}
+                0{"ev meh"}
+                1{"meha were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} mehê"}
+                    other{"piştî {0} mehan"}
+                }
+                past{
+                    one{"berî {0} mehê"}
+                    other{"berî {0} mehan"}
+                }
+            }
         }
         quarter{
             dn{"çaryek"}
+            relative{
+                -1{"çaryeka dawî"}
+                0{"ev çaryek"}
+                1{"çaryeka were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} çaryekê"}
+                    other{"piştî {0} çaryekan"}
+                }
+                past{
+                    one{"berî {0} çaryekê"}
+                    other{"berî {0} çaryekan"}
+                }
+            }
+        }
+        quarter-narrow{
+            relativeTime{
+                future{
+                    one{"piştî {0} çaryekê"}
+                    other{"piştî {0} çaryekan"}
+                }
+                past{
+                    one{"berî {0} çaryekê"}
+                    other{"berî {0} çaryekan"}
+                }
+            }
         }
         quarter-short{
             dn{"çrk."}
+            relativeTime{
+                future{
+                    one{"piştî {0} çaryekê"}
+                    other{"piştî {0} çaryekan"}
+                }
+                past{
+                    one{"berî {0} çaryekê"}
+                    other{"berî {0} çaryekan"}
+                }
+            }
+        }
+        sat{
+            relative{
+                -1{"şemîya borî"}
+                0{"ev şemî"}
+                1{"şemîya were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} şemîyê"}
+                    other{"piştî {0} şemîyan"}
+                }
+                past{
+                    one{"berî {0} şemîyê"}
+                    other{"berî {0} şemîyan"}
+                }
+            }
+        }
+        sat-narrow{
+            relative{
+                -1{"şemîya borî"}
+                0{"ev şemî"}
+                1{"şemîya were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} şemîyê"}
+                    other{"piştî {0} şemîyan"}
+                }
+                past{
+                    one{"berî {0} şemîyê"}
+                    other{"berî {0} şemîyan"}
+                }
+            }
+        }
+        sat-short{
+            relative{
+                -1{"şemîya borî"}
+                0{"ev şemî"}
+                1{"şemîya were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} şemîyê"}
+                    other{"piştî {0} şemîyan"}
+                }
+                past{
+                    one{"berî {0} şemîyê"}
+                    other{"berî {0} şemîyan"}
+                }
+            }
         }
         second{
             dn{"sanîye"}
+            relative{
+                0{"niha"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} saniyeyê"}
+                    other{"piştî {0} saniyeyan"}
+                }
+                past{
+                    one{"berî {0} saniyeyê"}
+                    other{"berî {0} saniyeyan"}
+                }
+            }
+        }
+        second-narrow{
+            relative{
+                0{"niha"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} sn."}
+                    other{"piştî {0} sn."}
+                }
+                past{
+                    one{"berî {0} sn."}
+                    other{"berî {0} sn."}
+                }
+            }
         }
         second-short{
             dn{"sn."}
+            relative{
+                0{"niha"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} sn."}
+                    other{"piştî {0} sn."}
+                }
+                past{
+                    one{"berî {0} sn."}
+                    other{"berî {0} sn."}
+                }
+            }
+        }
+        sun{
+            relative{
+                -1{"yekşema borî"}
+                0{"ev yekşem"}
+                1{"yekşema were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} yekşemê"}
+                    other{"piştî {0} yekşeman"}
+                }
+                past{
+                    one{"berî {0} yekşemê"}
+                    other{"berî {0} yekşeman"}
+                }
+            }
+        }
+        sun-narrow{
+            relative{
+                -1{"yşm. borî"}
+                0{"ev yşm."}
+                1{"yşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} yşm."}
+                    other{"piştî {0} yşm."}
+                }
+                past{
+                    one{"berî {0} yşm."}
+                    other{"berî {0} yşm."}
+                }
+            }
+        }
+        sun-short{
+            relative{
+                -1{"yşm. borî"}
+                0{"ev yşm."}
+                1{"yşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} yşm."}
+                    other{"piştî {0} yşm."}
+                }
+                past{
+                    one{"berî {0} yşm."}
+                    other{"berî {0} yşm."}
+                }
+            }
+        }
+        thu{
+            relative{
+                -1{"pêncşema borî"}
+                0{"ev pêncşem"}
+                1{"pêncşema were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} pêncşemê"}
+                    other{"piştî {0} pêncşeman"}
+                }
+                past{
+                    one{"berî {0} pêncşemê"}
+                    other{"berî {0} pêncşeman"}
+                }
+            }
+        }
+        thu-narrow{
+            relative{
+                -1{"pşm. borî"}
+                0{"ev pşm."}
+                1{"pşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} pşm."}
+                    other{"piştî {0} pşm."}
+                }
+                past{
+                    one{"berî {0} pşm."}
+                    other{"berî {0} pşm."}
+                }
+            }
+        }
+        thu-short{
+            relative{
+                -1{"pşm. borî"}
+                0{"ev pşm."}
+                1{"pşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} pşm."}
+                    other{"piştî {0} pşm."}
+                }
+                past{
+                    one{"berî {0} pşm."}
+                    other{"berî {0} pşm."}
+                }
+            }
+        }
+        tue{
+            relative{
+                -1{"sêşema borî"}
+                0{"ev sêşem"}
+                1{"sêşema were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} sêşemê"}
+                    other{"piştî {0} sêşeman"}
+                }
+                past{
+                    one{"berî {0} sêşemê"}
+                    other{"berî {0} sêşeman"}
+                }
+            }
+        }
+        tue-narrow{
+            relative{
+                -1{"sşm. borî"}
+                0{"ev sşm."}
+                1{"sşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} sşm."}
+                    other{"piştî {0} sşm."}
+                }
+                past{
+                    one{"berî {0} sşm."}
+                    other{"berî {0} sşm."}
+                }
+            }
+        }
+        tue-short{
+            relative{
+                -1{"sşm. borî"}
+                0{"ev sşm."}
+                1{"sşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} sşm."}
+                    other{"piştî {0} sşm."}
+                }
+                past{
+                    one{"berî {0} sşm."}
+                    other{"berî {0} sşm."}
+                }
+            }
+        }
+        wed{
+            relative{
+                -1{"çarşema borî"}
+                0{"ev çarşem"}
+                1{"çarşema were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} çarşemê"}
+                    other{"piştî {0} çarşeman"}
+                }
+                past{
+                    one{"berî {0} çarşemê"}
+                    other{"berî {0} çarşeman"}
+                }
+            }
+        }
+        wed-narrow{
+            relative{
+                -1{"çşm. borî"}
+                0{"ev çşm."}
+                1{"çşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} çşm."}
+                    other{"piştî {0} çşm."}
+                }
+                past{
+                    one{"berî {0} çşm."}
+                    other{"berî {0} çşm."}
+                }
+            }
+        }
+        wed-short{
+            relative{
+                -1{"çşm. borî"}
+                0{"ev çşm."}
+                1{"çşm. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} çşm."}
+                    other{"piştî {0} çşm."}
+                }
+                past{
+                    one{"berî {0} çşm."}
+                    other{"berî {0} çşm."}
+                }
+            }
         }
         week{
             dn{"hefte"}
+            relative{
+                -1{"hefteya borî"}
+                0{"ev hefte"}
+                1{"hefteya were"}
+            }
+            relativePeriod{"hefteya {0}"}
+            relativeTime{
+                future{
+                    one{"piştî {0} hefteyê"}
+                    other{"piştî {0} hefteyan"}
+                }
+                past{
+                    one{"berî {0} hefteyê"}
+                    other{"berî {0} hefteyan"}
+                }
+            }
         }
         week-narrow{
             dn{"hf"}
+            relative{
+                -1{"hft. borî"}
+                0{"ev hft."}
+                1{"hft. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} hefteyê"}
+                    other{"piştî {0} hefteyan"}
+                }
+                past{
+                    one{"berî {0} hefteyê"}
+                    other{"berî {0} hefteyan"}
+                }
+            }
         }
         week-short{
             dn{"hf."}
+            relative{
+                -1{"hft. borî"}
+                0{"ev hft."}
+                1{"hft. were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} hefteyê"}
+                    other{"piştî {0} hefteyan"}
+                }
+                past{
+                    one{"berî {0} hefteyê"}
+                    other{"berî {0} hefteyan"}
+                }
+            }
         }
         weekOfMonth{
             dn{"hefteya mehê"}
@@ -906,6 +1553,51 @@ ku{
         }
         year{
             dn{"sal"}
+            relative{
+                -1{"sala borî"}
+                0{"îsal"}
+                1{"sala were"}
+            }
+            relativeTime{
+                future{
+                    one{"di {0} salê de"}
+                    other{"di {0} salan de"}
+                }
+                past{
+                    one{"berî {0} salê"}
+                    other{"berî {0} salan"}
+                }
+            }
+        }
+        year-narrow{
+            relative{
+                -1{"sala borî"}
+                0{"îsal"}
+                1{"sala were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} salê"}
+                    other{"piştî {0} salan"}
+                }
+                past{
+                    one{"berî {0} salê"}
+                    other{"berî {0} salan"}
+                }
+            }
+        }
+        year-short{
+            relative{
+                -1{"sala borî"}
+                0{"îsal"}
+                1{"sala were"}
+            }
+            relativeTime{
+                future{
+                    one{"piştî {0} salê"}
+                    other{"piştî {0} salan"}
+                }
+            }
         }
         zone{
             dn{"qada saetê"}
@@ -1082,6 +1774,22 @@ ku{
                 decimal{","}
                 group{"."}
             }
+        }
+    }
+    listPattern{
+        or{
+            2{"{0} an {1}"}
+            end{"{0} an {1}"}
+        }
+        standard{
+            2{"{0} û {1}"}
+            end{"{0} û {1}"}
+        }
+        unit-narrow{
+            2{"{0} {1}"}
+            end{"{0} {1}"}
+            middle{"{0} {1}"}
+            start{"{0} {1}"}
         }
     }
 }
@@ -1666,6 +2374,19 @@ tg{
     fields{
         day{
             dn{"рӯз"}
+            relative{
+                -1{"дирӯз"}
+                0{"имрӯз"}
+                1{"фардо"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} рӯз"}
+                }
+                past{
+                    other{"{0} рӯз пеш"}
+                }
+            }
         }
         dayOfYear{
             dn{"рӯзи сол"}
@@ -1679,41 +2400,437 @@ tg{
         era{
             dn{"мабдаи таърих"}
         }
+        fri{
+            relative{
+                -1{"ҷумъаи гузашта"}
+                0{"ҷумъаи ҷорӣ"}
+                1{"ҷумъаи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} ҷумъа"}
+                }
+                past{
+                    other{"{0} ҷумъа пеш"}
+                }
+            }
+        }
+        fri-narrow{
+            relative{
+                -1{"ҷмъ г."}
+                0{"ҷмъ ҷ."}
+                1{"ҷмъ о."}
+            }
+        }
+        fri-short{
+            relative{
+                -1{"ҷумъаи г."}
+                0{"ҷумъаи ҷ."}
+                1{"ҷумъаи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} ҷмъ"}
+                }
+                past{
+                    other{"{0} ҷмъ пеш"}
+                }
+            }
+        }
         hour{
             dn{"соат"}
+            relative{
+                0{"соати ҷорӣ"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} соат"}
+                }
+                past{
+                    other{"{0} соат пеш"}
+                }
+            }
         }
         hour-short{
             dn{"ст."}
+            relativeTime{
+                future{
+                    other{"пас аз {0} ст."}
+                }
+                past{
+                    other{"{0} ст. пеш"}
+                }
+            }
         }
         minute{
             dn{"дақиқа"}
+            relative{
+                0{"дақиқаи ҷорӣ"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} дақиқа"}
+                }
+                past{
+                    other{"{0} дақиқа пеш"}
+                }
+            }
         }
         minute-short{
             dn{"дақ."}
+            relativeTime{
+                future{
+                    other{"пас аз {0} дақ."}
+                }
+                past{
+                    other{"{0} дақ. пеш"}
+                }
+            }
+        }
+        mon{
+            relative{
+                -1{"душанбеи гузашта"}
+                0{"душанбеи ҷорӣ"}
+                1{"душанбеи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} душанбе"}
+                }
+                past{
+                    other{"{0} душанбе пеш"}
+                }
+            }
+        }
+        mon-narrow{
+            relative{
+                -1{"дшб г."}
+                0{"дшб ҷ."}
+                1{"дшб о."}
+            }
+        }
+        mon-short{
+            relative{
+                -1{"душанбеи г."}
+                0{"душанбеи ҷ."}
+                1{"душанбеи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} дшб"}
+                }
+                past{
+                    other{"{0} дшб пеш"}
+                }
+            }
         }
         month{
             dn{"моҳ"}
+            relative{
+                -1{"моҳи гузашта"}
+                0{"моҳи ҷорӣ"}
+                1{"моҳи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} моҳ"}
+                }
+                past{
+                    other{"{0} моҳ пеш"}
+                }
+            }
         }
         month-short{
             dn{"м."}
+            relative{
+                -1{"моҳи г."}
+                0{"моҳи ҷ."}
+                1{"моҳи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} м."}
+                }
+                past{
+                    other{"{0} м. пеш"}
+                }
+            }
         }
         quarter{
             dn{"чоряк"}
+            relative{
+                -1{"чоряки гузашта"}
+                0{"чоряки ҷорӣ"}
+                1{"чоряки оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} чоряк"}
+                }
+                past{
+                    other{"{0} чоряк пеш"}
+                }
+            }
         }
         quarter-short{
             dn{"чр."}
+            relativeTime{
+                future{
+                    other{"пас аз {0} чр."}
+                }
+                past{
+                    other{"{0} чр. пеш"}
+                }
+            }
+        }
+        sat{
+            relative{
+                -1{"шанбеи гузашта"}
+                0{"шанбеи ҷорӣ"}
+                1{"шанбеи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} шанбе"}
+                }
+                past{
+                    other{"{0} шанбе пеш"}
+                }
+            }
+        }
+        sat-narrow{
+            relative{
+                -1{"шнб г."}
+                0{"шнб ҷ."}
+                1{"шнб о."}
+            }
+        }
+        sat-short{
+            relative{
+                -1{"шанбеи г."}
+                0{"шанбеи ҷ."}
+                1{"шанбеи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} шнб"}
+                }
+                past{
+                    other{"{0} шнб пеш"}
+                }
+            }
         }
         second{
             dn{"сония"}
+            relative{
+                0{"ҳозир"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} сония"}
+                }
+                past{
+                    other{"{0} сония пеш"}
+                }
+            }
         }
         second-short{
             dn{"сон."}
+            relativeTime{
+                future{
+                    other{"пас аз {0} сон."}
+                }
+                past{
+                    other{"{0} сон. пеш"}
+                }
+            }
+        }
+        sun{
+            relative{
+                -1{"якшанбеи гузашта"}
+                0{"якшанбеи ҷорӣ"}
+                1{"якшанбеи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} якшанбе"}
+                }
+                past{
+                    other{"{0} якшанбе пеш"}
+                }
+            }
+        }
+        sun-narrow{
+            relative{
+                -1{"яшб г."}
+                0{"яшб ҷ."}
+                1{"яшб о."}
+            }
+            relativeTime{
+                past{
+                    other{"{0} ябш пеш"}
+                }
+            }
+        }
+        sun-short{
+            relative{
+                -1{"якшанбеи г."}
+                0{"якшанбеи ҷ."}
+                1{"якшанбеи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} яшб"}
+                }
+                past{
+                    other{"{0} яшб. пеш"}
+                }
+            }
+        }
+        thu{
+            relative{
+                -1{"панҷшанбеи гузашта"}
+                0{"панҷшанбеи ҷорӣ"}
+                1{"панҷшанбеи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} панҷшанбе"}
+                }
+                past{
+                    other{"{0} панҷшанбе пеш"}
+                }
+            }
+        }
+        thu-narrow{
+            relative{
+                -1{"пшб г."}
+                0{"пшб ҷ."}
+                1{"пшб о."}
+            }
+        }
+        thu-short{
+            relative{
+                -1{"панҷшанбеи г."}
+                0{"панҷшанбеи ҷ."}
+                1{"панҷшанбеи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} пшб"}
+                }
+                past{
+                    other{"{0} пшб пеш"}
+                }
+            }
+        }
+        tue{
+            relative{
+                -1{"сешанбеи гузашта"}
+                0{"сешанбеи ҷорӣ"}
+                1{"сешанбеи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} сешанбе"}
+                }
+                past{
+                    other{"{0} сешанбе пеш"}
+                }
+            }
+        }
+        tue-narrow{
+            relative{
+                -1{"сшб г."}
+                0{"сшб ҷ."}
+                1{"сшб о."}
+            }
+        }
+        tue-short{
+            relative{
+                -1{"сешанбеи г."}
+                0{"сешанбеи ҷ."}
+                1{"сешанбеи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} сшб"}
+                }
+                past{
+                    other{"{0} сшб пеш"}
+                }
+            }
+        }
+        wed{
+            relative{
+                -1{"чоршанбеи гузашта"}
+                0{"чоршанбеи ҷорӣ"}
+                1{"чоршанбеи оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} чоршанбе"}
+                }
+                past{
+                    other{"{0} чоршанбе пеш"}
+                }
+            }
+        }
+        wed-narrow{
+            relative{
+                -1{"чшб г."}
+                0{"чшб ҷ."}
+                1{"чшб о."}
+            }
+        }
+        wed-short{
+            relative{
+                -1{"чоршанбеи г."}
+                0{"чоршанбеи ҷ."}
+                1{"чоршанбеи о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} чшб"}
+                }
+                past{
+                    other{"{0} чшб пеш"}
+                }
+            }
         }
         week{
             dn{"ҳафта"}
+            relative{
+                -1{"ҳафтаи гузашта"}
+                0{"ҳафтаи ҷорӣ"}
+                1{"ҳафтаи оянда"}
+            }
+            relativePeriod{"ҳафтаи {0}"}
+            relativeTime{
+                future{
+                    other{"пас аз {0} ҳафта"}
+                }
+                past{
+                    other{"{0} ҳафта пеш"}
+                }
+            }
         }
         week-short{
             dn{"ҳ."}
+            relative{
+                -1{"ҳафтаи г."}
+                0{"ҳафтаи ҷ."}
+                1{"ҳафтаи о."}
+            }
+            relativePeriod{"ҳ. {0}"}
+            relativeTime{
+                future{
+                    other{"пас аз {0} ҳ."}
+                }
+                past{
+                    other{"{0} ҳ. пеш"}
+                }
+            }
         }
         weekOfMonth{
             dn{"ҳафтаи моҳ"}
@@ -1735,9 +2852,35 @@ tg{
         }
         year{
             dn{"сол"}
+            relative{
+                -1{"соли гузашта"}
+                0{"соли ҷорӣ"}
+                1{"соли оянда"}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} сол"}
+                }
+                past{
+                    other{"{0} сол пеш"}
+                }
+            }
         }
         year-short{
             dn{"с."}
+            relative{
+                -1{"соли г."}
+                0{"соли ҷ."}
+                1{"соли о."}
+            }
+            relativeTime{
+                future{
+                    other{"пас аз {0} с."}
+                }
+                past{
+                    other{"{0} с. пеш"}
+                }
+            }
         }
         zone{
             dn{"минтақаи вақт"}
@@ -1873,6 +3016,32 @@ tg{
                 decimal{","}
                 group{" "}
             }
+        }
+    }
+    listPattern{
+        or{
+            2{"{0}, ё {1}"}
+            end{"{0}, ё {1}"}
+        }
+        or-narrow{
+            2{"{0}, ё {1}"}
+            end{"{0}, ё {1}"}
+        }
+        or-short{
+            2{"{0}, ё {1}"}
+            end{"{0}, ё {1}"}
+        }
+        standard{
+            2{"{0} ва {1}"}
+        }
+        standard-short{
+            2{"{0} ва {1}"}
+        }
+        unit-narrow{
+            2{"{0} {1}"}
+            end{"{0} {1}"}
+            middle{"{0} {1}"}
+            start{"{0} {1}"}
         }
     }
 }

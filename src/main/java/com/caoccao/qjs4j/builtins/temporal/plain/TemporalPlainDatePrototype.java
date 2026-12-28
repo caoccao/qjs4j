@@ -40,8 +40,8 @@ import java.math.BigInteger;
 public final class TemporalPlainDatePrototype {
     private static final TemporalDateArithmetic<JSTemporalPlainDate> ARITHMETIC = new TemporalDateArithmetic<>(
             TemporalReceiver.PLAIN_DATE, TemporalDateAddition::apply,
-            (ctx, left, right, options, sinceOperation) -> TemporalCalendarDifference.between(ctx, left, right, options,
-                    sinceOperation, TemporalUnit.DAY));
+            (context, left, right, options, sinceOperation) -> TemporalCalendarDifference.between(context, left, right,
+                    options, sinceOperation, TemporalUnit.DAY));
     private static final TemporalReceiver<JSTemporalPlainDate> RECEIVER = TemporalReceiver.PLAIN_DATE;
 
     private TemporalPlainDatePrototype() {
@@ -153,8 +153,8 @@ public final class TemporalPlainDatePrototype {
         }
 
         BigInteger epochNanoseconds = hasPlainTimeArgument
-                ? isoDate.atTime(isoTime).toEpochNs(timeZoneId)
-                : TemporalTimeZone.startOfDayToEpochNs(isoDate, timeZoneId);
+                ? isoDate.atTime(isoTime).toEpochNanoseconds(timeZoneId)
+                : TemporalTimeZone.startOfDayToEpochNanoseconds(isoDate, timeZoneId);
         if (!TemporalOffsetInterpretation.requireInstant(context, epochNanoseconds, timeZoneId)) {
             return JSUndefined.INSTANCE;
         }
@@ -174,8 +174,8 @@ public final class TemporalPlainDatePrototype {
     }
 
     public static JSValue withCalendar(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RECEIVER.withCalendar(context, thisArg, args,
-                (ctx, plainDate, calendarId) -> JSTemporalPlainDate.create(ctx, plainDate.getIsoDate(), calendarId));
+        return RECEIVER.withCalendar(context, thisArg, args, (childContext, plainDate,
+                calendarId) -> JSTemporalPlainDate.create(childContext, plainDate.getIsoDate(), calendarId));
     }
 
     private static JSValue withFields(JSContext context, JSTemporalPlainDate plainDate, JSObject source,

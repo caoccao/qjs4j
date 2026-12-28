@@ -103,9 +103,9 @@ final class CompilerAnalysis {
         Set<String> varNames = new HashSet<>();
         Set<String> lexicalNames = new HashSet<>();
         Set<String> constLexicalNames = new HashSet<>();
-        for (Statement stmt : statements) {
+        for (Statement statement : statements) {
             // A top-level function, labelled or not.
-            FunctionDeclaration functionDeclaration = stmt.unwrapLabeledFunctionDeclaration();
+            FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
             if (functionDeclaration != null) {
                 if (functionDeclaration.getId() != null) {
                     String functionName = functionDeclaration.getId().getName();
@@ -116,14 +116,15 @@ final class CompilerAnalysis {
                 continue;
             }
             // Collect top-level let/const names (don't recurse — they're block-scoped)
-            if (stmt instanceof VariableDeclaration vd && vd.getKind() != VariableKind.VAR) {
+            if (statement instanceof VariableDeclaration variableDeclaration
+                    && variableDeclaration.getKind() != VariableKind.VAR) {
                 Set<String> declarationNames = new HashSet<>();
-                vd.collectBoundNames(declarationNames);
+                variableDeclaration.collectBoundNames(declarationNames);
                 lexicalNames.addAll(declarationNames);
-                if (vd.getKind().isImmutable()) {
+                if (variableDeclaration.getKind().isImmutable()) {
                     constLexicalNames.addAll(declarationNames);
                 }
-            } else if (stmt instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
+            } else if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
                 lexicalNames.add(classDeclaration.getId().getName());
             }
         }
@@ -168,10 +169,10 @@ final class CompilerAnalysis {
             return;
         }
         Set<String> alreadyDeclared = new HashSet<>();
-        for (Statement stmt : body.getBody()) {
-            FunctionDeclaration fd = stmt.unwrapLabeledFunctionDeclaration();
-            if (fd != null) {
-                alreadyDeclared.add(fd.getId().getName());
+        for (Statement statement : body.getBody()) {
+            FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
+            if (functionDeclaration != null) {
+                alreadyDeclared.add(functionDeclaration.getId().getName());
             }
         }
         collectVarNames(body.getHoistedDeclarations(), alreadyDeclared);

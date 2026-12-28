@@ -39,17 +39,17 @@ class JSBigIntTest {
                 BigInteger.ONE.shiftLeft(127)};
         for (BigInteger x : values) {
             for (BigInteger y : values) {
-                JSBigInt a = new JSBigInt(x);
-                JSBigInt b = new JSBigInt(y.toString());
-                assertThat(a.add(b).value()).as("%s + %s", x, y).isEqualTo(x.add(y));
-                assertThat(a.subtract(b).value()).as("%s - %s", x, y).isEqualTo(x.subtract(y));
-                assertThat(a.multiply(b).value()).as("%s * %s", x, y).isEqualTo(x.multiply(y));
-                assertThat(a.and(b).value()).isEqualTo(x.and(y));
-                assertThat(a.or(b).value()).isEqualTo(x.or(y));
-                assertThat(a.xor(b).value()).isEqualTo(x.xor(y));
+                JSBigInt left = new JSBigInt(x);
+                JSBigInt right = new JSBigInt(y.toString());
+                assertThat(left.add(right).value()).as("%s + %s", x, y).isEqualTo(x.add(y));
+                assertThat(left.subtract(right).value()).as("%s - %s", x, y).isEqualTo(x.subtract(y));
+                assertThat(left.multiply(right).value()).as("%s * %s", x, y).isEqualTo(x.multiply(y));
+                assertThat(left.and(right).value()).isEqualTo(x.and(y));
+                assertThat(left.or(right).value()).isEqualTo(x.or(y));
+                assertThat(left.xor(right).value()).isEqualTo(x.xor(y));
                 if (y.signum() != 0) {
-                    assertThat(a.divide(b).value()).as("%s / %s", x, y).isEqualTo(x.divide(y));
-                    assertThat(a.remainder(b).value()).as("%s %% %s", x, y).isEqualTo(x.remainder(y));
+                    assertThat(left.divide(right).value()).as("%s / %s", x, y).isEqualTo(x.divide(y));
+                    assertThat(left.remainder(right).value()).as("%s %% %s", x, y).isEqualTo(x.remainder(y));
                 }
             }
         }

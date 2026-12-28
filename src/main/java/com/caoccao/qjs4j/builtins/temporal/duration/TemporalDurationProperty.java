@@ -48,8 +48,8 @@ public enum TemporalDurationProperty implements JSNativeCallback {
     }
 
     @Override
-    public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-        JSTemporalDuration duration = TemporalReceiver.DURATION.require(context, receiver, propertyName());
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+        JSTemporalDuration duration = TemporalReceiver.DURATION.require(context, thisArg, propertyName());
         return duration == null ? JSUndefined.INSTANCE : JSNumber.of(component.applyAsDouble(duration.getDuration()));
     }
 

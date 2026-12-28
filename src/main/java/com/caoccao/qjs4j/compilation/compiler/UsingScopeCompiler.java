@@ -104,9 +104,9 @@ final class UsingScopeCompiler {
     /**
      * Register the resource on the stack with the scope's capability, leaving it on the stack. Stack: value -> value
      */
-    static void emitRegisterResource(CompilerContext context, int stackLocal, boolean async) {
-        int argument = context.storeTemporary("#using_arg_");
-        context.emitter.emitLocalMethodCall(stackLocal,
+    static void emitRegisterResource(CompilerContext compilerContext, int stackLocal, boolean async) {
+        int argument = compilerContext.storeTemporary("#using_arg_");
+        compilerContext.emitter.emitLocalMethodCall(stackLocal,
                 async ? JSDisposeCapability.USE_ASYNC_METHOD : JSDisposeCapability.USE_METHOD, argument);
     }
 
@@ -217,8 +217,9 @@ final class UsingScopeCompiler {
     }
 
     static boolean hasUsingDeclarations(List<Statement> statements) {
-        for (Statement stmt : statements) {
-            if (stmt instanceof VariableDeclaration vd && vd.getKind().isUsing()) {
+        for (Statement statement : statements) {
+            if (statement instanceof VariableDeclaration variableDeclaration
+                    && variableDeclaration.getKind().isUsing()) {
                 return true;
             }
         }

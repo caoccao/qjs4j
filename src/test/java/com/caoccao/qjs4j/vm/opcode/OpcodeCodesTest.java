@@ -71,7 +71,7 @@ public class OpcodeCodesTest {
                 {Opcode.FOR_OF_NEXT, 2, 3, 5}, {Opcode.ADD, 1, 2, 1}, {Opcode.NOP, 1, 0, 0}};
         for (Object[] row : rows) {
             Opcode opcode = (Opcode) row[0];
-            assertThat(new int[]{opcode.getSize(), opcode.getNPop(), opcode.getNPush()}).as(opcode.name())
+            assertThat(new int[]{opcode.getSize(), opcode.getPopCount(), opcode.getPushCount()}).as(opcode.name())
                     .containsExactly((int) row[1], (int) row[2], (int) row[3]);
         }
     }

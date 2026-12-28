@@ -118,14 +118,22 @@ public sealed abstract class JSTypedArray extends JSObject
         this.trackRab = false;
     }
 
+    /**
+     * Whether an assignment of a number to an index does no more than change the element. Another agent can change the
+     * elements of a shared buffer at any time.
+     */
+    public final boolean acceptsNumber(int index) {
+        return index >= 0 && index < getLength() && !hasBigIntElements() && !buffer.isShared();
+    }
+
     private JSByteBuffer bufferView(JSByteBuffer backingBuffer, long currentByteLength) {
         if (cachedBackingBuffer == backingBuffer && cachedByteLength == currentByteLength) {
             return cachedJSByteBuffer;
         }
-        JSByteBuffer buf = backingBuffer.duplicate();
-        buf.position(byteOffset);
-        buf.limit(byteOffset + currentByteLength);
-        JSByteBuffer slice = buf.slice();
+        JSByteBuffer buffer = backingBuffer.duplicate();
+        buffer.position(byteOffset);
+        buffer.limit(byteOffset + currentByteLength);
+        JSByteBuffer slice = buffer.slice();
         slice.order(backingBuffer.order());
         cachedBackingBuffer = backingBuffer;
         cachedByteLength = currentByteLength;
@@ -222,8 +230,8 @@ public sealed abstract class JSTypedArray extends JSObject
     private List<JSPropertyKey> elementKeys() {
         List<JSPropertyKey> result = new ArrayList<>();
         if (!buffer.isDetached() && !isOutOfBounds()) {
-            long len = getLength();
-            for (long i = 0; i < len; i++) {
+            long length = getLength();
+            for (long i = 0; i < length; i++) {
                 result.add(JSPropertyKey.fromIndexString(i));
             }
         }
@@ -426,10 +434,10 @@ public sealed abstract class JSTypedArray extends JSObject
      * ToNumber.
      */
     protected void integerIndexedElementSet(long index, JSValue value) {
-        double numValue = JSTypeConversions.toDouble(context, value);
-        JSByteBuffer view = indexedWriteView(index);
-        if (view != null) {
-            kind.writeNumber(view, index, numValue);
+        double numberValue = JSTypeConversions.toDouble(context, value);
+        JSByteBuffer buffer = indexedWriteView(index);
+        if (buffer != null) {
+            writeElement(buffer, index, numberValue);
         }
     }
 
@@ -487,10 +495,10 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     /** Read an element after the caller has validated its index against the current buffer. */
-    abstract double readElement(JSByteBuffer view, long index);
+    abstract double readElement(JSByteBuffer buffer, long index);
 
-    JSValue readJSElement(JSByteBuffer view, long index) {
-        return JSNumber.of(readElement(view, index));
+    JSValue readJSElement(JSByteBuffer buffer, long index) {
+        return JSNumber.of(readElement(buffer, index));
     }
 
     /**
@@ -547,8 +555,8 @@ public sealed abstract class JSTypedArray extends JSObject
                 : ElementSearch.UNSUPPORTED;
     }
 
-    private long searchBytes(JSContext caller, ElementSearch search, JSByteBuffer view, long start, long end, long bits,
-            long mask) {
+    private long searchBytes(JSContext caller, ElementSearch search, JSByteBuffer buffer, long start, long end,
+            long bits, long mask) {
         boolean reverse = search == ElementSearch.LAST_INDEX_OF;
         int size = kind.bytesPerElement;
         long from = start * size;
@@ -556,14 +564,14 @@ public sealed abstract class JSTypedArray extends JSObject
         while (from < to) {
             // The bytes of one page are in one array. The next page can be in another.
             long first = reverse ? to - size : from;
-            int pageOffset = view.arrayOffsetAt(first) % JSByteBuffer.PAGE_SIZE;
+            int pageOffset = buffer.arrayOffsetAt(first) % JSByteBuffer.PAGE_SIZE;
             int pageBytes = reverse ? pageOffset + size : JSByteBuffer.PAGE_SIZE - pageOffset;
             int count = (int) Math.min(to - from, pageBytes);
             long runStart = reverse ? to - count : from;
-            byte[] bytes = view.readableArrayAt(first);
+            byte[] bytes = buffer.readableArrayAt(first);
             long found = ElementSearch.NOT_FOUND;
             if (bytes != null) {
-                int offset = view.arrayOffsetAt(runStart);
+                int offset = buffer.arrayOffsetAt(runStart);
                 int position = search.find(bytes, offset, offset + count, size, bits, mask);
                 if (position >= 0) {
                     found = runStart + position - offset;
@@ -643,11 +651,11 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     final void setBigIntElement(long index, JSValue value) {
-        long longVal = JSTypeConversions.toBigInt64(context, value);
+        long longValue = JSTypeConversions.toBigInt64(context, value);
         checkIndex(index);
-        JSByteBuffer buf = getByteBuffer();
+        JSByteBuffer buffer = getByteBuffer();
         // Write raw signed 64-bit value directly to avoid precision loss via double.
-        buf.putLong(index * Long.BYTES, longVal);
+        buffer.putLong(index * Long.BYTES, longValue);
     }
 
     /**
@@ -655,7 +663,7 @@ public sealed abstract class JSTypedArray extends JSObject
      */
     public final void setElement(long index, double value) {
         checkIndex(index);
-        kind.writeNumber(getByteBuffer(), index, value);
+        writeElement(getByteBuffer(), index, value);
     }
 
     /**
@@ -689,9 +697,9 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     final void setIndexedBigInt(long index, JSValue value) {
-        long longVal;
+        long longValue;
         try {
-            longVal = JSTypeConversions.toBigInt64(context, value);
+            longValue = JSTypeConversions.toBigInt64(context, value);
         } catch (JSTypeErrorException e) {
             context.throwTypeError(e.getMessage());
             return;
@@ -699,9 +707,9 @@ public sealed abstract class JSTypedArray extends JSObject
             context.throwSyntaxError(e.getMessage(), e.getSourceLocation());
             return;
         }
-        JSByteBuffer view = indexedWriteView(index);
-        if (view != null) {
-            view.putLong(index * Long.BYTES, longVal);
+        JSByteBuffer buffer = indexedWriteView(index);
+        if (buffer != null) {
+            buffer.putLong(index * Long.BYTES, longValue);
         }
     }
 
@@ -746,8 +754,8 @@ public sealed abstract class JSTypedArray extends JSObject
         // Per ES2024 10.4.5.5 step 3: Return ? OrdinarySet(O, P, V, Receiver).
         // The TypedArray element acts as an own writable data property, so OrdinarySet
         // skips prototype chain walk and goes directly to setting on the receiver.
-        if (receiver instanceof JSObject receiverObj) {
-            JSPropertyDescriptor existingDescriptor = receiverObj.getOwnPropertyDescriptor(key);
+        if (receiver instanceof JSObject receiverObject) {
+            JSPropertyDescriptor existingDescriptor = receiverObject.getOwnPropertyDescriptor(key);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -760,12 +768,12 @@ public sealed abstract class JSTypedArray extends JSObject
                 }
                 JSPropertyDescriptor valueDescriptor = new JSPropertyDescriptor();
                 valueDescriptor.setValue(value);
-                return receiverObj.defineProperty(key, valueDescriptor);
+                return receiverObject.defineProperty(key, valueDescriptor);
             }
-            if (!receiverObj.isExtensible()) {
+            if (!receiverObject.isExtensible()) {
                 return false;
             }
-            return receiverObj.createDataProperty(key, value);
+            return receiverObject.createDataProperty(key, value);
         }
         return false;
     }
@@ -791,15 +799,18 @@ public sealed abstract class JSTypedArray extends JSObject
         if (currentLength == 0) {
             return "";
         }
-        StringBuilder sb = new StringBuilder();
+        StringBuilder builder = new StringBuilder();
         for (long i = 0; i < currentLength; i++) {
             if (i > 0) {
-                sb.append(',');
+                builder.append(',');
             }
-            sb.append(formatElement(getElement(i)));
+            builder.append(formatElement(getElement(i)));
         }
-        return sb.toString();
+        return builder.toString();
     }
+
+    /** Store the low bits of a number in an integer element, or the nearest value in a floating-point element. */
+    abstract void writeElement(JSByteBuffer buffer, long index, double value);
 
     public static String describeInvalidLength(String length) {
         return "Invalid typed array length: " + length;
@@ -809,21 +820,38 @@ public sealed abstract class JSTypedArray extends JSObject
         return "Start offset " + offset + " is outside the bounds of the buffer";
     }
 
-    private static boolean isValidDoubleString(String str) {
-        if ("NaN".equals(str) || "Infinity".equals(str) || "-Infinity".equals(str)) {
+    /**
+     * The number at an index, for a caller that expects a typed array of one class, whose elements are numbers. Its
+     * methods and its kind are constants for a compiler then.
+     *
+     * @return the number, or a value for which {@link JSArray#isDenseNumber} is false for any other receiver or index
+     */
+    public static double getNumber(JSValue receiver, Class<?> type, int index) {
+        if (receiver.getClass() == type) {
+            JSTypedArray array = (JSTypedArray) receiver;
+            long length = array.getLength();
+            if (index >= 0 && index < length) {
+                return array.readElement(array.indexedView(length), index);
+            }
+        }
+        return JSArray.HOLE;
+    }
+
+    private static boolean isValidDoubleString(String string) {
+        if ("NaN".equals(string) || "Infinity".equals(string) || "-Infinity".equals(string)) {
             return true;
         }
 
         int index = 0;
-        int length = str.length();
-        if (str.charAt(index) == '-') {
+        int length = string.length();
+        if (string.charAt(index) == '-') {
             index++;
             if (index >= length) {
                 return false;
             }
         }
 
-        return JSTypeConversions.hasDecimalDigits(str, index);
+        return JSTypeConversions.hasDecimalDigits(string, index);
     }
 
     /**
@@ -832,6 +860,12 @@ public sealed abstract class JSTypedArray extends JSObject
      */
     private static String numberToString(double value) {
         return DtoaConverter.convert(value);
+    }
+
+    /** Whether two values are different views that can have elements in common. */
+    public static boolean overlaps(JSValue first, JSValue second) {
+        return first != second && first instanceof JSTypedArray view && second instanceof JSTypedArray other
+                && view.buffer == other.buffer;
     }
 
     /**
@@ -875,6 +909,14 @@ public sealed abstract class JSTypedArray extends JSObject
             return CANONICAL_NUMERIC_INDEX_INVALID;
         }
         return integerIndex;
+    }
+
+    /**
+     * Whether two values are the same object, or views that can have elements in common. A store into one can then
+     * change what a read from the other gives.
+     */
+    public static boolean sharesElements(JSValue first, JSValue second) {
+        return first == second || overlaps(first, second);
     }
 
     protected static long toArrayLikeLength(JSContext context, JSValue value) {
@@ -929,4 +971,22 @@ public sealed abstract class JSTypedArray extends JSObject
         return parsedValue;
     }
 
+    /**
+     * Store a number for a caller that expects a typed array of one class, if that does no more than change the
+     * element.
+     *
+     * @return false when nothing has been stored
+     */
+    public static boolean tryPutNumber(JSValue receiver, Class<?> type, int index, double value) {
+        if (receiver.getClass() != type) {
+            return false;
+        }
+        JSTypedArray array = (JSTypedArray) receiver;
+        long length = array.getLength();
+        if (index < 0 || index >= length || array.buffer.isShared()) {
+            return false;
+        }
+        array.writeElement(array.indexedView(length), index, value);
+        return true;
+    }
 }

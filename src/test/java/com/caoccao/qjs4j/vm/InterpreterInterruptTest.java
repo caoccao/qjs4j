@@ -43,17 +43,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 public class InterpreterInterruptTest extends OpcodeTest {
     private void assertHandlerInterruptCharges(BytecodeEmitter emitter, int handlers, JSValue expected) {
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
         try {
-            vm.interruptCounter = entry + handlers + 1;
+            virtualMachine.interruptCounter = entry + handlers + 1;
             assertThat(execute(emitter, 0)).isEqualTo(expected);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
 
             // Put the poll at each handler in turn, including those normally skipped by the interpreter.
             for (int untilPoll = 1; untilPoll <= handlers; untilPoll++) {
-                vm.interruptCounter = entry + untilPoll;
+                virtualMachine.interruptCounter = entry + untilPoll;
                 context.getRuntime().requestInterrupt();
                 try {
                     assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
@@ -61,11 +61,11 @@ public class InterpreterInterruptTest extends OpcodeTest {
                 } finally {
                     context.getRuntime().clearInterrupt();
                 }
-                assertThat(vm.valueStack.getStackTop()).isZero();
+                assertThat(virtualMachine.valueStack.getStackTop()).isZero();
                 assertThat(execute(emitter, 0)).isEqualTo(expected);
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -99,15 +99,15 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.emitIntOperand(Opcode.GET_LOC, 0);
         emitter.emitOpcode(Opcode.RETURN);
 
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
-            vm.interruptCounter = entry + 3 * turns + 1;
+            virtualMachine.interruptCounter = entry + 3 * turns + 1;
             assertNumberValue(execute(emitter, 1), 0);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -137,15 +137,15 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.patchJump(done, emitter.currentOffset());
         emitter.emitOpcode(Opcode.RETURN);
 
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
-            vm.interruptCounter = entry + turns + 1;
+            virtualMachine.interruptCounter = entry + turns + 1;
             assertThat(execute(emitter, 1)).isSameAs(discriminant);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -176,23 +176,23 @@ public class InterpreterInterruptTest extends OpcodeTest {
                 """);
         byte[] code = read.getBytecode().getInstructions();
         assertThat(Opcode.decode(code[Opcode.GET_VAR_REF_CHECK.getSize()])).isEqualTo(Opcode.GET_LOC8);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         int entry = 1 + code.length / Interpreter.CODE_BYTES_PER_COUNT;
         try {
             // Warm the field cache. The hit charges both GET_LOC8 and GET_ARRAY_EL.
             assertNumberValue(read.call(context, JSUndefined.INSTANCE, JSNumber.of(8)), 17);
-            vm.interruptCounter = entry + 4;
+            virtualMachine.interruptCounter = entry + 4;
             assertNumberValue(read.call(context, JSUndefined.INSTANCE, JSNumber.of(8)), 17);
-            assertThat(vm.interruptCounter).isEqualTo(2);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(2);
 
             // A missing property also runs the GET_FIELD handler.
-            vm.interruptCounter = entry + 4;
+            virtualMachine.interruptCounter = entry + 4;
             assertThat(read.call(context, JSUndefined.INSTANCE, JSNumber.of(9))).isSameAs(JSUndefined.INSTANCE);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
 
             for (int untilPoll = 1; untilPoll <= 3; untilPoll++) {
-                vm.interruptCounter = entry + untilPoll;
+                virtualMachine.interruptCounter = entry + untilPoll;
                 context.getRuntime().requestInterrupt();
                 try {
                     assertThatThrownBy(() -> read.call(context, JSUndefined.INSTANCE, JSNumber.of(9)))
@@ -200,10 +200,10 @@ public class InterpreterInterruptTest extends OpcodeTest {
                 } finally {
                     context.getRuntime().clearInterrupt();
                 }
-                assertThat(vm.valueStack.getStackTop()).isZero();
+                assertThat(virtualMachine.valueStack.getStackTop()).isZero();
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -239,15 +239,15 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.emitOpcodeAtom(Opcode.GET_FIELD, "x");
         emitter.emitOpcode(Opcode.RETURN);
 
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             // PUSH_CONST, GET_LOC8 and the indexed property lookup each charge one poll.
-            vm.interruptCounter = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT + 4;
+            virtualMachine.interruptCounter = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT + 4;
             assertNumberValue(execute(emitter, 1), 3);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -276,17 +276,17 @@ public class InterpreterInterruptTest extends OpcodeTest {
         emitter.emitIntOperand(Opcode.PUSH_I32, 17);
         emitOpcodes(emitter, Opcode.PUT_ARRAY_EL, Opcode.DROP, Opcode.RETURN_UNDEF);
 
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             // Charge entry and PUSH_CONST, then interrupt at PUT_ARRAY_EL.
-            vm.interruptCounter = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT + 2;
+            virtualMachine.interruptCounter = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT + 2;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSTerminationException.class)
                     .hasMessage("execution interrupted");
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
         assertNumberValue(array.get(0), 11);
         assertHandlerInterruptCharges(emitter, 2, JSUndefined.INSTANCE);
@@ -388,9 +388,9 @@ public class InterpreterInterruptTest extends OpcodeTest {
         defineRequestInterrupt();
         context.getGlobalObject().set("runNested",
                 new JSNativeFunction(context, "runNested", 0, (callerContext, thisArg, args) -> {
-                    VirtualMachine vm = callerContext.getVirtualMachine();
-                    StackFrame caller = vm.getCurrentFrame();
-                    int stackTop = vm.valueStack.getStackTop();
+                    VirtualMachine virtualMachine = callerContext.getVirtualMachine();
+                    StackFrame caller = virtualMachine.getCurrentFrame();
+                    int stackTop = virtualMachine.valueStack.getStackTop();
                     try {
                         assertThatThrownBy(() -> callerContext.eval("""
                                 (function inner(n) {
@@ -403,8 +403,8 @@ public class InterpreterInterruptTest extends OpcodeTest {
                     } finally {
                         callerContext.getRuntime().clearInterrupt();
                     }
-                    assertThat(vm.getCurrentFrame()).isSameAs(caller);
-                    assertThat(vm.valueStack.getStackTop()).isEqualTo(stackTop);
+                    assertThat(virtualMachine.getCurrentFrame()).isSameAs(caller);
+                    assertThat(virtualMachine.valueStack.getStackTop()).isEqualTo(stackTop);
                     assertThat(callerContext.isStrictMode()).isFalse();
                     return JSNumber.of(2);
                 }));
@@ -474,18 +474,18 @@ public class InterpreterInterruptTest extends OpcodeTest {
         assertThat(Opcode.decode(code[offset])).isEqualTo(Opcode.PUSH_I8);
         JSUint8Array array = context.createJSUint8Array(4);
         array.setElement(2, 41);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         int entry = 1 + code.length / Interpreter.CODE_BYTES_PER_COUNT;
         try {
             // PUSH_I8, GET_ARRAY_EL and PUT_ARRAY_EL each charge one poll.
-            vm.interruptCounter = entry + 4;
+            virtualMachine.interruptCounter = entry + 4;
             update.call(context, JSUndefined.INSTANCE, array, JSNumber.of(1));
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
             assertThat(array.getElement(0)).isEqualTo(42);
             for (int untilPoll = 1; untilPoll <= 3; untilPoll++) {
                 array.setElement(0, 0);
-                vm.interruptCounter = entry + untilPoll;
+                virtualMachine.interruptCounter = entry + untilPoll;
                 context.getRuntime().requestInterrupt();
                 try {
                     assertThatThrownBy(() -> update.call(context, JSUndefined.INSTANCE, array, JSNumber.of(1)))
@@ -494,10 +494,10 @@ public class InterpreterInterruptTest extends OpcodeTest {
                     context.getRuntime().clearInterrupt();
                 }
                 assertThat(array.getElement(0)).isZero();
-                assertThat(vm.valueStack.getStackTop()).isZero();
+                assertThat(virtualMachine.valueStack.getStackTop()).isZero();
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -596,19 +596,19 @@ public class InterpreterInterruptTest extends OpcodeTest {
     public void testUnaryMathChecksInterruptAtNativeEntry() {
         JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function (f) { return f(9); })");
         JSValue[] args = {context.eval("Math.sqrt")};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             // The interpreter's periodic poll is not due. The native entry must still notice the request.
-            vm.interruptCounter = 1000;
+            virtualMachine.interruptCounter = 1000;
             context.getRuntime().requestInterrupt();
-            assertThatThrownBy(() -> vm.execute(caller, JSUndefined.INSTANCE, args))
+            assertThatThrownBy(() -> virtualMachine.execute(caller, JSUndefined.INSTANCE, args))
                     .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
-        assertThat(vm.valueStack.getStackTop()).isZero();
-        assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), 3);
+        assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+        assertNumberValue(virtualMachine.execute(caller, JSUndefined.INSTANCE, args), 3);
     }
 }

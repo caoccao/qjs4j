@@ -38,7 +38,7 @@ final class RegExpCompilation {
     boolean lastUnicodeSetsOperandWasRange;
     /** The next free register; released back to a term's base once the term is compiled. */
     int nextRegister;
-    int pos;
+    int position;
     final UnicodePropertyResolver properties;
     /** Registers the whole pattern needs, the high-water mark of every allocation. */
     int registerCount;
@@ -63,7 +63,7 @@ final class RegExpCompilation {
         this.registerCount = 0;
         this.registerPeak = 0;
         this.unrolledBytes = 0;
-        this.pos = 0;
+        this.position = 0;
     }
 
     boolean at(int codePoint) {
@@ -76,7 +76,7 @@ final class RegExpCompilation {
      */
     RegExpBytecode compile() {
         compilePattern();
-        if (pos != codePoints.length) {
+        if (position != codePoints.length) {
             throw new RegExpSyntaxException(peek() == ')' ? "Unmatched ')'" : "Unexpected character in pattern");
         }
         // End with MATCH opcode
@@ -94,10 +94,10 @@ final class RegExpCompilation {
         // An alternative is a sequence of terms (atoms with optional quantifiers)
         int alternativeStart = buffer.size();
         while (hasMore()) {
-            int ch = peek();
+            int character = peek();
 
             // Check for end of alternative
-            if (ch == '|' || ch == ')') {
+            if (character == '|' || character == ')') {
                 return;
             }
 
@@ -116,30 +116,30 @@ final class RegExpCompilation {
         }
         lastAtomCanRepeat = true;
 
-        int ch = peek();
+        int character = peek();
 
-        switch (ch) {
+        switch (character) {
             case '^' -> {
                 lastAtomCanRepeat = false;
                 emit(isMultiline() ? RegExpOpcode.LINE_START_M : RegExpOpcode.LINE_START);
-                pos++;
+                position++;
             }
 
             case '$' -> {
                 lastAtomCanRepeat = false;
                 emit(isMultiline() ? RegExpOpcode.LINE_END_M : RegExpOpcode.LINE_END);
-                pos++;
+                position++;
             }
 
             case '.' -> {
                 emitPreviousIfBackward(isBackwardDirection);
                 emit(isDotAll() ? RegExpOpcode.ANY : RegExpOpcode.DOT);
                 emitPreviousIfBackward(isBackwardDirection);
-                pos++;
+                position++;
             }
 
             case '\\' -> {
-                pos++;
+                position++;
                 compileEscape(isBackwardDirection);
             }
 
@@ -156,20 +156,20 @@ final class RegExpCompilation {
             }
 
             case '{', '}', ']' -> {
-                if (ch == '{' && RegExpQuantifier.read(this) != null) {
+                if (character == '{' && RegExpQuantifier.read(this) != null) {
                     throw new RegExpSyntaxException("Nothing to repeat");
                 }
                 if (isUnicodeMode()) {
                     throw new RegExpSyntaxException("Lone quantifier brackets");
                 }
-                compileLiteralChar(ch, isBackwardDirection);
-                pos++;
+                compileLiteralChar(character, isBackwardDirection);
+                position++;
             }
             case ')', '|' -> lastAtomCanRepeat = false;
             default -> {
                 // Literal character
-                compileLiteralChar(ch, isBackwardDirection);
-                pos++;
+                compileLiteralChar(character, isBackwardDirection);
+                position++;
             }
         }
     }
@@ -184,12 +184,12 @@ final class RegExpCompilation {
         // Handle additional alternatives
         while (consume('|')) {
 
-            int len = buffer.size() - start;
+            int length = buffer.size() - start;
 
             // Insert a SPLIT at the start to choose between alternatives
             buffer.insert(start, 5);
             buffer.setU8(start, RegExpOpcode.SPLIT_NEXT_FIRST.getCode());
-            buffer.setU32(start + 1, len + 5);
+            buffer.setU32(start + 1, length + 5);
 
             // Emit GOTO to skip the next alternative
             int target = emitForwardJump(RegExpOpcode.GOTO);
@@ -206,19 +206,19 @@ final class RegExpCompilation {
             throw new RegExpSyntaxException("\\ at end of pattern");
         }
 
-        int ch = read();
-        switch (ch) {
+        int character = read();
+        switch (character) {
             case 'n', 'r', 't', 'f', 'v', '0', 'x', 'u' ->
-                compileLiteralChar(readCharacterEscape(this, ch), isBackwardDirection);
+                compileLiteralChar(readCharacterEscape(this, character), isBackwardDirection);
             case 'd', 'D', 'w', 'W', 's', 'S' -> {
                 emitPreviousIfBackward(isBackwardDirection);
-                if (ch == 's' || ch == 'S') {
-                    emit(ch == 's' ? RegExpOpcode.SPACE : RegExpOpcode.NOT_SPACE);
+                if (character == 's' || character == 'S') {
+                    emit(character == 's' ? RegExpOpcode.SPACE : RegExpOpcode.NOT_SPACE);
                 } else {
-                    boolean inverted = ch == 'D' || ch == 'W';
+                    boolean inverted = character == 'D' || character == 'W';
                     emit(inverted ? RegExpOpcode.NOT_RANGE : RegExpOpcode.RANGE);
                     RegExpCharacterClass.emitRangePayload(this,
-                            RegExpCharacterClass.characterClassRanges(this, Character.toLowerCase(ch)));
+                            RegExpCharacterClass.characterClassRanges(this, Character.toLowerCase(character)));
                 }
                 emitPreviousIfBackward(isBackwardDirection);
             }
@@ -246,45 +246,46 @@ final class RegExpCompilation {
                 }
 
                 String name = RegExpCaptures.readName(this);
-                Integer groupNum = captures.indexOf(name);
-                if (groupNum == null) {
+                Integer groupNumber = captures.indexOf(name);
+                if (groupNumber == null) {
                     hasUnknownReference = true;
                 } else {
-                    emitBackReference(isBackwardDirection, groupNum);
+                    emitBackReference(isBackwardDirection, groupNumber);
                 }
             }
             case 'p', 'P' -> {
                 if (!isUnicodeMode()) {
-                    compileLiteralChar(ch, isBackwardDirection);
+                    compileLiteralChar(character, isBackwardDirection);
                     break;
                 }
-                RegExpCharacterClass.compileUnicodePropertyEscape(this, ch == 'P', isBackwardDirection);
+                RegExpCharacterClass.compileUnicodePropertyEscape(this, character == 'P', isBackwardDirection);
             }
             case '1', '2', '3', '4', '5', '6', '7', '8', '9' -> {
                 // Back reference \1, \2, etc.
                 // Use totalCaptureCount (pre-scanned) to support forward references
-                int groupNum = ch - '0';
-                int savedPos = pos;
+                int groupNumber = character - '0';
+                int savedPosition = position;
                 // Check for multi-digit group numbers
                 while (hasMore()) {
-                    int nextCh = peek();
-                    if (nextCh >= '0' && nextCh <= '9') {
+                    int nextCharacter = peek();
+                    if (nextCharacter >= '0' && nextCharacter <= '9') {
                         // There are never that many groups, whatever the number is.
-                        groupNum = Math.min(groupNum, RegExpCaptures.CAPTURE_COUNT_MAX) * 10 + (nextCh - '0');
-                        pos++;
+                        groupNumber = Math.min(groupNumber, RegExpCaptures.CAPTURE_COUNT_MAX) * 10
+                                + (nextCharacter - '0');
+                        position++;
                     } else {
                         break;
                     }
                 }
 
-                if (groupNum < captures.totalCount()) {
+                if (groupNumber < captures.totalCount()) {
                     // Valid backreference (including forward references)
-                    emitBackReference(isBackwardDirection, groupNum);
+                    emitBackReference(isBackwardDirection, groupNumber);
                 } else if (!isUnicodeMode()) {
                     // AnnexB: In non-unicode mode, invalid backreferences are
                     // treated as octal escapes (\1-\7) or identity escapes (\8-\9)
-                    pos = savedPos; // Rewind consumed digits
-                    int digit = ch - '0';
+                    position = savedPosition; // Rewind consumed digits
+                    int digit = character - '0';
                     if (digit <= 7) {
                         // Octal escape: \1-\7 → U+0001-U+0007
                         // Also handle multi-digit octal: \12, \377, etc.
@@ -292,7 +293,7 @@ final class RegExpCompilation {
                         compileLiteralChar(octalValue, isBackwardDirection);
                     } else {
                         // \8, \9 → identity escape (literal digit)
-                        compileLiteralChar(ch, isBackwardDirection);
+                        compileLiteralChar(character, isBackwardDirection);
                     }
                 } else {
                     // Unicode mode: invalid backreference is a syntax error
@@ -302,7 +303,7 @@ final class RegExpCompilation {
             case 'c' -> {
                 int code = readControlLetter(this, false);
                 if (code < 0) {
-                    pos--; // Annex B reinterprets the c as the next atom.
+                    position--; // Annex B reinterprets the c as the next atom.
                     code = '\\';
                 }
                 compileLiteralChar(code, isBackwardDirection);
@@ -312,19 +313,19 @@ final class RegExpCompilation {
                 if (isUnicodeMode()) {
                     // In unicode mode, only syntax characters are valid identity escapes
                     // QuickJS: ^$\.*+?()[]{}|/
-                    if (!isSyntaxCharacter(ch)) {
+                    if (!isSyntaxCharacter(character)) {
                         throw new RegExpSyntaxException("Invalid escape");
                     }
                 }
                 // Non-unicode mode: any character is a valid identity escape (Annex B)
-                compileLiteralChar(ch, isBackwardDirection);
+                compileLiteralChar(character, isBackwardDirection);
             }
         }
     }
 
     private void compileGroup(boolean isBackwardDirection) {
         // Capture groups (...) or non-capturing groups (?:...)
-        pos++; // Skip '('
+        position++; // Skip '('
 
         // Check for special group syntax
         boolean isCapturing = true;
@@ -367,7 +368,7 @@ final class RegExpCompilation {
             } else if (groupType == '<') {
                 if (hasMore() && (peek() == '=' || peek() == '!')) {
                     boolean isNegative = peek() == '!';
-                    pos++;
+                    position++;
                     compileLookaround(isNegative, true);
                     lastAtomCanRepeat = false;
                     lastAtomIsLookaround = true;
@@ -402,17 +403,17 @@ final class RegExpCompilation {
         lastAtomIsLookaround = false;
     }
 
-    void compileLiteralChar(int ch) {
-        if (ch <= 0xFFFF) {
-            emitU16(isIgnoreCase() ? RegExpOpcode.CHAR_I : RegExpOpcode.CHAR, ch);
+    void compileLiteralChar(int character) {
+        if (character <= 0xFFFF) {
+            emitU16(isIgnoreCase() ? RegExpOpcode.CHAR_I : RegExpOpcode.CHAR, character);
         } else {
-            emitU32(isIgnoreCase() ? RegExpOpcode.CHAR32_I : RegExpOpcode.CHAR32, ch);
+            emitU32(isIgnoreCase() ? RegExpOpcode.CHAR32_I : RegExpOpcode.CHAR32, character);
         }
     }
 
-    void compileLiteralChar(int ch, boolean isBackwardDirection) {
+    void compileLiteralChar(int character, boolean isBackwardDirection) {
         emitPreviousIfBackward(isBackwardDirection);
-        compileLiteralChar(ch);
+        compileLiteralChar(character);
         emitPreviousIfBackward(isBackwardDirection);
     }
 
@@ -466,7 +467,7 @@ final class RegExpCompilation {
 
         // Check for quantifier
         if (hasMore()) {
-            int ch = peek();
+            int character = peek();
 
             RegExpQuantifier quantifier = RegExpQuantifier.read(this);
             if (quantifier != null) {
@@ -478,7 +479,7 @@ final class RegExpCompilation {
                 }
                 nextRegister = atomPeak;
                 quantifier.emit(this, atomStart, captureCountBeforeAtom, captures.count());
-            } else if (ch == '{' && isUnicodeMode() && (lastAtomIsLookaround || lastAtomCanRepeat)) {
+            } else if (character == '{' && isUnicodeMode() && (lastAtomIsLookaround || lastAtomCanRepeat)) {
                 // After an atom an unparsable '{' is a broken quantifier, as V8 reports it, not a lone bracket.
                 throw new RegExpSyntaxException("Incomplete quantifier");
             }
@@ -491,7 +492,7 @@ final class RegExpCompilation {
         if (!at(codePoint)) {
             return false;
         }
-        pos++;
+        position++;
         return true;
     }
 
@@ -538,7 +539,7 @@ final class RegExpCompilation {
     }
 
     boolean hasMore() {
-        return pos < codePoints.length;
+        return position < codePoints.length;
     }
 
     boolean isDotAll() {
@@ -549,8 +550,8 @@ final class RegExpCompilation {
         return (currentFlags & RegExpBytecode.FLAG_IGNORECASE) != 0;
     }
 
-    private boolean isInlineModifierFlag(int ch) {
-        return ch == 'i' || ch == 'm' || ch == 's';
+    private boolean isInlineModifierFlag(int character) {
+        return character == 'i' || character == 'm' || character == 's';
     }
 
     boolean isMultiline() {
@@ -570,11 +571,11 @@ final class RegExpCompilation {
     }
 
     int peek() {
-        return codePoints[pos];
+        return codePoints[position];
     }
 
     int read() {
-        return codePoints[pos++];
+        return codePoints[position++];
     }
 
     private void reverseAlternativeTerm(int alternativeStart, int termStart) {
@@ -589,8 +590,8 @@ final class RegExpCompilation {
         buffer.append(previousTerms);
     }
 
-    private int toInlineModifierFlagBit(int ch) {
-        return switch (ch) {
+    private int toInlineModifierFlagBit(int character) {
+        return switch (character) {
             case 'i' -> RegExpBytecode.FLAG_IGNORECASE;
             case 'm' -> RegExpBytecode.FLAG_MULTILINE;
             case 's' -> RegExpBytecode.FLAG_DOTALL;
@@ -619,7 +620,7 @@ final class RegExpCompilation {
                 if (!sawModifierFlag) {
                     throw new RegExpSyntaxException("Invalid flag group");
                 }
-                pos++;
+                position++;
                 int scopedFlags = (currentFlags | addFlags) & ~removeFlags;
                 return new InlineModifierGroupParseResult(scopedFlags);
             }
@@ -629,7 +630,7 @@ final class RegExpCompilation {
                 }
                 sawDash = true;
                 parsingRemoveFlags = true;
-                pos++;
+                position++;
                 continue;
             }
             if (!isInlineModifierFlag(currentChar)) {
@@ -648,7 +649,7 @@ final class RegExpCompilation {
                 removeFlags |= flagBit;
             }
             sawModifierFlag = true;
-            pos++;
+            position++;
         }
 
         throw new RegExpSyntaxException("Invalid group");

@@ -30,8 +30,8 @@ record TemporalZonedDay(BigInteger start, BigInteger end) {
     static TemporalZonedDay containing(JSContext context, JSTemporalZonedDateTime dateTime) {
         IsoDate date = dateTime.toLocalDateTime().date();
         String zone = dateTime.getTimeZoneId();
-        BigInteger start = TemporalTimeZone.startOfDayToEpochNs(date, zone);
-        BigInteger end = TemporalTimeZone.startOfDayToEpochNs(date.addDays(1), zone);
+        BigInteger start = TemporalTimeZone.startOfDayToEpochNanoseconds(date, zone);
+        BigInteger end = TemporalTimeZone.startOfDayToEpochNanoseconds(date.addDays(1), zone);
         return TemporalOffsetInterpretation.requireInstant(context, start, zone)
                 && TemporalOffsetInterpretation.requireInstant(context, end, zone)
                         ? new TemporalZonedDay(start, end)

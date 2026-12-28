@@ -24,16 +24,17 @@ import static com.caoccao.qjs4j.utils.regexp.RegExpCharacterClass.*;
 
 /** UnicodeSets operands, string disjunctions and set operations in v-mode character classes. */
 record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodePoint) {
-    private static boolean isInvalidUnicodeSetsClassSinglePunctuator(int ch) {
-        return ch == '(' || ch == ')' || ch == '[' || ch == '{' || ch == '}' || ch == '/' || ch == '-' || ch == '|';
+    private static boolean isInvalidUnicodeSetsClassSinglePunctuator(int character) {
+        return character == '(' || character == ')' || character == '[' || character == '{' || character == '}'
+                || character == '/' || character == '-' || character == '|';
     }
 
-    private static boolean isInvalidUnicodeSetsDoublePunctuator(RegExpCompilation context, int ch) {
-        if (!isUnicodeSetsReservedDoublePunctuator(ch)) {
+    private static boolean isInvalidUnicodeSetsDoublePunctuator(RegExpCompilation context, int character) {
+        if (!isUnicodeSetsReservedDoublePunctuator(character)) {
             return false;
         }
-        int nextPos = context.pos + 1;
-        return nextPos < context.codePoints.length && context.codePoints[nextPos] == ch;
+        int nextPosition = context.position + 1;
+        return nextPosition < context.codePoints.length && context.codePoints[nextPosition] == character;
     }
 
     private static boolean isUnicodeSetsClassEnd(RegExpCompilation context) {
@@ -41,11 +42,11 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
     }
 
     private static boolean isUnicodeSetsOperatorAt(RegExpCompilation context, String operator) {
-        if (context.pos + operator.length() > context.codePoints.length) {
+        if (context.position + operator.length() > context.codePoints.length) {
             return false;
         }
         for (int i = 0; i < operator.length(); i++) {
-            if (context.codePoints[context.pos + i] != operator.charAt(i)) {
+            if (context.codePoints[context.position + i] != operator.charAt(i)) {
                 return false;
             }
         }
@@ -53,14 +54,15 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
     }
 
     /** Whether a character can be escaped in a class although it means nothing (ClassSetReservedPunctuator). */
-    static boolean isReservedPunctuator(int ch) {
-        return ch < 0x80 && "&-!#%,:;<=>@`~".indexOf(ch) >= 0;
+    static boolean isReservedPunctuator(int character) {
+        return character < 0x80 && "&-!#%,:;<=>@`~".indexOf(character) >= 0;
     }
 
-    private static boolean isUnicodeSetsReservedDoublePunctuator(int ch) {
-        return ch == '&' || ch == '!' || ch == '#' || ch == '$' || ch == '%' || ch == '*' || ch == '+' || ch == ','
-                || ch == '.' || ch == ':' || ch == ';' || ch == '<' || ch == '=' || ch == '>' || ch == '?' || ch == '@'
-                || ch == '^' || ch == '`' || ch == '~';
+    private static boolean isUnicodeSetsReservedDoublePunctuator(int character) {
+        return character == '&' || character == '!' || character == '#' || character == '$' || character == '%'
+                || character == '*' || character == '+' || character == ',' || character == '.' || character == ':'
+                || character == ';' || character == '<' || character == '=' || character == '>' || character == '?'
+                || character == '@' || character == '^' || character == '`' || character == '~';
     }
 
     private static RegExpUnicodeSet parseUnicodeSetsElement(RegExpCompilation context) {
@@ -69,7 +71,7 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
         }
         int currentChar = context.peek();
         if (currentChar == '\\') {
-            context.pos++;
+            context.position++;
             return parseUnicodeSetsEscapeElement(context);
         }
         return single(readCharacter(context));
@@ -84,12 +86,12 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
             return parseUnicodeSetsStringLiteralSet(context);
         }
         if (escapedChar == 'p' || escapedChar == 'P') {
-            context.pos++;
+            context.position++;
             return parseUnicodeSetsPropertyEscapeSet(context, escapedChar == 'P');
         }
 
         if ("dDwWsS".indexOf(escapedChar) >= 0) {
-            context.pos++;
+            context.position++;
             return new RegExpUnicodeSet(characterClassRanges(context, escapedChar), List.of(), null);
         }
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
@@ -126,7 +128,7 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
                 throw new RegExpSyntaxException("Invalid set operation in character class");
             }
             while (isUnicodeSetsOperatorAt(context, operator)) {
-                context.pos += 2;
+                context.position += 2;
                 // ClassIntersection :: ClassSetOperand && [lookahead ≠ &] ClassSetOperand
                 if ("&&".equals(operator) && context.at('&')) {
                     throw new RegExpSyntaxException("Invalid character in character class");
@@ -173,14 +175,15 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
             rejectRange(context);
             return firstElement;
         }
-        if (context.pos + 1 == context.codePoints.length && context.peek() == '-') {
+        if (context.position + 1 == context.codePoints.length && context.peek() == '-') {
             // A range cut off by the end of the pattern: the class is unterminated, as V8 reports it.
             throw new RegExpSyntaxException("Unterminated character class");
         }
-        if (context.at('-') && !isUnicodeSetsOperatorAt(context, "--") && context.pos + 1 < context.codePoints.length
-                && context.codePoints[context.pos + 1] != ']') {
+        if (context.at('-') && !isUnicodeSetsOperatorAt(context, "--")
+                && context.position + 1 < context.codePoints.length
+                && context.codePoints[context.position + 1] != ']') {
             int rangeStart = firstElement.singleCodePoint();
-            context.pos++;
+            context.position++;
             boolean nestedClass = context.at('[');
             RegExpUnicodeSet rangeEndElement = nestedClass ? read(context) : parseUnicodeSetsElement(context);
             if (nestedClass || rangeEndElement.singleCodePoint() == null) {
@@ -200,7 +203,7 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
     /** Only a character can begin a range, not the operand that has just been read. */
     private static void rejectRange(RegExpCompilation context) {
         if (context.at('-') && !isUnicodeSetsOperatorAt(context, "--")) {
-            throw new RegExpSyntaxException(context.pos + 1 == context.codePoints.length
+            throw new RegExpSyntaxException(context.position + 1 == context.codePoints.length
                     ? "Unterminated character class"
                     : "Invalid character class");
         }
@@ -215,7 +218,7 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
     }
 
     private static RegExpUnicodeSet parseUnicodeSetsStringLiteralSet(RegExpCompilation context) {
-        context.pos++; // Skip 'q'
+        context.position++; // Skip 'q'
         if (!context.consume('{')) {
             throw new RegExpSyntaxException("Invalid escape");
         }
@@ -230,12 +233,12 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
             }
             sequences.add(toIntArray(characters));
         } while (context.consume('|'));
-        context.pos++; // Skip '}'
+        context.position++; // Skip '}'
         return new RegExpUnicodeSet(new int[0], sequences, null).normalized();
     }
 
     static RegExpUnicodeSet read(RegExpCompilation context) {
-        context.pos++; // Skip '['
+        context.position++; // Skip '['
 
         boolean inverted = context.consume('^');
 
@@ -256,18 +259,18 @@ record RegExpUnicodeSet(int[] ranges, List<int[]> sequences, Integer singleCodeP
 
     /** Read a ClassSetCharacter, or an escape of one, with V8's message for each character that cannot be one. */
     private static int readCharacter(RegExpCompilation context) {
-        int ch = context.peek();
-        if (ch == '\\') {
-            context.pos++;
+        int character = context.peek();
+        if (character == '\\') {
+            context.position++;
             if (!context.hasMore()) {
                 throw new RegExpSyntaxException("\\ at end of pattern");
             }
             return RegExpCharacterClass.readClassCharacterEscape(context, context.read());
         }
-        if (ch == ']' || isInvalidUnicodeSetsClassSinglePunctuator(ch)) {
+        if (character == ']' || isInvalidUnicodeSetsClassSinglePunctuator(character)) {
             throw new RegExpSyntaxException("Invalid character in character class");
         }
-        if (isInvalidUnicodeSetsDoublePunctuator(context, ch)) {
+        if (isInvalidUnicodeSetsDoublePunctuator(context, character)) {
             throw new RegExpSyntaxException("Invalid set operation in character class");
         }
         return context.read();

@@ -63,38 +63,32 @@ public class BaseJavetTest extends BaseTest {
     protected V8Runtime v8Runtime;
 
     protected void assertBigIntegerObjectWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueLongObject.class, v -> BigInteger.valueOf(v.valueOf().getValue()),
-                p -> BigInteger.valueOf(p.getResultLong()),
-                v -> v.asBigIntObject().map(JSBigIntObject::getValue).map(JSBigInt::value).orElseThrow());
+        assertResultsWithJavet(codeArray, V8ValueLongObject.class,
+                v8Value -> BigInteger.valueOf(v8Value.valueOf().getValue()),
+                v8Value -> v8Value.asBigIntObject().map(JSBigIntObject::getValue).map(JSBigInt::value).orElseThrow());
     }
 
     protected void assertBigIntegerWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueBigInteger.class, V8ValueBigInteger::getValue,
-                V8ValuePromise::getResultBigInteger, JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8ValueBigInteger.class, V8ValueBigInteger::getValue, JSValue::toJavaObject);
     }
 
     protected void assertBooleanObjectWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueBooleanObject.class, v -> v.valueOf().getValue(),
-                V8ValuePromise::getResultBoolean, JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8ValueBooleanObject.class, v8Value -> v8Value.valueOf().getValue(),
+                JSValue::toJavaObject);
     }
 
     protected void assertBooleanWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueBoolean.class, V8ValueBoolean::getValue,
-                V8ValuePromise::getResultBoolean, JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8ValueBoolean.class, V8ValueBoolean::getValue, JSValue::toJavaObject);
     }
 
     protected void assertDoubleWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueDouble.class, V8ValueDouble::getValue, V8ValuePromise::getResultDouble,
-                JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8ValueDouble.class, V8ValueDouble::getValue, JSValue::toJavaObject);
     }
 
     protected void assertErrorWithJavet(String... codeArray) {
         for (String source : codeArray) {
             for (String code : List.of(source, "'use strict';\n" + source)) {
-                try {
-                    v8Runtime.resetContext();
-                } catch (JavetException e) {
-                }
+                resetV8Context(code);
                 String expectedMessage = assertThatThrownBy(
                         () -> v8Runtime.getExecutor(code).setModule(moduleMode).executeVoid())
                         .isInstanceOf(JavetException.class).actual().getMessage();
@@ -104,22 +98,54 @@ public class BaseJavetTest extends BaseTest {
         }
     }
 
+    /**
+     * Assert that each script evaluates to the same integer. The numbers are compared as they are: a fraction, a
+     * negative zero or a number that {@code int} does not have is not an integer.
+     */
     protected void assertIntegerWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueInteger.class, V8ValueInteger::getValue,
-                V8ValuePromise::getResultInteger, value -> {
-                    assertThat(value).isInstanceOf(JSNumber.class);
-                    return (int) ((JSNumber) value).value();
-                });
+        assertResultsWithJavet(codeArray, V8ValueInteger.class, v8Value -> v8Value.getValue().doubleValue(), value -> {
+            assertThat(value).isInstanceOf(JSNumber.class);
+            return ((JSNumber) value).value();
+        });
     }
 
     protected void assertLongWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueLong.class, v -> BigInteger.valueOf(v.getValue()),
-                p -> BigInteger.valueOf(p.getResultLong()), JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8ValueLong.class, v8Value -> BigInteger.valueOf(v8Value.getValue()),
+                JSValue::toJavaObject);
+    }
+
+    /**
+     * Assert that each module leaves the same text in {@code globalThis.result}. A module has no value of its own: the
+     * promise of its evaluation is fulfilled with undefined, whatever its last statement is.
+     */
+    protected void assertModuleResultWithJavet(String... codeArray) {
+        for (String code : codeArray) {
+            printCode(code);
+            assertWithJavet(() -> {
+                resetV8Context(code);
+                try (V8Value value = v8Runtime.getExecutor(code).setModule(true).execute()) {
+                    v8Runtime.await();
+                    assertThat(((V8ValuePromise) value).getState()).as(code + " in V8")
+                            .isEqualTo(V8ValuePromise.STATE_FULFILLED);
+                }
+                try (V8Value result = v8Runtime.getGlobalObject().get("result")) {
+                    assertThat(result).as(code + " in V8").isInstanceOf(V8ValueString.class);
+                    return ((V8ValueString) result).getValue();
+                }
+            }, () -> {
+                if (resetContext().eval(code, FILE_NAME, true) instanceof JSPromise promise) {
+                    assertThat(awaitPromise(promise)).as(code + " settles").isTrue();
+                    assertThat(promise.getState()).as(code).isEqualTo(JSPromise.PromiseState.FULFILLED);
+                }
+                JSValue result = context.getGlobalObject().get("result");
+                assertThat(result).as(code).isInstanceOf(JSString.class);
+                return ((JSString) result).value();
+            });
+        }
     }
 
     protected void assertObjectWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8Value.class, v8Runtime::toObject, V8ValuePromise::getResultObject,
-                JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8Value.class, v8Runtime::toObject, JSValue::toJavaObject);
     }
 
     /**
@@ -134,25 +160,26 @@ public class BaseJavetTest extends BaseTest {
             for (String code : List.of(source, "'use strict';\n" + source)) {
                 printCode(code);
                 assertWithJavet(() -> {
-                    v8Runtime.resetContext();
+                    resetV8Context(code);
                     try (V8Value value = v8Runtime.getExecutor(code).setModule(moduleMode).execute()) {
                         assertThat(value).as(code).isInstanceOf(V8ValuePromise.class);
                         v8Runtime.await();
-                        return ((V8ValuePromise) value).getState() == V8ValuePromise.STATE_PENDING;
+                        assertThat(((V8ValuePromise) value).getState()).as(code + " in V8")
+                                .isEqualTo(V8ValuePromise.STATE_PENDING);
+                        return true;
                     }
                 }, () -> {
                     JSValue value = resetContext().eval(code, FILE_NAME, moduleMode);
                     assertThat(value).as(code).isInstanceOf(JSPromise.class);
-                    return !awaitPromise((JSPromise) value);
+                    assertThat(awaitPromise((JSPromise) value)).as(code + " settles").isFalse();
+                    return true;
                 });
             }
         }
     }
 
     private <V extends V8Value> void assertResultsWithJavet(String[] codeArray, Class<V> expectedType,
-            IJavetUniFunction<V, Object, JavetException> readValue,
-            IJavetUniFunction<V8ValuePromise, Object, JavetException> readPromise,
-            Function<JSValue, Object> readJSValue) {
+            IJavetUniFunction<V, Object, JavetException> readValue, Function<JSValue, Object> readJSValue) {
         for (String source : codeArray) {
             for (String code : List.of(source, "'use strict';\n" + source)) {
                 printCode(code);
@@ -160,13 +187,17 @@ public class BaseJavetTest extends BaseTest {
                 // differ, and so does a promise that one engine leaves pending. A module's result is V8's evaluation
                 // promise, which qjs4j does not return, so there only the payload is compared.
                 assertWithJavet(() -> {
-                    v8Runtime.resetContext();
+                    resetV8Context(code);
                     try (V8Value value = v8Runtime.getExecutor(code).setModule(moduleMode).execute()) {
                         if (value instanceof V8ValuePromise promise) {
                             v8Runtime.await();
                             int state = promise.getState();
                             assertThat(state).as(code).isNotEqualTo(V8ValuePromise.STATE_PENDING);
-                            Object result = readPromise.apply(promise);
+                            Object result;
+                            try (V8Value payload = promise.getResult()) {
+                                assertThat(payload).as(code).isInstanceOf(expectedType);
+                                result = readValue.apply(expectedType.cast(payload));
+                            }
                             if (state == V8ValuePromise.STATE_REJECTED) {
                                 // The host consumes the rejection as the expected result of this assertion.
                                 promise.markAsHandled();
@@ -194,13 +225,11 @@ public class BaseJavetTest extends BaseTest {
     }
 
     protected void assertStringWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueString.class, V8ValueString::getValue, V8ValuePromise::getResultString,
-                JSValue::toJavaObject);
+        assertResultsWithJavet(codeArray, V8ValueString.class, V8ValueString::getValue, JSValue::toJavaObject);
     }
 
     protected void assertUndefinedWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueUndefined.class, v -> true, p -> p.getResult().isUndefined(),
-                JSValue::isUndefined);
+        assertResultsWithJavet(codeArray, V8ValueUndefined.class, v8Value -> true, JSValue::isUndefined);
     }
 
     protected <E extends Exception, T> void assertWithJavet(IJavetSupplier<T, E> javetSupplier,
@@ -232,6 +261,22 @@ public class BaseJavetTest extends BaseTest {
         if (debugMode) {
             System.out.println(code);
             System.out.println("----------------");
+        }
+    }
+
+    protected void resetV8Context() throws JavetException {
+        v8Runtime.resetContext();
+    }
+
+    /**
+     * Give the next script a new realm in V8. Without one, what an earlier script left behind could pass for the
+     * outcome of this one.
+     */
+    private void resetV8Context(String code) {
+        try {
+            resetV8Context();
+        } catch (JavetException e) {
+            throw new AssertionError("Failed to reset the context of V8 before " + code, e);
         }
     }
 

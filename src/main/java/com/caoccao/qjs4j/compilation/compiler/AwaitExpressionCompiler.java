@@ -23,9 +23,9 @@ final class AwaitExpressionCompiler {
     private AwaitExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, AwaitExpression awaitExpr) {
-        compilerContext.compileExpression(awaitExpr.getArgument());
-        compilerContext.callSiteNames.nameAwait(awaitExpr);
+    static void compile(CompilerContext compilerContext, AwaitExpression awaitExpression) {
+        compilerContext.compileExpression(awaitExpression.getArgument());
+        compilerContext.callSiteNames.nameAwait(awaitExpression);
         compilerContext.emitter.emitOpcode(Opcode.AWAIT);
     }
 }

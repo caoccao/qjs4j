@@ -115,7 +115,7 @@ public final class TypedArrayPrototype {
         if (typedArray == null) {
             return context.getPendingException();
         }
-        JSValue callbackFn = args[0];
+        JSValue callbackFunction = args[0];
         JSValue callbackThisArg = JSValue.argumentOrUndefined(args, 1);
         long length = typedArray.getLength();
 
@@ -123,14 +123,14 @@ public final class TypedArrayPrototype {
         List<JSValue> kept = new ArrayList<>();
         for (long k = 0; k < length; k++) {
             context.checkExecutionInterrupt();
-            JSValue kValue = typedArray.getElementOrUndefined(k);
-            JSValue selected = ArrayLikeElements.callElement(context, callbackFn, callbackThisArg, kValue, k,
+            JSValue element = typedArray.getElementOrUndefined(k);
+            JSValue selected = ArrayLikeElements.callElement(context, callbackFunction, callbackThisArg, element, k,
                     typedArray);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (JSTypeConversions.toBoolean(selected) == JSBoolean.TRUE) {
-                kept.add(kValue);
+                kept.add(element);
             }
         }
 
@@ -249,10 +249,10 @@ public final class TypedArrayPrototype {
         if (typedArray == null) {
             return context.getPendingException();
         }
-        JSValue callbackFn = JSValue.argumentOrUndefined(args, 0);
-        if (!JSTypeChecking.isCallable(callbackFn)) {
+        JSValue callbackFunction = JSValue.argumentOrUndefined(args, 0);
+        if (!JSTypeChecking.isCallable(callbackFunction)) {
             // V8 names the value itself here, not its kind as in the other methods.
-            return context.throwTypeError(JSCall.describeValue(callbackFn) + " is not a function");
+            return context.throwTypeError(JSCall.describeValue(callbackFunction) + " is not a function");
         }
         JSValue callbackThisArg = JSValue.argumentOrUndefined(args, 1);
         long length = typedArray.getLength();
@@ -266,8 +266,8 @@ public final class TypedArrayPrototype {
         for (long k = 0; k < length; k++) {
 
             context.checkExecutionInterrupt();
-            JSValue kValue = typedArray.getElementOrUndefined(k);
-            JSValue mappedValue = ArrayLikeElements.callElement(context, callbackFn, callbackThisArg, kValue, k,
+            JSValue element = typedArray.getElementOrUndefined(k);
+            JSValue mappedValue = ArrayLikeElements.callElement(context, callbackFunction, callbackThisArg, element, k,
                     typedArray);
             if (context.hasPendingException()) {
                 return context.getPendingException();
@@ -387,12 +387,12 @@ public final class TypedArrayPrototype {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
         if (thisArg instanceof JSObject jsObject) {
-            JSValue joinFn = jsObject.get(JSPropertyKey.fromString("join"));
+            JSValue joinFunction = jsObject.get(JSPropertyKey.fromString("join"));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (JSTypeChecking.isCallable(joinFn)) {
-                JSValue result = JSCall.call(context, joinFn, thisArg);
+            if (JSTypeChecking.isCallable(joinFunction)) {
+                JSValue result = JSCall.call(context, joinFunction, thisArg);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
                 }

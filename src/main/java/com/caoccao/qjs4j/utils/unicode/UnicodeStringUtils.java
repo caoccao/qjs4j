@@ -20,15 +20,15 @@ public final class UnicodeStringUtils {
     private UnicodeStringUtils() {
     }
 
-    public static boolean hasUnpairedSurrogate(String str) {
-        for (int i = 0; i < str.length(); i++) {
-            char c = str.charAt(i);
-            if (Character.isHighSurrogate(c)) {
-                if (i + 1 >= str.length() || !Character.isLowSurrogate(str.charAt(i + 1))) {
+    public static boolean hasUnpairedSurrogate(String string) {
+        for (int i = 0; i < string.length(); i++) {
+            char character = string.charAt(i);
+            if (Character.isHighSurrogate(character)) {
+                if (i + 1 >= string.length() || !Character.isLowSurrogate(string.charAt(i + 1))) {
                     return true;
                 }
                 i++;
-            } else if (Character.isLowSurrogate(c)) {
+            } else if (Character.isLowSurrogate(character)) {
                 return true;
             }
         }

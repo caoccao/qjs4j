@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -281,6 +282,48 @@ public class JSPropertyCacheTest extends BaseJavetTest {
             assertThat(methods.get(context, receiver)).isNull();
             assertThat(methods.recordGet(context, receiver)).isSameAs(JSBoolean.FALSE);
         }
+    }
+
+    /** What a compiler gets to know about the receivers stops to hold when they change. */
+    @Test
+    public void testLayouts() {
+        JSPropertyKey key = JSPropertyKey.fromString("x");
+        JSPropertyCache reads = new JSPropertyCache(key, JSPropertyCache.Operation.GET);
+        assertThat(reads.getLayouts()).isEmpty();
+        JSObject own = (JSObject) context.eval("({ a: 0, x: 1 })");
+        JSObject heir = (JSObject) context.eval("const base = { x: 2 }; Object.create(base)");
+        JSObject wide = (JSObject) context
+                .eval("const wide = { x: 3 }; for (let i = 0; i < 100; i++) wide['p' + i] = i; wide");
+        for (JSValue receiver : new JSValue[]{own, heir, wide, new JSString("text")}) {
+            reads.recordGet(context, receiver);
+        }
+        List<CachedLayout> layouts = reads.getLayouts();
+        assertThat(layouts).extracting(CachedLayout::inherited).containsExactly(false, true, false);
+        CachedLayout first = layouts.get(0);
+        assertThat(first.version()).isEqualTo(CachedLayout.FIXED);
+        assertThat(CachedLayout.read(own, first.type(), first.shape(), first.version(), first.offset()))
+                .hasToString("1");
+        assertThat(CachedLayout.read(heir, first.type(), first.shape(), first.version(), first.offset())).isNull();
+        assertThat(CachedLayout.replaces(own, first.shape(), first.version(), null)).isTrue();
+        assertThat(CachedLayout.replaces(own, first.shape(), first.version(), own)).isFalse();
+        CachedLayout second = layouts.get(1);
+        JSObject prototype = heir.getPrototype();
+        assertThat(CachedLayout.inherits(heir, second.type(), second.shape(), second.version(), prototype)).isTrue();
+        assertThat(CachedLayout.inherits(heir, second.type(), second.shape(), second.version(), null)).isFalse();
+        assertThat(CachedLayout.inherits(heir, second.type(), second.shape(), second.version(), own)).isFalse();
+        // An object with so many properties has a shape of its own, which changes in place.
+        CachedLayout third = layouts.get(2);
+        assertThat(third.version()).isNotEqualTo(CachedLayout.FIXED);
+        assertThat(CachedLayout.matches(wide, third.type(), third.shape(), third.version())).isTrue();
+        context.eval("delete wide.p5");
+        assertThat(CachedLayout.matches(wide, third.type(), third.shape(), third.version())).isFalse();
+        assertThat(CachedLayout.replaces(wide, third.shape(), third.version(), null)).isFalse();
+        // An assignment that adds the property is no layout.
+        JSPropertyCache writes = new JSPropertyCache(key, JSPropertyCache.Operation.PUT);
+        assertThat(writes.recordPut(context, (JSObject) context.eval("({ b: 0 })"), JSNumber.of(1))).isTrue();
+        assertThat(writes.getLayouts()).isEmpty();
+        assertThat(writes.recordPut(context, own, JSNumber.of(1))).isTrue();
+        assertThat(writes.getLayouts()).hasSize(1);
     }
 
     @Test

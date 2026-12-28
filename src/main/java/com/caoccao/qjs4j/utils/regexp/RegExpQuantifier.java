@@ -41,23 +41,23 @@ record RegExpQuantifier(int min, int max) {
 
     /** Consume a complete quantifier. Leave an incomplete brace expression at its opening brace. */
     static RegExpQuantifier read(RegExpCompilation context) {
-        int start = context.pos;
+        int start = context.position;
         switch (context.codePoints[start]) {
             case '*' :
-                context.pos++;
+                context.position++;
                 return STAR;
             case '+' :
-                context.pos++;
+                context.position++;
                 return PLUS;
             case '?' :
-                context.pos++;
+                context.position++;
                 return OPTIONAL;
             case '{' :
                 break;
             default :
                 return null;
         }
-        context.pos++;
+        context.position++;
         int min = readDecimal(context);
         if (min >= 0) {
             int max = min;
@@ -71,12 +71,12 @@ record RegExpQuantifier(int min, int max) {
                 return new RegExpQuantifier(min, max);
             }
         }
-        context.pos = start;
+        context.position = start;
         return null;
     }
 
     private static int readDecimal(RegExpCompilation context) {
-        int start = context.pos;
+        int start = context.position;
         long value = 0;
         while (context.hasMore()) {
             int digit = context.peek() - '0';
@@ -84,21 +84,21 @@ record RegExpQuantifier(int min, int max) {
                 break;
             }
             value = Math.min(Integer.MAX_VALUE, value * 10 + digit);
-            context.pos++;
+            context.position++;
         }
-        return context.pos == start ? -1 : (int) value;
+        return context.position == start ? -1 : (int) value;
     }
 
     private static AtomBehavior analyzeAtom(byte[] code, boolean hasCaptures) {
         boolean advances = false;
-        for (int pos = 0; pos < code.length;) {
-            RegExpOpcode opcode = RegExpOpcode.fromCode(code[pos] & 0xFF);
+        for (int position = 0; position < code.length;) {
+            RegExpOpcode opcode = RegExpOpcode.fromCode(code[position] & 0xFF);
             int length = opcode.getLength();
             switch (opcode) {
                 case RANGE, RANGE_I, RANGE32, RANGE32_I, NOT_RANGE, NOT_RANGE_I -> {
                     advances = true;
                     // RANGE stores its payload length as a little-endian u32 immediately after the opcode.
-                    length = 5 + RegExpBytecode.readU32(code, pos + 1);
+                    length = 5 + RegExpBytecode.readU32(code, position + 1);
                 }
                 case CHAR, CHAR_I, CHAR32, CHAR32_I, DOT, ANY, SPACE, NOT_SPACE, PREV -> advances = true;
                 case LINE_START, LINE_START_M, LINE_END, LINE_END_M, WORD_BOUNDARY, WORD_BOUNDARY_I, NOT_WORD_BOUNDARY,
@@ -113,7 +113,7 @@ record RegExpQuantifier(int min, int max) {
             if (advances && !hasCaptures) {
                 return AtomBehavior.CONSUMES;
             }
-            pos += length;
+            position += length;
         }
         return advances ? AtomBehavior.CONSUMES : AtomBehavior.EMPTY;
     }
@@ -142,7 +142,7 @@ record RegExpQuantifier(int min, int max) {
         // Check for non-greedy modifier '?'
         if (context.at('?')) {
             greedy = false;
-            context.pos++;
+            context.position++;
         }
 
         // Get the atom bytecode
@@ -180,7 +180,7 @@ record RegExpQuantifier(int min, int max) {
 
         // Allocate a unique register for this quantifier's advance check to avoid
         // conflicts with nested quantifiers that also use SET_CHAR_POS/CHECK_ADVANCE.
-        int advReg = addZeroAdvanceCheck ? allocateRegister(context) : 0;
+        int advanceRegister = addZeroAdvanceCheck ? allocateRegister(context) : 0;
 
         // Implement quantifier using SPLIT opcodes
         if (min == 0 && max == 1) {
@@ -188,26 +188,26 @@ record RegExpQuantifier(int min, int max) {
             // Greedy: try atom first, then skip
             // Non-greedy: try skip first, then atom
             if (addZeroAdvanceCheck) {
-                context.emitU8(RegExpOpcode.SET_CHAR_POS, advReg);
+                context.emitU8(RegExpOpcode.SET_CHAR_POS, advanceRegister);
             }
             context.emitU32(greedy ? RegExpOpcode.SPLIT_NEXT_FIRST : RegExpOpcode.SPLIT_GOTO_FIRST,
                     atomSize + (addZeroAdvanceCheck ? 2 : 0));
             context.buffer.append(atomCode);
             if (addZeroAdvanceCheck) {
-                context.emitU8(RegExpOpcode.CHECK_ADVANCE, advReg);
+                context.emitU8(RegExpOpcode.CHECK_ADVANCE, advanceRegister);
             }
         } else if (min == 0 && max == Integer.MAX_VALUE) {
             // * quantifier: SPLIT (skip or continue), SET_CHAR_POS?, atom, CHECK_ADVANCE?, GOTO back
             // Following QuickJS: if atom can match empty, insert SET_CHAR_POS before atom and
             // CHECK_ADVANCE after atom to prevent infinite loops on zero-width patterns.
-            emitUnboundedRepeat(context, atomCode, greedy, addZeroAdvanceCheck, advReg);
+            emitUnboundedRepeat(context, atomCode, greedy, addZeroAdvanceCheck, advanceRegister);
         } else if (min == 1 && max == Integer.MAX_VALUE) {
             // + quantifier: atom, then SPLIT back or continue
             // With advance check: atom, SET_CHAR_POS, SPLIT, SET_CHAR_POS, atom, CHECK_ADVANCE, GOTO SPLIT
             if (addZeroAdvanceCheck) {
                 // First iteration (no advance check needed)
                 context.buffer.append(atomCode);
-                emitUnboundedRepeat(context, atomCode, greedy, true, advReg);
+                emitUnboundedRepeat(context, atomCode, greedy, true, advanceRegister);
             } else {
                 context.buffer.append(atomCode);
                 int loopStart = context.buffer.size() - atomSize;
@@ -240,7 +240,7 @@ record RegExpQuantifier(int min, int max) {
             if (max != min) {
                 if (max == Integer.MAX_VALUE) {
                     // {n,} - unbounded: use loop with advance check if needed
-                    emitUnboundedRepeat(context, atomCode, greedy, addZeroAdvanceCheck, advReg);
+                    emitUnboundedRepeat(context, atomCode, greedy, addZeroAdvanceCheck, advanceRegister);
                 } else {
                     int remaining = max - min;
                     int register = allocateRegister(context);
@@ -248,7 +248,7 @@ record RegExpQuantifier(int min, int max) {
                     int loopStart = context.buffer.size();
                     context.emitU32(greedy ? RegExpOpcode.SPLIT_NEXT_FIRST : RegExpOpcode.SPLIT_GOTO_FIRST,
                             atomSize + 6 + (addZeroAdvanceCheck ? 4 : 0));
-                    emitRepeatedAtom(context, atomCode, addZeroAdvanceCheck, advReg);
+                    emitRepeatedAtom(context, atomCode, addZeroAdvanceCheck, advanceRegister);
                     emitLoop(context, register, loopStart);
                 }
             }
@@ -281,23 +281,23 @@ record RegExpQuantifier(int min, int max) {
     }
 
     private static void emitRepeatedAtom(RegExpCompilation context, byte[] atomCode, boolean addZeroAdvanceCheck,
-            int advReg) {
+            int advanceRegister) {
         if (addZeroAdvanceCheck) {
-            context.emitU8(RegExpOpcode.SET_CHAR_POS, advReg);
+            context.emitU8(RegExpOpcode.SET_CHAR_POS, advanceRegister);
         }
         context.buffer.append(atomCode);
         if (addZeroAdvanceCheck) {
-            context.emitU8(RegExpOpcode.CHECK_ADVANCE, advReg);
+            context.emitU8(RegExpOpcode.CHECK_ADVANCE, advanceRegister);
         }
     }
 
     private static void emitUnboundedRepeat(RegExpCompilation context, byte[] atomCode, boolean greedy,
-            boolean addZeroAdvanceCheck, int advReg) {
-        int advCheckSize = addZeroAdvanceCheck ? 4 : 0; // SET_CHAR_POS(2) + CHECK_ADVANCE(2)
+            boolean addZeroAdvanceCheck, int advanceRegister) {
+        int advanceCheckSize = addZeroAdvanceCheck ? 4 : 0; // SET_CHAR_POS(2) + CHECK_ADVANCE(2)
         int loopStart = context.buffer.size();
         context.emitU32(greedy ? RegExpOpcode.SPLIT_NEXT_FIRST : RegExpOpcode.SPLIT_GOTO_FIRST,
-                atomCode.length + 5 + advCheckSize); // Skip atom + GOTO + advance checks
-        emitRepeatedAtom(context, atomCode, addZeroAdvanceCheck, advReg);
+                atomCode.length + 5 + advanceCheckSize); // Skip atom + GOTO + advance checks
+        emitRepeatedAtom(context, atomCode, addZeroAdvanceCheck, advanceRegister);
         context.emit(RegExpOpcode.GOTO);
         int offset = loopStart - (context.buffer.size() + 4);
         context.buffer.appendU32(offset);

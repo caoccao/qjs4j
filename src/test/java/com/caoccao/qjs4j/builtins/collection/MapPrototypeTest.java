@@ -372,8 +372,8 @@ public class MapPrototypeTest extends BaseJavetTest {
         assertNextEntry(iterator, "key2", "value2");
 
         // Iterator should be exhausted
-        JSObject iterResult3 = iterator.next();
-        assertThat((Boolean) iterResult3.get("done").toJavaObject()).isTrue();
+        JSObject iteratorResult3 = iterator.next();
+        assertThat((Boolean) iteratorResult3.get("done").toJavaObject()).isTrue();
 
         // Normal case: empty map
         JSMap emptyMap = new JSMap(context);
@@ -515,9 +515,9 @@ public class MapPrototypeTest extends BaseJavetTest {
         var forEachMethod = builtin(MapPrototype::forEach, map);
         assertThat(forEachMethod.call(callback).isUndefined()).isTrue();
         // Note: Order might vary, but both entries should be present
-        String resultStr = result.toString();
-        assertThat(resultStr.contains("key1:value1")).isTrue();
-        assertThat(resultStr.contains("key2:value2")).isTrue();
+        String resultString = result.toString();
+        assertThat(resultString.contains("key1:value1")).isTrue();
+        assertThat(resultString.contains("key2:value2")).isTrue();
 
         // Edge case: no callback function
         assertPendingTypeError(forEachMethod.call());

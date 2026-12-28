@@ -45,9 +45,9 @@ public final class YieldLoop {
      * generator stack. Commit both frames at the last such yield, before a poll or arbitrary generator exit code.
      */
     int consume(NumericLoop.ForOf loop, StackFrame caller, int sp) {
-        VirtualMachine vm = caller.virtualMachine;
+        VirtualMachine virtualMachine = caller.virtualMachine;
         int cost = plan.charge + loop.handlerCost;
-        if (vm.interruptCounter <= (long) cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+        if (virtualMachine.interruptCounter <= (long) cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
             return 0;
         }
         StackFrame frame = state.getSuspendedFrame();
@@ -77,11 +77,11 @@ public final class YieldLoop {
             count++;
         }
         if (count != 0) {
-            JSValue last = plan.suspend(vm, frame, sp, index);
+            JSValue last = plan.suspend(virtualMachine, frame, sp, index);
             state.setLastYieldValue(last);
             caller.locals[loop.element] = last;
             caller.locals[loop.destination] = JSNumber.of(registers[loop.destination]);
-            vm.interruptCounter -= count * cost;
+            virtualMachine.interruptCounter -= count * cost;
         }
         return count;
     }
@@ -103,7 +103,7 @@ public final class YieldLoop {
             return Interpreter.compare(comparison, next, bound == counter ? next : limit) == fallThrough;
         }
 
-        public JSValue step(VirtualMachine vm, StackFrame frame, int base) {
+        public JSValue step(VirtualMachine virtualMachine, StackFrame frame, int base) {
             JSValue[] locals = frame.locals;
             if (!(locals[counter] instanceof JSNumber value) || locals[source] == null
                     || bound >= 0 && !(locals[bound] instanceof JSNumber)) {
@@ -114,15 +114,15 @@ public final class YieldLoop {
             if (!continues(next, limit)) {
                 return null;
             }
-            vm.interruptCounter -= charge;
-            return suspend(vm, frame, base, next);
+            virtualMachine.interruptCounter -= charge;
+            return suspend(virtualMachine, frame, base, next);
         }
 
-        private JSValue suspend(VirtualMachine vm, StackFrame frame, int base, double index) {
+        private JSValue suspend(VirtualMachine virtualMachine, StackFrame frame, int base, double index) {
             frame.locals[counter] = Interpreter.number(index);
             // A different caller can resume the same generator. Keep the saved frame relative to that caller, which a
             // suspended frame does not keep.
-            frame.activate(vm, null, base, base, vm.context.isStrictMode());
+            frame.activate(virtualMachine, null, base, base, virtualMachine.context.isStrictMode());
             frame.pc = resume;
             frame.sp = base;
             frame.opcodeRequestedReturn = true;
@@ -173,15 +173,15 @@ public final class YieldLoop {
             } else {
                 return null;
             }
-            int op = code.readOpcode(compare);
+            int opcode = code.readOpcode(compare);
             int branch = code.readOpcode(compare + 1);
-            if (op < OpcodeCodes.LT || op > OpcodeCodes.GTE
+            if (opcode < OpcodeCodes.LT || opcode > OpcodeCodes.GTE
                     || (branch != OpcodeCodes.IF_FALSE && branch != OpcodeCodes.IF_TRUE)) {
                 return null;
             }
             // Entry and YIELD each poll. One back edge per activation cannot reach the back-edge poll.
             int charge = 2 + (code.getLength() - resume) / Interpreter.CODE_BYTES_PER_COUNT;
-            return new Plan(resume, counter, increment, bound, literal, op, branch == OpcodeCodes.IF_FALSE, source,
+            return new Plan(resume, counter, increment, bound, literal, opcode, branch == OpcodeCodes.IF_FALSE, source,
                     charge);
         }
     }

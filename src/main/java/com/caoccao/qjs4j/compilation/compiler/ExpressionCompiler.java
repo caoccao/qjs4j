@@ -31,50 +31,50 @@ final class ExpressionCompiler {
     private ExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, Expression expr) {
-        if (expr instanceof Literal literal) {
+    static void compile(CompilerContext compilerContext, Expression expression) {
+        if (expression instanceof Literal literal) {
             LiteralCompiler.compile(compilerContext, literal);
-        } else if (expr instanceof Identifier identifier) {
+        } else if (expression instanceof Identifier identifier) {
             IdentifierCompiler.compile(compilerContext, identifier);
-        } else if (expr instanceof PrivateIdentifier privateIdentifier) {
+        } else if (expression instanceof PrivateIdentifier privateIdentifier) {
             throw new JSCompilerException("undefined private field '#" + privateIdentifier.getName() + "'",
                     privateIdentifier);
-        } else if (expr instanceof BinaryExpression binExpr) {
-            BinaryExpressionCompiler.compile(compilerContext, binExpr);
-        } else if (expr instanceof UnaryExpression unaryExpr) {
-            UnaryExpressionCompiler.compile(compilerContext, unaryExpr);
-        } else if (expr instanceof AssignmentExpression assignExpr) {
-            AssignmentExpressionCompiler.compile(compilerContext, assignExpr);
-        } else if (expr instanceof ConditionalExpression condExpr) {
-            ConditionalCompiler.compile(compilerContext, condExpr);
-        } else if (expr instanceof CallExpression callExpr) {
-            InvocationCompiler.compile(compilerContext, callExpr);
-        } else if (expr instanceof MemberExpression memberExpr) {
-            MemberReferenceCompiler.compile(compilerContext, memberExpr);
-        } else if (expr instanceof NewExpression newExpr) {
-            InvocationCompiler.compile(compilerContext, newExpr);
-        } else if (expr instanceof FunctionExpression functionExpression) {
+        } else if (expression instanceof BinaryExpression binaryExpression) {
+            BinaryExpressionCompiler.compile(compilerContext, binaryExpression);
+        } else if (expression instanceof UnaryExpression unaryExpression) {
+            UnaryExpressionCompiler.compile(compilerContext, unaryExpression);
+        } else if (expression instanceof AssignmentExpression assignmentExpression) {
+            AssignmentExpressionCompiler.compile(compilerContext, assignmentExpression);
+        } else if (expression instanceof ConditionalExpression conditionalExpression) {
+            ConditionalCompiler.compile(compilerContext, conditionalExpression);
+        } else if (expression instanceof CallExpression callExpression) {
+            InvocationCompiler.compile(compilerContext, callExpression);
+        } else if (expression instanceof MemberExpression memberExpression) {
+            MemberReferenceCompiler.compile(compilerContext, memberExpression);
+        } else if (expression instanceof NewExpression newExpression) {
+            InvocationCompiler.compile(compilerContext, newExpression);
+        } else if (expression instanceof FunctionExpression functionExpression) {
             FunctionCompiler.compile(compilerContext, functionExpression, false);
-        } else if (expr instanceof ArrowFunctionExpression arrowExpr) {
-            ArrowFunctionExpressionCompiler.compile(compilerContext, arrowExpr);
-        } else if (expr instanceof AwaitExpression awaitExpr) {
-            AwaitExpressionCompiler.compile(compilerContext, awaitExpr);
-        } else if (expr instanceof YieldExpression yieldExpr) {
-            YieldExpressionCompiler.compile(compilerContext, yieldExpr);
-        } else if (expr instanceof ArrayExpression arrayExpr) {
-            ArrayExpressionCompiler.compile(compilerContext, arrayExpr);
-        } else if (expr instanceof ObjectExpression objExpr) {
-            ObjectExpressionCompiler.compile(compilerContext, objExpr);
-        } else if (expr instanceof TemplateLiteral templateLiteral) {
+        } else if (expression instanceof ArrowFunctionExpression arrowExpression) {
+            ArrowFunctionExpressionCompiler.compile(compilerContext, arrowExpression);
+        } else if (expression instanceof AwaitExpression awaitExpression) {
+            AwaitExpressionCompiler.compile(compilerContext, awaitExpression);
+        } else if (expression instanceof YieldExpression yieldExpression) {
+            YieldExpressionCompiler.compile(compilerContext, yieldExpression);
+        } else if (expression instanceof ArrayExpression arrayExpression) {
+            ArrayExpressionCompiler.compile(compilerContext, arrayExpression);
+        } else if (expression instanceof ObjectExpression objectExpression) {
+            ObjectExpressionCompiler.compile(compilerContext, objectExpression);
+        } else if (expression instanceof TemplateLiteral templateLiteral) {
             TemplateLiteralCompiler.compile(compilerContext, templateLiteral);
-        } else if (expr instanceof TaggedTemplateExpression taggedTemplate) {
+        } else if (expression instanceof TaggedTemplateExpression taggedTemplate) {
             TaggedTemplateExpressionCompiler.compile(compilerContext, taggedTemplate);
-        } else if (expr instanceof ClassExpression classExpr) {
-            ClassExpressionCompiler.compile(compilerContext, classExpr);
-        } else if (expr instanceof SequenceExpression seqExpr) {
-            SequenceExpressionCompiler.compile(compilerContext, seqExpr);
-        } else if (expr instanceof ImportExpression importExpr) {
-            ImportExpressionCompiler.compile(compilerContext, importExpr);
+        } else if (expression instanceof ClassExpression classExpression) {
+            ClassExpressionCompiler.compile(compilerContext, classExpression);
+        } else if (expression instanceof SequenceExpression sequenceExpression) {
+            SequenceExpressionCompiler.compile(compilerContext, sequenceExpression);
+        } else if (expression instanceof ImportExpression importExpression) {
+            ImportExpressionCompiler.compile(compilerContext, importExpression);
         }
     }
 
@@ -86,14 +86,14 @@ final class ExpressionCompiler {
      * <p>
      * Stack: (empty) -> (empty)
      */
-    static void compileForEffect(CompilerContext compilerContext, Expression expr) {
-        if (expr instanceof AssignmentExpression assignment
+    static void compileForEffect(CompilerContext compilerContext, Expression expression) {
+        if (expression instanceof AssignmentExpression assignment
                 && AssignmentExpressionCompiler.compileForEffect(compilerContext, assignment)
-                || expr instanceof UnaryExpression unary
+                || expression instanceof UnaryExpression unary
                         && UnaryExpressionCompiler.compileUpdateForEffect(compilerContext, unary)) {
             return;
         }
-        if (expr instanceof SequenceExpression sequence) {
+        if (expression instanceof SequenceExpression sequence) {
             List<Expression> elements = sequence.getExpressions();
             for (int i = 0; i < elements.size(); i++) {
                 if (i > 0) {
@@ -103,7 +103,7 @@ final class ExpressionCompiler {
             }
             return;
         }
-        compilerContext.compileExpression(expr);
+        compilerContext.compileExpression(expression);
         compilerContext.emitter.emitOpcode(Opcode.DROP);
     }
 
@@ -123,8 +123,8 @@ final class ExpressionCompiler {
     static void compileNamed(CompilerContext compilerContext, Expression value, String name) {
         if (!value.isAnonymousFunction()) {
             compile(compilerContext, value);
-        } else if (value instanceof ClassExpression classExpr) {
-            ClassExpressionCompiler.compileNamed(compilerContext, classExpr, name);
+        } else if (value instanceof ClassExpression classExpression) {
+            ClassExpressionCompiler.compileNamed(compilerContext, classExpression, name);
         } else {
             compile(compilerContext, value);
             compilerContext.emitter.emitOpcodeAtom(Opcode.SET_NAME, name);
@@ -133,8 +133,8 @@ final class ExpressionCompiler {
 
     /** {@link #compileNamed} for a property key that is only known when it is evaluated. Stack: key -> key value */
     static void compileNamedByKey(CompilerContext compilerContext, Expression value) {
-        if (value instanceof ClassExpression classExpr && value.isAnonymousFunction()) {
-            ClassExpressionCompiler.compileNamedByKey(compilerContext, classExpr);
+        if (value instanceof ClassExpression classExpression && value.isAnonymousFunction()) {
+            ClassExpressionCompiler.compileNamedByKey(compilerContext, classExpression);
             return;
         }
         compile(compilerContext, value);

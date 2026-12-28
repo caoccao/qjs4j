@@ -188,8 +188,8 @@ public class InstancePlanTest extends BaseJavetTest {
                 assertThat(own.get("x")).hasToString("value");
                 assertThat(from.get("x")).hasToString("value");
             }
-            VirtualMachine vm = context.getVirtualMachine();
-            assertThat(InstancePlan.tryConstruct(vm, foreign, foreign, JSValue.NO_ARGS, 0, 0)).isNull();
+            VirtualMachine virtualMachine = context.getVirtualMachine();
+            assertThat(InstancePlan.tryConstruct(virtualMachine, foreign, foreign, JSValue.NO_ARGS, 0, 0)).isNull();
         }
     }
 
@@ -227,20 +227,22 @@ public class InstancePlanTest extends BaseJavetTest {
                 class B extends A { constructor(x) { super(x); this.y = x; } }
                 """);
         assertThat(construct("B", JSNumber.of(1))).isNotNull();
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         JSBytecodeFunction constructor = (JSBytecodeFunction) context.eval("B");
-        int saved = vm.interruptCounter;
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 1000;
-            assertThat(InstancePlan.tryConstruct(vm, constructor, constructor, JSValue.NO_ARGS, 0, 0)).isNotNull();
-            int charge = 1000 - vm.interruptCounter;
+            virtualMachine.interruptCounter = 1000;
+            assertThat(InstancePlan.tryConstruct(virtualMachine, constructor, constructor, JSValue.NO_ARGS, 0, 0))
+                    .isNotNull();
+            int charge = 1000 - virtualMachine.interruptCounter;
             assertThat(charge).isPositive();
             // The host must be polled within the constructors, so they have to run.
-            vm.interruptCounter = charge;
-            assertThat(InstancePlan.tryConstruct(vm, constructor, constructor, JSValue.NO_ARGS, 0, 0)).isNull();
-            assertThat(vm.interruptCounter).isEqualTo(charge);
+            virtualMachine.interruptCounter = charge;
+            assertThat(InstancePlan.tryConstruct(virtualMachine, constructor, constructor, JSValue.NO_ARGS, 0, 0))
+                    .isNull();
+            assertThat(virtualMachine.interruptCounter).isEqualTo(charge);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
         // The function and one activation for each constructor.
         context.setMaxCallDepth(4);
@@ -249,7 +251,7 @@ public class InstancePlanTest extends BaseJavetTest {
         assertThatThrownBy(() -> context.eval("(() => new B(7).y)()")).isInstanceOf(JSException.class)
                 .hasMessageContaining("Maximum call stack size exceeded");
         context.setMaxCallDepth(10_000);
-        vm.setExecutionDeadline(System.currentTimeMillis() + 50);
+        virtualMachine.setExecutionDeadline(System.currentTimeMillis() + 50);
         assertThatThrownBy(() -> context.eval("for (;;) new B(1);")).isInstanceOf(JSTerminationException.class);
     }
 

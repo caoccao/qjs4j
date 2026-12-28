@@ -72,7 +72,7 @@ public final class AsciiHex {
         return result;
     }
 
-    public static int value(int ch) {
-        return ch >= 0 && ch < HEX_VALUES.length ? HEX_VALUES[ch] : -1;
+    public static int value(int character) {
+        return character >= 0 && character < HEX_VALUES.length ? HEX_VALUES[character] : -1;
     }
 }

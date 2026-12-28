@@ -31,32 +31,32 @@ public class BinaryReturnTest extends BaseJavetTest {
     private void assertInterruptBudget(JSBytecodeFunction caller, String source, int handlers, int expected) {
         JSBytecodeFunction callee = (JSBytecodeFunction) context.eval(source);
         JSValue[] args = {callee, JSNumber.of(8), JSNumber.of(2)};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         int entry = 1 + caller.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
         int cost = entry + 1 + callee.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
         try {
             // The general call path copies both arguments into this buffer before entering the VM.
-            JSValue[] buffer = vm.borrowArgsBuffer(2);
+            JSValue[] buffer = virtualMachine.borrowArgsBuffer(2);
             buffer[0] = JSUndefined.INSTANCE;
-            vm.interruptCounter = cost + handlers + 1;
-            assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), expected);
+            virtualMachine.interruptCounter = cost + handlers + 1;
+            assertNumberValue(virtualMachine.execute(caller, JSUndefined.INSTANCE, args), expected);
             assertThat(buffer[0]).isSameAs(JSUndefined.INSTANCE);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
             for (int untilPoll = cost; untilPoll <= cost + handlers; untilPoll++) {
-                vm.interruptCounter = untilPoll;
+                virtualMachine.interruptCounter = untilPoll;
                 context.getRuntime().requestInterrupt();
                 try {
-                    assertThatThrownBy(() -> vm.execute(caller, JSUndefined.INSTANCE, args))
+                    assertThatThrownBy(() -> virtualMachine.execute(caller, JSUndefined.INSTANCE, args))
                             .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
                 } finally {
                     context.getRuntime().clearInterrupt();
                 }
-                assertThat(vm.valueStack.getStackTop()).isZero();
-                assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), expected);
+                assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+                assertNumberValue(virtualMachine.execute(caller, JSUndefined.INSTANCE, args), expected);
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 

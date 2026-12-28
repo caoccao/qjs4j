@@ -186,10 +186,13 @@ final class IntlNumberFormatBuiltins {
     }
 
     static JSValue numberFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return BuiltinErrors.incompatibleReceiver(context,
-                    thisArg instanceof JSObject ? "UnwrapNumberFormat" : "get Intl.NumberFormat.prototype.format",
-                    thisArg);
+        if (!(thisArg instanceof JSObject receiver)) {
+            return BuiltinErrors.incompatibleReceiver(context, "get Intl.NumberFormat.prototype.format", thisArg);
+        }
+        JSIntlNumberFormat numberFormat = IntlLegacyConstructor.unwrap(context, receiver, JSIntlNumberFormat.class,
+                "NumberFormat");
+        if (numberFormat == null) {
+            return context.getPendingException();
         }
         return numberFormat.getOrCreateBoundFunction(context, 1, IntlNumberFormatBuiltins::numberFormatFormat);
     }

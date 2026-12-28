@@ -33,10 +33,10 @@ public final class NumericCallback {
     private final Plan plan;
     private final double[] registers;
     private final JSValue thisArg;
-    private final VirtualMachine vm;
+    private final VirtualMachine virtualMachine;
 
-    private NumericCallback(VirtualMachine vm, JSBytecodeFunction function, JSValue thisArg, Plan plan) {
-        this.vm = vm;
+    private NumericCallback(VirtualMachine virtualMachine, JSBytecodeFunction function, JSValue thisArg, Plan plan) {
+        this.virtualMachine = virtualMachine;
         this.function = function;
         this.thisArg = thisArg;
         this.plan = plan;
@@ -46,30 +46,30 @@ public final class NumericCallback {
     /** Return null before touching the call state if the callback needs its own activation. */
     public JSValue tryCall(JSValue element, long index) {
         if (!(element instanceof JSNumber number)
-                || !canInvoke(vm, function, plan.parameters, plan.charge, plan.stackSpace)) {
+                || !canInvoke(virtualMachine, function, plan.parameters, plan.charge, plan.stackSpace)) {
             return null;
         }
         registers[0] = number.value();
         if (plan.parameters == 2) {
             registers[1] = index;
         }
-        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
-        vm.interruptCounter -= plan.charge;
+        virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, thisArg);
+        virtualMachine.interruptCounter -= plan.charge;
         return plan.evaluate(registers);
     }
 
     /** Reduction supplies an accumulator and a value. The decoder rejects reads of the index and source array. */
     public JSValue tryReduce(JSValue accumulator, JSValue element) {
-        if (!(accumulator instanceof JSNumber x) || !(element instanceof JSNumber y)
-                || !canInvoke(vm, function, plan.parameters, plan.charge, plan.stackSpace)) {
+        if (!(accumulator instanceof JSNumber accumulatedNumber) || !(element instanceof JSNumber elementNumber)
+                || !canInvoke(virtualMachine, function, plan.parameters, plan.charge, plan.stackSpace)) {
             return null;
         }
-        registers[0] = x.value();
+        registers[0] = accumulatedNumber.value();
         if (plan.parameters == 2) {
-            registers[1] = y.value();
+            registers[1] = elementNumber.value();
         }
-        vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
-        vm.interruptCounter -= plan.charge;
+        virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, thisArg);
+        virtualMachine.interruptCounter -= plan.charge;
         return plan.evaluate(registers);
     }
 
@@ -80,12 +80,14 @@ public final class NumericCallback {
                 && parameters <= StackFrame.positionalParameterCount(function);
     }
 
-    static boolean canInvoke(VirtualMachine vm, JSBytecodeFunction function, int parameters, int charge,
+    static boolean canInvoke(VirtualMachine virtualMachine, JSBytecodeFunction function, int parameters, int charge,
             int stackSpace) {
-        return vm.interruptCounter > charge && vm.valueStack.stack.length - vm.valueStack.stackTop >= stackSpace
-                && (vm.currentFrame == null || vm.currentFrame.getFrameDepth() < vm.context.getMaxCallDepth())
-                && vm.pendingException == null && !vm.context.hasPendingException()
-                && canCall(vm.context, function, parameters);
+        return virtualMachine.interruptCounter > charge
+                && virtualMachine.valueStack.stack.length - virtualMachine.valueStack.stackTop >= stackSpace
+                && (virtualMachine.currentFrame == null
+                        || virtualMachine.currentFrame.getFrameDepth() < virtualMachine.context.getMaxCallDepth())
+                && virtualMachine.pendingException == null && !virtualMachine.context.hasPendingException()
+                && canCall(virtualMachine.context, function, parameters);
     }
 
     /** Resolve the callback once, after species construction, without invoking it or binding its receiver. */
@@ -146,11 +148,11 @@ public final class NumericCallback {
         private final JSBytecodeFunction function;
         private final Plan plan;
         private final double[] registers;
-        private final VirtualMachine vm;
+        private final VirtualMachine virtualMachine;
         private final int warmup;
 
-        private Difference(VirtualMachine vm, JSBytecodeFunction function, Plan plan, int length) {
-            this.vm = vm;
+        private Difference(VirtualMachine virtualMachine, JSBytecodeFunction function, Plan plan, int length) {
+            this.virtualMachine = virtualMachine;
             this.function = function;
             this.plan = plan;
             registers = plan.initial.clone();
@@ -169,19 +171,20 @@ public final class NumericCallback {
                 }
             }
             // Coercion can run script and change the function before the next comparison.
-            if (!(left instanceof JSNumber x) || !(right instanceof JSNumber y)
-                    || !canInvoke(vm, function, 2, plan.charge, plan.stackSpace)) {
+            if (!(left instanceof JSNumber leftNumber) || !(right instanceof JSNumber rightNumber)
+                    || !canInvoke(virtualMachine, function, 2, plan.charge, plan.stackSpace)) {
                 return null;
             }
-            vm.lastConstructorThisArg = function.getCallReceiver(vm.context, JSUndefined.INSTANCE);
-            vm.interruptCounter -= plan.charge;
-            registers[0] = x.value();
-            registers[1] = y.value();
+            virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context,
+                    JSUndefined.INSTANCE);
+            virtualMachine.interruptCounter -= plan.charge;
+            registers[0] = leftNumber.value();
+            registers[1] = rightNumber.value();
             plan.evaluatePrefix(registers);
             // CompareArrayElements treats NaN and both signed zeros as equal.
-            double a = registers[plan.result.left()];
-            double b = registers[plan.result.right()];
-            return a < b ? -1 : a > b ? 1 : 0;
+            double leftResult = registers[plan.result.left()];
+            double rightResult = registers[plan.result.right()];
+            return leftResult < rightResult ? -1 : leftResult > rightResult ? 1 : 0;
         }
     }
 
@@ -218,8 +221,9 @@ public final class NumericCallback {
 
         private void evaluatePrefix(double[] registers) {
             for (int i = 0; i < operations.length - 1; i++) {
-                NumericLoop.Binary op = operations[i];
-                registers[op.output()] = op.apply(registers[op.left()], registers[op.right()]);
+                NumericLoop.Binary operation = operations[i];
+                registers[operation.output()] = operation.apply(registers[operation.left()],
+                        registers[operation.right()]);
             }
         }
     }

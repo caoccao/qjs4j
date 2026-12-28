@@ -39,11 +39,11 @@ public final class JSONObject {
         this.context = Objects.requireNonNull(context, "context");
     }
 
-    private void convertJSException(JSException e) {
-        if (e.getErrorValue() != null) {
-            context.setPendingException(e.getErrorValue());
+    private void convertJSException(JSException exception) {
+        if (exception.getErrorValue() != null) {
+            context.setPendingException(exception.getErrorValue());
         } else if (!context.hasPendingException()) {
-            context.throwError(e.getMessage() != null ? e.getMessage() : "Unhandled exception");
+            context.throwError(exception.getMessage() != null ? exception.getMessage() : "Unhandled exception");
         }
     }
 
@@ -55,18 +55,18 @@ public final class JSONObject {
             return JSBoolean.FALSE;
         }
         JSValue value = args[0];
-        if (!(value instanceof JSObject obj)) {
+        if (!(value instanceof JSObject object)) {
             return JSBoolean.FALSE;
         }
-        return JSBoolean.valueOf(isRawJSONObject(obj));
+        return JSBoolean.valueOf(isRawJSONObject(object));
     }
 
     /**
      * Check if an object was created by JSON.rawJSON
      */
-    public boolean isRawJSONObject(JSObject obj) {
+    public boolean isRawJSONObject(JSObject object) {
         // To ask a weak map for its size while it is empty is cheaper than a lookup.
-        return !rawJSONObjects.isEmpty() && rawJSONObjects.containsKey(obj);
+        return !rawJSONObjects.isEmpty() && rawJSONObjects.containsKey(object);
     }
 
     /**
@@ -123,23 +123,24 @@ public final class JSONObject {
             return context.throwSyntaxError(e.getMessage());
         }
 
-        // Step 5: Let obj be OrdinaryObjectCreate(null, internalSlotsList)
-        JSObject obj = context.createJSObject();
-        obj.setPrototype(null);
+        // Step 5: Let object be OrdinaryObjectCreate(null, internalSlotsList)
+        JSObject object = context.createJSObject();
+        object.setPrototype(null);
 
         // Step 6 + Step 7 effective state:
         // Define rawJSON as enumerable but non-writable/non-configurable so the
         // object satisfies frozen integrity checks after freeze() marks it non-extensible.
-        obj.defineProperty(JSPropertyKey.fromString("rawJSON"), jsonString, JSPropertyDescriptor.DataState.Enumerable);
+        object.defineProperty(JSPropertyKey.fromString("rawJSON"), jsonString,
+                JSPropertyDescriptor.DataState.Enumerable);
 
         // Mark as rawJSON object using Java-level tracking (not visible to JS)
-        rawJSONObjects.put(obj, Boolean.TRUE);
+        rawJSONObjects.put(object, Boolean.TRUE);
 
-        // Step 7: Perform SetIntegrityLevel(obj, frozen)
-        obj.freeze();
+        // Step 7: Perform SetIntegrityLevel(object, frozen)
+        object.freeze();
 
-        // Step 8: Return obj
-        return obj;
+        // Step 8: Return object
+        return object;
     }
 
     /**
@@ -166,9 +167,9 @@ public final class JSONObject {
      * ownKeys trap, then filters by enumerability using isOwnPropertyEnumerable() which goes through proxy
      * getOwnPropertyDescriptor trap. This follows ES2024 EnumerableOwnPropertyNames.
      */
-    public static List<String> getEnumerableStringKeys(JSContext context, JSObject obj) {
+    public static List<String> getEnumerableStringKeys(JSContext context, JSObject object) {
         List<String> names = new ArrayList<>();
-        for (JSPropertyKey key : JSONStringifier.enumerableKeys(context, obj)) {
+        for (JSPropertyKey key : JSONStringifier.enumerableKeys(context, object)) {
             names.add(key.toPropertyString());
         }
         return names;

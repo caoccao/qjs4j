@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.compilation.ast.UnaryExpression.UnaryOperator;
 import com.caoccao.qjs4j.core.JSTypeConversions;
 import com.caoccao.qjs4j.utils.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.utils.DtoaConverter;
+import com.caoccao.qjs4j.utils.ExponentialFunctions;
 import com.caoccao.qjs4j.vm.bytecode.CallSites;
 
 import java.math.BigInteger;
@@ -355,7 +356,7 @@ final class CallPrinter {
 
     /** How many parts of a function V8 prints as an intermediate value each. */
     private static int countStatements(FunctionNode function) {
-        int count = function.getFunctionParams().hasNonSimpleParameters() ? 1 : 0;
+        int count = function.getFunctionParameters().hasNonSimpleParameters() ? 1 : 0;
         if (function instanceof FunctionExpression expression) {
             return count + (expression.isGenerator() ? 1 : 0) + countStatements(expression.getBody());
         }
@@ -410,22 +411,22 @@ final class CallPrinter {
         if (!(left instanceof Double) || !(right instanceof Double)) {
             return null;
         }
-        double a = (Double) left;
-        double b = (Double) right;
-        int shift = JSTypeConversions.toInt32(b) & 0x1F;
+        double leftNumber = (Double) left;
+        double rightNumber = (Double) right;
+        int shift = JSTypeConversions.toInt32(rightNumber) & 0x1F;
         return switch (operator) {
-            case ADD -> a + b;
-            case SUB -> a - b;
-            case MUL -> a * b;
-            case DIV -> a / b;
-            case MOD -> a % b;
-            case EXP -> Math.pow(a, b);
-            case BIT_AND -> (double) (JSTypeConversions.toInt32(a) & JSTypeConversions.toInt32(b));
-            case BIT_OR -> (double) (JSTypeConversions.toInt32(a) | JSTypeConversions.toInt32(b));
-            case BIT_XOR -> (double) (JSTypeConversions.toInt32(a) ^ JSTypeConversions.toInt32(b));
-            case LSHIFT -> (double) (JSTypeConversions.toInt32(a) << shift);
-            case RSHIFT -> (double) (JSTypeConversions.toInt32(a) >> shift);
-            case URSHIFT -> (double) (Integer.toUnsignedLong(JSTypeConversions.toInt32(a)) >>> shift);
+            case ADD -> leftNumber + rightNumber;
+            case SUB -> leftNumber - rightNumber;
+            case MUL -> leftNumber * rightNumber;
+            case DIV -> leftNumber / rightNumber;
+            case MOD -> leftNumber % rightNumber;
+            case EXP -> ExponentialFunctions.pow(leftNumber, rightNumber);
+            case BIT_AND -> (double) (JSTypeConversions.toInt32(leftNumber) & JSTypeConversions.toInt32(rightNumber));
+            case BIT_OR -> (double) (JSTypeConversions.toInt32(leftNumber) | JSTypeConversions.toInt32(rightNumber));
+            case BIT_XOR -> (double) (JSTypeConversions.toInt32(leftNumber) ^ JSTypeConversions.toInt32(rightNumber));
+            case LSHIFT -> (double) (JSTypeConversions.toInt32(leftNumber) << shift);
+            case RSHIFT -> (double) (JSTypeConversions.toInt32(leftNumber) >> shift);
+            case URSHIFT -> (double) (Integer.toUnsignedLong(JSTypeConversions.toInt32(leftNumber)) >>> shift);
             default -> null;
         };
     }

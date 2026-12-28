@@ -101,8 +101,8 @@ public class PrimeNumberTest extends BaseJavetTest {
     @Tag("performance")
     @Tag("benchmark")
     public void testQjs4jPerformance() throws RunnerException {
-        Options opt = new OptionsBuilder().include(this.getClass().getSimpleName() + ".benchmarkQjs4j").build();
-        new Runner(opt).run();
+        Options options = new OptionsBuilder().include(this.getClass().getSimpleName() + ".benchmarkQjs4j").build();
+        new Runner(options).run();
     }
 
     /**
@@ -112,7 +112,7 @@ public class PrimeNumberTest extends BaseJavetTest {
     @Tag("performance")
     @Tag("benchmark")
     public void testV8Performance() throws RunnerException {
-        Options opt = new OptionsBuilder().include(this.getClass().getSimpleName() + ".benchmarkV8").build();
-        new Runner(opt).run();
+        Options options = new OptionsBuilder().include(this.getClass().getSimpleName() + ".benchmarkV8").build();
+        new Runner(options).run();
     }
 }

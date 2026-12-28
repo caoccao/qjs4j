@@ -40,7 +40,7 @@ public final class TemporalOffsetInterpretation {
     }
 
     private static BigInteger exact(IsoDateTime dateTime, IsoOffset offset) {
-        return TemporalTimeZone.utcDateTimeToEpochNs(dateTime.date(), dateTime.time(),
+        return TemporalTimeZone.utcDateTimeToEpochNanoseconds(dateTime.date(), dateTime.time(),
                 BigInteger.valueOf(offset.nanoseconds()));
     }
 
@@ -66,7 +66,7 @@ public final class TemporalOffsetInterpretation {
     static BigInteger interpret(JSContext context, IsoDate date, IsoTime time, IsoOffset offset, boolean minutes,
             String timeZoneId, TemporalZonedDateTimeOptions options) {
         if (time == null) {
-            BigInteger start = TemporalTimeZone.startOfDayToEpochNs(date, timeZoneId);
+            BigInteger start = TemporalTimeZone.startOfDayToEpochNanoseconds(date, timeZoneId);
             return requireInstant(context, start, timeZoneId) ? start : null;
         }
         IsoDateTime dateTime = date.atTime(time);
@@ -107,7 +107,8 @@ public final class TemporalOffsetInterpretation {
         ZoneOffset zoneOffset = matchingOffset(dateTime.toLocalDateTime(), timeZoneId, seconds, minutePrecision);
         return zoneOffset == null
                 ? null
-                : TemporalTimeZone.utcDateTimeToEpochNs(dateTime.date(), dateTime.time(), zoneOffset.getTotalSeconds());
+                : TemporalTimeZone.utcDateTimeToEpochNanoseconds(dateTime.date(), dateTime.time(),
+                        zoneOffset.getTotalSeconds());
     }
 
     /** Pick the earliest matching instant when the local time occurs twice. */
@@ -164,7 +165,7 @@ public final class TemporalOffsetInterpretation {
             String disambiguation) {
         BigInteger instant;
         try {
-            instant = dateTime.toEpochNs(timeZoneId, disambiguation);
+            instant = dateTime.toEpochNanoseconds(timeZoneId, disambiguation);
         } catch (DateTimeException ambiguous) {
             return TemporalError.AMBIGUOUS_TIME.reject(context);
         }

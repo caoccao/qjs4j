@@ -71,7 +71,7 @@ public final class FunctionConstructor {
             String toStringSourcePrefix, String parameterSuffix, String bodySuffix, String filename, String errorPrefix,
             String intrinsicDefaultPrototypeName) {
         // Extract parameter names and function body
-        List<String> paramNames = new ArrayList<>();
+        List<String> parameterNames = new ArrayList<>();
         String body = "";
 
         if (args.length == 0) {
@@ -86,11 +86,11 @@ public final class FunctionConstructor {
         } else {
             // Parameters + body: function (p1, p2, ...) { body }
             for (int i = 0; i < args.length - 1; i++) {
-                String paramName = toSourceString(context, args[i]);
-                if (paramName == null) {
+                String parameterName = toSourceString(context, args[i]);
+                if (parameterName == null) {
                     return context.getPendingException();
                 }
-                paramNames.add(paramName);
+                parameterNames.add(parameterName);
             }
             body = toSourceString(context, args[args.length - 1]);
             if (body == null) {
@@ -99,19 +99,19 @@ public final class FunctionConstructor {
         }
 
         // Build the function source code
-        String paramsSource = String.join(",", paramNames);
+        String parametersSource = String.join(",", parameterNames);
 
         StringBuilder functionSource = new StringBuilder(sourcePrefix);
-        if (!paramsSource.isEmpty()) {
-            functionSource.append(paramsSource);
+        if (!parametersSource.isEmpty()) {
+            functionSource.append(parametersSource);
         }
         functionSource.append(parameterSuffix);
         functionSource.append(body);
         functionSource.append(bodySuffix);
 
         StringBuilder toStringSource = new StringBuilder(toStringSourcePrefix);
-        if (!paramsSource.isEmpty()) {
-            toStringSource.append(paramsSource);
+        if (!parametersSource.isEmpty()) {
+            toStringSource.append(parametersSource);
         }
         toStringSource.append(parameterSuffix);
         toStringSource.append(body);
@@ -120,7 +120,7 @@ public final class FunctionConstructor {
         JSBytecodeFunction created;
         try {
             // The line break before the closing parenthesis is the first character of the suffix.
-            int parametersEnd = sourcePrefix.length() + paramsSource.length() + 1;
+            int parametersEnd = sourcePrefix.length() + parametersSource.length() + 1;
             Compiler compiler = new Compiler(functionSource.toString(), filename).setContext(context)
                     .setParametersEnd(parametersEnd);
             CompilationCache cache = context.getCompilationCache();
@@ -131,14 +131,14 @@ public final class FunctionConstructor {
                 code = new CompiledCode(compiler.compile(false));
                 cache.add(key, code);
             }
-            JSBytecodeFunction func = code.createFunction();
+            JSBytecodeFunction function = code.createFunction();
 
             // Initialize the function's prototype chain
-            func.initializePrototypeChain(context);
-            func.setImportMetaFilename(context.getActiveFilename());
+            function.initializePrototypeChain(context);
+            function.setImportMetaFilename(context.getActiveFilename());
 
             // Execute the compiled code to get the function object
-            created = (JSBytecodeFunction) context.getVirtualMachine().execute(func, context.getGlobalObject(),
+            created = (JSBytecodeFunction) context.getVirtualMachine().execute(function, context.getGlobalObject(),
                     JSValue.NO_ARGS);
             created.setSourceCode(toStringSource.toString());
             created.defineProperty(JSPropertyKey.NAME, new JSString("anonymous"),

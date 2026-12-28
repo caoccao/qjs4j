@@ -81,22 +81,22 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
     @Test
     public void testDefineClassComputed() {
         JSNativeFunction constructor = new JSNativeFunction(context, "old", 0,
-                (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
 
         BytecodeEmitter emitter = computedClass("DynamicClass", constructor, false);
 
-        JSValue classCtorValue = execute(emitter, 0);
-        assertThat(classCtorValue).isSameAs(constructor);
-        assertThat(classCtorValue).isInstanceOf(JSObject.class);
-        JSObject classCtor = (JSObject) classCtorValue;
-        assertStringValue(classCtor.get("name"), "DynamicClass");
-        assertThat(classCtor.get("prototype")).isInstanceOf(JSObject.class);
+        JSValue classConstructorValue = execute(emitter, 0);
+        assertThat(classConstructorValue).isSameAs(constructor);
+        assertThat(classConstructorValue).isInstanceOf(JSObject.class);
+        JSObject classConstructor = (JSObject) classConstructorValue;
+        assertStringValue(classConstructor.get("name"), "DynamicClass");
+        assertThat(classConstructor.get("prototype")).isInstanceOf(JSObject.class);
 
         BytecodeEmitter fallbackEmitter = computedClass("", constructor, false);
 
-        JSValue fallbackCtor = execute(fallbackEmitter, 0);
-        assertThat(fallbackCtor).isSameAs(constructor);
-        assertThat(((JSString) ((JSObject) fallbackCtor).get("name")).value()).isEqualTo("FallbackClass");
+        JSValue fallbackConstructor = execute(fallbackEmitter, 0);
+        assertThat(fallbackConstructor).isSameAs(constructor);
+        assertThat(((JSString) ((JSObject) fallbackConstructor).get("name")).value()).isEqualTo("FallbackClass");
     }
 
     @Test
@@ -126,7 +126,7 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
     @Test
     public void testDefineClassComputedRejectsUndefinedHeritage() {
         JSNativeFunction constructor = new JSNativeFunction(context, "old", 0,
-                (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
         BytecodeEmitter emitter = computedClass("DynamicClass", constructor, true);
 
         assertThatThrownBy(() -> execute(emitter, 0)).isInstanceOf(JSVirtualMachineException.class)
@@ -136,9 +136,10 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
     @Test
     public void testDefineMethodComputed() {
         JSObject target = context.createJSObject();
-        JSNativeFunction method = new JSNativeFunction(context, "m", 0, (ctx, thisArg, args) -> new JSNumber(1));
-        JSNativeFunction getter = new JSNativeFunction(context, "g", 0, (ctx, thisArg, args) -> new JSNumber(42));
-        JSNativeFunction setter = new JSNativeFunction(context, "s", 1, (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+        JSNativeFunction method = new JSNativeFunction(context, "m", 0, (context, thisArg, args) -> new JSNumber(1));
+        JSNativeFunction getter = new JSNativeFunction(context, "g", 0, (context, thisArg, args) -> new JSNumber(42));
+        JSNativeFunction setter = new JSNativeFunction(context, "s", 1,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
 
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitPushConstant(target);
@@ -225,8 +226,8 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
         varRefRefEmitter.emitIntOperand(Opcode.GET_VAR_REF, 0);
         varRefRefEmitter.emitOpcode(Opcode.RETURN);
 
-        JSValue[] closureVars = nativeArguments(1);
-        assertNumberValue(execute(varRefRefEmitter, 0, closureVars, JSUndefined.INSTANCE), 15);
+        JSValue[] closureVariables = nativeArguments(1);
+        assertNumberValue(execute(varRefRefEmitter, 0, closureVariables, JSUndefined.INSTANCE), 15);
 
         context.getGlobalObject().set("g", new JSNumber(0));
         BytecodeEmitter varRefEmitter = new BytecodeEmitter();
@@ -259,22 +260,22 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
 
     @Test
     public void testRefValueOpcodes() {
-        JSObject obj = context.createJSObject();
-        obj.set("x", new JSNumber(1));
+        JSObject object = context.createJSObject();
+        object.set("x", new JSNumber(1));
 
         BytecodeEmitter getRefEmitter = new BytecodeEmitter();
-        getRefEmitter.emitPushConstant(obj);
+        getRefEmitter.emitPushConstant(object);
         getRefEmitter.emitPushConstant(new JSString("x"));
         emitOpcodes(getRefEmitter, Opcode.GET_REF_VALUE, Opcode.RETURN);
 
         assertNumberValue(execute(getRefEmitter, 0), 1);
 
         BytecodeEmitter putRefEmitter = new BytecodeEmitter();
-        putRefEmitter.emitPushConstant(obj);
+        putRefEmitter.emitPushConstant(object);
         putRefEmitter.emitPushConstant(new JSString("x"));
         putRefEmitter.emitIntOperand(Opcode.PUSH_I32, 5);
         putRefEmitter.emitOpcode(Opcode.PUT_REF_VALUE);
-        putRefEmitter.emitPushConstant(obj);
+        putRefEmitter.emitPushConstant(object);
         putRefEmitter.emitOpcodeAtom(Opcode.GET_FIELD, "x");
         putRefEmitter.emitOpcode(Opcode.RETURN);
 
@@ -358,29 +359,32 @@ public class MediumPriorityOpcodeTest extends OpcodeTest {
 
     @Test
     public void testSetNameOpcodes() {
-        JSNativeFunction f1 = new JSNativeFunction(context, "oldName", 0, (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+        JSNativeFunction firstFunction = new JSNativeFunction(context, "oldName", 0,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
         BytecodeEmitter setNameEmitter = new BytecodeEmitter();
-        setNameEmitter.emitPushConstant(f1);
+        setNameEmitter.emitPushConstant(firstFunction);
         setNameEmitter.emitOpcodeAtom(Opcode.SET_NAME, "renamed");
         setNameEmitter.emitOpcodeAtom(Opcode.GET_FIELD, "name");
         setNameEmitter.emitOpcode(Opcode.RETURN);
 
         assertStringValue(execute(setNameEmitter, 0), "renamed");
 
-        JSNativeFunction f2 = new JSNativeFunction(context, "", 0, (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+        JSNativeFunction secondFunction = new JSNativeFunction(context, "", 0,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
         BytecodeEmitter setNameComputedEmitter = new BytecodeEmitter();
         setNameComputedEmitter.emitPushConstant(new JSString("dynamic"));
-        setNameComputedEmitter.emitPushConstant(f2);
+        setNameComputedEmitter.emitPushConstant(secondFunction);
         setNameComputedEmitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
         setNameComputedEmitter.emitOpcodeAtom(Opcode.GET_FIELD, "name");
         setNameComputedEmitter.emitOpcode(Opcode.RETURN);
 
         assertStringValue(execute(setNameComputedEmitter, 0), "dynamic");
 
-        JSNativeFunction f3 = new JSNativeFunction(context, "", 0, (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+        JSNativeFunction thirdFunction = new JSNativeFunction(context, "", 0,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
         BytecodeEmitter setNameSymbolEmitter = new BytecodeEmitter();
         setNameSymbolEmitter.emitPushConstant(new JSSymbol("s"));
-        setNameSymbolEmitter.emitPushConstant(f3);
+        setNameSymbolEmitter.emitPushConstant(thirdFunction);
         setNameSymbolEmitter.emitOpcode(Opcode.SET_NAME_COMPUTED);
         setNameSymbolEmitter.emitOpcodeAtom(Opcode.GET_FIELD, "name");
         setNameSymbolEmitter.emitOpcode(Opcode.RETURN);

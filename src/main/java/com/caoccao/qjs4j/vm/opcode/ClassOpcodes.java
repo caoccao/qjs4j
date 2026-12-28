@@ -30,15 +30,15 @@ final class ClassOpcodes {
     private ClassOpcodes() {
     }
 
-    static void handleDefineClass(Opcode op, StackFrame frame) {
-        handleDefineClass(op, frame, false);
+    static void handleDefineClass(Opcode opcode, StackFrame frame) {
+        handleDefineClass(opcode, frame, false);
     }
 
     /**
      * Stack: [computedName,] superClass, constructor -> [computedName,] prototype, constructor. Computed definitions
      * keep the name on the stack.
      */
-    private static void handleDefineClass(Opcode op, StackFrame frame, boolean computed) {
+    private static void handleDefineClass(Opcode opcode, StackFrame frame, boolean computed) {
         int pc = frame.pc;
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
@@ -61,7 +61,7 @@ final class ClassOpcodes {
         if (!heritageSet) {
             stack[sp++] = JSUndefined.INSTANCE;
             stack[sp++] = JSUndefined.INSTANCE;
-            frame.finishOpcode(pc + op.getSize(), sp);
+            frame.finishOpcode(pc + opcode.getSize(), sp);
             return;
         }
 
@@ -89,14 +89,14 @@ final class ClassOpcodes {
 
         stack[sp++] = prototypeObject;
         stack[sp++] = constructorValue;
-        frame.finishOpcode(pc + op.getSize(), sp);
+        frame.finishOpcode(pc + opcode.getSize(), sp);
     }
 
-    static void handleDefineClassComputed(Opcode op, StackFrame frame) {
-        handleDefineClass(op, frame, true);
+    static void handleDefineClassComputed(Opcode opcode, StackFrame frame) {
+        handleDefineClass(opcode, frame, true);
     }
 
-    static void handleDefineMethod(Opcode op, StackFrame frame) {
+    static void handleDefineMethod(Opcode opcode, StackFrame frame) {
         int pc = frame.pc;
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
@@ -118,10 +118,10 @@ final class ClassOpcodes {
         }
 
         stack[sp++] = objectValue;
-        frame.finishOpcode(op, sp);
+        frame.finishOpcode(opcode, sp);
     }
 
-    static void handleDefineMethodComputed(Opcode op, StackFrame frame) {
+    static void handleDefineMethodComputed(Opcode opcode, StackFrame frame) {
         int pc = frame.pc;
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
@@ -221,10 +221,10 @@ final class ClassOpcodes {
             }
         }
 
-        frame.finishOpcode(op, sp);
+        frame.finishOpcode(opcode, sp);
     }
 
-    static void handleInitCtor(Opcode op, StackFrame activeFrame) {
+    static void handleInitCtor(Opcode opcode, StackFrame activeFrame) {
         CallStack operandStack = activeFrame.beginStackOpcode();
         JSValue frameNewTarget = activeFrame.getNewTarget();
         if (frameNewTarget.isNullOrUndefined()) {
@@ -234,7 +234,7 @@ final class ClassOpcodes {
                 JSValue fallbackThis = activeFrame.getThisArg();
                 if (fallbackThis instanceof JSObject) {
                     operandStack.push(fallbackThis);
-                    activeFrame.finishStackOpcode(op);
+                    activeFrame.finishStackOpcode(opcode);
                     return;
                 }
             }
@@ -252,7 +252,7 @@ final class ClassOpcodes {
                 thisValue = CallOpcodes.constructSuper(activeFrame, count);
                 if (activeFrame.virtualMachine.pendingException != null) {
                     operandStack.push(JSUndefined.INSTANCE);
-                    activeFrame.finishStackOpcode(op);
+                    activeFrame.finishStackOpcode(opcode);
                     return;
                 }
             }
@@ -260,21 +260,21 @@ final class ClassOpcodes {
         if (activeFrame.hasBoundDerivedThis()) {
             activeFrame.raiseReferenceError("Super constructor may only be called once");
             operandStack.push(JSUndefined.INSTANCE);
-            activeFrame.finishStackOpcode(op);
+            activeFrame.finishStackOpcode(opcode);
             return;
         }
 
         if (thisValue != null) {
             if (!(thisValue instanceof JSObject jsObject)) {
-                activeFrame.failStackTypeError(op, "super() returned non-object");
+                activeFrame.failStackTypeError(opcode, "super() returned non-object");
                 return;
             }
             activeFrame.initializeDerivedThis(jsObject);
             // In an arrow function or eval code, this belongs to the constructor around it.
-            if (currentFunction instanceof JSBytecodeFunction currentBf
-                    && (currentBf.isArrow() || currentBf.isEvalSuperCallAllowed())) {
-                if (currentBf.isArrow()) {
-                    currentBf.setCapturedThisArg(jsObject);
+            if (currentFunction instanceof JSBytecodeFunction currentBytecodeFunction
+                    && (currentBytecodeFunction.isArrow() || currentBytecodeFunction.isEvalSuperCallAllowed())) {
+                if (currentBytecodeFunction.isArrow()) {
+                    currentBytecodeFunction.setCapturedThisArg(jsObject);
                 }
                 for (StackFrame caller = activeFrame.getCaller(); caller != null; caller = caller.getCaller()) {
                     if (caller.isDerivedConstructorOf(activeFrame)) {
@@ -289,7 +289,7 @@ final class ClassOpcodes {
             // constructor(...args) { super(...args); }
             JSObject superConstructorObject = currentFunction.getPrototype();
             if (!JSTypeChecking.isConstructor(superConstructorObject)) {
-                activeFrame.failStackTypeError(op,
+                activeFrame.failStackTypeError(opcode,
                         CallOpcodes.notSuperConstructor(activeFrame, superConstructorObject));
                 return;
             }
@@ -306,10 +306,10 @@ final class ClassOpcodes {
                 operandStack.push(superObject);
             }
         }
-        activeFrame.finishStackOpcode(op);
+        activeFrame.finishStackOpcode(opcode);
     }
 
-    static void handleSetHomeObject(Opcode op, StackFrame frame) {
+    static void handleSetHomeObject(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue homeObjectValue = (JSValue) stack[sp - 2];
@@ -317,26 +317,26 @@ final class ClassOpcodes {
         if (methodValue instanceof JSFunction methodFunction && homeObjectValue instanceof JSObject homeObject) {
             methodFunction.setHomeObject(homeObject);
         }
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
-    static void handleSetName(Opcode op, StackFrame frame) {
+    static void handleSetName(Opcode opcode, StackFrame frame) {
         int pc = frame.pc;
         String name = frame.bytecode.readAtom(pc + 1);
         frame.virtualMachine.setObjectName(frame.peek(0), new JSString(name));
-        frame.pc = pc + op.getSize();
+        frame.pc = pc + opcode.getSize();
     }
 
-    static void handleSetNameComputed(Opcode op, StackFrame frame) {
+    static void handleSetNameComputed(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue nameValue = (JSValue) stack[sp - 2];
         frame.virtualMachine.setObjectName((JSValue) stack[sp - 1],
                 frame.virtualMachine.getComputedNameString(nameValue));
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
-    static void handleSetProto(Opcode op, StackFrame frame) {
+    static void handleSetProto(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue prototypeValue = (JSValue) stack[--sp];
@@ -348,7 +348,7 @@ final class ClassOpcodes {
                 object.setPrototype(null);
             }
         }
-        frame.finishOpcode(op, sp);
+        frame.finishOpcode(opcode, sp);
     }
 
     private static boolean setHeritage(StackFrame frame, JSFunction constructor, JSObject prototype, JSValue parent) {
@@ -356,11 +356,11 @@ final class ClassOpcodes {
             prototype.setPrototype(null);
             return true;
         }
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         if (!(parent instanceof JSObject parentObject) || !JSTypeChecking.isConstructor(parent)) {
-            vm.context.throwTypeError(
+            virtualMachine.context.throwTypeError(
                     "Class extends value " + JSCall.describeValue(parent) + " is not a constructor or null");
-            vm.pendingException = vm.context.getPendingException();
+            virtualMachine.pendingException = virtualMachine.context.getPendingException();
             return false;
         }
         JSValue parentPrototype = parentObject.get(JSPropertyKey.PROTOTYPE);
@@ -372,9 +372,9 @@ final class ClassOpcodes {
         } else if (parentPrototype instanceof JSNull) {
             prototype.setPrototype(null);
         } else {
-            vm.context.throwTypeError("Class extends value does not have valid prototype property "
+            virtualMachine.context.throwTypeError("Class extends value does not have valid prototype property "
                     + JSCall.describeValue(parentPrototype));
-            vm.pendingException = vm.context.getPendingException();
+            virtualMachine.pendingException = virtualMachine.context.getPendingException();
             return false;
         }
         constructor.setPrototype(parentObject);

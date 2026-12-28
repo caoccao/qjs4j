@@ -284,14 +284,14 @@ public non-sealed class JSObject extends JSValue {
      * Compact properties by removing deleted properties. Following QuickJS compact_properties() logic.
      */
     protected void compactProperties() {
-        if (shape.getDeletedPropCount() == 0) {
+        if (shape.getDeletedPropertyCount() == 0) {
             return; // Nothing to compact
         }
 
         // Move the values before compacting the shape, whose key of a deleted property is null.
-        int propCount = shape.getPropertyCount();
+        int propertyCount = shape.getPropertyCount();
         int kept = 0;
-        for (int i = 0; i < propCount; i++) {
+        for (int i = 0; i < propertyCount; i++) {
             if (shape.getPropertyKeyAt(i) != null) {
                 propertyValues[kept] = propertyValues[i];
                 if (accessorFunctions != null) {
@@ -306,9 +306,9 @@ public non-sealed class JSObject extends JSValue {
         if (JSShape.isOversized(propertyValues.length, kept)) {
             propertyValues = Arrays.copyOf(propertyValues, 2 * kept);
         } else {
-            Arrays.fill(propertyValues, kept, propCount, null);
+            Arrays.fill(propertyValues, kept, propertyCount, null);
         }
-        for (int i = kept; i < propCount; i++) {
+        for (int i = kept; i < propertyCount; i++) {
             clearAccessorFunctionsAt(i);
         }
     }
@@ -364,9 +364,9 @@ public non-sealed class JSObject extends JSValue {
                 return false;
             }
             // Step 6: Cannot convert between data and accessor if non-configurable
-            boolean descIsAccessor = descriptor.isAccessorDescriptor();
-            boolean curIsAccessor = current.isAccessorDescriptor();
-            if (descIsAccessor != curIsAccessor) {
+            boolean descriptorIsAccessor = descriptor.isAccessorDescriptor();
+            boolean currentIsAccessor = current.isAccessorDescriptor();
+            if (descriptorIsAccessor != currentIsAccessor) {
                 // Trying to change property type on non-configurable property
                 if (descriptor.hasValue() || descriptor.hasWritable() || descriptor.hasGetter()
                         || descriptor.hasSetter()) {
@@ -374,22 +374,22 @@ public non-sealed class JSObject extends JSValue {
                 }
             }
             // Step 7a: Data property specific checks when non-configurable
-            if (!curIsAccessor && !descIsAccessor && !current.isWritable()) {
+            if (!currentIsAccessor && !descriptorIsAccessor && !current.isWritable()) {
                 // Cannot set writable to true when current is non-writable, non-configurable
                 if (descriptor.hasWritable() && descriptor.isWritable()) {
                     return false;
                 }
                 // Cannot change value when non-writable, non-configurable
                 if (descriptor.hasValue()) {
-                    JSValue curVal = current.getValue();
-                    JSValue newVal = descriptor.getValue();
-                    if (!sameValue(curVal, newVal)) {
+                    JSValue currentValue = current.getValue();
+                    JSValue newValue = descriptor.getValue();
+                    if (!sameValue(currentValue, newValue)) {
                         return false;
                     }
                 }
             }
             // Step 7b (accessor): Cannot change getter/setter on non-configurable accessor
-            if (curIsAccessor && descIsAccessor) {
+            if (currentIsAccessor && descriptorIsAccessor) {
                 if (descriptor.hasGetter() && descriptor.getGetter() != current.getGetter()) {
                     return false;
                 }
@@ -660,7 +660,7 @@ public non-sealed class JSObject extends JSValue {
         if (getClass() != JSObject.class) {
             return null;
         }
-        if (sparseProperties != null || shape.getDeletedPropCount() != 0) {
+        if (sparseProperties != null || shape.getDeletedPropertyCount() != 0) {
             return null;
         }
         int propertyCount = shape.getPropertyCount();
@@ -1070,7 +1070,7 @@ public non-sealed class JSObject extends JSValue {
     }
 
     private List<JSPropertyKey> getOrderedOwnKeys(boolean enumerableOnly) {
-        if (sparseProperties == null && shape.getDeletedPropCount() == 0) {
+        if (sparseProperties == null && shape.getDeletedPropertyCount() == 0) {
             List<JSPropertyKey> fastPathKeys = null;
             int propertyCount = shape.getPropertyCount();
             boolean fastPathEligible = true;
@@ -1100,8 +1100,8 @@ public non-sealed class JSObject extends JSValue {
         Set<Long> seenNumericIndices = new HashSet<>();
         Set<JSPropertyKey> seenPropertyKeys = new HashSet<>();
 
-        int propCount = shape.getPropertyCount();
-        for (int i = 0; i < propCount; i++) {
+        int propertyCount = shape.getPropertyCount();
+        for (int i = 0; i < propertyCount; i++) {
             JSPropertyKey shapeKey = shape.getPropertyKeyAt(i);
             if (shapeKey == null) {
                 continue; // deleted property
@@ -1471,7 +1471,7 @@ public non-sealed class JSObject extends JSValue {
      * Initialize properties in bulk on a freshly created object with no existing properties. This avoids repeated
      * property definition and capacity checks. The keys, descriptors, and values arrays must all have the same length.
      */
-    public void initProperties(JSPropertyKey[] keys, JSPropertyDescriptor[] descriptors, JSValue[] values) {
+    public void initializeProperties(JSPropertyKey[] keys, JSPropertyDescriptor[] descriptors, JSValue[] values) {
         JSShape newShape = context.getRootShape();
         for (int i = 0; i < keys.length; i++) {
             newShape = newShape.addProperty(keys[i], JSShape.flagsOf(descriptors[i]));
@@ -1566,13 +1566,13 @@ public non-sealed class JSObject extends JSValue {
      * specification's walk would follow it forever. Meeting such a cycle proves {@code this} is not in the chain, so
      * the answer is false.
      *
-     * @param proto
+     * @param prototype
      *            the proposed prototype; {@code null} is never circular
-     * @return true when installing {@code proto} would make this object its own ancestor
+     * @return true when installing {@code prototype} would make this object its own ancestor
      */
-    private boolean isInPrototypeChainOf(JSObject proto) {
-        JSObject slow = proto;
-        JSObject fast = proto;
+    private boolean isInPrototypeChainOf(JSObject prototype) {
+        JSObject slow = prototype;
+        JSObject fast = prototype;
         while (fast != null) {
             if (fast == this) {
                 return true;
@@ -2077,37 +2077,38 @@ public non-sealed class JSObject extends JSValue {
         // Per ES spec 9.1.9.1 OrdinarySet, if a prototype is an exotic object, delegate to its [[Set]].
         // Prototype chains are acyclic (setPrototypeChecked refuses a cycle), so the walk needs no visited set;
         // it allocated one, and boxed every prototype into it, on every store of a new property.
-        JSObject proto = prototype;
-        while (proto != null) {
-            if (proto instanceof JSProxy proxy) {
+        JSObject ancestor = prototype;
+        while (ancestor != null) {
+            if (ancestor instanceof JSProxy proxy) {
                 return proxy.set(key, value, receiver, throwOnFailure);
             }
-            if (proto instanceof JSStringObject string && string.isCharacterIndex(key)) {
+            if (ancestor instanceof JSStringObject string && string.isCharacterIndex(key)) {
                 return failSet(key, throwOnFailure);
             }
-            if (proto instanceof JSModuleNamespace namespace) {
+            if (ancestor instanceof JSModuleNamespace namespace) {
                 return throwOnFailure && namespace.setWithReceiverAndException(key, value, receiver);
             }
             // TypedArray has exotic [[Set]] for canonical numeric index keys
-            if (proto instanceof JSTypedArray typedArray) {
+            if (ancestor instanceof JSTypedArray typedArray) {
                 boolean result = typedArray.setWithResult(key, value, (JSValue) receiver);
                 if (!result && throwOnFailure && !context.hasPendingException()) {
                     return failSet(key, true);
                 }
                 return result;
             }
-            int protoOffset = proto.getOwnPropertyOffset(key);
-            if (protoOffset >= 0) {
-                int protoFlags = proto.shape.getFlagsAt(protoOffset);
-                if ((protoFlags & JSShape.ACCESSOR) != 0) {
-                    return proto.callSetter(key, receiver, proto.setterAt(protoOffset), value, throwOnFailure);
+            int prototypeOffset = ancestor.getOwnPropertyOffset(key);
+            if (prototypeOffset >= 0) {
+                int prototypeFlags = ancestor.shape.getFlagsAt(prototypeOffset);
+                if ((prototypeFlags & JSShape.ACCESSOR) != 0) {
+                    return ancestor.callSetter(key, receiver, ancestor.setterAt(prototypeOffset), value,
+                            throwOnFailure);
                 }
-                if ((protoFlags & JSShape.WRITABLE) == 0) {
+                if ((prototypeFlags & JSShape.WRITABLE) == 0) {
                     return failSet(key, throwOnFailure);
                 }
                 break;
             }
-            proto = proto.prototype;
+            ancestor = ancestor.prototype;
         }
 
         return setOnReceiver(key, value, receiver, throwOnFailure);
@@ -2209,13 +2210,13 @@ public non-sealed class JSObject extends JSValue {
      * Set the prototype following ES spec invariants (QuickJS JS_SetPrototypeInternal). Checks: same prototype (no-op),
      * extensibility, and circular chain.
      *
-     * @param proto
+     * @param prototype
      *            The new prototype (null for Object.prototype = null)
      * @return SetPrototypeResult indicating success or failure reason
      */
-    public SetPrototypeResult setPrototypeChecked(JSObject proto) {
+    public SetPrototypeResult setPrototypeChecked(JSObject prototype) {
         // Same prototype - no change needed
-        if (this.prototype == proto) {
+        if (this.prototype == prototype) {
             return SetPrototypeResult.SUCCESS;
         }
 
@@ -2231,11 +2232,11 @@ public non-sealed class JSObject extends JSValue {
 
         // Check for circular prototype chain
         // ES2024 10.1.2 OrdinarySetPrototypeOf step 8
-        if (isInPrototypeChainOf(proto)) {
+        if (isInPrototypeChainOf(prototype)) {
             return SetPrototypeResult.CIRCULAR;
         }
 
-        this.prototype = proto;
+        this.prototype = prototype;
         return SetPrototypeResult.SUCCESS;
     }
 
@@ -2303,8 +2304,8 @@ public non-sealed class JSObject extends JSValue {
      * on non-objects). Subclasses (e.g. TypedArray) may override for spec-specific behavior.
      */
     public boolean setWithResult(JSPropertyKey key, JSValue value, JSValue receiver) {
-        if (receiver instanceof JSObject objReceiver) {
-            return setWithResult(key, value, objReceiver);
+        if (receiver instanceof JSObject objectReceiver) {
+            return setWithResult(key, value, objectReceiver);
         }
         // Per QuickJS JS_SetPropertyInternal: when receiver (this_obj) is not an object,
         // traverse the prototype chain looking for setters. If a setter is found,
@@ -2369,7 +2370,8 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order; nested
+     * Convert to a {@link Map} of own enumerable and non-enumerable string-keyed properties, in property order. A
+     * property that is null has a null value, and one that has no form in Java, such as undefined, is left out. Nested
      * objects convert too, each object once, so cycles and deep nests are safe.
      *
      * @see JavaObjectConverter
@@ -2460,20 +2462,20 @@ public non-sealed class JSObject extends JSValue {
         return switch (xType) {
             case UNDEFINED, NULL -> true;
             case NUMBER -> {
-                if (!(x instanceof JSNumber xNum) || !(y instanceof JSNumber yNum)) {
+                if (!(x instanceof JSNumber xNumber) || !(y instanceof JSNumber yNumber)) {
                     yield false;
                 }
-                double xVal = xNum.value();
-                double yVal = yNum.value();
-                if (Double.isNaN(xVal) && Double.isNaN(yVal)) {
+                double xValue = xNumber.value();
+                double yValue = yNumber.value();
+                if (Double.isNaN(xValue) && Double.isNaN(yValue)) {
                     yield true;
                 }
-                yield Double.doubleToRawLongBits(xVal) == Double.doubleToRawLongBits(yVal);
+                yield Double.doubleToRawLongBits(xValue) == Double.doubleToRawLongBits(yValue);
             }
-            case STRING ->
-                (x instanceof JSString xStr && y instanceof JSString yStr) && xStr.value().equals(yStr.value());
-            case BOOLEAN ->
-                (x instanceof JSBoolean xBool && y instanceof JSBoolean yBool) && xBool.value() == yBool.value();
+            case STRING -> (x instanceof JSString xString && y instanceof JSString yString)
+                    && xString.value().equals(yString.value());
+            case BOOLEAN -> (x instanceof JSBoolean xBoolean && y instanceof JSBoolean yBoolean)
+                    && xBoolean.value() == yBoolean.value();
             case BIGINT -> (x instanceof JSBigInt xBigInt && y instanceof JSBigInt yBigInt)
                     && xBigInt.value().equals(yBigInt.value());
             // Symbol, Object, and Function types are same-value only by identity.

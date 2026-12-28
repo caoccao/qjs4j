@@ -66,9 +66,9 @@ public final class DynamicBuffer {
     /**
      * Append a single byte to the buffer.
      */
-    public void append(byte b) {
+    public void append(byte value) {
         ensureCapacity(size + 1);
-        buffer[size++] = b;
+        buffer[size++] = value;
     }
 
     /**

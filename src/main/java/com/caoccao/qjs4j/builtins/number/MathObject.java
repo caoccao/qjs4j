@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.utils.Float16;
+import com.caoccao.qjs4j.utils.ExponentialFunctions;
 import com.caoccao.qjs4j.utils.HyperbolicFunctions;
 
 /**
@@ -29,19 +30,24 @@ public final class MathObject {
     // Math constants
     public static final double E = Math.E; // 2.718281828459045
 
-    public static final double LN10 = Math.log(10); // 2.302585092994046
-    public static final double LN2 = Math.log(2); // 0.6931471805599453
-    public static final double LOG10E = Math.log10(Math.E); // 0.4342944819032518
-    public static final double LOG2E = 1.0 / Math.log(2); // 1.4426950408889634
+    public static final double LN10 = 2.302585092994046;
+    public static final double LN2 = 0.6931471805599453;
+    public static final double LOG10E = 0.4342944819032518;
+    public static final double LOG2E = 1.4426950408889634;
+    /**
+     * Where V8 changes the formulas of the inverse hyperbolic functions, as it compares only the first 32 bits. The
+     * last digits depend on the formula.
+     */
+    private static final double MORE_THAN_TWO = 0x1.00001p1;
     public static final double PI = Math.PI; // 3.141592653589793
     public static final JSNativeCallback RANDOM = new JSNativeCallback.Source(Math::random, MathObject::random);
-    private static final int SP_LIMB_BITS = 56;
-    private static final long SP_LIMB_MASK = (1L << SP_LIMB_BITS) - 1;
-    private static final int SP_RND_BITS = SP_LIMB_BITS - 53;
     public static final double SQRT1_2 = Math.sqrt(0.5); // 0.7071067811865476
     public static final double SQRT2 = Math.sqrt(2); // 1.4142135623730951
-    private static final int SUM_PRECISE_ACC_LEN = 39;
-    private static final int SUM_PRECISE_COUNTER_INIT = 250;
+    private static final int SUM_PRECISE_ACCUMULATOR_LENGTH = 39;
+    private static final int SUM_PRECISE_INITIAL_COUNTER = 250;
+    private static final int SUM_PRECISE_LIMB_BITS = 56;
+    private static final long SUM_PRECISE_LIMB_MASK = (1L << SUM_PRECISE_LIMB_BITS) - 1;
+    private static final int SUM_PRECISE_ROUNDING_BITS = SUM_PRECISE_LIMB_BITS - 53;
 
     /**
      * Math.abs(x) ES2020 20.2.2.1
@@ -76,13 +82,13 @@ public final class MathObject {
         }
 
         double result;
-        if (x > 0x1.0p28) {
-            result = Math.log(x) + LN2;
-        } else if (x > 2.0) {
-            result = Math.log(2.0 * x - 1.0 / (x + Math.sqrt(x * x - 1.0)));
+        if (x >= 0x1.0p28) {
+            result = ExponentialFunctions.log(x) + LN2;
+        } else if (x >= MORE_THAN_TWO) {
+            result = ExponentialFunctions.log(2.0 * x - 1.0 / (x + Math.sqrt(x * x - 1.0)));
         } else {
             double delta = x - 1.0;
-            result = Math.log1p(delta + Math.sqrt(2.0 * delta + delta * delta));
+            result = ExponentialFunctions.log1p(delta + Math.sqrt(2.0 * delta + delta * delta));
         }
         return JSNumber.of(result);
     }
@@ -107,14 +113,14 @@ public final class MathObject {
         double resultMagnitude;
         if (absoluteValue < 0x1.0p-28) {
             resultMagnitude = absoluteValue;
-        } else if (absoluteValue > 0x1.0p28) {
-            resultMagnitude = Math.log(absoluteValue) + LN2;
-        } else if (absoluteValue > 2.0) {
-            resultMagnitude = Math
+        } else if (absoluteValue >= 0x1.00001p28) {
+            resultMagnitude = ExponentialFunctions.log(absoluteValue) + LN2;
+        } else if (absoluteValue >= MORE_THAN_TWO) {
+            resultMagnitude = ExponentialFunctions
                     .log(2.0 * absoluteValue + 1.0 / (Math.sqrt(absoluteValue * absoluteValue + 1.0) + absoluteValue));
         } else {
             double squared = absoluteValue * absoluteValue;
-            resultMagnitude = Math.log1p(absoluteValue + squared / (1.0 + Math.sqrt(1.0 + squared)));
+            resultMagnitude = ExponentialFunctions.log1p(absoluteValue + squared / (1.0 + Math.sqrt(1.0 + squared)));
         }
         return JSNumber.of(Math.copySign(resultMagnitude, x));
     }
@@ -159,10 +165,10 @@ public final class MathObject {
         double absoluteValue = Math.abs(x);
         double resultMagnitude;
         if (absoluteValue < 0.5) {
-            resultMagnitude = 0.5
-                    * Math.log1p(2.0 * absoluteValue + 2.0 * absoluteValue * absoluteValue / (1.0 - absoluteValue));
+            resultMagnitude = 0.5 * ExponentialFunctions
+                    .log1p(2.0 * absoluteValue + 2.0 * absoluteValue * absoluteValue / (1.0 - absoluteValue));
         } else {
-            resultMagnitude = 0.5 * Math.log1p((2.0 * absoluteValue) / (1.0 - absoluteValue));
+            resultMagnitude = 0.5 * ExponentialFunctions.log1p((2.0 * absoluteValue) / (1.0 - absoluteValue));
         }
         return JSNumber.of(Math.copySign(resultMagnitude, x));
     }
@@ -188,8 +194,8 @@ public final class MathObject {
         if (args.length == 0) {
             return JSNumber.of(32);
         }
-        int n = JSTypeConversions.toInt32(context, args[0]);
-        return JSNumber.of(Integer.numberOfLeadingZeros(n));
+        int value = JSTypeConversions.toInt32(context, args[0]);
+        return JSNumber.of(Integer.numberOfLeadingZeros(value));
     }
 
     /**
@@ -217,7 +223,7 @@ public final class MathObject {
         if (x == -1.0) {
             return JSNumber.of(1.0 / E);
         }
-        return JSNumber.of(Math.exp(x));
+        return JSNumber.of(ExponentialFunctions.exp(x));
     }
 
     /**
@@ -283,12 +289,12 @@ public final class MathObject {
      * Math.imul(x, y) ES2020 20.2.2.19 32-bit integer multiplication
      */
     public static JSValue imul(JSContext context, JSValue thisArg, JSValue[] args) {
-        int a = args.length > 0 ? JSTypeConversions.toInt32(context, args[0]) : 0;
+        int left = args.length > 0 ? JSTypeConversions.toInt32(context, args[0]) : 0;
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        int b = args.length > 1 ? JSTypeConversions.toInt32(context, args[1]) : 0;
-        return JSNumber.of(a * b);
+        int right = args.length > 1 ? JSTypeConversions.toInt32(context, args[1]) : 0;
+        return JSNumber.of(left * right);
     }
 
     /**
@@ -306,7 +312,7 @@ public final class MathObject {
     }
 
     /**
-     * Math.log1p(x) ES2020 20.2.2.21 Returns ln(1 + x)
+     * ExponentialFunctions.log1p(x) ES2020 20.2.2.21 Returns ln(1 + x)
      */
     public static JSValue log1p(JSContext context, JSValue thisArg, JSValue[] args) {
         return Unary.LOG1P.call(context, thisArg, args);
@@ -317,7 +323,7 @@ public final class MathObject {
      */
     public static JSValue log2(JSContext context, JSValue thisArg, JSValue[] args) {
         double x = numberArgument(context, args);
-        return JSNumber.of(Math.log(x) / Math.log(2));
+        return JSNumber.of(ExponentialFunctions.log2(x));
     }
 
     /**
@@ -343,8 +349,8 @@ public final class MathObject {
      */
     public static JSValue pow(JSContext context, JSValue thisArg, JSValue[] args) {
         double base = args.length > 0 ? JSTypeConversions.toDouble(context, args[0]) : Double.NaN;
-        double exp = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : Double.NaN;
-        return JSNumber.of(Math.pow(base, exp));
+        double exponent = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : Double.NaN;
+        return JSNumber.of(ExponentialFunctions.pow(base, exponent));
     }
 
     /**
@@ -473,20 +479,20 @@ public final class MathObject {
     }
 
     private static final class SumPreciseState {
-        private final long[] acc;
+        private final long[] accumulator;
         private int counter;
-        private int nLimbs;
+        private int limbCount;
         private SumPreciseStateType state;
 
         private SumPreciseState() {
-            this.acc = new long[SUM_PRECISE_ACC_LEN];
-            this.counter = SUM_PRECISE_COUNTER_INIT;
-            this.nLimbs = 0;
+            this.accumulator = new long[SUM_PRECISE_ACCUMULATOR_LENGTH];
+            this.counter = SUM_PRECISE_INITIAL_COUNTER;
+            this.limbCount = 0;
             this.state = SumPreciseStateType.FINITE;
         }
 
-        private void add(double d) {
-            long bits = Double.doubleToRawLongBits(d);
+        private void add(double value) {
+            long bits = Double.doubleToRawLongBits(value);
             int sign = (int) (bits >>> 63);
             int exponent = (int) ((bits >>> 52) & 0x7ffL);
             long mantissa = bits & ((1L << 52) - 1);
@@ -505,38 +511,38 @@ public final class MathObject {
                 return;
             }
 
-            int p;
+            int limbIndex;
             int shift;
             if (exponent == 0) {
                 if (mantissa == 0) {
-                    if (nLimbs == 0 && sign == 0) {
-                        nLimbs = 1;
+                    if (limbCount == 0 && sign == 0) {
+                        limbCount = 1;
                     }
                     return;
                 }
-                p = 0;
+                limbIndex = 0;
                 shift = 0;
             } else {
                 mantissa |= (1L << 52);
                 shift = exponent - 1;
-                p = shift / SP_LIMB_BITS;
-                shift = shift % SP_LIMB_BITS;
+                limbIndex = shift / SUM_PRECISE_LIMB_BITS;
+                shift = shift % SUM_PRECISE_LIMB_BITS;
             }
 
-            long a0 = (mantissa << shift) & SP_LIMB_MASK;
-            long a1 = mantissa >>> (SP_LIMB_BITS - shift);
+            long lowPart = (mantissa << shift) & SUM_PRECISE_LIMB_MASK;
+            long highPart = mantissa >>> (SUM_PRECISE_LIMB_BITS - shift);
             if (sign == 0) {
-                acc[p] += a0;
-                acc[p + 1] += a1;
+                accumulator[limbIndex] += lowPart;
+                accumulator[limbIndex + 1] += highPart;
             } else {
-                acc[p] -= a0;
-                acc[p + 1] -= a1;
+                accumulator[limbIndex] -= lowPart;
+                accumulator[limbIndex + 1] -= highPart;
             }
-            nLimbs = Math.max(nLimbs, p + 2);
+            limbCount = Math.max(limbCount, limbIndex + 2);
 
             if (--counter == 0) {
-                counter = SUM_PRECISE_COUNTER_INIT;
-                renorm();
+                counter = SUM_PRECISE_INITIAL_COUNTER;
+                renormalize();
             }
         }
 
@@ -549,88 +555,88 @@ public final class MathObject {
                 };
             }
 
-            renorm();
-            int n = nLimbs;
-            if (n == 0) {
+            renormalize();
+            int length = limbCount;
+            if (length == 0) {
                 return -0.0;
             }
-            while (n > 0 && acc[n - 1] == 0) {
-                n--;
+            while (length > 0 && accumulator[length - 1] == 0) {
+                length--;
             }
-            if (n == 0) {
+            if (length == 0) {
                 return 0.0;
             }
 
-            boolean isNeg = acc[n - 1] < 0;
-            if (isNeg) {
+            boolean isNegative = accumulator[length - 1] < 0;
+            if (isNegative) {
                 long carry = 1;
-                for (int i = 0; i < n - 1; i++) {
-                    long v = SP_LIMB_MASK - acc[i] + carry;
-                    carry = v >> SP_LIMB_BITS;
-                    acc[i] = v & SP_LIMB_MASK;
+                for (int i = 0; i < length - 1; i++) {
+                    long limb = SUM_PRECISE_LIMB_MASK - accumulator[i] + carry;
+                    carry = limb >> SUM_PRECISE_LIMB_BITS;
+                    accumulator[i] = limb & SUM_PRECISE_LIMB_MASK;
                 }
-                acc[n - 1] = -acc[n - 1] + carry - 1;
-                while (n > 1 && acc[n - 1] == 0) {
-                    n--;
+                accumulator[length - 1] = -accumulator[length - 1] + carry - 1;
+                while (length > 1 && accumulator[length - 1] == 0) {
+                    length--;
                 }
             }
 
-            if (n == 1 && Long.compareUnsigned(acc[0], 1L << 52) < 0) {
-                long bits = ((isNeg ? 1L : 0L) << 63) | acc[0];
+            if (length == 1 && Long.compareUnsigned(accumulator[0], 1L << 52) < 0) {
+                long bits = ((isNegative ? 1L : 0L) << 63) | accumulator[0];
                 return Double.longBitsToDouble(bits);
             }
 
-            int exponent = n * SP_LIMB_BITS;
-            int p = n - 1;
-            long mantissa = acc[p];
-            int shift = Long.numberOfLeadingZeros(mantissa) - (64 - SP_LIMB_BITS);
+            int exponent = length * SUM_PRECISE_LIMB_BITS;
+            int limbIndex = length - 1;
+            long mantissa = accumulator[limbIndex];
+            int shift = Long.numberOfLeadingZeros(mantissa) - (64 - SUM_PRECISE_LIMB_BITS);
             exponent = exponent - shift - 52;
             if (shift != 0) {
                 mantissa <<= shift;
-                if (p > 0) {
-                    p--;
-                    int shift1 = SP_LIMB_BITS - shift;
-                    long nz = acc[p] & ((1L << shift1) - 1);
-                    mantissa = mantissa | (acc[p] >>> shift1) | (nz != 0 ? 1L : 0L);
+                if (limbIndex > 0) {
+                    limbIndex--;
+                    int shift1 = SUM_PRECISE_LIMB_BITS - shift;
+                    long remainder = accumulator[limbIndex] & ((1L << shift1) - 1);
+                    mantissa = mantissa | (accumulator[limbIndex] >>> shift1) | (remainder != 0 ? 1L : 0L);
                 }
             }
 
-            long roundMask = (1L << SP_RND_BITS) - 1;
-            long half = 1L << (SP_RND_BITS - 1);
+            long roundMask = (1L << SUM_PRECISE_ROUNDING_BITS) - 1;
+            long half = 1L << (SUM_PRECISE_ROUNDING_BITS - 1);
             if ((mantissa & roundMask) == half) {
-                while (p > 0) {
-                    p--;
-                    if (acc[p] != 0) {
+                while (limbIndex > 0) {
+                    limbIndex--;
+                    if (accumulator[limbIndex] != 0) {
                         mantissa |= 1L;
                         break;
                     }
                 }
             }
 
-            long addend = half - 1 + ((mantissa >> SP_RND_BITS) & 1L);
-            mantissa = (mantissa + addend) >> SP_RND_BITS;
+            long addend = half - 1 + ((mantissa >> SUM_PRECISE_ROUNDING_BITS) & 1L);
+            mantissa = (mantissa + addend) >> SUM_PRECISE_ROUNDING_BITS;
             if (mantissa == (1L << 53)) {
                 exponent++;
             }
             if (exponent >= 2047) {
-                long bits = ((isNeg ? 1L : 0L) << 63) | ((long) 2047 << 52);
+                long bits = ((isNegative ? 1L : 0L) << 63) | ((long) 2047 << 52);
                 return Double.longBitsToDouble(bits);
             }
 
             mantissa &= ((1L << 52) - 1);
-            long bits = ((isNeg ? 1L : 0L) << 63) | ((long) exponent << 52) | mantissa;
+            long bits = ((isNegative ? 1L : 0L) << 63) | ((long) exponent << 52) | mantissa;
             return Double.longBitsToDouble(bits);
         }
 
-        private void renorm() {
+        private void renormalize() {
             long carry = 0;
-            for (int i = 0; i < nLimbs; i++) {
-                long v = acc[i] + carry;
-                acc[i] = v & SP_LIMB_MASK;
-                carry = v >> SP_LIMB_BITS;
+            for (int i = 0; i < limbCount; i++) {
+                long limb = accumulator[i] + carry;
+                accumulator[i] = limb & SUM_PRECISE_LIMB_MASK;
+                carry = limb >> SUM_PRECISE_LIMB_BITS;
             }
-            if (carry != 0 && nLimbs < SUM_PRECISE_ACC_LEN) {
-                acc[nLimbs++] = carry;
+            if (carry != 0 && limbCount < SUM_PRECISE_ACCUMULATOR_LENGTH) {
+                accumulator[limbCount++] = carry;
             }
         }
     }
@@ -684,11 +690,11 @@ public final class MathObject {
                 case CEIL -> Math.ceil(value);
                 case COS -> Math.cos(value);
                 case COSH -> HyperbolicFunctions.cosh(value);
-                case EXPM1 -> Math.expm1(value);
+                case EXPM1 -> ExponentialFunctions.expm1(value);
                 case FLOOR -> Math.floor(value);
-                case LOG -> Math.log(value);
-                case LOG10 -> Math.log10(value);
-                case LOG1P -> Math.log1p(value);
+                case LOG -> ExponentialFunctions.log(value);
+                case LOG10 -> ExponentialFunctions.log10(value);
+                case LOG1P -> ExponentialFunctions.log1p(value);
                 case SIGN -> Math.signum(value);
                 case SIN -> Math.sin(value);
                 case SINH -> HyperbolicFunctions.sinh(value);

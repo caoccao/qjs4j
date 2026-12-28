@@ -50,8 +50,8 @@ public final class IteratorConstructor {
         // itself, throw "abstract class not constructable". Otherwise allow subclass construction.
         JSValue newTarget = context.getConstructorNewTarget();
         if (newTarget != null) {
-            JSValue iteratorCtor = context.getIntrinsicGlobal(JSIterator.NAME);
-            if (newTarget == iteratorCtor) {
+            JSValue iteratorConstructor = context.getIntrinsicGlobal(JSIterator.NAME);
+            if (newTarget == iteratorConstructor) {
                 return context.throwTypeError("Abstract class Iterator not directly constructable");
             }
         }

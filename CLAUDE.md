@@ -121,7 +121,7 @@ com.caoccao.qjs4j/
 │   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
 │   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
-│   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers
+│   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers. LoopPromotion takes a hot loop to loop/
 │   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects
 │   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
@@ -131,6 +131,7 @@ com.caoccao.qjs4j/
 │   ├── jvm/               Writer of JVM class files (JvmClass, JvmCode) for the code that the engine generates
 │   ├── regexp/            RegExp engine, with JVM bytecode for hot patterns (RegExpProgramCompiler)
 │   └── unicode/           Unicode data and normalization
+│       └── segmentation/  Graphemes, words and sentences with ICU's rules and dictionaries (data in src/main/resources)
 └── cli/                   ← QuickJSInterpreter (main class), REPL
 ```
 

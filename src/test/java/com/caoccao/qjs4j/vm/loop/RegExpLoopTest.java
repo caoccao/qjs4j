@@ -21,9 +21,6 @@ import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
-import com.caoccao.qjs4j.vm.Interpreter;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +29,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Hot loops that match regular expressions, which leaves a record of the last match in the realm. */
 public class RegExpLoopTest extends BaseJavetTest {
+    /** On JDK 21, a loop with a direct call is profiled for half of these iterations before it gets a plan. */
+    private static final int WARM_UP = 262144;
+
     private void assertRecords(String source) {
         ValueLoop plan = plan(source);
         assertThat(plan).as(source).isInstanceOf(GeneralValueLoop.class);
@@ -41,12 +41,8 @@ public class RegExpLoopTest extends BaseJavetTest {
 
     private ValueLoop plan(String source) {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("(" + source + ")");
-        // JDK 21 profiles 512 polls before installing a call loop.
-        int iterations = "21".equals(System.getProperty("java.specification.version"))
-                ? 512 * Interpreter.BACKWARD_JUMPS_PER_POLL + 1
-                : 5000;
-        loop.call(context, JSUndefined.INSTANCE, JSNumber.of(iterations), context.eval("['a1', 'b', '22', 'c33']"));
-        return planOf(loop);
+        loop.call(context, JSUndefined.INSTANCE, JSNumber.of(WARM_UP), context.eval("['a1', 'b', '22', 'c33']"));
+        return LoopPlans.find(loop);
     }
 
     @Test
@@ -279,33 +275,39 @@ public class RegExpLoopTest extends BaseJavetTest {
     @Test
     public void testStackOverflow() throws InterruptedException {
         String[] result = new String[1];
+        // Where the stack ends, there is no room for an error. Going up from there, the loop has to catch one at each
+        // depth until there is room for the pattern. The pattern is nested so deeply that this takes many depths,
+        // however large the frames of the JVM are. On Linux, the thread can get the stack of one that has ended, up to
+        // four times as large as it asks for, so the limits of the runtime must not end the calls before the stack
+        // does.
         Thread thread = new Thread(null, () -> {
-            try (JSRuntime runtime = createRuntime(); JSContext context = runtime.createContext()) {
-                // Reach the JVM stack boundary even when compiled callers fit in very small frames.
-                context.setMaxCallDepth(Integer.MAX_VALUE);
-                result[0] = context
-                        .eval("""
-                                        const n = 800, deep = new RegExp('(?='.repeat(n) + 'a' + ')'.repeat(n)), list = [/a/, deep], results = new Set();
-                                        const hot = () => {
-                                          try {
-                                            let s = 0;
-                                            for (let i = 0; i < 3000; i++) { if (list[i < 2500 ? 0 : 1].test('a')) s++; }
-                                            return s;
-                                          } catch (e) { return e.name; }
-                                        };
-                                        hot();
-                                        // Only count errors from matching, never the recursion used to fill the stack.
-                                        const down = () => {
-                                          try { down(); } catch (e) {
-                                            results.add(hot());
-                                            if (!results.has(3000)) throw e;
-                                          }
-                                        };
-                                        try { down(); } catch (e) { results.add('escaped ' + e.name); }
-                                [...results].sort().join()""")
-                        .toString();
+            try (JSRuntime runtime = createRuntime()) {
+                runtime.getOptions().setMaxCallDepth(1_000_000).setMaxOperandStackSize(4_000_000);
+                try (JSContext context = runtime.createContext()) {
+                    result[0] = context
+                            .eval("""
+                                    const n = 2000, deep = new RegExp('(?='.repeat(n) + 'a' + ')'.repeat(n)), list = [/a/, deep], results = new Set();
+                                    const hot = () => {
+                                      try {
+                                        let s = 0;
+                                        for (let i = 0; i < 3000; i++) { if (list[i < 2500 ? 0 : 1].test('a')) s++; }
+                                        return s;
+                                      } catch (e) { return e.name; }
+                                    };
+                                    hot();
+                                    let depths = 0;
+                                    const down = () => {
+                                      try { down(); } catch (e) {
+                                        if (depths++ % 8 === 0) results.add(hot());
+                                        if (!results.has(3000)) throw e;
+                                      }
+                                    };
+                                    try { down(); } catch (e) { results.add('escaped ' + e.name); }
+                                    [...results].sort().join()""")
+                            .toString();
+                }
             }
-        }, "small stack", 2 << 20);
+        }, "small stack", 8 << 20);
         thread.start();
         thread.join();
         assertThat(result[0]).isEqualTo("3000,RangeError");
@@ -326,19 +328,5 @@ public class RegExpLoopTest extends BaseJavetTest {
                         };
                         run(3000);
                         [found.length, found.slice(-3), [...counts], last.text, last.n].join()""");
-    }
-
-    private static ValueLoop planOf(JSBytecodeFunction loop) {
-        Bytecode code = loop.getBytecode();
-        for (int pc = 0; pc < code.getLength();) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            int next = pc + op.getSize();
-            if (op == Opcode.GOTO && code.readI32(pc + 1) < 0) {
-                CallLoop calls = loop.getTemplate().getCaches().getCallLoop(next + code.readI32(pc + 1), pc);
-                return calls == null ? null : calls.values;
-            }
-            pc = next;
-        }
-        throw new AssertionError("There is no loop");
     }
 }

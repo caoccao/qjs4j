@@ -153,15 +153,15 @@ public final class TemporalPlainTimeConstructor {
             if (TemporalOptions.overflow(context, options, METHOD) == null) {
                 return JSUndefined.INSTANCE;
             }
-            return JSTemporalPlainTime.create(context, IsoDateTime
-                    .createFromEpochNsAndTimeZoneId(zonedDateTime.getEpochNanoseconds(), zonedDateTime.getTimeZoneId())
-                    .time());
+            return JSTemporalPlainTime.create(context,
+                    IsoDateTime.createFromEpochNanosecondsAndTimeZoneId(zonedDateTime.getEpochNanoseconds(),
+                            zonedDateTime.getTimeZoneId()).time());
         }
-        if (item instanceof JSObject itemObj) {
-            return timeFromFields(context, itemObj, options, IsoTime.MIDNIGHT, METHOD);
+        if (item instanceof JSObject itemObject) {
+            return timeFromFields(context, itemObject, options, IsoTime.MIDNIGHT, METHOD);
         }
-        if (item instanceof JSString itemStr) {
-            return timeFromString(context, itemStr.value(), options);
+        if (item instanceof JSString itemString) {
+            return timeFromString(context, itemString.value(), options);
         }
         return TemporalError.TIME_ARGUMENT.undefined(context);
     }

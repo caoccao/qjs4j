@@ -48,10 +48,10 @@ final class CallSiteNames {
      * Compile what {@code yield*} delegates to, and find the site of the iteration. While the position of the statement
      * is in effect, V8 finds what is there: an iteration around the {@code yield*}, or a call of its value.
      */
-    CallSite compileDelegation(CompilerContext context, YieldExpression expression, Role role) {
+    CallSite compileDelegation(CompilerContext compilerContext, YieldExpression expression, Role role) {
         FollowingParts.Place place = FollowingParts.describe(body, expression, role == Role.ASYNC_DELEGATION,
                 statementPosition);
-        compileIterable(context, expression.getArgument(), role, place.text());
+        compileIterable(compilerContext, expression.getArgument(), role, place.text());
         if (!place.reached()) {
             return null;
         }
@@ -69,35 +69,35 @@ final class CallSiteNames {
     }
 
     /** Compile what an iteration takes its elements from. */
-    void compileIterable(CompilerContext context, Expression iterable, Role role) {
-        compileIterable(context, iterable, role, "");
+    void compileIterable(CompilerContext compilerContext, Expression iterable, Role role) {
+        compileIterable(compilerContext, iterable, role, "");
     }
 
-    private void compileIterable(CompilerContext context, Expression iterable, Role role, String following) {
+    private void compileIterable(CompilerContext compilerContext, Expression iterable, Role role, String following) {
         Iteration outer = iteration;
         iteration = new Iteration(iterable, ExpressionPositions.of(iterable), role, following, outer);
-        context.compileExpression(iterable);
+        compilerContext.compileExpression(iterable);
         iteration = outer;
     }
 
     /** The site of the array pattern that an assignment has on its left. */
-    CallSite describeAssignedArray(CompilerContext context, AssignmentExpression assignment) {
+    CallSite describeAssignedArray(CompilerContext compilerContext, AssignmentExpression assignment) {
         CallSite site = find(assignment.getLocation().offset());
-        return site == null ? describeRepeatedRead(context, assignment.getRight()) : site;
+        return site == null ? describeRepeatedRead(compilerContext, assignment.getRight()) : site;
     }
 
     /**
      * The site of the array pattern in a declaration. V8 has the iteration start where the initializer starts, which is
      * only the position of the initializer itself when it is, for example, a variable or a call of one.
      */
-    CallSite describeDeclaredArray(CompilerContext context, VariableDeclarator declarator) {
-        Expression value = declarator.getInit();
-        int start = declarator.getInitLocation().offset();
+    CallSite describeDeclaredArray(CompilerContext compilerContext, VariableDeclarator declarator) {
+        Expression value = declarator.getInitializer();
+        int start = declarator.getInitializerLocation().offset();
         if (ExpressionPositions.of(value) == start) {
             return CallPrinter.printIterable(value, start, false);
         }
         Expression call = ExpressionPositions.callAtStart(value, start);
-        return call == null ? describeRepeatedRead(context, value) : callSite(call);
+        return call == null ? describeRepeatedRead(compilerContext, value) : callSite(call);
     }
 
     /**
@@ -278,11 +278,11 @@ final class CallSiteNames {
     }
 
     /** Name what a pattern, which is about to be compiled, takes apart when its target got its default value. */
-    void useDefaultValue(CompilerContext context, Pattern pattern, Expression value) {
+    void useDefaultValue(CompilerContext compilerContext, Pattern pattern, Expression value) {
         if (pattern instanceof ArrayPattern || pattern instanceof ArrayExpression) {
-            context.arrayPatternSite = describeIteration(value, Role.ITERATION, false);
+            compilerContext.arrayPatternSite = describeIteration(value, Role.ITERATION, false);
         } else if (pattern instanceof ObjectPattern || pattern instanceof ObjectExpression) {
-            context.objectPatternSource = new PatternSource(CallPrinter.print(value), null, false);
+            compilerContext.objectPatternSource = new PatternSource(CallPrinter.print(value), null, false);
         }
     }
 
@@ -351,14 +351,14 @@ final class CallSiteNames {
      *
      * @return the site, or null for another value
      */
-    private static CallSite describeRepeatedRead(CompilerContext context, Expression value) {
+    private static CallSite describeRepeatedRead(CompilerContext compilerContext, Expression value) {
         Expression expression = value;
         while (expression instanceof SequenceExpression sequence && sequence.getExpressions().size() == 2) {
             Expression first = sequence.getExpressions().get(0);
             expression = sequence.getExpressions().get(1);
             if (first instanceof Identifier variable && expression instanceof Identifier repeated
                     && variable.getName().equals(repeated.getName())) {
-                BooleanSupplier shared = shared(context, variable);
+                BooleanSupplier shared = shared(compilerContext, variable);
                 CallSite site = shared == null
                         ? null
                         : CallPrinter.printIterable(value, ExpressionPositions.of(value), false);
@@ -395,24 +395,24 @@ final class CallSiteNames {
      * Whether V8 has a variable in a context, once the function has been compiled; null when it never has. The other
      * variables of a script's top level are in one as well, but V8 does read them again.
      */
-    private static BooleanSupplier shared(CompilerContext context, Identifier variable) {
+    private static BooleanSupplier shared(CompilerContext compilerContext, Identifier variable) {
         String name = variable.getName();
         if (JSKeyword.THIS.equals(name) || JSKeyword.ARGUMENTS.equals(name)
-                || WithBindingCompiler.hasNearerObject(context, name) || context.mayContainDirectEval) {
+                || WithBindingCompiler.hasNearerObject(compilerContext, name) || compilerContext.mayContainDirectEval) {
             return null;
         }
-        Integer local = context.scopeManager.findLocalInScopes(name);
+        Integer local = compilerContext.scopeManager.findLocalInScopes(name);
         if (local != null) {
-            return () -> context.captureResolver.isLocalShared(local, name);
+            return () -> compilerContext.captureResolver.isLocalShared(local, name);
         }
-        return context.captureResolver.resolveCapturedBindingIndex(name) != null
-                || context.scriptConstants.contains(name) ? () -> true : null;
+        return compilerContext.captureResolver.resolveCapturedBindingIndex(name) != null
+                || compilerContext.scriptConstants.contains(name) ? () -> true : null;
     }
 
     /**
      * Name what a pattern that is about to be compiled takes apart: the value of a property.
      *
-     * @param context
+     * @param compilerContext
      *            the context of the pattern
      * @param pattern
      *            the pattern
@@ -421,15 +421,15 @@ final class CallSiteNames {
      * @param property
      *            the property
      */
-    static void useProperty(CompilerContext context, Pattern pattern, PatternSource source,
+    static void useProperty(CompilerContext compilerContext, Pattern pattern, PatternSource source,
             ObjectProperty<?> property) {
         if (source == null || source.nested()) {
             return;
         }
         if (pattern instanceof ArrayPattern || pattern instanceof ArrayExpression) {
-            context.arrayPatternSite = new CallSite(source.name(), CallSites.Kind.PATTERN);
+            compilerContext.arrayPatternSite = new CallSite(source.name(), CallSites.Kind.PATTERN);
         } else if (pattern instanceof ObjectPattern || pattern instanceof ObjectExpression) {
-            context.objectPatternSource = new PatternSource(source.name(), keyName(property), true);
+            compilerContext.objectPatternSource = new PatternSource(source.name(), keyName(property), true);
         }
     }
 

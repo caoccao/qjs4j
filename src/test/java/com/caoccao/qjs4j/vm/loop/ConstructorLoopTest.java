@@ -18,11 +18,6 @@ package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.function.FunctionCaches;
-import com.caoccao.qjs4j.vm.numeric.NumericLoop;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
-import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -38,7 +33,7 @@ public class ConstructorLoopTest extends BaseJavetTest {
     private boolean hasPlan(String source, String... arguments) {
         ValueLoop plan = plan(source, arguments);
         for (int i = 0; i < 2 * ValueLoop.RETRY_INTERVALS && plan == null; i++) {
-            plan = plan(last);
+            plan = LoopPlans.find(last);
         }
         return plan != null;
     }
@@ -48,7 +43,7 @@ public class ConstructorLoopTest extends BaseJavetTest {
         ValueLoop plan = plan(source, arguments);
         assertThat(plan).as(source).isNotNull();
         assertThat(plan.skip).as(source).isZero();
-        return Arrays.stream(plan.steps).map(ValueLoop.Step::op).toArray(Integer[]::new);
+        return Arrays.stream(plan.steps).map(ValueLoop.Step::opcode).toArray(Integer[]::new);
     }
 
     private ValueLoop plan(String source, String... arguments) {
@@ -60,7 +55,7 @@ public class ConstructorLoopTest extends BaseJavetTest {
         }
         function.call(context, JSUndefined.INSTANCE, values);
         last = function;
-        return plan(function);
+        return LoopPlans.find(function);
     }
 
     @Test
@@ -566,7 +561,7 @@ public class ConstructorLoopTest extends BaseJavetTest {
         // Each path creates its own object, and none does so for a variable that nothing reads any more.
         assertThat(Arrays.stream(operations("""
                 (n, h) => { for (let i = 0; i < n; i++) h[i & 7] = i & 1 ? { x: i } : { y: i }; }
-                """, "[]")).filter(op -> op == GeneralValueLoop.CREATE)).hasSize(2);
+                """, "[]")).filter(opcode -> opcode == GeneralValueLoop.CREATE)).hasSize(2);
         assertThat(operations("""
                 (n) => {
                   let s = 0;
@@ -821,7 +816,7 @@ public class ConstructorLoopTest extends BaseJavetTest {
         // The constructor and the method are a step each.
         Integer[] date = operations(
                 "(n) => { let s = 0; for (let i = 0; i < n; i++) s += new Date(i).getUTCDay(); return s; }");
-        assertThat(Arrays.stream(date).filter(op -> op == ValueLoop.CALL)).hasSize(2);
+        assertThat(Arrays.stream(date).filter(opcode -> opcode == ValueLoop.CALL)).hasSize(2);
         assertThat(operations("(n, h) => { for (let i = 0; i < n; i++) h[i & 7] = new Map(); }", "[]"))
                 .containsOnlyOnce(ValueLoop.CALL);
         // Taking the elements of a collection can run script, and an error records the stack.
@@ -833,7 +828,7 @@ public class ConstructorLoopTest extends BaseJavetTest {
         assertThat(Arrays
                 .stream(operations("(n, A, h) => { for (let i = 0; i < n; i++) h[i & 7] = new A(i); }",
                         "(class { constructor(x) { this.get = () => x; this.x = x; } })", "[]"))
-                .filter(op -> op == GeneralValueLoop.CREATE)).hasSize(2);
+                .filter(opcode -> opcode == GeneralValueLoop.CREATE)).hasSize(2);
         // Each object has a closure of its own as a method, and only the other path reads what it has captured.
         assertThat(operations("""
                 (n, p) => { let s = 0; for (let i = 0; i < n; i++) { s += p.get(); p = p.next; } return s; }
@@ -982,21 +977,5 @@ public class ConstructorLoopTest extends BaseJavetTest {
                 }
             }
         }
-    }
-
-    private static ValueLoop plan(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        FunctionCaches caches = function.getTemplate().getCaches();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
-                if (caches.sampleLoop(header, pc) instanceof NumericLoop.General loop) {
-                    return loop.values;
-                }
-                CallLoop loop = caches.getCallLoop(header, pc);
-                return loop == null ? null : loop.values;
-            }
-        }
-        throw new AssertionError("No loop");
     }
 }

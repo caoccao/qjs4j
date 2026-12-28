@@ -61,7 +61,7 @@ public final class JSTemporalZonedDateTime extends JSObject implements JSTempora
     }
 
     public IsoDateTime toLocalDateTime() {
-        return IsoDateTime.createFromEpochNsAndTimeZoneId(epochNanoseconds, timeZoneId);
+        return IsoDateTime.createFromEpochNanosecondsAndTimeZoneId(epochNanoseconds, timeZoneId);
     }
 
     public static JSTemporalZonedDateTime create(JSContext context, BigInteger epochNanoseconds, String timeZoneId,

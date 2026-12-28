@@ -26,21 +26,21 @@ final class SwitchStatementCompiler {
     private SwitchStatementCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, SwitchStatement switchStmt) {
+    static void compile(CompilerContext compilerContext, SwitchStatement switchStatement) {
         if (compilerContext.evalReturnLocalIndex >= 0) {
             // Default switch completion value is undefined.
             compilerContext.emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
         }
 
         // Compile discriminant
-        compilerContext.compileExpression(switchStmt.getDiscriminant());
+        compilerContext.compileExpression(switchStatement.getDiscriminant());
 
         compilerContext.pushState();
         compilerContext.scopeManager.enterScope();
         compilerContext.inGlobalScope = false;
 
         // Switch creates a lexical environment before evaluating case selectors.
-        for (SwitchStatement.SwitchCase switchCase : switchStmt.getCases()) {
+        for (SwitchStatement.SwitchCase switchCase : switchStatement.getCases()) {
             StatementCompiler.predeclareLexicalBindings(compilerContext, switchCase.getConsequent(), true);
         }
 
@@ -48,7 +48,7 @@ final class SwitchStatementCompiler {
         // Also handles labeled function declarations (e.g., "l: function f() {}").
         // Suppress Annex B var store during hoisting — it's deferred to the source position.
         compilerContext.suppressAnnexBVarStore = true;
-        for (SwitchStatement.SwitchCase switchCase : switchStmt.getCases()) {
+        for (SwitchStatement.SwitchCase switchCase : switchStatement.getCases()) {
             StatementCompiler.hoistBlockFunctions(compilerContext, switchCase.getConsequent());
         }
         compilerContext.suppressAnnexBVarStore = false;
@@ -60,7 +60,7 @@ final class SwitchStatementCompiler {
         // Following QuickJS pattern: when a case matches, drop the discriminant
         // before jumping to the case body. This ensures the stack depth is
         // consistent regardless of which case (or no case) matches.
-        for (SwitchStatement.SwitchCase switchCase : switchStmt.getCases()) {
+        for (SwitchStatement.SwitchCase switchCase : switchStatement.getCases()) {
             if (switchCase.getTest() != null) {
                 // Duplicate discriminant for comparison
                 compilerContext.emitter.emitOpcode(Opcode.DUP);
@@ -89,8 +89,8 @@ final class SwitchStatementCompiler {
         loop.isSwitchStatement = true;
 
         int defaultBodyStart = -1;
-        for (int i = 0; i < switchStmt.getCases().size(); i++) {
-            SwitchStatement.SwitchCase switchCase = switchStmt.getCases().get(i);
+        for (int i = 0; i < switchStatement.getCases().size(); i++) {
+            SwitchStatement.SwitchCase switchCase = switchStatement.getCases().get(i);
 
             if (switchCase.getTest() != null) {
                 int bodyStart = compilerContext.emitter.currentOffset();

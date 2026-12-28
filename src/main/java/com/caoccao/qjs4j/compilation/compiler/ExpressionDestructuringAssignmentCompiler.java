@@ -59,12 +59,12 @@ final class ExpressionDestructuringAssignmentCompiler {
         // Assign value to target and pop value from stack
         if (target instanceof Identifier id) {
             assignIdentifier(compilerContext, id);
-        } else if (target instanceof MemberExpression memberExpr) {
-            MemberReferenceCompiler.assignDestructured(compilerContext, memberExpr);
+        } else if (target instanceof MemberExpression memberExpression) {
+            MemberReferenceCompiler.assignDestructured(compilerContext, memberExpression);
         } else if (target instanceof ArrayExpression nestedArray) {
             ArrayDestructuringCompiler.compile(compilerContext, nestedArray);
-        } else if (target instanceof ObjectExpression nestedObj) {
-            ObjectDestructuringCompiler.compile(compilerContext, nestedObj);
+        } else if (target instanceof ObjectExpression nestedObject) {
+            ObjectDestructuringCompiler.compile(compilerContext, nestedObject);
         } else {
             throw new JSSyntaxErrorException("Invalid destructuring assignment target", target.getLocation());
         }
@@ -100,14 +100,14 @@ final class ExpressionDestructuringAssignmentCompiler {
     }
 
     /** Return the reference depth below a destructured value before stepping its iterator or reading its property. */
-    static int prepare(CompilerContext ctx, Expression element) {
+    static int prepare(CompilerContext compilerContext, Expression element) {
         Expression target = element;
         if (element instanceof AssignmentExpression assignment
                 && assignment.getOperator() == AssignmentOperator.ASSIGN) {
             target = assignment.getLeft();
         }
         if (target instanceof Identifier identifier) {
-            WithReference reference = WithReference.find(ctx, identifier.getName());
+            WithReference reference = WithReference.find(compilerContext, identifier.getName());
             if (reference == null) {
                 return 0;
             }
@@ -115,7 +115,7 @@ final class ExpressionDestructuringAssignmentCompiler {
             return 2;
         }
         return target instanceof MemberExpression member && !member.isOptional()
-                ? MemberReferenceCompiler.prepare(ctx, member)
+                ? MemberReferenceCompiler.prepare(compilerContext, member)
                 : 0;
     }
 }

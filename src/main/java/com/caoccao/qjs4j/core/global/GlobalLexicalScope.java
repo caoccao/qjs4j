@@ -51,12 +51,12 @@ public final class GlobalLexicalScope {
      * holds the epoch it looked in, and the name can only have gained a binding since if the epoch has moved.
      */
     private int epoch;
-    private final Set<String> lexDeclarations = new HashSet<>();
     /**
      * The bindings, each a cell that keeps its identity for the life of the realm, so a cache can hold the cell and
      * read or write the binding without a lookup.
      */
     private final Map<String, Binding> lexicalBindings = new HashMap<>();
+    private final Set<String> lexicalDeclarations = new HashSet<>();
     private final Set<String> varDeclarations = new HashSet<>();
 
     public GlobalLexicalScope() {
@@ -78,7 +78,7 @@ public final class GlobalLexicalScope {
         lexicalBindings.clear();
         epoch++;
         constDeclarations.clear();
-        lexDeclarations.clear();
+        lexicalDeclarations.clear();
         varDeclarations.clear();
         activeFunctionBindingInitializations = null;
     }
@@ -95,17 +95,17 @@ public final class GlobalLexicalScope {
      *
      * @param newConstDeclarations
      *            the {@code const} names
-     * @param newLexDeclarations
+     * @param newLexicalDeclarations
      *            the {@code let}, {@code const} and {@code class} names
      * @param newVarDeclarations
      *            the {@code var} and function names
      */
-    public void declareScriptGlobals(Set<String> newConstDeclarations, Set<String> newLexDeclarations,
+    public void declareScriptGlobals(Set<String> newConstDeclarations, Set<String> newLexicalDeclarations,
             Set<String> newVarDeclarations) {
         constDeclarations.addAll(newConstDeclarations);
-        lexDeclarations.addAll(newLexDeclarations);
+        lexicalDeclarations.addAll(newLexicalDeclarations);
         varDeclarations.addAll(newVarDeclarations);
-        for (String lexicalName : newLexDeclarations) {
+        for (String lexicalName : newLexicalDeclarations) {
             Binding binding = lexicalBindings.get(lexicalName);
             if (binding == null) {
                 lexicalBindings.put(lexicalName,
@@ -140,12 +140,12 @@ public final class GlobalLexicalScope {
         return constDeclarations.contains(name);
     }
 
-    public boolean hasLexDeclaration(String name) {
-        return lexDeclarations.contains(name);
-    }
-
     public boolean hasLexicalBinding(String name) {
         return lexicalBindings.containsKey(name);
+    }
+
+    public boolean hasLexicalDeclaration(String name) {
+        return lexicalDeclarations.contains(name);
     }
 
     public boolean hasVarDeclaration(String name) {

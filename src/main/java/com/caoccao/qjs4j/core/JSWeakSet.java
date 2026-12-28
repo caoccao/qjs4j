@@ -75,9 +75,9 @@ public final class JSWeakSet extends JSWeakCollection {
         if (context.hasPendingException()) {
             return CollectionInitializer.returnAbruptResult(context, prototype);
         }
-        JSWeakSet weakSetObj = context.createJSWeakSet();
-        weakSetObj.setPrototype(prototype);
-        return CollectionInitializer.initializeFromIterable(context, weakSetObj, args, false);
+        JSWeakSet weakSetObject = context.createJSWeakSet();
+        weakSetObject.setPrototype(prototype);
+        return CollectionInitializer.initializeFromIterable(context, weakSetObject, args, false);
     }
 
     /**

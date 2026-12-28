@@ -51,9 +51,9 @@ public class FunctionDeclarationTest extends BaseTest {
                 """;
 
         assertThat(context.eval(code)).as("Should return the function").isInstanceOfSatisfying(JSBytecodeFunction.class,
-                func -> {
-                    assertThat(func.getName()).isEqualTo("test");
-                    assertThat(func.isAsync()).as("Function should be marked as async").isTrue();
+                function -> {
+                    assertThat(function.getName()).isEqualTo("test");
+                    assertThat(function.isAsync()).as("Function should be marked as async").isTrue();
                 });
     }
 
@@ -80,8 +80,8 @@ public class FunctionDeclarationTest extends BaseTest {
                 """;
 
         assertThat(context.eval(code)).as("Should return the function").isInstanceOfSatisfying(JSBytecodeFunction.class,
-                func -> {
-                    assertThat(func.getName()).isEqualTo("test");
+                function -> {
+                    assertThat(function.getName()).isEqualTo("test");
                 });
     }
 }

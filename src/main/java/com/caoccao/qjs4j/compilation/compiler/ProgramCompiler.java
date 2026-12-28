@@ -114,29 +114,29 @@ final class ProgramCompiler {
 
         // Single pass: pre-declare TDZ locals, register global bindings, and hoist functions
         Set<String> hoistedFunctionNames = new LinkedHashSet<>();
-        for (Statement stmt : body) {
+        for (Statement statement : body) {
             // Pre-declare class declarations as locals with TDZ (ES spec EvalDeclarationInstantiation step 14)
-            if (stmt instanceof ClassDeclaration classDecl && classDecl.getId() != null) {
-                String className = classDecl.getId().getName();
+            if (statement instanceof ClassDeclaration classDeclaration && classDeclaration.getId() != null) {
+                String className = classDeclaration.getId().getName();
                 int localIndex = compilerContext.scopeManager.currentScope().declareLocal(className);
                 emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
                 compilerContext.tdzLocals.add(className);
                 if (compilerContext.predeclareProgramLexicalsAsLocals) {
                     compilerContext.captureResolver.shareLocal(localIndex, className);
                 }
-            } else if (stmt instanceof VariableDeclaration variableDeclaration) {
+            } else if (statement instanceof VariableDeclaration variableDeclaration) {
                 if (compilerContext.predeclareProgramLexicalsAsLocals
                         && variableDeclaration.getKind() != VariableKind.VAR) {
                     declareLexicals(compilerContext, variableDeclaration, false);
                 }
             } else {
-                FunctionDeclaration funcDecl = stmt.unwrapLabeledFunctionDeclaration();
-                if (funcDecl != null) {
-                    if (funcDecl.getId() != null) {
-                        hoistedFunctionNames.add(funcDecl.getId().getName());
+                FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
+                if (functionDeclaration != null) {
+                    if (functionDeclaration.getId() != null) {
+                        hoistedFunctionNames.add(functionDeclaration.getId().getName());
                     }
                     if (!useLocalProgramScope) {
-                        FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
+                        FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
                     }
                 }
             }
@@ -161,9 +161,9 @@ final class ProgramCompiler {
                 compilerContext.scopeManager.currentScope().declareLocal(functionName);
             }
             for (Statement statement : body) {
-                FunctionDeclaration deferredFuncDecl = statement.unwrapLabeledFunctionDeclaration();
-                if (deferredFuncDecl != null) {
-                    FunctionDeclarationCompiler.compile(compilerContext, deferredFuncDecl);
+                FunctionDeclaration deferredFunctionDeclaration = statement.unwrapLabeledFunctionDeclaration();
+                if (deferredFunctionDeclaration != null) {
+                    FunctionDeclarationCompiler.compile(compilerContext, deferredFunctionDeclaration);
                 }
             }
         }
@@ -177,22 +177,22 @@ final class ProgramCompiler {
                 emitter.emitSourcePosition(body.get(0).getLocation());
             }
             // Every expression statement stores its result here (like QuickJS's eval_ret_idx).
-            int evalRetLocalIndex = compilerContext.scopeManager.currentScope().declareLocal("#eval_ret");
-            compilerContext.evalReturnLocalIndex = evalRetLocalIndex;
-            emitter.emitUndefinedLocal(evalRetLocalIndex);
+            int evalReturnLocalIndex = compilerContext.scopeManager.currentScope().declareLocal("#eval_ret");
+            compilerContext.evalReturnLocalIndex = evalReturnLocalIndex;
+            emitter.emitUndefinedLocal(evalReturnLocalIndex);
 
             // Phase 2: Compile all non-FunctionDeclaration statements in source order.
             for (int i = 0; i < body.size(); i++) {
-                Statement stmt = body.get(i);
-                if (stmt.unwrapLabeledFunctionDeclaration() != null) {
+                Statement statement = body.get(i);
+                if (statement.unwrapLabeledFunctionDeclaration() != null) {
                     continue; // Already hoisted in Phase 1
                 }
-                compilerContext.compileStatement(stmt);
+                compilerContext.compileStatement(statement);
             }
 
             compilerContext.evalReturnLocalIndex = -1;
 
-            emitter.emitGetLocal(evalRetLocalIndex);
+            emitter.emitGetLocal(evalReturnLocalIndex);
         }
         finishProgram(compilerContext);
     }

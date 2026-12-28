@@ -42,7 +42,7 @@ public class FieldGetterTest extends BaseJavetTest {
 
     @Test
     public void testCachedReadReleasesDiscardedOperand() {
-        JSObject obj = (JSObject) context.eval("({ x: 7, get value() { return this.x; } })");
+        JSObject object = (JSObject) context.eval("({ x: 7, get value() { return this.x; } })");
         JSFunction read = (JSFunction) context.eval("""
                 (function (o, other) {
                   if (o === other) return 0;
@@ -51,8 +51,8 @@ public class FieldGetterTest extends BaseJavetTest {
                 """);
         CallStack stack = context.getVirtualMachine().valueStack;
         int base = stack.getStackTop();
-        assertNumberValue(obj.get("value"), 7);
-        assertNumberValue(read.call(context, JSUndefined.INSTANCE, obj, context.createJSObject()), 7);
+        assertNumberValue(object.get("value"), 7);
+        assertNumberValue(read.call(context, JSUndefined.INSTANCE, object, context.createJSObject()), 7);
         assertThat(stack.getStackTop()).isEqualTo(base);
         assertThat(stack.stack[base + 1]).isNull();
     }
@@ -60,16 +60,16 @@ public class FieldGetterTest extends BaseJavetTest {
     @Test
     public void testCachedReadUsesGetterRealm() {
         try (JSContext foreign = context.getRuntime().createContext()) {
-            JSObject obj = (JSObject) foreign.eval("({ x: 7, get value() { return this.x; } })");
-            JSBytecodeFunction getter = (JSBytecodeFunction) obj.getOwnPropertyDescriptor(JSPropertyKey.VALUE)
+            JSObject object = (JSObject) foreign.eval("({ x: 7, get value() { return this.x; } })");
+            JSBytecodeFunction getter = (JSBytecodeFunction) object.getOwnPropertyDescriptor(JSPropertyKey.VALUE)
                     .getGetter();
             JSFunction read = (JSFunction) context.eval("(o => o.value)");
-            assertNumberValue(read.call(context, JSUndefined.INSTANCE, obj), 7);
-            VirtualMachine vm = foreign.getVirtualMachine();
-            vm.interruptCounter = 100;
-            assertNumberValue(read.call(context, JSUndefined.INSTANCE, obj), 7);
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, object), 7);
+            VirtualMachine virtualMachine = foreign.getVirtualMachine();
+            virtualMachine.interruptCounter = 100;
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, object), 7);
             int charge = 1 + getter.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            assertThat(vm.interruptCounter).isEqualTo(100 - charge);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(100 - charge);
         }
     }
 
@@ -120,32 +120,33 @@ public class FieldGetterTest extends BaseJavetTest {
 
     @Test
     public void testInterruptBeforeCachedRead() {
-        JSObject obj = (JSObject) context.eval("({ x: 7, get value() { return this.x; } })");
+        JSObject object = (JSObject) context.eval("({ x: 7, get value() { return this.x; } })");
         JSBytecodeFunction read = (JSBytecodeFunction) context.eval("(function (o) { return o.value; })");
-        JSBytecodeFunction getter = (JSBytecodeFunction) obj.getOwnPropertyDescriptor(JSPropertyKey.VALUE).getGetter();
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        JSBytecodeFunction getter = (JSBytecodeFunction) object.getOwnPropertyDescriptor(JSPropertyKey.VALUE)
+                .getGetter();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            assertNumberValue(read.call(context, JSUndefined.INSTANCE, obj), 7);
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, object), 7);
             // The caller pays for entry and its GET_FIELD handler. Only entry is charged inside the cached getter.
             int caller = 2 + read.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
             int callee = 1 + getter.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            vm.interruptCounter = caller + callee + 1;
-            assertNumberValue(read.call(context, JSUndefined.INSTANCE, obj), 7);
-            assertThat(vm.interruptCounter).isEqualTo(1);
-            vm.interruptCounter = caller + callee;
+            virtualMachine.interruptCounter = caller + callee + 1;
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, object), 7);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            virtualMachine.interruptCounter = caller + callee;
             context.getRuntime().requestInterrupt();
             try {
-                assertThatThrownBy(() -> read.call(context, JSUndefined.INSTANCE, obj))
+                assertThatThrownBy(() -> read.call(context, JSUndefined.INSTANCE, object))
                         .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
             } finally {
                 context.getRuntime().clearInterrupt();
             }
-            assertThat(vm.getCurrentFrame()).isNull();
-            assertThat(vm.valueStack.getStackTop()).isZero();
-            assertNumberValue(read.call(context, JSUndefined.INSTANCE, obj), 7);
+            assertThat(virtualMachine.getCurrentFrame()).isNull();
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+            assertNumberValue(read.call(context, JSUndefined.INSTANCE, object), 7);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -153,15 +154,15 @@ public class FieldGetterTest extends BaseJavetTest {
     public void testOperandStackAtCapacity() {
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(4));
                 JSContext limited = runtime.createContext()) {
-            JSObject obj = (JSObject) limited.eval("({ x: 7, get value() { return this.x; } })");
+            JSObject object = (JSObject) limited.eval("({ x: 7, get value() { return this.x; } })");
             JSFunction read = (JSFunction) limited.eval("(function (o) { return 1 + (2 + o.value); })");
             JSFunction full = (JSFunction) limited.eval("(function (o) { return 1 + (2 + (3 + o.value)); })");
-            assertNumberValue(read.call(limited, JSUndefined.INSTANCE, obj), 10);
-            assertNumberValue(read.call(limited, JSUndefined.INSTANCE, obj), 10);
-            assertThatThrownBy(() -> full.call(limited, JSUndefined.INSTANCE, obj)).isInstanceOfSatisfying(
+            assertNumberValue(read.call(limited, JSUndefined.INSTANCE, object), 10);
+            assertNumberValue(read.call(limited, JSUndefined.INSTANCE, object), 10);
+            assertThatThrownBy(() -> full.call(limited, JSUndefined.INSTANCE, object)).isInstanceOfSatisfying(
                     JSVirtualMachineException.class,
-                    e -> assertThat(e.getJsError().getName().value()).isEqualTo("RangeError"));
-            assertNumberValue(read.call(limited, JSUndefined.INSTANCE, obj), 10);
+                    exception -> assertThat(exception.getJsError().getName().value()).isEqualTo("RangeError"));
+            assertNumberValue(read.call(limited, JSUndefined.INSTANCE, object), 10);
         }
     }
 

@@ -35,8 +35,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 /**
  * JUnit integration for test262 tests. This allows running test262 tests from IDEs and Gradle.
  * <p>
- * Note: This test is disabled by default as it runs a large suite of tests. Enable it by removing the @Disabled
- * annotation or run via command line: ./gradlew test --tests "Test262Test"
+ * The factory is disabled, as it runs a large suite of tests, and a {@code --tests} filter does not change that: remove
+ * the annotation to run it from an IDE. The {@code test262} tasks of Gradle run the same tests on the command line.
  */
 public class Test262Test {
     private static final Path TEST262_ROOT = Paths.get("../test262");
@@ -59,10 +59,10 @@ public class Test262Test {
         Test262Config config = Test262Config.forQuickTest(); // Run limited tests for JUnit
         Test262Parser parser = new Test262Parser();
         HarnessLoader harnessLoader = new HarnessLoader(TEST262_ROOT);
-        Test262Executor executor = new Test262Executor(harnessLoader, config.getAsyncTimeoutMs());
+        Test262Executor executor = new Test262Executor(harnessLoader, config.getAsyncTimeoutMillis());
 
-        Path testsDir = TEST262_ROOT.resolve("test");
-        List<Path> testFiles = Test262Runner.discoverTests(testsDir, config, config.getMaxTests());
+        Path testsDirectory = TEST262_ROOT.resolve("test");
+        List<Path> testFiles = Test262Runner.discoverTests(testsDirectory, config, config.getMaxTests());
 
         return testFiles.stream().map(testFile -> DynamicTest.dynamicTest(getTestName(testFile), () -> {
             Test262TestCase testCase = new Test262TestCase(testFile);
@@ -78,7 +78,7 @@ public class Test262Test {
             if (result.isFailed()) {
                 fail(result.message());
             } else if (result.isTimeout()) {
-                fail("Test timeout after " + config.getAsyncTimeoutMs() + "ms");
+                fail("Test timeout after " + config.getAsyncTimeoutMillis() + "ms");
             }
             // Pass and skip are both successful
         })).collect(Collectors.toList());

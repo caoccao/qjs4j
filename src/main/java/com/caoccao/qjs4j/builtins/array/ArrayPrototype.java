@@ -174,11 +174,11 @@ public final class ArrayPrototype {
     /**
      * Get element at index from an array-like object. Uses JSArray fast path for actual arrays.
      */
-    static JSValue getElement(JSContext context, JSObject obj, long index) {
-        if (obj instanceof JSArray arr) {
-            return arr.get(index);
+    static JSValue getElement(JSContext context, JSObject object, long index) {
+        if (object instanceof JSArray array) {
+            return array.get(index);
         }
-        return obj.get(JSPropertyKey.fromIndexString(index));
+        return object.get(JSPropertyKey.fromIndexString(index));
     }
 
     /**
@@ -224,18 +224,18 @@ public final class ArrayPrototype {
     }
 
     /**
-     * LengthOfArrayLike(obj) — returns the length of an array-like object. Uses JSArray.getLength() fast path for
+     * LengthOfArrayLike(object) — returns the length of an array-like object. Uses JSArray.getLength() fast path for
      * actual arrays.
      */
-    static long lengthOfArrayLike(JSContext context, JSObject obj) {
-        if (obj instanceof JSArray arr) {
-            return arr.getLength();
+    static long lengthOfArrayLike(JSContext context, JSObject object) {
+        if (object instanceof JSArray array) {
+            return array.getLength();
         }
-        JSValue lenVal = obj.get(JSPropertyKey.LENGTH);
+        JSValue lengthValue = object.get(JSPropertyKey.LENGTH);
         if (context.hasPendingException()) {
             return -1;
         }
-        long arrayLikeLength = JSTypeConversions.toLength(context, lenVal);
+        long arrayLikeLength = JSTypeConversions.toLength(context, lengthValue);
         if (context.hasPendingException()) {
             return -1;
         }
@@ -358,11 +358,11 @@ public final class ArrayPrototype {
      * is null/undefined (sets pending exception).
      */
     static JSObject toObjectChecked(JSContext context, JSValue thisArg) {
-        JSObject obj = JSTypeConversions.toObject(context, thisArg);
-        if (obj == null) {
+        JSObject object = JSTypeConversions.toObject(context, thisArg);
+        if (object == null) {
             context.throwTypeError("Cannot convert undefined or null to object");
         }
-        return obj;
+        return object;
     }
 
     /**

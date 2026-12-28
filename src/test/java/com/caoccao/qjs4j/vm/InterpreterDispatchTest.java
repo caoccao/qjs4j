@@ -52,24 +52,24 @@ public class InterpreterDispatchTest extends OpcodeTest {
         emitter.emitIntOperand(Opcode.GET_LOC, 2);
         emitter.emitOpcode(Opcode.RETURN);
 
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         int entry = 1 + emitter.currentOffset() / Interpreter.CODE_BYTES_PER_COUNT;
         try {
-            vm.interruptCounter = entry + turns + 1;
+            virtualMachine.interruptCounter = entry + turns + 1;
             assertNumberValue(execute(emitter, 3), turns);
-            assertThat(vm.interruptCounter).isEqualTo(1);
-            vm.interruptCounter = entry + turns;
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            virtualMachine.interruptCounter = entry + turns;
             context.getRuntime().requestInterrupt();
             try {
                 assertThatThrownBy(() -> execute(emitter, 3)).isInstanceOf(JSTerminationException.class);
             } finally {
                 context.getRuntime().clearInterrupt();
             }
-            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
             assertNumberValue(execute(emitter, 3), turns);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -158,19 +158,19 @@ public class InterpreterDispatchTest extends OpcodeTest {
         int turns = Interpreter.BACKWARD_JUMPS_PER_POLL;
         JSValue empty = context.eval("[]");
         JSValue values = context.eval("new Array(" + turns + ").fill(1)");
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             // Both calls set up and finish an iterator. Each additional element costs one handler and one jump.
-            vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+            virtualMachine.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
             execute(emitter, 2, JSValue.NO_ARGS, JSUndefined.INSTANCE, empty);
-            int afterEmpty = vm.interruptCounter;
-            vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+            int afterEmpty = virtualMachine.interruptCounter;
+            virtualMachine.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
             execute(emitter, 2, JSValue.NO_ARGS, JSUndefined.INSTANCE, values);
-            assertThat(afterEmpty - vm.interruptCounter).isEqualTo(2 * turns);
-            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertThat(afterEmpty - virtualMachine.interruptCounter).isEqualTo(2 * turns);
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 

@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.JSIntlNumberFormat;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.intl.NumberPattern.Sign;
 import com.caoccao.qjs4j.core.intl.NumberRounding.Priority;
+import com.caoccao.qjs4j.core.intl.NumberRounding.Scaled;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 
 import java.math.BigDecimal;
@@ -28,7 +29,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.IntUnaryOperator;
 
 /**
  * Formats numbers and ranges for {@code Intl.NumberFormat}, as ICU does.
@@ -280,7 +280,7 @@ public final class NumberFormatter {
                 case "compact" -> {
                     // As in ICU, the name of a currency goes with the number that is written in full.
                     plural = plural(rounding.round(number, value.negative()), 0);
-                    Scaled scaled = scale(number, value.negative(), compactPatterns::power);
+                    Scaled scaled = rounding.scale(number, value.negative(), compactPatterns::power);
                     number = scaled.number();
                     power = scaled.power();
                     NumberPattern compact = compactPatterns.pattern(NumberRounding.magnitude(number) + power, number,
@@ -291,9 +291,8 @@ public final class NumberFormatter {
                     }
                 }
                 case "engineering", "scientific" -> {
-                    int interval = "engineering".equals(options.getNotation()) ? 3 : 1;
-                    Scaled scaled = scale(number, value.negative(),
-                            magnitude -> Math.floorDiv(magnitude, interval) * interval);
+                    Scaled scaled = rounding.scale(number, value.negative(),
+                            NumberRounding.exponents("engineering".equals(options.getNotation())));
                     number = scaled.number();
                     power = scaled.power();
                     exponent = exponentLayer(power);
@@ -345,37 +344,11 @@ public final class NumberFormatter {
     }
 
     private NumberRounding rounding() {
-        Priority priority = !options.getUseSignificantDigits()
-                ? Priority.FRACTION
-                : switch (options.getRoundingPriority()) {
-                    case "morePrecision" -> Priority.MORE_PRECISION;
-                    case "lessPrecision" -> Priority.LESS_PRECISION;
-                    default -> Priority.SIGNIFICANT;
-                };
-        return new NumberRounding(priority, Math.max(0, options.getMinimumFractionDigits()),
-                Math.max(0, options.getMaximumFractionDigits()), Math.max(1, options.getMinimumSignificantDigits()),
-                Math.max(1, options.getMaximumSignificantDigits()), options.getRoundingIncrement(),
-                options.getRoundingMode(), "stripIfInteger".equals(options.getTrailingZeroDisplay()));
-    }
-
-    /**
-     * Divide a number by a power of ten that depends on its own, and round it. Rounding can add a digit, which can need
-     * another power: 999,999 is 1M rather than 1000K.
-     */
-    private Scaled scale(BigDecimal number, boolean negative, IntUnaryOperator powers) {
-        if (number.signum() == 0) {
-            return new Scaled(rounding.round(number, negative), 0);
-        }
-        int magnitude = NumberRounding.magnitude(number);
-        int power = powers.applyAsInt(magnitude);
-        BigDecimal scaled = rounding.round(number.movePointLeft(power), negative);
-        if (scaled.signum() != 0 && NumberRounding.magnitude(scaled) != magnitude - power) {
-            int next = powers.applyAsInt(magnitude + 1);
-            if (next != power) {
-                return new Scaled(rounding.round(scaled.movePointLeft(next - power), negative), next);
-            }
-        }
-        return new Scaled(scaled, power);
+        return new NumberRounding(Priority.of(options.getUseSignificantDigits(), options.getRoundingPriority()),
+                Math.max(0, options.getMinimumFractionDigits()), Math.max(0, options.getMaximumFractionDigits()),
+                Math.max(1, options.getMinimumSignificantDigits()), Math.max(1, options.getMaximumSignificantDigits()),
+                options.getRoundingIncrement(), options.getRoundingMode(),
+                "stripIfInteger".equals(options.getTrailingZeroDisplay()));
     }
 
     private Sign sign(boolean negative, boolean zero) {
@@ -435,9 +408,5 @@ public final class NumberFormatter {
         List<NumberPart> parts(String source) {
             return name.around(innerParts(source, true), source, false);
         }
-    }
-
-    /** A rounded number and the power of ten that it was divided by. */
-    private record Scaled(BigDecimal number, int power) {
     }
 }

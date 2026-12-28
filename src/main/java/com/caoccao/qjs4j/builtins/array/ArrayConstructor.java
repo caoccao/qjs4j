@@ -62,11 +62,11 @@ public final class ArrayConstructor {
         if (args.length == 0) {
             return JSBoolean.FALSE;
         }
-        int res = JSTypeChecking.isArray(context, args[0]);
-        if (res < 0) {
+        int arrayStatus = JSTypeChecking.isArray(context, args[0]);
+        if (arrayStatus < 0) {
             return context.getPendingException();
         }
-        return JSBoolean.valueOf(res != 0);
+        return JSBoolean.valueOf(arrayStatus != 0);
     }
 
     /**

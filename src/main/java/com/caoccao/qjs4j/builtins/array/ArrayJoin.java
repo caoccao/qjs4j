@@ -16,75 +16,17 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
-import com.caoccao.qjs4j.builtins.text.StringResultBuilder;
+import com.caoccao.qjs4j.builtins.text.JoinBuilder;
 import com.caoccao.qjs4j.core.*;
 
 /** Builds join and toLocaleString results from the length captured before coercing the separator. */
 final class ArrayJoin {
-    private static final JSString COMMA = new JSString(",");
-    private final StringBuilder chunk = new StringBuilder();
-    private final StringResultBuilder rope;
-
-    private ArrayJoin(JSContext context) {
-        rope = new StringResultBuilder(context);
-    }
-
-    private boolean append(JSString text) {
-        if (rope.exceedsMaxLength((long) chunk.length() + text.length())) {
-            return false;
-        }
-        // Keep large rope operands intact. Buffer short fragments to avoid a rope node for each separator.
-        if (text.length() >= 1024) {
-            flush();
-            rope.append(text);
-        } else {
-            chunk.append(text.value());
-            if (chunk.length() >= 4096) {
-                flush();
-            }
-        }
-        return true;
-    }
-
-    private boolean appendElement(JSContext context, JSValue element) {
-        if (element instanceof JSNumber number) {
-            // Integral 32-bit values have the same decimal representation in ECMAScript and Java,
-            // including -0. Write them directly to the chunk without allocating an intermediate string.
-            double value = number.value();
-            int integer = (int) value;
-            if (value == integer) {
-                chunk.append(integer);
-                if (rope.exceedsMaxLength(chunk.length())) {
-                    return false;
-                }
-                if (chunk.length() >= 4096) {
-                    flush();
-                }
-                return true;
-            }
-        }
-        JSString text = JSTypeConversions.toString(context, element);
-        return !context.hasPendingException() && append(text);
-    }
-
-    private JSString finish() {
-        if (rope.length() == 0) {
-            return new JSString(chunk.toString());
-        }
-        flush();
-        return rope.build();
-    }
-
-    private void flush() {
-        if (!chunk.isEmpty()) {
-            rope.append(chunk.toString());
-            chunk.setLength(0);
-        }
+    private ArrayJoin() {
     }
 
     static JSValue join(JSContext context, ArrayLikeElements elements, JSValue[] args, boolean localized) {
         JSString separator = localized || args.length == 0 || args[0] instanceof JSUndefined
-                ? COMMA
+                ? JoinBuilder.COMMA
                 : JSTypeConversions.toString(context, args[0]);
         if (context.hasPendingException()) {
             return context.getPendingException();
@@ -96,7 +38,7 @@ final class ArrayJoin {
             return JSString.EMPTY;
         }
         try {
-            ArrayJoin result = new ArrayJoin(context);
+            JoinBuilder result = new JoinBuilder(context);
             for (long i = 0; i < elements.length; i++) {
                 context.checkExecutionInterrupt();
                 if (i != 0 && !result.append(separator)) {

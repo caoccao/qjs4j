@@ -101,10 +101,10 @@ public final class JSAsyncGenerator extends JSObject {
             finishReturn(request, context.takeExecutionException(), false);
             return;
         }
-        awaited.observe(context, new JSNativeFunction(context, "onReturnFulfilled", 1, (ctx, receiver, args) -> {
+        awaited.observe(context, new JSNativeFunction(context, "onReturnFulfilled", 1, (context, receiver, args) -> {
             finishReturn(request, JSValue.argumentOrUndefined(args, 0), true);
             return JSUndefined.INSTANCE;
-        }), new JSNativeFunction(context, "onReturnRejected", 1, (ctx, receiver, args) -> {
+        }), new JSNativeFunction(context, "onReturnRejected", 1, (context, receiver, args) -> {
             finishReturn(request, JSValue.argumentOrUndefined(args, 0), false);
             return JSUndefined.INSTANCE;
         }));
@@ -206,10 +206,10 @@ public final class JSAsyncGenerator extends JSObject {
             step.markHandled();
             rejectCurrentRequest(step.getResult());
         } else if (!generatorFunction.finishesPendingSteps()) {
-            step.observe(context, new JSNativeFunction(context, "onStepFulfilled", 1, (ctx, receiver, args) -> {
+            step.observe(context, new JSNativeFunction(context, "onStepFulfilled", 1, (context, receiver, args) -> {
                 completeCurrentRequest(JSValue.argumentOrUndefined(args, 0));
                 return JSUndefined.INSTANCE;
-            }), new JSNativeFunction(context, "onStepRejected", 1, (ctx, receiver, args) -> {
+            }), new JSNativeFunction(context, "onStepRejected", 1, (context, receiver, args) -> {
                 rejectCurrentRequest(JSValue.argumentOrUndefined(args, 0));
                 return JSUndefined.INSTANCE;
             }));
@@ -298,7 +298,7 @@ public final class JSAsyncGenerator extends JSObject {
                     step.reject(context.takeExecutionException());
                 } else {
                     awaited.observe(context,
-                            new JSNativeFunction(context, "onReturnFulfilled", 1, (ctx, receiver, args) -> {
+                            new JSNativeFunction(context, "onReturnFulfilled", 1, (childContext, receiver, args) -> {
                                 step.fulfill(context.createIteratorResult(JSValue.argumentOrUndefined(args, 0), true));
                                 return JSUndefined.INSTANCE;
                             }), step.rejectHandler(context, "onReturnRejected"));

@@ -49,7 +49,7 @@ public class TypedArrayConstructorTest extends BaseJavetTest {
     }
 
     @Test
-    public void testBigIntTypedArrayFromWithMapFn() {
+    public void testBigIntTypedArrayFromWithMapFunction() {
         assertBooleanWithJavet("""
                 (() => {
                 const mapfn = (kValue) => kValue * 2n;

@@ -103,7 +103,7 @@ public final class JSShape {
      * property at all, and this answers it without a scan.
      */
     private int arrayIndexKeyCount;
-    private int deletedPropCount;
+    private int deletedPropertyCount;
     private int lastLookupOffset;
     // Single-entry lookup memo. Deliberately unsynchronised: a shape is confined to its realm's thread.
     private Object lastLookupRawKey;
@@ -140,12 +140,12 @@ public final class JSShape {
     private int version;
 
     private JSShape(JSShape parent, JSPropertyKey[] propertyKeys, int[] propertyFlags, int propertyCount,
-            int deletedPropCount, int arrayIndexKeyCount, int readdedPropertyCount, boolean shared) {
+            int deletedPropertyCount, int arrayIndexKeyCount, int readdedPropertyCount, boolean shared) {
         this.parent = parent;
         this.propertyKeys = propertyKeys;
         this.propertyFlags = propertyFlags;
         this.propertyCount = propertyCount;
-        this.deletedPropCount = deletedPropCount;
+        this.deletedPropertyCount = deletedPropertyCount;
         this.arrayIndexKeyCount = arrayIndexKeyCount;
         this.readdedPropertyCount = readdedPropertyCount;
         this.shared = shared;
@@ -264,7 +264,7 @@ public final class JSShape {
      * the properties after a deleted one move down; the object moves its values to match.
      */
     public void compact() {
-        if (deletedPropCount == 0) {
+        if (deletedPropertyCount == 0) {
             return;
         }
         int newOffset = 0;
@@ -283,7 +283,7 @@ public final class JSShape {
             Arrays.fill(propertyKeys, newOffset, propertyCount, null);
         }
         propertyCount = newOffset;
-        deletedPropCount = 0;
+        deletedPropertyCount = 0;
         if (offsetTable != null) {
             if (propertyCount <= OFFSET_TABLE_THRESHOLD) {
                 offsetTable = null;
@@ -373,8 +373,8 @@ public final class JSShape {
     /**
      * Get the count of deleted properties.
      */
-    public int getDeletedPropCount() {
-        return deletedPropCount;
+    public int getDeletedPropertyCount() {
+        return deletedPropertyCount;
     }
 
     /**
@@ -409,7 +409,7 @@ public final class JSShape {
      * Get all property keys in this shape (excluding deleted).
      */
     public JSPropertyKey[] getPropertyKeys() {
-        List<JSPropertyKey> result = new ArrayList<>(propertyCount - deletedPropCount);
+        List<JSPropertyKey> result = new ArrayList<>(propertyCount - deletedPropertyCount);
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
                 result.add(propertyKeys[i]);
@@ -555,7 +555,7 @@ public final class JSShape {
         }
         owned.propertyKeys[offset] = null;
         owned.propertyFlags[offset] = 0;
-        owned.deletedPropCount++;
+        owned.deletedPropertyCount++;
         owned.onMutated();
         return owned;
     }
@@ -593,7 +593,7 @@ public final class JSShape {
      * prop_count/2
      */
     public boolean shouldCompact() {
-        return deletedPropCount >= 8 && deletedPropCount >= propertyCount / 2;
+        return deletedPropertyCount >= 8 && deletedPropertyCount >= propertyCount / 2;
     }
 
     /**
@@ -607,28 +607,28 @@ public final class JSShape {
         int[] flags = new int[capacity];
         System.arraycopy(propertyKeys, 0, keys, 0, propertyCount);
         System.arraycopy(propertyFlags, 0, flags, 0, propertyCount);
-        return new JSShape(null, keys, flags, propertyCount, deletedPropCount, arrayIndexKeyCount, 0, false);
+        return new JSShape(null, keys, flags, propertyCount, deletedPropertyCount, arrayIndexKeyCount, 0, false);
     }
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder("JSShape{");
-        sb.append("properties=[");
+        StringBuilder builder = new StringBuilder("JSShape{");
+        builder.append("properties=[");
         boolean first = true;
         for (int i = 0; i < propertyCount; i++) {
             if (propertyKeys[i] != null) {
                 if (!first) {
-                    sb.append(", ");
+                    builder.append(", ");
                 }
-                sb.append(propertyKeys[i].toPropertyString());
+                builder.append(propertyKeys[i].toPropertyString());
                 first = false;
             }
         }
-        sb.append("], total=").append(propertyCount);
-        sb.append(", deleted=").append(deletedPropCount);
-        sb.append(", shared=").append(shared);
-        sb.append("}");
-        return sb.toString();
+        builder.append("], total=").append(propertyCount);
+        builder.append(", deleted=").append(deletedPropertyCount);
+        builder.append(", shared=").append(shared);
+        builder.append("}");
+        return builder.toString();
     }
 
     /**

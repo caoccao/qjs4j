@@ -75,7 +75,7 @@ final class ModuleOpcodes {
     }
 
     // specifier options -> promise (dynamic module import)
-    static void handleImport(Opcode op, StackFrame frame) {
+    static void handleImport(Opcode opcode, StackFrame frame) {
         JSContext context = frame.virtualMachine.context;
         JSValue options = frame.pop();
         boolean deferPhase = options == JSImportDeferMarker.VALUE;
@@ -98,13 +98,13 @@ final class ModuleOpcodes {
         } catch (Exception e) {
             context.clearPendingException();
             JSValue error;
-            if (e instanceof JSException js) {
-                error = js.getErrorValue();
+            if (e instanceof JSException jsException) {
+                error = jsException.getErrorValue();
                 if (error == null) {
-                    error = context.throwError(js.getMessage());
+                    error = context.throwError(jsException.getMessage());
                 }
-            } else if (e instanceof JSVirtualMachineException vm) {
-                error = vm.getThrownValue();
+            } else if (e instanceof JSVirtualMachineException virtualMachineException) {
+                error = virtualMachineException.getThrownValue();
                 if (error == null) {
                     error = context.throwError(e.getMessage() == null ? "Module load error" : e.getMessage());
                 }
@@ -114,13 +114,13 @@ final class ModuleOpcodes {
             context.clearPendingException();
             promise.reject(error);
             frame.push(promise);
-            frame.advance(op);
+            frame.advance(opcode);
             return;
         }
         context.enqueueMicrotask(context.getRuntime().getPendingEvaluation(),
                 () -> load(context, deferPhase, specifierString, referrerFilename, importAttributes, promise));
         frame.push(promise);
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
     private static void load(JSContext context, boolean deferred, String specifier, String referrerFilename,

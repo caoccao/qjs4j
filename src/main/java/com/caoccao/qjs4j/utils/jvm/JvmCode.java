@@ -202,6 +202,12 @@ public final class JvmCode {
         return this;
     }
 
+    /** Add an instruction without operands. */
+    public JvmCode emit(int instruction) {
+        code.u1(instruction);
+        return this;
+    }
+
     public JvmCode get(JvmClass.Member field) {
         code.u1(GETFIELD).u2(owner.constant(field));
         return this;
@@ -210,7 +216,7 @@ public final class JvmCode {
     /** Add a constant to a variable, which takes a longer instruction if one of them needs more than a byte. */
     public JvmCode increment(int slot, int amount) {
         if (amount != (short) amount) {
-            return load(int.class, slot).push(amount).op(IADD).store(int.class, slot);
+            return load(int.class, slot).push(amount).emit(IADD).store(int.class, slot);
         }
         if (slot < 256 && amount == (byte) amount) {
             code.u1(IINC).u1(slot).u1(amount);
@@ -261,12 +267,6 @@ public final class JvmCode {
     /** Create an instance of the class that the method belongs to. */
     JvmCode newInstance() {
         code.u1(NEW).u2(owner.self()).u1(DUP).u1(INVOKESPECIAL).u2(owner.selfConstructor());
-        return this;
-    }
-
-    /** Add an instruction without operands. */
-    public JvmCode op(int instruction) {
-        code.u1(instruction);
         return this;
     }
 

@@ -34,13 +34,13 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     private StackFrame activate(BytecodeEmitter emitter, int localCount, JSValue thisArg) {
         JSBytecodeFunction function = new JSBytecodeFunction(context, emitter.build(localCount), "handlers", 0,
                 JSValue.NO_ARGS, null, true, false, false, false, true, "function handlers() { [bytecode] }");
-        VirtualMachine vm = context.getVirtualMachine();
-        int base = vm.valueStack.getStackTop();
-        StackFrame frame = new StackFrame(function, thisArg, JSValue.NO_ARGS, 0, vm.getCurrentFrame(),
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int base = virtualMachine.valueStack.getStackTop();
+        StackFrame frame = new StackFrame(function, thisArg, JSValue.NO_ARGS, 0, virtualMachine.getCurrentFrame(),
                 JSUndefined.INSTANCE, base);
-        frame.activate(vm, vm.getCurrentFrame(), base, base, context.isStrictMode());
+        frame.activate(virtualMachine, virtualMachine.getCurrentFrame(), base, base, context.isStrictMode());
         frame.sp = base;
-        vm.currentFrame = frame;
+        virtualMachine.currentFrame = frame;
         return frame;
     }
 
@@ -113,18 +113,18 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
 
         StackFrame frame = activate(emitter, 0, JSUndefined.INSTANCE);
         frame.push(new JSBigInt(7));
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 6;
+            virtualMachine.interruptCounter = 6;
             Opcode.PUSH_BIGINT_I32.getHandler().call(Opcode.PUSH_BIGINT_I32, frame);
             assertThat(frame.pc).isEqualTo(division);
             assertThat(frame.sp).isEqualTo(frame.frameStackBase + 2);
             assertThat(frame.peek(1)).isEqualTo(new JSBigInt(22));
             assertThat(frame.peek(0)).isEqualTo(new JSBigInt(0));
-            assertThat(vm.interruptCounter).isEqualTo(2);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(2);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -133,7 +133,7 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         JSBigInt key = new JSBigInt(42);
         context.getGlobalObject().set("key", key);
         context.getGlobalObject().set("first",
-                new JSNativeFunction(context, "first", 2, (cx, receiver, args) -> args[0]));
+                new JSNativeFunction(context, "first", 2, (context, receiver, args) -> args[0]));
         assertThat(context.eval("""
                 first(key, 1n)
                 """)).isSameAs(key);
@@ -164,7 +164,7 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
     public void testComputedStringReadAfterNullNativeGetter() {
         int[] calls = {0};
         context.getGlobalObject().set("hostGetter",
-                new JSNativeFunction(context, "hostGetter", 0, (cx, receiver, args) -> {
+                new JSNativeFunction(context, "hostGetter", 0, (context, receiver, args) -> {
                     calls[0]++;
                     return null;
                 }));
@@ -265,8 +265,8 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         emitter.emitOpcode(Opcode.PUSH_THIS);
         emitter.emitOpcode(Opcode.RETURN);
         JSString receiver = new JSString("receiver");
-        VirtualMachine vm = context.getVirtualMachine();
-        StackFrame caller = vm.getCurrentFrame();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        StackFrame caller = virtualMachine.getCurrentFrame();
         StackFrame frame = activate(emitter, 0, receiver);
         int base = frame.sp;
 
@@ -278,8 +278,8 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         Opcode.RETURN.getHandler().call(Opcode.RETURN, frame);
         assertThat(frame.opcodeRequestedReturn).isTrue();
         assertThat(frame.returnValue).isSameAs(receiver);
-        assertThat(vm.valueStack.getStackTop()).isEqualTo(base);
-        assertThat(vm.getCurrentFrame()).isSameAs(caller);
+        assertThat(virtualMachine.valueStack.getStackTop()).isEqualTo(base);
+        assertThat(virtualMachine.getCurrentFrame()).isSameAs(caller);
     }
 
     @Test
@@ -309,8 +309,8 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         JSFloat64Array source = context.createJSFloat64Array(1);
         source.setElement(0, 6);
         frame.locals[0] = JSNumber.of(256);
-        VirtualMachine vm = frame.virtualMachine;
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        int saved = virtualMachine.interruptCounter;
         try {
             for (int budget = 1; budget <= 2; budget++) {
                 frame.pc = 0;
@@ -319,9 +319,9 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
                 frame.push(JSNumber.of(0));
                 frame.push(source);
                 frame.push(JSNumber.of(0));
-                vm.interruptCounter = budget;
+                virtualMachine.interruptCounter = budget;
                 PropertyOpcodes.handleGetArrayEl(Opcode.GET_ARRAY_EL, frame);
-                assertThat(vm.interruptCounter).isEqualTo(1);
+                assertThat(virtualMachine.interruptCounter).isEqualTo(1);
                 if (budget == 1) {
                     assertThat(frame.pc).isEqualTo(1);
                     assertThat(frame.sp).isEqualTo(frame.frameStackBase + 3);
@@ -335,7 +335,7 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
                 }
             }
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 }

@@ -30,9 +30,10 @@ final class ForLoopCompiler {
     }
 
     /** Each iteration's binding is fresh. Only a closure can keep the previous one alive. */
-    private static void closeIterationBindings(CompilerContext context, ForEachStatement loop, Pattern pattern) {
+    private static void closeIterationBindings(CompilerContext compilerContext, ForEachStatement loop,
+            Pattern pattern) {
         if (loop.containsClosure()) {
-            PatternCompiler.emitCloseLocForPattern(context, pattern);
+            PatternCompiler.emitCloseLocForPattern(compilerContext, pattern);
         }
     }
 
@@ -41,10 +42,10 @@ final class ForLoopCompiler {
      * closure, or a direct eval that can create one, can keep an iteration's binding alive, so a loop that contains
      * neither has nothing to copy, as QuickJS emits {@code close_loc} only for a captured variable.
      */
-    private static void closeIterationBindings(CompilerContext context, ForStatement loop) {
-        if (loop.getInit() instanceof VariableDeclaration declaration && declaration.getKind() != VariableKind.VAR
-                && loop.containsClosure()) {
-            PatternCompiler.emitCloseLocForPattern(context, declaration);
+    private static void closeIterationBindings(CompilerContext compilerContext, ForStatement loop) {
+        if (loop.getInitializer() instanceof VariableDeclaration declaration
+                && declaration.getKind() != VariableKind.VAR && loop.containsClosure()) {
+            PatternCompiler.emitCloseLocForPattern(compilerContext, declaration);
         }
     }
 
@@ -88,7 +89,7 @@ final class ForLoopCompiler {
             closeIterationBindings(compilerContext, statement, pattern);
         }
         if (statement instanceof ForInStatement && declaration != null) {
-            compileForInInitializer(compilerContext, pattern, declaration.getDeclarations().get(0).getInit());
+            compileForInInitializer(compilerContext, pattern, declaration.getDeclarations().get(0).getInitializer());
         }
         if (!lexical) {
             startIteration(compilerContext, statement);
@@ -100,55 +101,57 @@ final class ForLoopCompiler {
         }
     }
 
-    static void compile(CompilerContext compilerContext, ForStatement forStmt) {
+    static void compile(CompilerContext compilerContext, ForStatement forStatement) {
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
-        boolean initCompiled = false;
-        if (forStmt.getInit() instanceof VariableDeclaration varDecl && varDecl.getKind() == VariableKind.VAR) {
-            VariableDeclarationCompiler.compile(compilerContext, varDecl);
-            initCompiled = true;
+        boolean initializerCompiled = false;
+        if (forStatement.getInitializer() instanceof VariableDeclaration variableDeclaration
+                && variableDeclaration.getKind() == VariableKind.VAR) {
+            VariableDeclarationCompiler.compile(compilerContext, variableDeclaration);
+            initializerCompiled = true;
         }
 
         compilerContext.scopeManager.enterScope();
 
-        boolean hasUsingInit = !initCompiled && forStmt.getInit() instanceof VariableDeclaration usingCheck
+        boolean hasUsingInitializer = !initializerCompiled
+                && forStatement.getInitializer() instanceof VariableDeclaration usingCheck
                 && usingCheck.getKind().isUsing();
 
-        int forUsingCatchJump = UsingScopeCompiler.beginUsingScope(compilerContext, hasUsingInit);
+        int forUsingCatchJump = UsingScopeCompiler.beginUsingScope(compilerContext, hasUsingInitializer);
 
-        if (!initCompiled && forStmt.getInit() != null) {
-            if (forStmt.getInit() instanceof VariableDeclaration varDecl) {
+        if (!initializerCompiled && forStatement.getInitializer() != null) {
+            if (forStatement.getInitializer() instanceof VariableDeclaration variableDeclaration) {
                 compilerContext.pushState();
-                if (compilerContext.inGlobalScope && varDecl.getKind() != VariableKind.VAR) {
+                if (compilerContext.inGlobalScope && variableDeclaration.getKind() != VariableKind.VAR) {
                     compilerContext.inGlobalScope = false;
                 }
-                VariableDeclarationCompiler.compile(compilerContext, varDecl);
+                VariableDeclarationCompiler.compile(compilerContext, variableDeclaration);
                 compilerContext.popState();
-            } else if (forStmt.getInit() instanceof ExpressionStatement exprStmt) {
-                compilerContext.emitter.emitSourcePosition(exprStmt.getLocation());
-                ExpressionCompiler.compileForEffect(compilerContext, exprStmt.getExpression());
+            } else if (forStatement.getInitializer() instanceof ExpressionStatement expressionStatement) {
+                compilerContext.emitter.emitSourcePosition(expressionStatement.getLocation());
+                ExpressionCompiler.compileForEffect(compilerContext, expressionStatement.getExpression());
             }
         }
 
-        closeIterationBindings(compilerContext, forStmt);
+        closeIterationBindings(compilerContext, forStatement);
 
         int loopStart = compilerContext.emitter.currentOffset();
         LoopContext loop = enterForLoop(compilerContext, loopStart);
 
         int jumpToEnd = -1;
-        if (forStmt.getTest() != null) {
-            jumpToEnd = ConditionalCompiler.compileJumpIfFalse(compilerContext, forStmt.getTest());
+        if (forStatement.getTest() != null) {
+            jumpToEnd = ConditionalCompiler.compileJumpIfFalse(compilerContext, forStatement.getTest());
         }
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
-        StatementCompiler.compileNestedStatement(compilerContext, forStmt.getBody());
+        StatementCompiler.compileNestedStatement(compilerContext, forStatement.getBody());
 
         // A continue ends the iteration here as well.
         int iterationEnd = compilerContext.emitter.currentOffset();
-        closeIterationBindings(compilerContext, forStmt);
+        closeIterationBindings(compilerContext, forStatement);
 
-        if (forStmt.getUpdate() != null) {
-            ExpressionCompiler.compileForEffect(compilerContext, forStmt.getUpdate());
+        if (forStatement.getUpdate() != null) {
+            ExpressionCompiler.compileForEffect(compilerContext, forStatement.getUpdate());
         }
 
         compilerContext.emitter.emitGoto(loopStart);
@@ -209,8 +212,8 @@ final class ForLoopCompiler {
         PatternCompiler.compileVarPatternAssignment(compilerContext, pattern);
     }
 
-    private static void compileForInLoop(CompilerContext compilerContext, ForEachStatement forInStmt, Pattern pattern,
-            boolean lexical) {
+    private static void compileForInLoop(CompilerContext compilerContext, ForEachStatement forInStatement,
+            Pattern pattern, boolean lexical) {
         BytecodeEmitter emitter = compilerContext.emitter;
         int loopStart = emitter.currentOffset();
         LoopContext loop = enterForLoop(compilerContext, loopStart);
@@ -221,7 +224,7 @@ final class ForLoopCompiler {
         int jumpToEnd = emitter.emitJump(Opcode.IF_TRUE);
         StatementCompiler.emitEvalReturnUndefinedIfNeeded(compilerContext);
 
-        int iterationEnd = compileBody(compilerContext, forInStmt, pattern, lexical);
+        int iterationEnd = compileBody(compilerContext, forInStatement, pattern, lexical);
 
         emitter.emitGoto(loopStart);
 
@@ -237,11 +240,12 @@ final class ForLoopCompiler {
         compilerContext.scopeManager.exitScope();
     }
 
-    private static void compileForOfLoop(CompilerContext compilerContext, ForOfStatement forOfStmt,
-            VariableDeclaration varDecl, Pattern pattern, boolean lexical) {
+    private static void compileForOfLoop(CompilerContext compilerContext, ForOfStatement forOfStatement,
+            VariableDeclaration variableDeclaration, Pattern pattern, boolean lexical) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        boolean isUsingForOf = varDecl != null && varDecl.getKind().isUsing();
-        boolean isAwaitUsingForOf = varDecl != null && varDecl.getKind() == VariableKind.AWAIT_USING;
+        boolean isUsingForOf = variableDeclaration != null && variableDeclaration.getKind().isUsing();
+        boolean isAwaitUsingForOf = variableDeclaration != null
+                && variableDeclaration.getKind() == VariableKind.AWAIT_USING;
         // Declare a local for the per-iteration dispose capability if needed
         int forOfUsingStackLocal = -1;
         if (isUsingForOf) {
@@ -252,7 +256,7 @@ final class ForLoopCompiler {
         // A for-await loop keeps its iterator in a local too, for the awaited return() of a break or a return.
         // Stack: iter next marker -> iter next marker iter next marker -> iter next marker iter -> iter next marker
         int asyncIteratorLocal = -1;
-        if (forOfStmt.isAsync()) {
+        if (forOfStatement.isAsync()) {
             asyncIteratorLocal = compilerContext.declareTemporary("#for_await_iterator_");
             emitter.emitOpcode(Opcode.DUP3);
             emitter.emitDrops(2);
@@ -271,7 +275,7 @@ final class ForLoopCompiler {
         if (pattern instanceof ArrayPattern) {
             emitter.emitCallSite(ELEMENT);
         }
-        if (forOfStmt.isAsync()) {
+        if (forOfStatement.isAsync()) {
             emitter.emitOpcode(Opcode.FOR_AWAIT_OF_NEXT);
             // An error from awaiting next(), or reading its result, does not close the iterator.
             // Catch it above the iterator marker, discard that record, and rethrow. Body errors
@@ -322,7 +326,7 @@ final class ForLoopCompiler {
         }
 
         // A continue ends the iteration there, so its resource is disposed as at the end of the body.
-        int iterationEnd = compileBody(compilerContext, forOfStmt, pattern, lexical);
+        int iterationEnd = compileBody(compilerContext, forOfStatement, pattern, lexical);
         if (isUsingForOf) {
             emitter.emitOpcode(Opcode.UNDEFINED);
             emitter.emitOpcode(Opcode.NIP_CATCH);
@@ -365,9 +369,9 @@ final class ForLoopCompiler {
         compilerContext.scopeManager.exitScope();
     }
 
-    private static LoopContext enterForLoop(CompilerContext context, int startOffset) {
-        int depth = context.scopeManager.getScopeDepth();
-        return context.loopManager.enterLoop(startOffset, depth - 1, depth);
+    private static LoopContext enterForLoop(CompilerContext compilerContext, int startOffset) {
+        int depth = compilerContext.scopeManager.getScopeDepth();
+        return compilerContext.loopManager.enterLoop(startOffset, depth - 1, depth);
     }
 
     private static void startIteration(CompilerContext compilerContext, ForEachStatement statement) {

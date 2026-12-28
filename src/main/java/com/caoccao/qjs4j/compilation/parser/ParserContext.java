@@ -69,7 +69,7 @@ final class ParserContext {
      */
     boolean inClassInitializer;
     /** Whether the code being read is directly in a static block, where {@code await} is reserved. */
-    boolean inClassStaticInit;
+    boolean inClassStaticInitializer;
     boolean inDerivedConstructor;
     boolean inFunctionBody;
     final boolean inheritedStrictMode;
@@ -237,12 +237,12 @@ final class ParserContext {
      */
     ArrowContext enterArrowFunction(boolean asyncFunction) {
         ArrowContext enclosing = new ArrowContext(generatorFunctionNesting, asyncFunctionNesting, inFunctionBody,
-                inClassStaticInit, awaitIsIdentifier);
+                inClassStaticInitializer, awaitIsIdentifier);
         functionNesting++;
         generatorFunctionNesting = 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
         inFunctionBody = true;
-        inClassStaticInit = false;
+        inClassStaticInitializer = false;
         return enclosing;
     }
 
@@ -254,20 +254,20 @@ final class ParserContext {
     void enterClassInitializer(boolean staticBlock) {
         enterFunctionContext(false, false);
         inClassInitializer = true;
-        inClassStaticInit = staticBlock;
+        inClassStaticInitializer = staticBlock;
         superPropertyAllowed = true;
     }
 
     void enterFunctionContext(boolean asyncFunction, boolean generatorFunction) {
         enclosingFunctions.push(new FunctionContext(generatorFunctionNesting, asyncFunctionNesting, newTargetNesting,
-                inClassInitializer, inClassStaticInit, needsArguments, inOperatorAllowed, awaitIsIdentifier,
+                inClassInitializer, inClassStaticInitializer, needsArguments, inOperatorAllowed, awaitIsIdentifier,
                 superPropertyAllowed, inDerivedConstructor));
         functionNesting++;
         generatorFunctionNesting = generatorFunction ? 1 : 0;
         asyncFunctionNesting = asyncFunction ? 1 : 0;
         newTargetNesting = 1;
         inClassInitializer = false;
-        inClassStaticInit = false;
+        inClassStaticInitializer = false;
         needsArguments = false;
         inOperatorAllowed = true;
         awaitIsIdentifier = false;
@@ -291,7 +291,7 @@ final class ParserContext {
         generatorFunctionNesting = enclosing.generatorFunctionNesting();
         asyncFunctionNesting = enclosing.asyncFunctionNesting();
         inFunctionBody = enclosing.inFunctionBody();
-        inClassStaticInit = enclosing.inClassStaticInit();
+        inClassStaticInitializer = enclosing.inClassStaticInitializer();
         awaitIsIdentifier = enclosing.awaitIsIdentifier();
         functionNesting--;
     }
@@ -302,7 +302,7 @@ final class ParserContext {
         asyncFunctionNesting = saved.asyncFunctionNesting();
         newTargetNesting = saved.newTargetNesting();
         inClassInitializer = saved.inClassInitializer();
-        inClassStaticInit = saved.inClassStaticInit();
+        inClassStaticInitializer = saved.inClassStaticInitializer();
         needsArguments = saved.needsArguments();
         inOperatorAllowed = saved.inOperatorAllowed();
         awaitIsIdentifier = saved.awaitIsIdentifier();
@@ -333,7 +333,7 @@ final class ParserContext {
     boolean isAwaitIdentifierAllowed() {
         if (moduleMode) {
             return false;
-        } else if (inClassStaticInit) {
+        } else if (inClassStaticInitializer) {
             return false;
         } else {
             return asyncFunctionNesting == 0;
@@ -360,17 +360,17 @@ final class ParserContext {
         return isStrictReservedIdentifierName(name);
     }
 
-    boolean isValidForInOfTarget(Expression expr) {
-        if (expr instanceof Identifier) {
-            return isIdentifierReference(expr);
+    boolean isValidForInOfTarget(Expression expression) {
+        if (expression instanceof Identifier) {
+            return isIdentifierReference(expression);
         }
-        if (expr instanceof MemberExpression) {
+        if (expression instanceof MemberExpression) {
             return true;
         }
-        if (expr instanceof ArrayExpression || expr instanceof ObjectExpression) {
+        if (expression instanceof ArrayExpression || expression instanceof ObjectExpression) {
             return true;
         }
-        return !strictMode && expr instanceof CallExpression;
+        return !strictMode && expression instanceof CallExpression;
     }
 
     boolean isYieldIdentifierAllowed() {
@@ -523,7 +523,7 @@ final class ParserContext {
     }
 
     void validateBindingIdentifier(String name, boolean isAsyncContext) {
-        if (inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
+        if (inClassStaticInitializer && JSKeyword.AWAIT.equals(name)) {
             throw new JSSyntaxErrorException("Unexpected reserved word");
         }
         if (isAsyncContext && JSKeyword.AWAIT.equals(name)) {
@@ -611,12 +611,13 @@ final class ParserContext {
 
     /** What the parser knows of the code around an arrow function. */
     record ArrowContext(int generatorFunctionNesting, int asyncFunctionNesting, boolean inFunctionBody,
-            boolean inClassStaticInit, boolean awaitIsIdentifier) {
+            boolean inClassStaticInitializer, boolean awaitIsIdentifier) {
     }
 
     /** What the parser knows of the function that contains the current one. */
     private record FunctionContext(int generatorFunctionNesting, int asyncFunctionNesting, int newTargetNesting,
-            boolean inClassInitializer, boolean inClassStaticInit, boolean needsArguments, boolean inOperatorAllowed,
-            boolean awaitIsIdentifier, boolean superPropertyAllowed, boolean inDerivedConstructor) {
+            boolean inClassInitializer, boolean inClassStaticInitializer, boolean needsArguments,
+            boolean inOperatorAllowed, boolean awaitIsIdentifier, boolean superPropertyAllowed,
+            boolean inDerivedConstructor) {
     }
 }

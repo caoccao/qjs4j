@@ -54,6 +54,8 @@ public abstract sealed class NumericLoop {
     final int[] inputs;
     final Binary[] operations;
     private final int prefixLength;
+    /** What takes the loop to generated code, or null. */
+    LoopPromotion promotion;
     final Result result;
     final int stackSpace;
 
@@ -129,6 +131,14 @@ public abstract sealed class NumericLoop {
      * interpreter resumes at the loop header with the published locals.
      */
     public final int execute(StackFrame frame, int sp) {
+        LoopPromotion promotion = this.promotion;
+        return promotion == null ? executeNumbers(frame, sp) : promotion.execute(this, frame, sp);
+    }
+
+    abstract int executeBatch(StackFrame frame, int sp);
+
+    /** Execute a batch with this plan, or with the alternate one. */
+    final int executeNumbers(StackFrame frame, int sp) {
         if (frame.stack().length - sp < stackSpace
                 || frame.virtualMachine.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
             return 0;
@@ -139,7 +149,10 @@ public abstract sealed class NumericLoop {
         return count < 0 && alternate != null ? alternate.execute(frame, sp) : count;
     }
 
-    abstract int executeBatch(StackFrame frame, int sp);
+    /** The register plan that has taken over the loop, or null as long as this plan runs all of it. */
+    public final ValueLoop getPromoted() {
+        return promotion == null ? null : promotion.values;
+    }
 
     /** A negative operand names a capture. Resolve it in this closure, never in the shared template. */
     public static JSValue receiver(StackFrame frame, int source) {
@@ -165,8 +178,10 @@ public abstract sealed class NumericLoop {
             if (operations.length != 1) {
                 return null;
             }
-            Binary op = operations[0];
-            return op.output == result.register && op.left == accumulator && op.right == input ? op : null;
+            Binary operation = operations[0];
+            return operation.output == result.register && operation.left == accumulator && operation.right == input
+                    ? operation
+                    : null;
         }
 
         double apply(double x, double y) {
@@ -450,7 +465,7 @@ public abstract sealed class NumericLoop {
                 }
                 registers[input] = number.value();
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
             int count = 0;
             while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
@@ -459,7 +474,7 @@ public abstract sealed class NumericLoop {
                 if (!(key instanceof JSString || key instanceof JSSymbol)) {
                     return -1;
                 }
-                if (object.hasComputedProperty(vm.context, key) == membership.present) {
+                if (object.hasComputedProperty(virtualMachine.context, key) == membership.present) {
                     registers[destination] = evaluateResult(registers, read.position);
                 }
                 registers[counter] += increment;
@@ -468,7 +483,7 @@ public abstract sealed class NumericLoop {
             if (count != 0) {
                 frame.locals[destination] = JSNumber.of(registers[destination]);
                 frame.locals[counter] = JSNumber.of(registers[counter]);
-                vm.interruptCounter -= count * handlerCost;
+                virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
         }
@@ -636,7 +651,7 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             JSValue target = receiver(frame, call.source);
             JSValue thisArg = JSUndefined.INSTANCE;
             if (call.atom >= 0) {
@@ -645,7 +660,7 @@ public abstract sealed class NumericLoop {
                     return -1;
                 }
                 thisArg = target;
-                target = field.get(vm.context, target);
+                target = field.get(virtualMachine.context, target);
             }
             if (!(target instanceof JSBytecodeFunction function)) {
                 return -1;
@@ -656,7 +671,7 @@ public abstract sealed class NumericLoop {
             }
             int count = loop.execute(frame, sp);
             if (count > 0) {
-                vm.lastConstructorThisArg = function.getCallReceiver(vm.context, thisArg);
+                virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, thisArg);
             }
             return count;
         }
@@ -672,16 +687,16 @@ public abstract sealed class NumericLoop {
             Binary[] body = new Binary[operations.length + callee.operations().length];
             System.arraycopy(operations, 0, body, 0, call.position);
             int next = call.position;
-            for (Binary op : callee.operations()) {
-                body[next++] = new Binary(op.opcode, slot(callee, op.left), slot(callee, op.right),
-                        initial.length + op.output);
+            for (Binary operation : callee.operations()) {
+                body[next++] = new Binary(operation.opcode, slot(callee, operation.left), slot(callee, operation.right),
+                        initial.length + operation.output);
             }
             // The result may be a parameter, even when the callee has no arithmetic of its own.
             int value = slot(callee, callee.left());
             for (int i = call.position; i < operations.length; i++) {
-                Binary op = operations[i];
-                body[next++] = new Binary(op.opcode, op.left == call.output ? value : op.left,
-                        op.right == call.output ? value : op.right, op.output);
+                Binary operation = operations[i];
+                body[next++] = new Binary(operation.opcode, operation.left == call.output ? value : operation.left,
+                        operation.right == call.output ? value : operation.right, operation.output);
             }
             Result output = result.register == call.output ? new Result(value, result.truncate) : result;
             // The callee reuses the call operands, leaving earlier caller temporaries below its stack base.
@@ -691,16 +706,17 @@ public abstract sealed class NumericLoop {
         }
 
         final Counted link(StackFrame frame, JSBytecodeFunction function) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             // Avoid touching another realm's caches. canCall checks callability once we know the parameter count.
             JSContext home = function.getHomeContext();
-            if (home != null && home != vm.context) {
+            if (home != null && home != virtualMachine.context) {
                 return null;
             }
             NumericCallback.Plan callee = function.getTemplate().caches.getNumericCallback();
             if (callee == null || callee.comparison() >= 0 || callee.parameters() == 2 && call.second < 0
-                    || !NumericCallback.canCall(vm.context, function, callee.parameters())
-                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth() || vm.context.hasPendingException()) {
+                    || !NumericCallback.canCall(virtualMachine.context, function, callee.parameters())
+                    || frame.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()
+                    || virtualMachine.context.hasPendingException()) {
                 return null;
             }
             Link current = link;
@@ -754,13 +770,14 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             JSPropertyCache methods = frame.caches.findFieldReadCache(method.atom);
             if (methods == null || !(receiver(frame, method.source) instanceof JSObject object)
-                    || object.getClass() != JSObject.class || vm.pendingException != null
-                    || vm.context.hasPendingException() || frame.getFrameDepth() >= vm.context.getMaxCallDepth()
-                    || !(methods.get(vm.context, object) instanceof JSBytecodeFunction function) || function.isArrow()
-                    || !NumericCallback.canCall(vm.context, function, 1)) {
+                    || object.getClass() != JSObject.class || virtualMachine.pendingException != null
+                    || virtualMachine.context.hasPendingException()
+                    || frame.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()
+                    || !(methods.get(virtualMachine.context, object) instanceof JSBytecodeFunction function)
+                    || function.isArrow() || !NumericCallback.canCall(virtualMachine.context, function, 1)) {
                 return -1;
             }
             FunctionCaches caches = function.getTemplate().caches;
@@ -773,13 +790,13 @@ public abstract sealed class NumericLoop {
                 return 0;
             }
             int cost = handlerCost + update.charge;
-            if (vm.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            if (virtualMachine.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
                 return 0;
             }
             JSPropertyCache read = caches.findFieldReadCache(update.atom);
             JSPropertyCache write = caches.findFieldWriteCache(update.atom);
             if (read == null || write == null || !object.hasOwnProperty(caches.getPropertyKey(update.atom))
-                    || !(read.get(vm.context, object) instanceof JSNumber current)) {
+                    || !(read.get(virtualMachine.context, object) instanceof JSNumber current)) {
                 return -1;
             }
             double[] registers = initial.clone();
@@ -811,8 +828,8 @@ public abstract sealed class NumericLoop {
                     return -1;
                 }
                 frame.locals[destination] = JSNumber.of(registers[destination]);
-                vm.lastConstructorThisArg = object;
-                vm.interruptCounter -= count * cost;
+                virtualMachine.lastConstructorThisArg = object;
+                virtualMachine.interruptCounter -= count * cost;
             }
             return count;
         }
@@ -837,11 +854,12 @@ public abstract sealed class NumericLoop {
         }
 
         private int consumeGenerator(StackFrame frame, int sp, JSStackValue[] stack) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             if (sp < frame.frameStackBase + 3 || stack[sp - 1] != JSCatchOffset.ITERATOR_CLOSE_MARKER
-                    || !(stack[sp - 3] instanceof JSGenerator generator) || generator.getContext() != vm.context
-                    || !(stack[sp - 2] instanceof JSValue next) || !vm.context.isGeneratorNextIntrinsic(next)
-                    || vm.pendingException != null || vm.context.hasPendingException()) {
+                    || !(stack[sp - 3] instanceof JSGenerator generator)
+                    || generator.getContext() != virtualMachine.context || !(stack[sp - 2] instanceof JSValue next)
+                    || !virtualMachine.context.isGeneratorNextIntrinsic(next) || virtualMachine.pendingException != null
+                    || virtualMachine.context.hasPendingException()) {
                 return -1;
             }
             YieldLoop loop = generator.prepareYieldLoop();
@@ -927,10 +945,10 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             JSPropertyCache field = frame.caches.findFieldReadCache(forward.atom);
             if (field == null || !(receiver(frame, call.source) instanceof JSBytecodeFunction target)
-                    || !vm.context.isFunctionCallIntrinsic(field.get(vm.context, target))) {
+                    || !virtualMachine.context.isFunctionCallIntrinsic(field.get(virtualMachine.context, target))) {
                 return -1;
             }
             JSValue thisArg = forward.resolveThis(frame);
@@ -943,7 +961,7 @@ public abstract sealed class NumericLoop {
             }
             // The linked body includes the target's operand stack and activation charge.
             if (frame.stack().length - sp < loop.stackSpace
-                    || vm.interruptCounter <= loop.handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                    || virtualMachine.interruptCounter <= loop.handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
                 return 0;
             }
             double[] registers = loop.initial.clone();
@@ -958,26 +976,26 @@ public abstract sealed class NumericLoop {
 
         private int run(StackFrame frame, JSBytecodeFunction target, JSValue thisArg, Counted loop,
                 double[] registers) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             int count = 0;
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
                         && Interpreter.compare(loop.comparison, registers[loop.counter], registers[loop.limit])) {
-                    vm.checkExecutionInterrupt();
+                    virtualMachine.checkExecutionInterrupt();
                     registers[destination] = loop.evaluateResult(registers, 0);
                     registers[loop.counter] += loop.increment;
                     count++;
                 }
             } catch (JSTerminationException e) {
                 // The handler was entered, but the target did not run for this iteration.
-                vm.interruptCounter -= forward.callCost;
+                virtualMachine.interruptCounter -= forward.callCost;
                 throw e;
             } finally {
                 if (count != 0) {
                     frame.locals[destination] = JSNumber.of(registers[destination]);
                     frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
-                    vm.lastConstructorThisArg = target.getCallReceiver(vm.context, thisArg);
-                    vm.interruptCounter -= count * loop.handlerCost;
+                    virtualMachine.lastConstructorThisArg = target.getCallReceiver(virtualMachine.context, thisArg);
+                    virtualMachine.interruptCounter -= count * loop.handlerCost;
                 }
             }
             return count;
@@ -994,18 +1012,20 @@ public abstract sealed class NumericLoop {
             JSValue function;
             JSObject source;
             if (proxy) {
-                if (!(receiver instanceof JSProxy p) || p.isRevoked() || p.getContext() != context
-                        || !(p.getTarget() instanceof JSObject target)) {
+                if (!(receiver instanceof JSProxy proxyReceiver) || proxyReceiver.isRevoked()
+                        || proxyReceiver.getContext() != context
+                        || !(proxyReceiver.getTarget() instanceof JSObject target)) {
                     return null;
                 }
-                function = callee.value(p.getHandler());
+                function = callee.value(proxyReceiver.getHandler());
                 source = target;
             } else {
                 function = callee.getter(receiver);
                 source = receiver;
             }
-            if (!(function instanceof JSBytecodeFunction f) || f.getTemplate() != template || f.isArrow()
-                    || !NumericCallback.canCall(context, f, proxy ? 2 : 0)) {
+            if (!(function instanceof JSBytecodeFunction bytecodeFunction) || bytecodeFunction.getTemplate() != template
+                    || bytecodeFunction.isArrow()
+                    || !NumericCallback.canCall(context, bytecodeFunction, proxy ? 2 : 0)) {
                 return null;
             }
             // A forwarding trap returns the actual own data value. Nothing can mutate the target between the
@@ -1092,10 +1112,10 @@ public abstract sealed class NumericLoop {
                 profileSamples++;
                 return 0;
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             JSArray array = read.array(frame);
-            if (array == null || vm.pendingException != null || vm.context.hasPendingException()
-                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth()) {
+            if (array == null || virtualMachine.pendingException != null || virtualMachine.context.hasPendingException()
+                    || frame.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()) {
                 return -1;
             }
             double[] registers = initial.clone();
@@ -1111,18 +1131,19 @@ public abstract sealed class NumericLoop {
             if (!(evaluateElement(registers, read, array) instanceof JSObject object)) {
                 return -1;
             }
-            ForwardedRead link = ForwardedRead.link(vm.context, object, frame.caches.getPropertyKey(read.atom));
+            ForwardedRead link = ForwardedRead.link(virtualMachine.context, object,
+                    frame.caches.getPropertyKey(read.atom));
             if (link == null) {
                 return -1;
             }
             int cost = handlerCost + link.charge;
             if (frame.stack().length - sp < stackSpace + (link.proxy ? 2 : 1)
-                    || vm.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+                    || virtualMachine.interruptCounter <= cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
                 return 0;
             }
             int count = 0;
             while (true) {
-                JSNumber value = link.load(vm.context, object);
+                JSNumber value = link.load(virtualMachine.context, object);
                 if (value == null) {
                     return -1;
                 }
@@ -1141,9 +1162,9 @@ public abstract sealed class NumericLoop {
             }
             frame.locals[destination] = JSNumber.of(registers[destination]);
             frame.locals[loop.counter] = JSNumber.of(registers[loop.counter]);
-            cache.recordGetMisses(vm.context, count);
-            vm.lastConstructorThisArg = link.proxy ? ((JSProxy) object).getHandler() : object;
-            vm.interruptCounter -= count * cost;
+            cache.recordGetMisses(virtualMachine.context, count);
+            virtualMachine.lastConstructorThisArg = link.proxy ? ((JSProxy) object).getHandler() : object;
+            virtualMachine.interruptCounter -= count * cost;
             return count;
         }
     }
@@ -1237,8 +1258,8 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
-            if (vm.pendingException != null || vm.context.hasPendingException()) {
+            VirtualMachine virtualMachine = frame.virtualMachine;
+            if (virtualMachine.pendingException != null || virtualMachine.context.hasPendingException()) {
                 return -1;
             }
             JSObject target = store == null ? null : elements(frame, store.source);
@@ -1280,7 +1301,7 @@ public abstract sealed class NumericLoop {
                     frame.locals[destination] = JSNumber.of(registers[destination]);
                 }
                 frame.locals[loop.counter()] = JSNumber.of(counter);
-                vm.interruptCounter -= count * handlerCost;
+                virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
         }
@@ -1434,10 +1455,10 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             JSArray array = read.array(frame);
-            if (array == null || vm.pendingException != null || vm.context.hasPendingException()
-                    || frame.getFrameDepth() >= vm.context.getMaxCallDepth()) {
+            if (array == null || virtualMachine.pendingException != null || virtualMachine.context.hasPendingException()
+                    || frame.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()) {
                 return -1;
             }
             double[] registers = initial.clone();
@@ -1458,12 +1479,12 @@ public abstract sealed class NumericLoop {
             if (callee == null) {
                 return -1;
             }
-            if (vm.interruptCounter <= callee.cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            if (virtualMachine.interruptCounter <= callee.cost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
                 return 0;
             }
             int count = 0;
             while (true) {
-                JSNumber number = callee.invoke(vm.context, object);
+                JSNumber number = callee.invoke(virtualMachine.context, object);
                 if (number == null) {
                     return -1;
                 }
@@ -1482,8 +1503,8 @@ public abstract sealed class NumericLoop {
             }
             frame.locals[destination] = JSNumber.of(registers[destination]);
             frame.locals[counter] = JSNumber.of(registers[counter]);
-            vm.lastConstructorThisArg = object;
-            vm.interruptCounter -= count * callee.cost;
+            virtualMachine.lastConstructorThisArg = object;
+            virtualMachine.interruptCounter -= count * callee.cost;
             return count;
         }
 
@@ -1543,55 +1564,55 @@ public abstract sealed class NumericLoop {
                     }
                     value = left.get(context, object);
                 }
-                if (!(value instanceof JSNumber x)) {
+                if (!(value instanceof JSNumber leftNumber)) {
                     return null;
                 }
                 if (right == null) {
-                    return x;
+                    return leftNumber;
                 }
-                return right.get(context, object) instanceof JSNumber y
-                        ? Interpreter.binaryNumber(operator, x.value(), y.value())
+                return right.get(context, object) instanceof JSNumber rightNumber
+                        ? Interpreter.binaryNumber(operator, leftNumber.value(), rightNumber.value())
                         : null;
             }
         }
     }
 
     /** A decoded binary test. Only the returned test may retain this activation's operand or realm. */
-    record IndexedPredicate(Opcode op, int pc, int source, JSNumber literal) {
+    record IndexedPredicate(Opcode opcode, int pc, int source, JSNumber literal) {
         Test bind(StackFrame frame) {
             JSValue right = literal != null ? literal : receiver(frame, source);
             if (right == null || right == VirtualMachine.UNINITIALIZED_MARKER) {
                 return null;
             }
-            VirtualMachine vm = frame.virtualMachine;
-            return switch (op) {
+            VirtualMachine virtualMachine = frame.virtualMachine;
+            return switch (opcode) {
                 case INSTANCEOF -> {
-                    if (!(right instanceof JSFunction constructor) || vm.pendingException != null
-                            || vm.context.hasPendingException()) {
+                    if (!(right instanceof JSFunction constructor) || virtualMachine.pendingException != null
+                            || virtualMachine.context.hasPendingException()) {
                         yield null;
                     }
-                    InstanceOfCache cache = frame.caches.getInstanceOfCache(pc, vm.context);
+                    InstanceOfCache cache = frame.caches.getInstanceOfCache(pc, virtualMachine.context);
                     yield value -> {
-                        JSBoolean result = cache.test(vm.context, constructor, value);
+                        JSBoolean result = cache.test(virtualMachine.context, constructor, value);
                         if (result != null) {
                             // Intrinsic @@hasInstance checks for interruption on every call.
-                            vm.checkExecutionInterrupt();
+                            virtualMachine.checkExecutionInterrupt();
                         }
                         return result;
                     };
                 }
                 case STRICT_EQ, STRICT_NEQ ->
-                    value -> JSBoolean.valueOf(Interpreter.strictEquals(value, right) == (op == Opcode.STRICT_EQ));
+                    value -> JSBoolean.valueOf(Interpreter.strictEquals(value, right) == (opcode == Opcode.STRICT_EQ));
                 case LT, LTE, GT, GTE -> {
                     if (!(right instanceof JSNumber bound)) {
                         yield null;
                     }
-                    int comparison = op.getCode();
+                    int comparison = opcode.getCode();
                     yield value -> value instanceof JSNumber number
                             ? JSBoolean.valueOf(Interpreter.compare(comparison, number.value(), bound.value()))
                             : null;
                 }
-                default -> throw new AssertionError(op);
+                default -> throw new AssertionError(opcode);
             };
         }
 
@@ -1734,8 +1755,22 @@ public abstract sealed class NumericLoop {
             this.pairs = pairs;
         }
 
+        @Override
+        GeneralValueLoop decodeValues(StackFrame frame, int sp, ValueLoop.Doubts doubts) {
+            return decode(frame, sp, header, end, doubts, pairs);
+        }
+
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (!appliesTo(frame, sp, pairs)) {
+                return -1;
+            }
+            int count = super.executeBatch(frame, sp);
+            return values == null ? -1 : count;
+        }
+
         /** Whether the loop steps an iterator whose values the plan can read without calling anything. */
-        private boolean appliesTo(StackFrame frame, int sp) {
+        static boolean appliesTo(StackFrame frame, int sp, boolean pairs) {
             JSStackValue[] stack = frame.stack();
             return sp >= frame.frameStackBase + RECORD_SIZE && stack[sp - 1] == JSCatchOffset.ITERATOR_CLOSE_MARKER
                     && stack[sp - 3] instanceof JSIterator iterator && stack[sp - 2] instanceof JSValue next
@@ -1743,19 +1778,15 @@ public abstract sealed class NumericLoop {
                     && frame.virtualMachine.context.isIteratorNextIntrinsicFor(next, iterator);
         }
 
-        @Override
-        GeneralValueLoop decodeValues(StackFrame frame, int sp, ValueLoop.Doubts doubts) {
+        private static GeneralValueLoop decode(StackFrame frame, int sp, int header, int end, ValueLoop.Doubts doubts,
+                boolean pairs) {
             JSIterator iterator = (JSIterator) frame.stack()[sp - RECORD_SIZE];
             return ValueLoopDecoder.decodeIteration(frame, header, end, doubts, pairs, iterator.peek(1));
         }
 
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (!appliesTo(frame, sp)) {
-                return -1;
-            }
-            int count = super.executeBatch(frame, sp);
-            return values == null ? -1 : count;
+        /** Decode a loop over single values, whose iterator is on top of the stack. */
+        static GeneralValueLoop decodeSingle(StackFrame frame, int sp, int header, int end, ValueLoop.Doubts doubts) {
+            return decode(frame, sp, header, end, doubts, false);
         }
 
         public static NumericLoop of(Bytecode code, int header, int jump) {
@@ -1798,11 +1829,11 @@ public abstract sealed class NumericLoop {
                             : null;
         }
 
-        private void checkEntry(VirtualMachine vm) {
+        private void checkEntry(VirtualMachine virtualMachine) {
             try {
-                vm.checkExecutionInterrupt();
+                virtualMachine.checkExecutionInterrupt();
             } catch (JSTerminationException e) {
-                vm.interruptCounter -= callCost;
+                virtualMachine.interruptCounter -= callCost;
                 throw e;
             }
         }
@@ -1859,9 +1890,9 @@ public abstract sealed class NumericLoop {
             return JSNumber.of(registers[call.input]);
         }
 
-        void checkInverse(VirtualMachine vm, JSValue target, JSNativeCallback.Write writer, double value) {
+        void checkInverse(VirtualMachine virtualMachine, JSValue target, JSNativeCallback.Write writer, double value) {
             try {
-                read.checkEntry(vm);
+                read.checkEntry(virtualMachine);
             } catch (JSTerminationException e) {
                 // A stop between cancelling calls must observe the completed first effect.
                 JSNumber argument = JSNumber.of(value);
@@ -1925,7 +1956,7 @@ public abstract sealed class NumericLoop {
             if (registers == null) {
                 return -1;
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
             int count = 0;
             try {
@@ -1938,8 +1969,8 @@ public abstract sealed class NumericLoop {
                     if (Double.isNaN(value)) {
                         return count == 0 ? -1 : count;
                     }
-                    write.checkEntry(vm);
-                    checkInverse(vm, target, writer, value);
+                    write.checkEntry(virtualMachine);
+                    checkInverse(virtualMachine, target, writer, value);
                     registers[read.output] = value;
                     registers[destination] = write.position == operations.length
                             ? result.value(registers)
@@ -1962,7 +1993,7 @@ public abstract sealed class NumericLoop {
             if (registers == null) {
                 return -1;
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
             int count = 0;
             try {
@@ -1973,9 +2004,9 @@ public abstract sealed class NumericLoop {
                     JSNumber key = argument(registers, write.position, read);
                     if (conditional) {
                         // A predicate always succeeds and can observe the committed write.
-                        write.checkEntry(vm);
+                        write.checkEntry(virtualMachine);
                         writer.store().put(null, target, index, value);
-                        read.checkEntry(vm);
+                        read.checkEntry(virtualMachine);
                         if (reader.get().apply(target, key) == JSBoolean.valueOf(present)) {
                             registers[destination] = evaluateResult(registers, read.position);
                         }
@@ -1987,9 +2018,9 @@ public abstract sealed class NumericLoop {
                         if (!(found instanceof JSNumber number)) {
                             return count == 0 ? -1 : count;
                         }
-                        write.checkEntry(vm);
+                        write.checkEntry(virtualMachine);
                         writer.store().put(null, target, index, value);
-                        read.checkEntry(vm);
+                        read.checkEntry(virtualMachine);
                         registers[read.output] = number.value();
                         registers[destination] = evaluateResult(registers, read.position);
                     }
@@ -2007,7 +2038,7 @@ public abstract sealed class NumericLoop {
             if (registers == null) {
                 return -1;
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
             int count = 0;
             try {
@@ -2018,7 +2049,7 @@ public abstract sealed class NumericLoop {
                     if (key == null || key instanceof JSBigInt) {
                         return count == 0 ? -1 : count;
                     }
-                    read.checkEntry(vm);
+                    read.checkEntry(virtualMachine);
                     JSValue found = reader.get().apply(target, key);
                     if (conditional) {
                         if (found == JSBoolean.valueOf(present)) {
@@ -2044,7 +2075,7 @@ public abstract sealed class NumericLoop {
             if (registers == null) {
                 return -1;
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
             int count = 0;
             try {
@@ -2065,7 +2096,7 @@ public abstract sealed class NumericLoop {
                         evaluate(registers, start, write.position);
                     }
                     JSNumber first = JSNumber.of(registers[write.input]);
-                    write.checkEntry(vm);
+                    write.checkEntry(virtualMachine);
                     if (writer.store().put(null, target, first,
                             write.second < 0 ? first : JSNumber.of(registers[write.second])) == null) {
                         return count == 0 ? -1 : count;
@@ -2161,7 +2192,7 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             // A user-defined method can miss on every retry. Check the first target before allocating any buffers.
             DoubleUnaryOperator first = calls[0].resolve(frame);
             if (first == null) {
@@ -2203,7 +2234,7 @@ public abstract sealed class NumericLoop {
                         // Consecutive calls with one consumer can pass the result in a JVM local.
                         double value = registers[calls[0].input];
                         for (index = 0; index < targets.length; index++) {
-                            vm.checkExecutionInterrupt();
+                            virtualMachine.checkExecutionInterrupt();
                             value = targets[index].applyAsDouble(value);
                         }
                         registers[calls[calls.length - 1].output] = value;
@@ -2214,7 +2245,7 @@ public abstract sealed class NumericLoop {
                                 evaluate(registers, position, call.position);
                                 position = call.position;
                             }
-                            vm.checkExecutionInterrupt();
+                            virtualMachine.checkExecutionInterrupt();
                             registers[call.output] = targets[index].applyAsDouble(registers[call.input]);
                         }
                     }
@@ -2227,13 +2258,13 @@ public abstract sealed class NumericLoop {
                 }
             } catch (JSTerminationException e) {
                 // Charge through the interrupted call, leaving this iteration's store uncommitted.
-                vm.interruptCounter -= calls[index].callCost;
+                virtualMachine.interruptCounter -= calls[index].callCost;
                 throw e;
             } finally {
                 if (count != 0) {
                     frame.locals[destination] = JSNumber.of(registers[destination]);
                     frame.locals[counter] = JSNumber.of(registers[counter]);
-                    vm.interruptCounter -= count * handlerCost;
+                    virtualMachine.interruptCounter -= count * handlerCost;
                 }
             }
             return count;
@@ -2249,7 +2280,7 @@ public abstract sealed class NumericLoop {
                 }
                 registers[input] = number.value();
             }
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             int count = 0;
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
@@ -2262,20 +2293,20 @@ public abstract sealed class NumericLoop {
                         evaluate(registers, 0, call.position);
                         argument = registers[call.input];
                     }
-                    vm.checkExecutionInterrupt();
+                    virtualMachine.checkExecutionInterrupt();
                     registers[call.output] = target.applyAsDouble(argument);
                     registers[destination] = evaluateResult(registers, call.position);
                     registers[counter] += increment;
                     count++;
                 }
             } catch (JSTerminationException e) {
-                vm.interruptCounter -= call.callCost;
+                virtualMachine.interruptCounter -= call.callCost;
                 throw e;
             } finally {
                 if (count != 0) {
                     frame.locals[destination] = JSNumber.of(registers[destination]);
                     frame.locals[counter] = JSNumber.of(registers[counter]);
-                    vm.interruptCounter -= count * handlerCost;
+                    virtualMachine.interruptCounter -= count * handlerCost;
                 }
             }
             return count;
@@ -2296,10 +2327,10 @@ public abstract sealed class NumericLoop {
                     ? ((JSNumber) frame.locals[call.input]).value()
                     : initial[call.input];
             int count = 0;
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, index, bound)) {
-                    vm.checkExecutionInterrupt();
+                    virtualMachine.checkExecutionInterrupt();
                     double argument = call.input == counter ? index : call.input == destination ? value : fixed;
                     value = target.applyAsDouble(argument);
                     if (result.truncate) {
@@ -2309,13 +2340,13 @@ public abstract sealed class NumericLoop {
                     count++;
                 }
             } catch (JSTerminationException e) {
-                vm.interruptCounter -= call.callCost;
+                virtualMachine.interruptCounter -= call.callCost;
                 throw e;
             } finally {
                 if (count != 0) {
                     frame.locals[destination] = JSNumber.of(value);
                     frame.locals[counter] = JSNumber.of(index);
-                    vm.interruptCounter -= count * handlerCost;
+                    virtualMachine.interruptCounter -= count * handlerCost;
                 }
             }
             return count;
@@ -2354,13 +2385,14 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             JSPropertyCache methods = frame.caches.findFieldReadCache(method.atom);
             if (methods == null || !(receiver(frame, method.source) instanceof JSObject object)
-                    || object.getClass() != JSObject.class || vm.pendingException != null
-                    || vm.context.hasPendingException() || frame.getFrameDepth() >= vm.context.getMaxCallDepth()
-                    || !(methods.get(vm.context, object) instanceof JSBytecodeFunction function) || function.isArrow()
-                    || !NumericCallback.canCall(vm.context, function, 0)) {
+                    || object.getClass() != JSObject.class || virtualMachine.pendingException != null
+                    || virtualMachine.context.hasPendingException()
+                    || frame.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()
+                    || !(methods.get(virtualMachine.context, object) instanceof JSBytecodeFunction function)
+                    || function.isArrow() || !NumericCallback.canCall(virtualMachine.context, function, 0)) {
                 return -1;
             }
             Step update = resolve(function);
@@ -2402,8 +2434,8 @@ public abstract sealed class NumericLoop {
                 }
                 frame.locals[destination] = JSNumber.of(registers[destination]);
                 frame.locals[counter] = JSNumber.of(index);
-                vm.lastConstructorThisArg = object;
-                vm.interruptCounter -= count * handlerCost;
+                virtualMachine.lastConstructorThisArg = object;
+                virtualMachine.interruptCounter -= count * handlerCost;
             }
             return count;
         }
@@ -2421,16 +2453,16 @@ public abstract sealed class NumericLoop {
                     || body.readOpcode(put + 1) != OpcodeCodes.RETURN) {
                 return null;
             }
-            int op = body.readOpcode(get + 1);
+            int opcode = body.readOpcode(get + 1);
             int index = body.readI32(3);
             JSValue[] constants = body.getConstants();
-            if ((op != OpcodeCodes.INC && op != OpcodeCodes.DEC) || index != body.readI32(get + 3) || index < 0
+            if ((opcode != OpcodeCodes.INC && opcode != OpcodeCodes.DEC) || index != body.readI32(get + 3) || index < 0
                     || index >= constants.length || !(constants[index] instanceof JSSymbol name)
                     || function.getClassPrivateSymbolRemap() == null) {
                 return null;
             }
             JSSymbol mapped = function.getClassPrivateSymbolRemap().get(name);
-            return new Step(mapped != null ? mapped : name, op == OpcodeCodes.INC ? 1 : -1);
+            return new Step(mapped != null ? mapped : name, opcode == OpcodeCodes.INC ? 1 : -1);
         }
 
         private record Step(JSSymbol name, int delta) {

@@ -88,8 +88,8 @@ public final class JSBooleanObject extends JSPrimitiveObject<JSBoolean> {
 
     public static JSObject create(JSContext context, JSValue... args) {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
-        JSBoolean boolValue = JSTypeConversions.toBoolean(value);
-        JSObject jsObject = new JSBooleanObject(context, boolValue);
+        JSBoolean booleanValue = JSTypeConversions.toBoolean(value);
+        JSObject jsObject = new JSBooleanObject(context, booleanValue);
         context.transferPrototype(jsObject, NAME);
         return jsObject;
     }

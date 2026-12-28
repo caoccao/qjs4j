@@ -77,7 +77,7 @@ public class Test262Runner {
         this.requestedThreadCount = requestedThreadCount;
         this.parser = new Test262Parser();
         HarnessLoader harnessLoader = new HarnessLoader(test262Root);
-        this.executor = new Test262Executor(harnessLoader, config.getAsyncTimeoutMs());
+        this.executor = new Test262Executor(harnessLoader, config.getAsyncTimeoutMillis());
         this.reporter = new Test262Reporter();
     }
 
@@ -137,8 +137,8 @@ public class Test262Runner {
         }
     }
 
-    private List<Path> discoverTestsWithSingleFilter(Path testsDir) throws IOException {
-        List<Path> testFiles = discoverTests(testsDir, config, Long.MAX_VALUE);
+    private List<Path> discoverTestsWithSingleFilter(Path testsDirectory) throws IOException {
+        List<Path> testFiles = discoverTests(testsDirectory, config, Long.MAX_VALUE);
         String normalizedPathFragment = singleTestPathFragment.replace('\\', '/');
         testFiles.removeIf(testFile -> !testFile.toString().replace('\\', '/').contains(normalizedPathFragment));
         return testFiles;
@@ -156,7 +156,7 @@ public class Test262Runner {
         return reporter;
     }
 
-    private Path resolveSingleTestPath(Path testsDir) {
+    private Path resolveSingleTestPath(Path testsDirectory) {
         if (singleTestPathFragment == null || singleTestPathFragment.isBlank()) {
             return null;
         }
@@ -167,9 +167,9 @@ public class Test262Runner {
             if (Files.isRegularFile(resolvedFromTestRoot)) {
                 return resolvedFromTestRoot;
             }
-            Path resolvedFromTestsDir = testsDir.resolve(directPath).normalize();
-            if (Files.isRegularFile(resolvedFromTestsDir)) {
-                return resolvedFromTestsDir;
+            Path resolvedFromTestsDirectory = testsDirectory.resolve(directPath).normalize();
+            if (Files.isRegularFile(resolvedFromTestsDirectory)) {
+                return resolvedFromTestsDirectory;
             }
         } else if (Files.isRegularFile(directPath)) {
             return directPath.normalize();
@@ -189,26 +189,26 @@ public class Test262Runner {
         System.out.println("Test262 root: " + test262Root.toAbsolutePath().normalize());
         System.out.println();
 
-        Path testsDir = test262Root.resolve("test");
+        Path testsDirectory = test262Root.resolve("test");
 
-        if (!Files.exists(testsDir)) {
-            System.err.println("Error: Test262 test directory not found at " + testsDir);
+        if (!Files.exists(testsDirectory)) {
+            System.err.println("Error: Test262 test directory not found at " + testsDirectory);
             System.err.println("Please ensure test262 is cloned at " + test262Root.toAbsolutePath().normalize());
-            return RunOutcome.discoveryFailed("Test262 test directory not found at " + testsDir);
+            return RunOutcome.discoveryFailed("Test262 test directory not found at " + testsDirectory);
         }
 
         List<Path> testFiles;
         if (singleTestPathFragment != null && !singleTestPathFragment.isBlank()) {
             String normalizedPathFragment = singleTestPathFragment.replace('\\', '/');
-            Path singleTestPath = resolveSingleTestPath(testsDir);
+            Path singleTestPath = resolveSingleTestPath(testsDirectory);
             if (singleTestPath != null) {
                 testFiles = List.of(singleTestPath);
             } else {
-                testFiles = discoverTestsWithSingleFilter(testsDir);
+                testFiles = discoverTestsWithSingleFilter(testsDirectory);
             }
             System.out.println("Single-test filter: " + normalizedPathFragment);
         } else {
-            testFiles = discoverTests(testsDir, config, Long.MAX_VALUE);
+            testFiles = discoverTests(testsDirectory, config, Long.MAX_VALUE);
         }
         System.out.println("Discovered " + testFiles.size() + " test files");
         if (testFiles.isEmpty()) {
@@ -311,9 +311,10 @@ public class Test262Runner {
                             reporter.printProgress();
                         }
                     }
-                } catch (Throwable t) {
-                    reporter.recordResult(TestResult.fail(parsedFile, "Unexpected runner error: "
-                            + t.getClass().getSimpleName() + (t.getMessage() != null ? " - " + t.getMessage() : "")));
+                } catch (Throwable throwable) {
+                    reporter.recordResult(TestResult.fail(parsedFile,
+                            "Unexpected runner error: " + throwable.getClass().getSimpleName()
+                                    + (throwable.getMessage() != null ? " - " + throwable.getMessage() : "")));
                 }
             });
             futures.add(future);
@@ -419,13 +420,16 @@ public class Test262Runner {
         return workerThreadNamePrefix;
     }
 
-    static List<Path> discoverTests(Path testsDir, Test262Config config, long limit) throws IOException {
+    static List<Path> discoverTests(Path testsDirectory, Test262Config config, long limit) throws IOException {
         List<Path> testFiles = new ArrayList<>();
 
-        try (Stream<Path> paths = Files.walk(testsDir)) {
-            paths.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".js"))
-                    .filter(p -> !p.toString().contains("_FIXTURE")).filter(p -> config.matchesIncludePattern(p))
-                    .sorted(Comparator.comparing(Path::toString)) // Sort for consistent order
+        try (Stream<Path> paths = Files.walk(testsDirectory)) {
+            paths.filter(Files::isRegularFile).filter(path -> path.toString().endsWith(".js"))
+                    .filter(path -> !path.toString().contains("_FIXTURE"))
+                    .filter(path -> config.matchesIncludePattern(path)).sorted(Comparator.comparing(Path::toString)) // Sort
+                                                                                                                     // for
+                                                                                                                     // consistent
+                                                                                                                     // order
                     .limit(limit).forEach(testFiles::add);
         }
         return testFiles;

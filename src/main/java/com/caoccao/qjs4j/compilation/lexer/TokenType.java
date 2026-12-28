@@ -234,8 +234,8 @@ public enum TokenType {
         TokenType token = first < SINGLE_PUNCTUATORS.length ? SINGLE_PUNCTUATORS[first] : null;
         int next = offset + 1;
         while (token != null && token.continuations != null && next < source.length()) {
-            char c = source.charAt(next);
-            TokenType longer = c < token.continuations.length ? token.continuations[c] : null;
+            char character = source.charAt(next);
+            TokenType longer = character < token.continuations.length ? token.continuations[character] : null;
             if (longer == null) {
                 break;
             }

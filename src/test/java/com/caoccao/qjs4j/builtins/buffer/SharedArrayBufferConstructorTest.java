@@ -32,11 +32,13 @@ public class SharedArrayBufferConstructorTest extends BaseJavetTest {
     public void testCreateSharedArrayBuffer() {
         // Normal case: create with valid length
         assertThat(JSSharedArrayBuffer.create(context, new JSNumber(32))).isInstanceOfSatisfying(
-                JSSharedArrayBuffer.class, jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(32));
+                JSSharedArrayBuffer.class,
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(32));
 
         // Normal case: create with zero length
         assertThat(JSSharedArrayBuffer.create(context, new JSNumber(0))).isInstanceOfSatisfying(
-                JSSharedArrayBuffer.class, jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(0));
+                JSSharedArrayBuffer.class,
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(0));
 
         // Edge case: negative length
         assertThatThrownBy(() -> JSSharedArrayBuffer.create(context, new JSNumber(-1))).isInstanceOf(JSException.class)
@@ -45,23 +47,24 @@ public class SharedArrayBufferConstructorTest extends BaseJavetTest {
 
         // Edge case: non-numeric length
         assertThat(JSSharedArrayBuffer.create(context, new JSString("32"))).isInstanceOfSatisfying(
-                JSSharedArrayBuffer.class, jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(32));
+                JSSharedArrayBuffer.class,
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(32));
 
         // Growable case: maxByteLength option
         assertThat(JSSharedArrayBuffer.create(context, new JSNumber(16), context.createJSObject()))
-                .isInstanceOfSatisfying(JSSharedArrayBuffer.class, jsSab -> {
-                    assertThat(jsSab.getByteLength()).isEqualTo(16);
-                    assertThat(jsSab.getMaxByteLength()).isEqualTo(16);
-                    assertThat(jsSab.isGrowable()).isFalse();
+                .isInstanceOfSatisfying(JSSharedArrayBuffer.class, jsSharedArrayBuffer -> {
+                    assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(16);
+                    assertThat(jsSharedArrayBuffer.getMaxByteLength()).isEqualTo(16);
+                    assertThat(jsSharedArrayBuffer.isGrowable()).isFalse();
                 });
 
         JSObject options = context.createJSObject();
         options.set("maxByteLength", new JSNumber(64));
         assertThat(JSSharedArrayBuffer.create(context, new JSNumber(16), options))
-                .isInstanceOfSatisfying(JSSharedArrayBuffer.class, jsSab -> {
-                    assertThat(jsSab.getByteLength()).isEqualTo(16);
-                    assertThat(jsSab.getMaxByteLength()).isEqualTo(64);
-                    assertThat(jsSab.isGrowable()).isTrue();
+                .isInstanceOfSatisfying(JSSharedArrayBuffer.class, jsSharedArrayBuffer -> {
+                    assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(16);
+                    assertThat(jsSharedArrayBuffer.getMaxByteLength()).isEqualTo(64);
+                    assertThat(jsSharedArrayBuffer.isGrowable()).isTrue();
                 });
     }
 

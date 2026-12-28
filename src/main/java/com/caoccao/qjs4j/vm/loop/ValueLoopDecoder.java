@@ -335,7 +335,7 @@ public final class ValueLoopDecoder {
     }
 
     /** Stack: left right -> result. An operand that is not a number fails its guard as the loop runs. */
-    private boolean arithmetic(int op) {
+    private boolean arithmetic(int opcode) {
         if (sp < 2) {
             return false;
         }
@@ -344,14 +344,15 @@ public final class ValueLoopDecoder {
         if (left == UNASSIGNED || right == UNASSIGNED) {
             return false;
         }
-        if (graph.get(left).literal instanceof JSNumber a && graph.get(right).literal instanceof JSNumber b) {
-            return push(graph.literal(JSNumber.of(ValueLoop.compute(op, a.value(), b.value()))));
+        if (graph.get(left).literal instanceof JSNumber leftNumber
+                && graph.get(right).literal instanceof JSNumber rightNumber) {
+            return push(graph.literal(JSNumber.of(ValueLoop.compute(opcode, leftNumber.value(), rightNumber.value()))));
         }
-        if (op == ValueLoop.OR && graph.get(right).literal instanceof JSNumber number && number.value() == 0) {
-            op = ValueLoop.INT32;
+        if (opcode == ValueLoop.OR && graph.get(right).literal instanceof JSNumber number && number.value() == 0) {
+            opcode = ValueLoop.INT32;
             right = left;
         }
-        emit(op, left, right, ValueLoopGraph.Kind.NUMBER);
+        emit(opcode, left, right, ValueLoopGraph.Kind.NUMBER);
         return true;
     }
 
@@ -1091,8 +1092,8 @@ public final class ValueLoopDecoder {
      *
      * @return whether the plan covers the instruction. The interpreter runs the iterations that reach any other.
      */
-    private boolean decodeInstruction(Opcode op, int operand) {
-        switch (op) {
+    private boolean decodeInstruction(Opcode opcode, int operand) {
+        switch (opcode) {
             case CLOSE_LOC -> {
                 // The closures keep the variable. The local goes on as another one with the same value.
                 int local = code.readU16(operand);
@@ -1132,13 +1133,13 @@ public final class ValueLoopDecoder {
             }
             case PUT_LOC, PUT_LOC_CHECK, SET_LOC, SET_LOC_CHECK -> {
                 int local = code.readU16(operand);
-                boolean checks = op == Opcode.PUT_LOC_CHECK || op == Opcode.SET_LOC_CHECK;
+                boolean checks = opcode == Opcode.PUT_LOC_CHECK || opcode == Opcode.SET_LOC_CHECK;
                 // A variable from outside of the body needs the object itself. Any other local can keep the literal.
                 boolean literal = sp > 0 && isVirtual(stack[sp - 1]) && (call != null || fresh.get(local));
                 if (!literal && !hasValues(1) || checks && !testLocal(local) || !writeLocal(local, stack[sp - 1])) {
                     return false;
                 }
-                sp -= op == Opcode.PUT_LOC || op == Opcode.PUT_LOC_CHECK ? 1 : 0;
+                sp -= opcode == Opcode.PUT_LOC || opcode == Opcode.PUT_LOC_CHECK ? 1 : 0;
                 return true;
             }
             case GET_ARG -> {
@@ -1192,7 +1193,7 @@ public final class ValueLoopDecoder {
             }
             case INSERT3, PERM4 -> {
                 // Stack: reference value -> value reference value, or reference old new -> old reference new.
-                boolean insert = op == Opcode.INSERT3;
+                boolean insert = opcode == Opcode.INSERT3;
                 cost++;
                 if (!insert && sp > 3 && !isReference(2)) {
                     // Stack: array index old new -> old array index new.
@@ -1213,7 +1214,7 @@ public final class ValueLoopDecoder {
                     leave(true);
                     return true;
                 }
-                return (op == Opcode.RETURN ? sp > call.depth : push(graph.literal(JSUndefined.INSTANCE)))
+                return (opcode == Opcode.RETURN ? sp > call.depth : push(graph.literal(JSUndefined.INSTANCE)))
                         && returnValue();
             }
             case SWAP -> {
@@ -1261,7 +1262,7 @@ public final class ValueLoopDecoder {
                 return push(graph.literal(JSNull.INSTANCE));
             }
             case PUSH_FALSE, PUSH_TRUE -> {
-                return push(graph.literal(JSBoolean.valueOf(op == Opcode.PUSH_TRUE)));
+                return push(graph.literal(JSBoolean.valueOf(opcode == Opcode.PUSH_TRUE)));
             }
             case ADD -> {
                 return add(operand - 1);
@@ -1274,7 +1275,7 @@ public final class ValueLoopDecoder {
             }
             case DIV, MOD -> {
                 cost++;
-                return arithmetic(op == Opcode.DIV ? ValueLoop.DIV : ValueLoop.MOD);
+                return arithmetic(opcode == Opcode.DIV ? ValueLoop.DIV : ValueLoop.MOD);
             }
             case AND -> {
                 return arithmetic(ValueLoop.AND);
@@ -1308,7 +1309,7 @@ public final class ValueLoopDecoder {
                 if (!pushKnown(readLocal(local))) {
                     return false;
                 }
-                push(graph.literal(JSNumber.of(op == Opcode.INC_LOC ? 1 : -1)));
+                push(graph.literal(JSNumber.of(opcode == Opcode.INC_LOC ? 1 : -1)));
                 reserveStack();
                 return arithmetic(ValueLoop.ADD) && writeLocal(local, stack[--sp]);
             }
@@ -1321,13 +1322,14 @@ public final class ValueLoopDecoder {
                 if (number == UNASSIGNED) {
                     return false;
                 }
-                cost += op == Opcode.POST_DEC ? 1 : 0;
+                cost += opcode == Opcode.POST_DEC ? 1 : 0;
                 stack[sp - 1] = number;
                 push(number);
-                return push(graph.literal(JSNumber.of(op == Opcode.POST_INC ? 1 : -1))) && arithmetic(ValueLoop.ADD);
+                return push(graph.literal(JSNumber.of(opcode == Opcode.POST_INC ? 1 : -1)))
+                        && arithmetic(ValueLoop.ADD);
             }
             case INC, DEC -> {
-                return push(graph.literal(JSNumber.of(op == Opcode.INC ? 1 : -1))) && arithmetic(ValueLoop.ADD);
+                return push(graph.literal(JSNumber.of(opcode == Opcode.INC ? 1 : -1))) && arithmetic(ValueLoop.ADD);
             }
             case LT, LTE, GT, GTE -> {
                 if (!hasValues(2)) {
@@ -1335,8 +1337,10 @@ public final class ValueLoopDecoder {
                 }
                 int right = number(stack[--sp]);
                 int left = number(stack[--sp]);
-                int test = op == Opcode.LT || op == Opcode.GT ? BranchingValueLoop.LESS : BranchingValueLoop.LESS_EQUAL;
-                return op == Opcode.LT || op == Opcode.LTE
+                int test = opcode == Opcode.LT || opcode == Opcode.GT
+                        ? BranchingValueLoop.LESS
+                        : BranchingValueLoop.LESS_EQUAL;
+                return opcode == Opcode.LT || opcode == Opcode.LTE
                         ? compare(test, left, right, true)
                         : compare(test, right, left, true);
             }
@@ -1346,11 +1350,11 @@ public final class ValueLoopDecoder {
                 }
                 int right = stack[--sp];
                 int left = stack[--sp];
-                return compare(BranchingValueLoop.SAME, left, right, op == Opcode.STRICT_EQ);
+                return compare(BranchingValueLoop.SAME, left, right, opcode == Opcode.STRICT_EQ);
             }
             case EQ, NEQ -> {
                 cost++;
-                return hasValues(2) && decodeLooseEquality(op == Opcode.EQ);
+                return hasValues(2) && decodeLooseEquality(opcode == Opcode.EQ);
             }
             case IS_UNDEFINED -> {
                 if (sp > 0 && isVirtual(stack[sp - 1])) {
@@ -1397,7 +1401,7 @@ public final class ValueLoopDecoder {
                         && compare(condition.test, condition.left, condition.right, !condition.expected);
             }
             case IF_FALSE, IF_TRUE -> {
-                return branch(op == Opcode.IF_TRUE, pc + code.readI32(operand));
+                return branch(opcode == Opcode.IF_TRUE, pc + code.readI32(operand));
             }
             case GOTO -> {
                 jump(pc + code.readI32(operand));
@@ -1606,7 +1610,7 @@ public final class ValueLoopDecoder {
             }
             case APPEND, DEFINE_ARRAY_EL -> {
                 cost++;
-                return append(op == Opcode.APPEND);
+                return append(opcode == Opcode.APPEND);
             }
             case TO_OBJECT -> {
                 cost++;
@@ -1675,7 +1679,7 @@ public final class ValueLoopDecoder {
             }
             case BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET -> !function.isArrow() && push(
                     call.construction == null ? graph.literal(JSUndefined.INSTANCE) : call.construction.constructor);
-            case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC -> call.construction != null && push(call.callee);
+            case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNCTION -> call.construction != null && push(call.callee);
             default -> false;
         };
     }
@@ -1739,9 +1743,9 @@ public final class ValueLoopDecoder {
                 return;
             }
             int operand = pc + 1;
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            pc += op.getSize();
-            if (pc > end || !decodeInstruction(op, operand)) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            pc += opcode.getSize();
+            if (pc > end || !decodeInstruction(opcode, operand)) {
                 leave(false);
             }
             reserveStack();
@@ -1830,12 +1834,12 @@ public final class ValueLoopDecoder {
                 target = end;
                 break;
             }
-            Opcode op = Opcode.decode(code.getInstructions()[target]);
-            int next = target + op.getSize();
+            Opcode opcode = Opcode.decode(code.getInstructions()[target]);
+            int next = target + opcode.getSize();
             if (hops == MAX_HOPS || next > end) {
                 break;
             }
-            if (op == Opcode.GOTO) {
+            if (opcode == Opcode.GOTO) {
                 int destination = next + code.readI32(target + 1);
                 if (call != null && destination < pc) {
                     // The paths through the body of a loop meet at the jump that repeats it.
@@ -1847,18 +1851,18 @@ public final class ValueLoopDecoder {
             if (depth == 0 || stack[depth - 1] < 0) {
                 break;
             }
-            if (op == Opcode.DROP) {
+            if (opcode == Opcode.DROP) {
                 depth--;
                 target = next;
                 continue;
             }
             JSValue literal = graph.get(stack[depth - 1]).literal;
-            if (op != Opcode.IF_FALSE && op != Opcode.IF_TRUE || literal == null && stack[depth - 1] != known) {
+            if (opcode != Opcode.IF_FALSE && opcode != Opcode.IF_TRUE || literal == null && stack[depth - 1] != known) {
                 break;
             }
             boolean value = literal == null ? truth : Interpreter.truthy(literal);
             depth--;
-            target = value == (op == Opcode.IF_TRUE) ? next + code.readI32(target + 1) : next;
+            target = value == (opcode == Opcode.IF_TRUE) ? next + code.readI32(target + 1) : next;
         }
         ValueLoopGraph.Merge merge = null;
         if (target == end) {
@@ -1895,10 +1899,10 @@ public final class ValueLoopDecoder {
     }
 
     /** Push the result of a new operation. */
-    private ValueLoopGraph.Operation emit(int op, int left, int right, ValueLoopGraph.Kind kind) {
+    private ValueLoopGraph.Operation emit(int opcode, int left, int right, ValueLoopGraph.Kind kind) {
         int output = graph.add(new ValueLoopGraph.Register(kind, null, block));
         push(output);
-        ValueLoopGraph.Operation operation = new ValueLoopGraph.Operation(op, left, right, output, block, cost);
+        ValueLoopGraph.Operation operation = new ValueLoopGraph.Operation(opcode, left, right, output, block, cost);
         operation.caches = caches;
         return graph.add(operation);
     }
@@ -1917,8 +1921,23 @@ public final class ValueLoopDecoder {
      *            the code that the value has as a function, or null when it only needs to be an object
      */
     private void emitCheck(int value, FunctionTemplate template) {
-        emitCall(value, ValueLoopGraph.Kind.OTHER).intrinsic = new InlinedFunction.Check(template);
+        emitCall(value, ValueLoopGraph.Kind.OTHER).intrinsic = template == null
+                ? InlinedFunction.ValueCheck.OBJECT
+                : new FunctionCheck(template);
         setSample(stack[sp - 1], sample(value));
+    }
+
+    /**
+     * Leave the iterations in which a store into one array can change what a read from another one gives.
+     *
+     * @param apart
+     *            whether the indices are known to differ, so that both can be the same array
+     */
+    private void emitDistinct(int array, int other, boolean apart) {
+        ValueLoopGraph.Operation operation = new ValueLoopGraph.Operation(GeneralValueLoop.DISTINCT, array, other,
+                UNASSIGNED, block, cost);
+        operation.expected = apart;
+        graph.add(operation);
     }
 
     /** Continue with what the paths to an instruction have in common, and a register for each value that differs. */
@@ -2003,15 +2022,15 @@ public final class ValueLoopDecoder {
      */
     private void findAssignments(ValueLoop.Doubts doubts) {
         for (int target = pc; target < end;) {
-            Opcode op = Opcode.decode(code.getInstructions()[target]);
+            Opcode opcode = Opcode.decode(code.getInstructions()[target]);
             ValueLoop.Variable variable = null;
-            switch (op) {
+            switch (opcode) {
                 case PUT_VAR_REF, PUT_VAR_REF_CHECK, SET_VAR_REF ->
                     variable = new ValueLoop.Variable(ValueLoop.Source.CAPTURE, code.readU16(target + 1));
                 case GET_VAR, GET_VAR_UNDEF, MAKE_VAR_REF, PUT_VAR -> {
                     int atom = code.readI32(target + 1);
                     globals.put(code.getAtom(atom), atom);
-                    variable = op == Opcode.GET_VAR || op == Opcode.GET_VAR_UNDEF
+                    variable = opcode == Opcode.GET_VAR || opcode == Opcode.GET_VAR_UNDEF
                             ? null
                             : new ValueLoop.Variable(ValueLoop.Source.GLOBAL, atom);
                 }
@@ -2028,7 +2047,7 @@ public final class ValueLoopDecoder {
                     assignedGlobals.add(code.getAtom(variable.index()));
                 }
             }
-            target += op.getSize();
+            target += opcode.getSize();
         }
     }
 
@@ -2101,12 +2120,12 @@ public final class ValueLoopDecoder {
         int depth = 0;
         for (int target = start; target > 0 && target < end;) {
             depth += nested.get(target) ? 1 : 0;
-            Opcode op = Opcode.decode(code.getInstructions()[target]);
-            int next = target + op.getSize();
-            if (op == Opcode.RET && depth-- == 0) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[target]);
+            int next = target + opcode.getSize();
+            if (opcode == Opcode.RET && depth-- == 0) {
                 return target;
             }
-            if (op == Opcode.GOSUB && next + code.readI32(target + 1) > target) {
+            if (opcode == Opcode.GOSUB && next + code.readI32(target + 1) > target) {
                 nested.set(next + code.readI32(target + 1));
             }
             target = next;
@@ -2361,9 +2380,9 @@ public final class ValueLoopDecoder {
         }
         int start = pc;
         for (int target = start; target < end;) {
-            Opcode op = Opcode.decode(code.getInstructions()[target]);
-            int next = target + op.getSize();
-            switch (op) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[target]);
+            int next = target + opcode.getSize();
+            switch (opcode) {
                 case FCLOSURE -> {
                     return true;
                 }
@@ -2581,6 +2600,19 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * Make sure that an array gives back the values that a store has put into it. A typed array converts them, so the
+     * iterations that read such an element again need the interpreter.
+     */
+    private boolean keepsValues(int array) {
+        if (sample(array) instanceof JSTypedArray) {
+            return false;
+        }
+        emitCall(array, ValueLoopGraph.Kind.OTHER).intrinsic = InlinedFunction.ValueCheck.ARRAY;
+        sp--;
+        return true;
+    }
+
+    /**
      * End this path at an instruction the plan does not cover.
      *
      * @param ends
@@ -2776,10 +2808,14 @@ public final class ValueLoopDecoder {
             ValueLoopGraph.Stores.Store store = elements.get(i);
             if (store.key() >= 0 && graph.get(store.key()).literal instanceof JSNumber written
                     && graph.get(key).literal instanceof JSNumber read && written.value() != read.value()) {
+                if (store.receiver() != receiver) {
+                    // Another index of another view can still mean the same bytes.
+                    emitDistinct(receiver, store.receiver(), true);
+                }
                 continue;
             }
             if (store.receiver() == receiver && store.key() == key) {
-                return push(store.value());
+                return keepsValues(receiver) && push(store.value());
             }
             if (!separate(receiver)) {
                 return false;
@@ -2980,11 +3016,11 @@ public final class ValueLoopDecoder {
                 return new Outer(known.variable(), known.origin());
             }
         }
-        VarRef ref = call.function.dynamic ? null : capture.find(samples);
-        if (ref == null) {
+        VarRef varRef = call.function.dynamic ? null : capture.find(samples);
+        if (varRef == null) {
             return null;
         }
-        Outer outer = resolve(ref);
+        Outer outer = resolve(varRef);
         if (outer == null) {
             outer = new Outer(new ValueLoop.Variable(source, index, call.function.key), capture);
         }
@@ -2993,19 +3029,19 @@ public final class ValueLoopDecoder {
     }
 
     /** The variable that a capture shares with the function that has the loop or with another capture, or null. */
-    private Outer resolve(VarRef ref) {
-        int local = InlinedFunction.Closures.findLocal(ref, frame, declared);
+    private Outer resolve(VarRef varRef) {
+        int local = InlinedFunction.Closures.findLocal(varRef, frame, declared);
         if (local >= 0) {
             return new Outer(new ValueLoop.Variable(ValueLoop.Source.LOCAL, local), null);
         }
         for (int i = 0; i < frame.varRefs.length; i++) {
-            if (frame.varRefs[i] != null && ref.isSameBinding(frame.varRefs[i])) {
+            if (frame.varRefs[i] != null && varRef.isSameBinding(frame.varRefs[i])) {
                 return new Outer(new ValueLoop.Variable(ValueLoop.Source.CAPTURE, i), null);
             }
         }
         for (InlinedFunction.Shared known : shared) {
             VarRef other = known.capture().find(samples);
-            if (other != null && ref.isSameBinding(other)) {
+            if (other != null && varRef.isSameBinding(other)) {
                 return new Outer(known.variable(), known.origin());
             }
         }
@@ -3118,7 +3154,7 @@ public final class ValueLoopDecoder {
             return false;
         }
         for (int other : others) {
-            graph.add(new ValueLoopGraph.Operation(GeneralValueLoop.DISTINCT, array, other, UNASSIGNED, block, cost));
+            emitDistinct(array, other, false);
         }
         return true;
     }
@@ -3134,9 +3170,9 @@ public final class ValueLoopDecoder {
     private Boolean settle(int test, int left, int right) {
         ValueLoopGraph.Register first = graph.get(left);
         ValueLoopGraph.Register second = graph.get(right);
-        JSValue a = first.literal;
-        JSValue b = second.literal;
-        if (a == null || b == null) {
+        JSValue firstLiteral = first.literal;
+        JSValue secondLiteral = second.literal;
+        if (firstLiteral == null || secondLiteral == null) {
             boolean differs = switch (test) {
                 case BranchingValueLoop.NULLISH, BranchingValueLoop.UNDETECTABLE -> first.isPrimitive();
                 case BranchingValueLoop.SAME ->
@@ -3146,11 +3182,13 @@ public final class ValueLoopDecoder {
             return differs ? Boolean.FALSE : null;
         }
         return switch (test) {
-            case BranchingValueLoop.EQUAL, BranchingValueLoop.SAME -> Interpreter.strictEquals(a, b);
-            case BranchingValueLoop.LESS -> ((JSNumber) a).value() < ((JSNumber) b).value();
-            case BranchingValueLoop.LESS_EQUAL -> ((JSNumber) a).value() <= ((JSNumber) b).value();
+            case BranchingValueLoop.EQUAL, BranchingValueLoop.SAME ->
+                Interpreter.strictEquals(firstLiteral, secondLiteral);
+            case BranchingValueLoop.LESS -> ((JSNumber) firstLiteral).value() < ((JSNumber) secondLiteral).value();
+            case BranchingValueLoop.LESS_EQUAL ->
+                ((JSNumber) firstLiteral).value() <= ((JSNumber) secondLiteral).value();
             case BranchingValueLoop.NULLISH, BranchingValueLoop.UNDETECTABLE -> isNullish(left);
-            case BranchingValueLoop.TRUTHY -> Interpreter.truthy(a);
+            case BranchingValueLoop.TRUTHY -> Interpreter.truthy(firstLiteral);
             default -> null;
         };
     }
@@ -3185,8 +3223,8 @@ public final class ValueLoopDecoder {
     }
 
     /** Have the end of the iteration store into an object that exists. */
-    private ValueLoopGraph.Operation store(int op, int receiver, int key, int... arguments) {
-        ValueLoopGraph.Operation store = new ValueLoopGraph.Operation(op, receiver, key, UNASSIGNED, block, cost);
+    private ValueLoopGraph.Operation store(int opcode, int receiver, int key, int... arguments) {
+        ValueLoopGraph.Operation store = new ValueLoopGraph.Operation(opcode, receiver, key, UNASSIGNED, block, cost);
         store.arguments = arguments;
         store.caches = caches;
         return graph.add(store);
@@ -3373,8 +3411,7 @@ public final class ValueLoopDecoder {
     }
 
     /**
-     * Decode a counted loop that no numeric plan covers, and decode it again each time another variable has proved
-     * doubtful.
+     * Decode a counted loop, and decode it again each time another variable has proved doubtful.
      *
      * @param end
      *            where the loop step begins
@@ -3382,7 +3419,7 @@ public final class ValueLoopDecoder {
      *            the variables that have stopped an earlier plan. A path that reads one loads it for itself.
      * @return null when no iteration could complete
      */
-    static ValueLoop decode(StackFrame frame, NumericLoopDecoder.Header loop, int end, ValueLoop.Doubts doubts) {
+    public static ValueLoop decode(StackFrame frame, NumericLoopDecoder.Header loop, int end, ValueLoop.Doubts doubts) {
         return decode(frame, loop, null, null, loop.body(), end, doubts);
     }
 

@@ -52,7 +52,7 @@ public final class PropertyDefinition extends ClassMember<Expression> {
         if (JSKeyword.GET.equals(methodKind)) {
             BlockStatement body = new BlockStatement(List.of(new ReturnStatement(backingMemberExpression, location)),
                     location);
-            methodFunctionExpression = new FunctionExpression(null, new FunctionParams(List.of(), null, null), body,
+            methodFunctionExpression = new FunctionExpression(null, new FunctionParameters(List.of(), null, null), body,
                     false, false, false, location);
         } else {
             Identifier valueIdentifier = new Identifier("value", location);
@@ -61,7 +61,7 @@ public final class PropertyDefinition extends ClassMember<Expression> {
             BlockStatement body = new BlockStatement(List.of(new ExpressionStatement(assignmentExpression, location)),
                     location);
             methodFunctionExpression = new FunctionExpression(null,
-                    new FunctionParams(List.of(valueIdentifier), null, null), body, false, false, false, location);
+                    new FunctionParameters(List.of(valueIdentifier), null, null), body, false, false, false, location);
         }
 
         return new MethodDefinition(getKey(), methodFunctionExpression, methodKind, isComputed(), isStatic(), false);

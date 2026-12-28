@@ -136,23 +136,24 @@ final class ConstructorBody {
         ConstructorBody decode() {
             byte[] instructions = code.getInstructions();
             while (pc < instructions.length) {
-                Opcode op = Opcode.decode(instructions[pc]);
-                if (op == Opcode.RETURN_UNDEF || op == Opcode.RETURN && sp > 0 && returnsInstance(stack[sp - 1])) {
+                Opcode opcode = Opcode.decode(instructions[pc]);
+                if (opcode == Opcode.RETURN_UNDEF
+                        || opcode == Opcode.RETURN && sp > 0 && returnsInstance(stack[sp - 1])) {
                     return derived && !boundThis
                             ? null
                             : new ConstructorBody(charge, operands.toArray(), readsUndefined, stores, superArguments);
                 }
                 int operand = pc + 1;
-                pc += op.getSize();
-                if (pc > instructions.length || !decode(op, operand)) {
+                pc += opcode.getSize();
+                if (pc > instructions.length || !decode(opcode, operand)) {
                     return null;
                 }
             }
             return null;
         }
 
-        private boolean decode(Opcode op, int operand) {
-            return switch (op) {
+        private boolean decode(Opcode opcode, int operand) {
+            return switch (opcode) {
                 case GET_LOC, GET_LOC_CHECK ->
                     bindings[code.readU16(operand)] != THIS && push(bindings[code.readU16(operand)]);
                 case PUT_LOC -> {
@@ -179,7 +180,7 @@ final class ConstructorBody {
                     yield "undefined".equals(code.getAtom(code.readI32(operand))) && literal(JSUndefined.INSTANCE);
                 }
                 case NULL -> literal(JSNull.INSTANCE);
-                case PUSH_FALSE, PUSH_TRUE -> literal(JSBoolean.valueOf(op == Opcode.PUSH_TRUE));
+                case PUSH_FALSE, PUSH_TRUE -> literal(JSBoolean.valueOf(opcode == Opcode.PUSH_TRUE));
                 case NEG -> handled() && sp > 0 && operand(stack[--sp]) instanceof JSNumber number
                         && literal(JSNumber.of(-number.value()));
                 case INC -> sp > 0 && operand(stack[--sp]) instanceof JSNumber number
@@ -203,7 +204,7 @@ final class ConstructorBody {
                 case OBJECT -> handled() && literal(new Fresh(false));
                 case PUSH_THIS -> (!derived || boundThis) && push(THIS);
                 case SPECIAL_OBJECT -> handled() && switch (code.readU8(operand)) {
-                    case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC -> push(FUNCTION);
+                    case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNCTION -> push(FUNCTION);
                     case BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET -> push(NEW_TARGET);
                     default -> false;
                 };
@@ -289,10 +290,10 @@ final class ConstructorBody {
                 return false;
             }
             int join = end - 1 + code.readI32(pc + 4);
-            Opcode op = Opcode.decode(code.getInstructions()[end]);
-            pc = end + op.getSize();
+            Opcode opcode = Opcode.decode(code.getInstructions()[end]);
+            pc = end + opcode.getSize();
             // The value is stored by DUP and PUT_ARG and joins the path of an argument that is not undefined.
-            if (pc + DEFAULT_STORE_BYTES != join || join > code.getLength() || !decode(op, end + 1)
+            if (pc + DEFAULT_STORE_BYTES != join || join > code.getLength() || !decode(opcode, end + 1)
                     || !(operand(stack[--sp]) instanceof JSValue value) || code.readOpcode(pc) != OpcodeCodes.DUP
                     || code.readOpcode(pc + 1) != Opcode.PUT_ARG.getCode() || code.readU16(pc + 2) != index) {
                 return false;

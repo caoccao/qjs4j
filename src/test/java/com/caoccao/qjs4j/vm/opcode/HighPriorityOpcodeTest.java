@@ -40,8 +40,8 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
 
     @Test
     public void testCallResultSurvivesOperandStackGrowth() {
-        JSNativeFunction grow = new JSNativeFunction(context, "grow", 0, (ctx, receiver, args) -> {
-            CallStack stack = ctx.getVirtualMachine().valueStack;
+        JSNativeFunction grow = new JSNativeFunction(context, "grow", 0, (context, receiver, args) -> {
+            CallStack stack = context.getVirtualMachine().valueStack;
             int top = stack.getStackTop();
             stack.setStackTop(stack.stack.length);
             stack.push(JSUndefined.INSTANCE);
@@ -68,13 +68,13 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
     @Test
     public void testInitCtorUsesTheResumedOperandStackBase() {
         JSBytecodeFunction child = (JSBytecodeFunction) context.eval("(class extends Object {})");
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         StackFrame frame = new StackFrame(child, JSUndefined.INSTANCE, JSValue.NO_ARGS, 0, null, child, 4);
-        frame.activate(vm, null, frame.getStackBase(), frame.getStackBase(), false);
+        frame.activate(virtualMachine, null, frame.getStackBase(), frame.getStackBase(), false);
 
         // A suspended activation can resume above a shallower caller. Its constructed receiver now
         // lies below the original base and must still be consumed as the explicit super() result.
-        frame.activate(vm, null, 0, 0, false);
+        frame.activate(virtualMachine, null, 0, 0, false);
         JSObject receiver = context.createJSObject();
         frame.push(receiver);
         assertThat(frame.sp).isLessThan(frame.getStackBase());
@@ -89,9 +89,9 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
         AtomicInteger closeCount = new AtomicInteger(0);
 
         JSObject iteratorWithReturn = context.createJSObject();
-        JSNativeFunction returnMethod = new JSNativeFunction(context, "return", 0, (ctx, thisArg, args) -> {
+        JSNativeFunction returnMethod = new JSNativeFunction(context, "return", 0, (context, thisArg, args) -> {
             closeCount.incrementAndGet();
-            JSObject result = ctx.createJSObject();
+            JSObject result = context.createJSObject();
             result.set("done", JSBoolean.TRUE);
             return result;
         });
@@ -121,8 +121,8 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
     @Test
     public void testIteratorNextAndGetValueDone() {
         JSObject iterator = context.createJSObject();
-        JSNativeFunction nextMethod = new JSNativeFunction(context, "next", 1, (ctx, thisArg, args) -> {
-            JSObject result = ctx.createJSObject();
+        JSNativeFunction nextMethod = new JSNativeFunction(context, "next", 1, (context, thisArg, args) -> {
+            JSObject result = context.createJSObject();
             result.set("value", args.length > 0 ? args[0] : JSUndefined.INSTANCE);
             result.set("done", JSBoolean.FALSE);
             return result;
@@ -179,7 +179,8 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
         assertStringValue(execute(setProtoEmitter, 0), "ok");
 
         JSObject homeObject = context.createJSObject();
-        JSNativeFunction method = new JSNativeFunction(context, "m", 0, (ctx, thisArg, args) -> JSUndefined.INSTANCE);
+        JSNativeFunction method = new JSNativeFunction(context, "m", 0,
+                (context, thisArg, args) -> JSUndefined.INSTANCE);
 
         BytecodeEmitter homeObjectEmitter = new BytecodeEmitter();
         homeObjectEmitter.emitPushConstant(homeObject);
@@ -236,8 +237,8 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
         localRefEmitter.emitIntOperand(Opcode.GET_VAR_REF, 0);
         localRefEmitter.emitOpcode(Opcode.RETURN);
 
-        JSValue[] closureVars = new JSValue[]{JSUndefined.INSTANCE};
-        assertNumberValue(execute(localRefEmitter, 1, closureVars, JSUndefined.INSTANCE), 42);
+        JSValue[] closureVariables = new JSValue[]{JSUndefined.INSTANCE};
+        assertNumberValue(execute(localRefEmitter, 1, closureVariables, JSUndefined.INSTANCE), 42);
 
         BytecodeEmitter varInitEmitter = new BytecodeEmitter();
         varInitEmitter.emitIntOperand(Opcode.GET_VAR_REF, 0);
@@ -247,9 +248,9 @@ public class HighPriorityOpcodeTest extends OpcodeTest {
         varInitEmitter.emitIntOperand(Opcode.GET_VAR_REF, 0);
         varInitEmitter.emitOpcode(Opcode.RETURN);
 
-        JSValue[] initClosureVars = new JSValue[]{JSUndefined.INSTANCE};
-        assertNumberValue(execute(varInitEmitter, 0, initClosureVars, JSUndefined.INSTANCE), 7);
-        assertNumberValue(initClosureVars[0], 7);
+        JSValue[] initialClosureVariables = new JSValue[]{JSUndefined.INSTANCE};
+        assertNumberValue(execute(varInitEmitter, 0, initialClosureVariables, JSUndefined.INSTANCE), 7);
+        assertNumberValue(initialClosureVariables[0], 7);
 
         // GET_VAR's operand is an atom. One outside the atom pool is a corrupted instruction, not a closure
         // variable index.

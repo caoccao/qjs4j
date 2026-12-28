@@ -220,7 +220,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                 if (varDepth >= 0 && depth >= varDepth) {
                     return depth == varDepth && scope.isLexicalLocal(name) ? -2 : depth;
                 }
-                if (!scope.isSimpleCatchParam(name)) {
+                if (!scope.isSimpleCatchParameter(name)) {
                     return -2;
                 }
             }
@@ -300,7 +300,7 @@ final class ScopeManager implements CaptureResolver.BindingLookup, Iterable<Comp
                 // (ES2024 15.2.5), so a var of eval code in the parameter list or the body hides it.
                 boolean functionName = scope.isFunctionNameLocal(name);
                 boolean catchParameter = false;
-                if ((varDepth < 0 || depth < varDepth) && scope.isSimpleCatchParam(name)) {
+                if ((varDepth < 0 || depth < varDepth) && scope.isSimpleCatchParameter(name)) {
                     int varBindingDepth = findCatchParameterVarDepth(openScopes, depth, varDepth, name);
                     if (varBindingDepth >= -1) {
                         int varLocalIndex = -1;

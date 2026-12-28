@@ -90,8 +90,8 @@ public final class VarRef {
      */
     public JSValue get() {
         JSValue[] slots = storage;
-        JSValue v = slots != null ? slots[index] : value;
-        return v != null ? v : JSUndefined.INSTANCE;
+        JSValue current = slots != null ? slots[index] : value;
+        return current != null ? current : JSUndefined.INSTANCE;
     }
 
     /**

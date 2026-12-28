@@ -22,7 +22,7 @@ import java.util.ArrayDeque;
 import java.util.Objects;
 
 /**
- * Represents a JavaScript string value. Supports atom indexing for interned strings.
+ * Represents a JavaScript string value.
  * <p>
  * A long concatenation is kept as a rope — a node over its two halves — and flattened into one Java {@link String} the
  * first time its characters are needed, as QuickJS does. Copying both operands on every concatenation would make

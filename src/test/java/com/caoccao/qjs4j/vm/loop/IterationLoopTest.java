@@ -323,8 +323,8 @@ public class IterationLoopTest extends BaseJavetTest {
         int[] calls = new int[1];
         JSNativeCallback.Pure tick = new JSNativeCallback.Pure() {
             @Override
-            public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-                return evaluate(context, receiver, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+                return evaluate(context, thisArg, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
             }
 
             @Override
@@ -379,8 +379,8 @@ public class IterationLoopTest extends BaseJavetTest {
         JSBytecodeFunction sum = run("(c, n) => { let s = 0; for (const [k, v] of c) s += k + v; return s; }",
                 "new Map(Array.from({ length: 1000 }, (_, i) => [i, i]))");
         GeneralValueLoop plan = plan(sum, true);
-        assertThat(plan.steps).extracting(ValueLoop.Step::op).containsExactly(GeneralValueLoop.NEXT,
-                GeneralValueLoop.NEXT_SECOND, ValueLoop.ADD, ValueLoop.ADD, BranchingValueLoop.COPY);
+        assertThat(plan.steps).extracting(ValueLoop.Step::opcode).containsExactly(GeneralValueLoop.NEXT,
+                GeneralValueLoop.NEXT_SECOND, ValueLoop.ADD, ValueLoop.ADD, BranchingValueLoop.MOVE);
         assertThat(plan(sum, false)).isNull();
         // The same code takes apart the arrays that an array gives.
         sum.call(context, JSUndefined.INSTANCE, context.eval("Array.from({ length: 1000 }, (_, i) => [i, i])"));
@@ -389,15 +389,15 @@ public class IterationLoopTest extends BaseJavetTest {
         // An unused key is not read, and an entry that the body keeps is created.
         plan = plan(run("(c, n) => { let s = 0; for (const [, v] of c) s += v; return s; }",
                 "new Map(Array.from({ length: 1000 }, (_, i) => [i, i]))"), true);
-        assertThat(plan.steps).extracting(ValueLoop.Step::op).containsExactly(GeneralValueLoop.NEXT_SECOND,
+        assertThat(plan.steps).extracting(ValueLoop.Step::opcode).containsExactly(GeneralValueLoop.NEXT_SECOND,
                 ValueLoop.ADD);
         plan = plan(run("(c, n) => { let last; for (const e of c) last = e; return last; }",
                 "new Set(Array.from({ length: 1000 }, (_, i) => i)).entries()"), true);
-        assertThat(plan.steps).extracting(ValueLoop.Step::op).contains(GeneralValueLoop.CREATE);
+        assertThat(plan.steps).extracting(ValueLoop.Step::opcode).contains(GeneralValueLoop.CREATE);
         // The assignment to a global goes through a reference. The literal is not created either.
         context.eval("var x = 1, y = 2;");
         JSBytecodeFunction swap = run("(c, n) => { for (let i = 0; i < n; i++) [x, y] = [y, x]; }", "null");
-        ValueLoop swapping = values(swap);
+        ValueLoop swapping = LoopPlans.find(swap);
         assertThat(intrinsics(swapping)).isEmpty();
         assertThat(swapping.outputs).hasSize(2);
         // A return leaves the loop, so the plan is ready for the next one.
@@ -492,17 +492,5 @@ public class IterationLoopTest extends BaseJavetTest {
                 ? loop.alternate
                 : loop);
         return pairs ? ((NumericLoop.Iteration) single.alternate).values : single.values;
-    }
-
-    /** The plan of the first loop if that is a counted one. */
-    private static ValueLoop values(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                return function.getTemplate().getCaches().getCallLoop(pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1),
-                        pc).values;
-            }
-        }
-        throw new AssertionError("No loop");
     }
 }

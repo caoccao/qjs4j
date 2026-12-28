@@ -39,13 +39,13 @@ public class AsyncTest extends BaseJavetTest {
 
     @Test
     void testAsyncArrowEvalArgumentsAllowedInSloppyMode() {
-        // eval and arguments are allowed as async arrow params in sloppy mode
+        // eval and arguments are allowed as async arrow parameters in sloppy mode
         assertIntegerWithJavet("(async eval => 1)()", "(async arguments => 1)()");
     }
 
     @Test
     void testAsyncArrowEvalArgumentsRejectedInStrictMode() {
-        // eval and arguments are rejected as async arrow params in strict mode
+        // eval and arguments are rejected as async arrow parameters in strict mode
         assertErrorWithJavet("'use strict'; async eval => 1", "'use strict'; async arguments => 1");
     }
 
@@ -72,7 +72,7 @@ public class AsyncTest extends BaseJavetTest {
 
     @Test
     void testAsyncArrowStrictReservedParametersAllowedInSloppyMode() {
-        // Strict reserved words are allowed as async arrow params in sloppy mode
+        // Strict reserved words are allowed as async arrow parameters in sloppy mode
         assertIntegerWithJavet("(async yield => 1)()", "(async let => 1)()", "(async implements => 1)()",
                 "(async interface => 1)()", "(async package => 1)()", "(async private => 1)()",
                 "(async protected => 1)()", "(async public => 1)()", "(async static => 1)()");
@@ -80,7 +80,7 @@ public class AsyncTest extends BaseJavetTest {
 
     @Test
     void testAsyncArrowStrictReservedParametersRejectedInStrictMode() {
-        // Strict reserved words are rejected as async arrow params in strict mode
+        // Strict reserved words are rejected as async arrow parameters in strict mode
         assertErrorWithJavet("'use strict'; async yield => 1", "'use strict'; async let => 1",
                 "'use strict'; async implements => 1", "'use strict'; async interface => 1",
                 "'use strict'; async package => 1", "'use strict'; async private => 1",

@@ -236,18 +236,18 @@ final class CaptureResolver {
         }
 
         void emitRead(BytecodeEmitter emitter, boolean checked) {
-            Opcode op = isLocal()
+            Opcode opcode = isLocal()
                     ? (checked ? Opcode.GET_LOC_CHECK : Opcode.GET_LOC)
                     : (checked ? Opcode.GET_VAR_REF_CHECK : Opcode.GET_VAR_REF);
-            emitter.emitIntOperand(op, index);
+            emitter.emitIntOperand(opcode, index);
         }
 
         void emitCheckedStore(BytecodeEmitter emitter, boolean keepValue, boolean checkLocal) {
             if (isLocal()) {
-                Opcode op = keepValue
+                Opcode opcode = keepValue
                         ? (checkLocal ? Opcode.SET_LOC_CHECK : Opcode.SET_LOC)
                         : (checkLocal ? Opcode.PUT_LOC_CHECK : Opcode.PUT_LOC);
-                emitter.emitIntOperand(op, index);
+                emitter.emitIntOperand(opcode, index);
             } else {
                 if (keepValue) {
                     emitter.emitOpcode(Opcode.DUP);

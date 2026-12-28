@@ -61,12 +61,12 @@ public final class ObjectPrototype {
         if (thisArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
-        JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
-        if (obj == null) {
+        JSObject object = ObjectConstructor.objectArgument(context, thisArg);
+        if (object == null) {
             return JSUndefined.INSTANCE;
         }
 
-        return ObjectConstructor.prototypeOf(obj);
+        return ObjectConstructor.prototypeOf(object);
     }
 
     /**
@@ -82,25 +82,25 @@ public final class ObjectPrototype {
             return JSUndefined.INSTANCE;
         }
 
-        JSValue proto = args[0];
+        JSValue prototype = args[0];
 
         // Step 3: If Type(O) is not Object, return undefined (primitives)
-        if (!(thisArg instanceof JSObject obj)) {
+        if (!(thisArg instanceof JSObject object)) {
             return JSUndefined.INSTANCE;
         }
 
         // Following QuickJS: __proto__ setter uses throw_flag=TRUE
-        JSObject protoObj;
-        if (proto instanceof JSNull) {
-            protoObj = null;
-        } else if (proto instanceof JSObject p) {
-            protoObj = p;
+        JSObject prototypeObject;
+        if (prototype instanceof JSNull) {
+            prototypeObject = null;
+        } else if (prototype instanceof JSObject newPrototype) {
+            prototypeObject = newPrototype;
         } else {
             // Non-object, non-null values are silently ignored
             return JSUndefined.INSTANCE;
         }
 
-        return ObjectConstructor.setPrototype(context, obj, protoObj, JSUndefined.INSTANCE);
+        return ObjectConstructor.setPrototype(context, object, prototypeObject, JSUndefined.INSTANCE);
     }
 
     /**
@@ -127,10 +127,10 @@ public final class ObjectPrototype {
                 continue;
             }
 
-            if (source instanceof JSObject srcObj) {
-                JSPropertyKey[] keys = srcObj.enumerableKeys();
+            if (source instanceof JSObject sourceObject) {
+                JSPropertyKey[] keys = sourceObject.enumerableKeys();
                 for (JSPropertyKey key : keys) {
-                    target.set(key, srcObj.get(key));
+                    target.set(key, sourceObject.get(key));
                 }
             }
         }
@@ -139,8 +139,8 @@ public final class ObjectPrototype {
     }
 
     private static JSValue defineAccessor(JSContext context, JSValue thisArg, JSValue[] args, boolean getter) {
-        JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
-        if (obj == null) {
+        JSObject object = ObjectConstructor.objectArgument(context, thisArg);
+        if (object == null) {
             return context.hasPendingException()
                     ? JSUndefined.INSTANCE
                     : context.throwTypeError("Cannot convert undefined or null to object");
@@ -154,24 +154,24 @@ public final class ObjectPrototype {
                     : "Object.prototype.__defineSetter__: Expecting function");
         }
 
-        JSValue prop = args[0];
-        JSPropertyKey key = JSPropertyKey.fromValue(context, prop);
+        JSValue property = args[0];
+        JSPropertyKey key = JSPropertyKey.fromValue(context, property);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
-        JSPropertyDescriptor desc = new JSPropertyDescriptor();
+        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
         if (getter) {
-            desc.setGetter(function);
+            descriptor.setGetter(function);
         } else {
-            desc.setSetter(function);
+            descriptor.setSetter(function);
         }
-        desc.setEnumerable(true);
-        desc.setConfigurable(true);
+        descriptor.setEnumerable(true);
+        descriptor.setConfigurable(true);
 
-        if (!obj.defineProperty(key, desc)) {
+        if (!object.defineProperty(key, descriptor)) {
             if (!context.hasPendingException()) {
-                obj.throwDefinePropertyFailure(context, key);
+                object.throwDefinePropertyFailure(context, key);
             }
             return JSUndefined.INSTANCE;
         }
@@ -182,7 +182,7 @@ public final class ObjectPrototype {
      * Object.defineProperty(obj, prop, descriptor)
      */
     public static JSValue defineProperty(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject obj)) {
+        if (!(JSValue.argumentOrUndefined(args, 0) instanceof JSObject object)) {
             return context.throwTypeError("Object.defineProperty called on non-object");
         }
 
@@ -193,32 +193,32 @@ public final class ObjectPrototype {
 
         // Parse the descriptor object
         JSValue attributes = JSValue.argumentOrUndefined(args, 2);
-        if (!(attributes instanceof JSObject descObj)) {
+        if (!(attributes instanceof JSObject descriptorObject)) {
             return context
                     .throwTypeError("Property description must be an object: " + JSCall.describeValue(attributes));
         }
 
-        JSPropertyDescriptor desc = JSPropertyDescriptor.readDefinition(context, descObj);
-        if (desc == null) {
+        JSPropertyDescriptor descriptor = JSPropertyDescriptor.readDefinition(context, descriptorObject);
+        if (descriptor == null) {
             return context.getPendingException();
         }
 
-        if (!obj.defineProperty(key, desc)) {
+        if (!object.defineProperty(key, descriptor)) {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             // A blocked array length truncation failed on a delete, not on extensibility. V8 names
             // the element that stopped it; saying "object is not extensible" here reported a reason
             // that was not merely differently worded but untrue — the array is extensible.
-            if (obj instanceof JSArray array) {
+            if (object instanceof JSArray array) {
                 JSValue blockedTruncationError = array.throwBlockedLengthTruncation();
                 if (blockedTruncationError != null) {
                     return blockedTruncationError;
                 }
             }
-            return obj.throwDefinePropertyFailure(context, key);
+            return object.throwDefinePropertyFailure(context, key);
         }
-        return obj;
+        return object;
     }
 
     /**
@@ -235,19 +235,19 @@ public final class ObjectPrototype {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
 
-        if (!(arg instanceof JSObject obj)) {
+        if (!(arg instanceof JSObject object)) {
             return context.createJSArray();
         }
 
-        JSPropertyKey[] keys = obj.enumerableKeys();
+        JSPropertyKey[] keys = object.enumerableKeys();
         JSValue[] elements = new JSValue[keys.length];
         for (int i = 0; i < keys.length; i++) {
             JSPropertyKey key = keys[i];
             switch (kind) {
                 case KEYS -> elements[i] = new JSString(key.toPropertyString());
-                case VALUES -> elements[i] = obj.get(key);
+                case VALUES -> elements[i] = object.get(key);
                 case ENTRIES -> elements[i] = context
-                        .createJSArray(new JSValue[]{new JSString(key.toPropertyString()), obj.get(key)}, true);
+                        .createJSArray(new JSValue[]{new JSString(key.toPropertyString()), object.get(key)}, true);
             }
         }
         return context.createJSArray(elements, true);
@@ -260,11 +260,11 @@ public final class ObjectPrototype {
     public static JSValue freeze(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue arg = JSValue.argumentOrUndefined(args, 0);
 
-        if (!(arg instanceof JSObject obj)) {
+        if (!(arg instanceof JSObject object)) {
             return arg;
         }
 
-        obj.freeze();
+        object.freeze();
         return arg;
     }
 
@@ -298,9 +298,9 @@ public final class ObjectPrototype {
      * Object.prototype.isPrototypeOf(V)
      */
     public static JSValue isPrototypeOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSValue v = JSValue.argumentOrUndefined(args, 0);
+        JSValue value = JSValue.argumentOrUndefined(args, 0);
 
-        if (!(v instanceof JSObject obj)) {
+        if (!(value instanceof JSObject object)) {
             return JSBoolean.FALSE;
         }
 
@@ -309,7 +309,7 @@ public final class ObjectPrototype {
         }
 
         PrototypeWalk walk = new PrototypeWalk(context);
-        for (JSObject link = walk.next(obj); link != null; link = walk.next(link)) {
+        for (JSObject link = walk.next(object); link != null; link = walk.next(link)) {
             // The object for a primitive would be a new one, which no chain has.
             if (link == thisArg) {
                 return JSBoolean.TRUE;
@@ -326,8 +326,8 @@ public final class ObjectPrototype {
     }
 
     private static JSValue lookupAccessor(JSContext context, JSValue thisArg, JSValue[] args, boolean getter) {
-        JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
-        if (obj == null) {
+        JSObject object = ObjectConstructor.objectArgument(context, thisArg);
+        if (object == null) {
             return context.hasPendingException()
                     ? JSUndefined.INSTANCE
                     : context.throwTypeError("Cannot convert undefined or null to object");
@@ -340,12 +340,12 @@ public final class ObjectPrototype {
 
         // Walk up the prototype chain per spec B.2.2.4
         PrototypeWalk walk = new PrototypeWalk(context);
-        JSObject current = obj;
+        JSObject current = object;
         while (current != null) {
-            JSPropertyDescriptor desc = current.getOwnPropertyDescriptor(key);
-            if (desc != null) {
-                if (desc.isAccessorDescriptor()) {
-                    JSObject accessor = getter ? desc.getGetter() : desc.getSetter();
+            JSPropertyDescriptor descriptor = current.getOwnPropertyDescriptor(key);
+            if (descriptor != null) {
+                if (descriptor.isAccessorDescriptor()) {
+                    JSObject accessor = getter ? descriptor.getGetter() : descriptor.getSetter();
                     return accessor != null ? accessor : JSUndefined.INSTANCE;
                 }
                 return JSUndefined.INSTANCE;
@@ -379,12 +379,12 @@ public final class ObjectPrototype {
         if (thisArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot convert undefined or null to object");
         }
-        JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
-        if (obj == null) {
+        JSObject object = ObjectConstructor.objectArgument(context, thisArg);
+        if (object == null) {
             return JSUndefined.INSTANCE;
         }
 
-        JSPropertyDescriptor descriptor = obj.getOwnPropertyDescriptor(key);
+        JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
         if (!enumerableOnly && context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -399,15 +399,15 @@ public final class ObjectPrototype {
         if (JSTypeChecking.isNullish(thisArg)) {
             return context.throwTypeError("Object.prototype.toLocaleString called on null or undefined");
         }
-        JSObject obj = JSTypeConversions.toObject(context, thisArg);
-        if (obj == null || context.hasPendingException()) {
+        JSObject object = JSTypeConversions.toObject(context, thisArg);
+        if (object == null || context.hasPendingException()) {
             return context.getPendingException();
         }
         JSValue toStringMethod;
         if (thisArg.isObject()) {
-            toStringMethod = obj.get(JSPropertyKey.TO_STRING);
+            toStringMethod = object.get(JSPropertyKey.TO_STRING);
         } else {
-            toStringMethod = getValueWithReceiver(context, obj, JSPropertyKey.TO_STRING, thisArg);
+            toStringMethod = getValueWithReceiver(context, object, JSPropertyKey.TO_STRING, thisArg);
         }
         if (context.hasPendingException()) {
             return context.getPendingException();
@@ -433,46 +433,46 @@ public final class ObjectPrototype {
         }
 
         // Step 3: Let O be ToObject(this)
-        JSObject obj = ObjectConstructor.objectArgument(context, thisArg);
-        if (obj == null) {
+        JSObject object = ObjectConstructor.objectArgument(context, thisArg);
+        if (object == null) {
             return new JSString("[object Object]");
         }
 
         // Steps 4-14: Determine builtinTag based on internal slots per spec
         String builtinTag;
         // Step 4: Let isArray be ? IsArray(O)
-        if (obj instanceof JSProxy proxy && proxy.isRevoked()) {
+        if (object instanceof JSProxy proxy && proxy.isRevoked()) {
             return context
                     .throwTypeError("Cannot perform 'Object.prototype.toString' on a proxy that has been revoked");
         }
-        int isArrayResult = JSTypeChecking.isArray(context, obj);
+        int isArrayResult = JSTypeChecking.isArray(context, object);
         if (isArrayResult < 0) {
             return context.getPendingException();
         }
         if (isArrayResult > 0) {
             builtinTag = JSArray.NAME;
-        } else if (obj instanceof JSArguments) {
+        } else if (object instanceof JSArguments) {
             // Step 6: has [[ParameterMap]]
             builtinTag = "Arguments";
-        } else if (JSTypeChecking.isFunction(obj)) {
+        } else if (JSTypeChecking.isFunction(object)) {
             // Step 7: is callable
             builtinTag = JSFunction.NAME;
-        } else if (obj instanceof JSError) {
+        } else if (object instanceof JSError) {
             // Step 8: has [[ErrorData]] - always "Error" per spec
             builtinTag = JSError.NAME;
-        } else if (obj instanceof JSBooleanObject) {
+        } else if (object instanceof JSBooleanObject) {
             // Step 9: has [[BooleanData]]
             builtinTag = JSBooleanObject.NAME;
-        } else if (obj instanceof JSNumberObject) {
+        } else if (object instanceof JSNumberObject) {
             // Step 10: has [[NumberData]]
             builtinTag = JSNumberObject.NAME;
-        } else if (obj instanceof JSStringObject) {
+        } else if (object instanceof JSStringObject) {
             // Step 11: has [[StringData]]
             builtinTag = JSStringObject.NAME;
-        } else if (obj instanceof JSDate) {
+        } else if (object instanceof JSDate) {
             // Step 12: has [[DateValue]]
             builtinTag = JSDate.NAME;
-        } else if (obj instanceof JSRegExp) {
+        } else if (object instanceof JSRegExp) {
             // Step 13: has [[RegExpMatcher]]
             builtinTag = JSRegExp.NAME;
         } else {
@@ -481,21 +481,21 @@ public final class ObjectPrototype {
         }
 
         // Step 15: Let tag be ? Get(O, @@toStringTag)
-        JSValue tag = obj.get(JSPropertyKey.SYMBOL_TO_STRING_TAG);
+        JSValue tag = object.get(JSPropertyKey.SYMBOL_TO_STRING_TAG);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
 
         // Step 16: If tag is not a String, set tag to builtinTag
-        String tagStr;
-        if (tag instanceof JSString jsTagStr) {
-            tagStr = jsTagStr.value();
+        String tagString;
+        if (tag instanceof JSString jsTagString) {
+            tagString = jsTagString.value();
         } else {
-            tagStr = builtinTag;
+            tagString = builtinTag;
         }
 
         // Step 17: Return "[object " + tag + "]"
-        return new JSString("[object " + tagStr + "]");
+        return new JSString("[object " + tagString + "]");
     }
 
     /**

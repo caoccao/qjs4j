@@ -21,17 +21,17 @@ package com.caoccao.qjs4j.compilation.ast;
  */
 public final class AssignmentExpression extends Expression {
     private final Expression left;
-    private final boolean lhsIsIdentifierRef;
+    private final boolean leftIsIdentifierReference;
     private final AssignmentOperator operator;
     private final Expression right;
 
     public AssignmentExpression(Expression left, AssignmentOperator operator, Expression right,
-            boolean lhsIsIdentifierRef, SourceLocation location) {
+            boolean leftIsIdentifierReference, SourceLocation location) {
         super(location);
         this.left = left;
         this.operator = operator;
         this.right = right;
-        this.lhsIsIdentifierRef = lhsIsIdentifierRef;
+        this.leftIsIdentifierReference = leftIsIdentifierReference;
     }
 
     @Override
@@ -50,7 +50,7 @@ public final class AssignmentExpression extends Expression {
      * @return the variable, or null when there is none
      */
     public Identifier getNamingTarget() {
-        return lhsIsIdentifierRef ? (Identifier) left : null;
+        return leftIsIdentifierReference ? (Identifier) left : null;
     }
 
     public AssignmentOperator getOperator() {

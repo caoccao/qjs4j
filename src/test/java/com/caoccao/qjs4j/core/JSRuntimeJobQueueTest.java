@@ -56,6 +56,20 @@ public class JSRuntimeJobQueueTest {
     }
 
     @Test
+    public void testReactionsOfPromiseThatTheHostSettles() {
+        // The example in the Javadoc of JSRuntime.
+        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+            JSPromise promise = context.createJSPromise();
+            context.getGlobalObject().set("answer", promise);
+            context.eval("answer.then((value) => { globalThis.result = value; });");
+            promise.fulfill(JSNumber.of(42));
+            assertThat(context.getGlobalObject().get("result")).isSameAs(JSUndefined.INSTANCE);
+            context.processMicrotasks();
+            assertThat(context.getGlobalObject().get("result")).isEqualTo(JSNumber.of(42));
+        }
+    }
+
+    @Test
     public void testRunJobsDrainsHostJobsOnly() {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             boolean[] hostJobRan = {false};

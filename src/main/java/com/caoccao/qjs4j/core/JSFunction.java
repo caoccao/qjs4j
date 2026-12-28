@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.eval.JSEvalEnvironment;
+import com.caoccao.qjs4j.core.module.ImportMeta;
 import com.caoccao.qjs4j.core.property.JSShape;
 
 /**
@@ -81,6 +82,11 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         return homeObject;
     }
 
+    /** The {@code import.meta} of the module whose code this function belongs to; null outside modules. */
+    public ImportMeta getImportMeta() {
+        return origin.importMeta;
+    }
+
     public String getImportMetaFilename() {
         return origin.importMetaFilename;
     }
@@ -123,45 +129,45 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         if (homeContext == null) {
             homeContext = context;
         }
-        if (this instanceof JSBytecodeFunction bytecodeFunc) {
+        if (this instanceof JSBytecodeFunction bytecodeFunction) {
             // For async generator functions, use AsyncGeneratorFunction.prototype
-            if (bytecodeFunc.isGenerator() && bytecodeFunc.isAsync()) {
+            if (bytecodeFunction.isGenerator() && bytecodeFunction.isAsync()) {
                 JSObject asyncGeneratorFunctionPrototype = context.getAsyncGeneratorFunctionPrototype();
                 if (asyncGeneratorFunctionPrototype != null) {
                     this.setPrototype(asyncGeneratorFunctionPrototype);
                     // Set up the function's own "prototype" property:
                     // Each async generator function gets a prototype object
                     // that inherits from AsyncGenerator.prototype (writable, not configurable)
-                    JSValue asyncGenProto = asyncGeneratorFunctionPrototype.get(JSPropertyKey.PROTOTYPE);
-                    if (asyncGenProto instanceof JSObject asyncGenProtoObj) {
-                        JSObject funcPrototype = new JSObject(context);
-                        funcPrototype.setPrototype(asyncGenProtoObj);
-                        this.defineProperty(JSPropertyKey.PROTOTYPE, funcPrototype,
+                    JSValue asyncGeneratorPrototype = asyncGeneratorFunctionPrototype.get(JSPropertyKey.PROTOTYPE);
+                    if (asyncGeneratorPrototype instanceof JSObject asyncGeneratorPrototypeObject) {
+                        JSObject functionPrototype = new JSObject(context);
+                        functionPrototype.setPrototype(asyncGeneratorPrototypeObject);
+                        this.defineProperty(JSPropertyKey.PROTOTYPE, functionPrototype,
                                 JSPropertyDescriptor.DataState.Writable);
                     }
                     return;
                 }
             }
             // For sync generator functions, use GeneratorFunction.prototype
-            if (bytecodeFunc.isGenerator() && !bytecodeFunc.isAsync()) {
+            if (bytecodeFunction.isGenerator() && !bytecodeFunction.isAsync()) {
                 JSObject generatorFunctionPrototype = context.getGeneratorFunctionPrototype();
                 if (generatorFunctionPrototype != null) {
                     this.setPrototype(generatorFunctionPrototype);
                     // Set up the function's own "prototype" property:
                     // In QuickJS, each generator function gets a prototype object
                     // that inherits from Generator.prototype (writable, not configurable)
-                    JSValue genProto = generatorFunctionPrototype.get(JSPropertyKey.PROTOTYPE);
-                    if (genProto instanceof JSObject genProtoObj) {
-                        JSObject funcPrototype = new JSObject(context);
-                        funcPrototype.setPrototype(genProtoObj);
-                        this.defineProperty(JSPropertyKey.PROTOTYPE, funcPrototype,
+                    JSValue generatorPrototype = generatorFunctionPrototype.get(JSPropertyKey.PROTOTYPE);
+                    if (generatorPrototype instanceof JSObject generatorPrototypeObject) {
+                        JSObject functionPrototype = new JSObject(context);
+                        functionPrototype.setPrototype(generatorPrototypeObject);
+                        this.defineProperty(JSPropertyKey.PROTOTYPE, functionPrototype,
                                 JSPropertyDescriptor.DataState.Writable);
                     }
                     return;
                 }
             }
             // For async (non-generator) functions, use AsyncFunction.prototype if available
-            if (bytecodeFunc.isAsync()) {
+            if (bytecodeFunction.isAsync()) {
                 if (context.transferPrototype(this, context.getAsyncFunctionConstructor())) {
                     return;
                 }
@@ -172,9 +178,9 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
         // JSBytecodeFunction creates .prototype with new JSObject() which has [[Prototype]] = null,
         // because the context is not available at construction time.
         if (this instanceof JSBytecodeFunction) {
-            JSValue protoVal = this.get(JSPropertyKey.PROTOTYPE);
-            if (protoVal instanceof JSObject protoObj && protoObj.getPrototype() == null) {
-                context.transferPrototype(protoObj, JSObject.NAME);
+            JSValue prototypeValue = this.get(JSPropertyKey.PROTOTYPE);
+            if (prototypeValue instanceof JSObject prototypeObject && prototypeObject.getPrototype() == null) {
+                context.transferPrototype(prototypeObject, JSObject.NAME);
             }
         }
     }
@@ -186,23 +192,32 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     }
 
     public void setEvalEnvironment(JSEvalEnvironment evalEnvironment) {
-        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
+        origin = new Origin(evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.importMeta,
+                origin.pendingEvaluation);
     }
 
     public void setEvalOrigin(String evalOrigin) {
-        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.pendingEvaluation);
+        origin = new Origin(origin.evalEnvironment, evalOrigin, origin.importMetaFilename, origin.importMeta,
+                origin.pendingEvaluation);
     }
 
     public void setHomeObject(JSObject homeObject) {
         this.homeObject = homeObject;
     }
 
+    public void setImportMeta(ImportMeta importMeta) {
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, importMeta,
+                origin.pendingEvaluation);
+    }
+
     public void setImportMetaFilename(String importMetaFilename) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.pendingEvaluation);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, importMetaFilename, origin.importMeta,
+                origin.pendingEvaluation);
     }
 
     public void setPendingEvaluation(PendingEvaluation pendingEvaluation) {
-        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, pendingEvaluation);
+        origin = new Origin(origin.evalEnvironment, origin.evalOrigin, origin.importMetaFilename, origin.importMeta,
+                pendingEvaluation);
     }
 
     @Override
@@ -215,7 +230,7 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      * script share one of these.
      */
     private record Origin(JSEvalEnvironment evalEnvironment, String evalOrigin, String importMetaFilename,
-            PendingEvaluation pendingEvaluation) {
-        static final Origin UNKNOWN = new Origin(null, null, null, null);
+            ImportMeta importMeta, PendingEvaluation pendingEvaluation) {
+        static final Origin UNKNOWN = new Origin(null, null, null, null, null);
     }
 }

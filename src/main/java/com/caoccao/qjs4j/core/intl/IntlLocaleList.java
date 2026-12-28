@@ -47,8 +47,8 @@ final class IntlLocaleList {
         LinkedHashSet<String> localeTags = new LinkedHashSet<>();
         // Step 4: Let O be ToObject(locales)
         JSObject localeObject;
-        if (localeValue instanceof JSObject obj) {
-            localeObject = obj;
+        if (localeValue instanceof JSObject object) {
+            localeObject = object;
         } else {
             localeObject = JSTypeConversions.toObject(context, localeValue);
             if (context.hasPendingException()) {
@@ -64,23 +64,23 @@ final class IntlLocaleList {
         if (JSTypeChecking.isUndefinedOrMissing(lengthValue)) {
             length = 0;
         } else {
-            double lenNum = JSTypeConversions.toDouble(context, lengthValue);
+            double lengthNumber = JSTypeConversions.toDouble(context, lengthValue);
             if (context.hasPendingException()) {
                 return List.of();
             }
-            if (Double.isNaN(lenNum) || lenNum < 0) {
+            if (Double.isNaN(lengthNumber) || lengthNumber < 0) {
                 length = 0;
             } else {
-                length = (long) Math.min(lenNum, (double) Long.MAX_VALUE);
+                length = (long) Math.min(lengthNumber, (double) Long.MAX_VALUE);
             }
         }
         // Step 6: Iterate from 0 to len
         for (long i = 0; i < length; i++) {
-            JSPropertyKey pk = JSPropertyKey.fromString(String.valueOf(i));
-            // Step 7b: Let kPresent be HasProperty(O, Pk)
-            boolean kPresent;
+            JSPropertyKey key = JSPropertyKey.fromString(String.valueOf(i));
+            // Step 7b: Let present be HasProperty(O, Pk)
+            boolean present;
             try {
-                kPresent = localeObject.has(pk);
+                present = localeObject.has(key);
             } catch (JSException e) {
                 // Proxy has trap may throw
                 return List.of();
@@ -88,10 +88,10 @@ final class IntlLocaleList {
             if (context.hasPendingException()) {
                 return List.of();
             }
-            if (!kPresent) {
+            if (!present) {
                 continue;
             }
-            JSValue element = localeObject.get(pk);
+            JSValue element = localeObject.get(key);
             if (context.hasPendingException()) {
                 return List.of();
             }

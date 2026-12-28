@@ -22,9 +22,6 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
-import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
 import java.util.Arrays;
 import org.junit.jupiter.api.Test;
@@ -37,10 +34,10 @@ public class ObjectLoopTest extends BaseJavetTest {
     private static final int INTERVAL = Interpreter.BACKWARD_JUMPS_PER_POLL;
 
     private Integer[] operations(String source, String... arguments) {
-        ValueLoop plan = plan(run(source, arguments));
+        ValueLoop plan = LoopPlans.find(run(source, arguments));
         assertThat(plan).as(source).isNotNull();
         assertThat(plan.skip).as(source).isZero();
-        return Arrays.stream(plan.steps).map(ValueLoop.Step::op).toArray(Integer[]::new);
+        return Arrays.stream(plan.steps).map(ValueLoop.Step::opcode).toArray(Integer[]::new);
     }
 
     /** Run a counted loop, which is the first one in a function, until it has a plan. */
@@ -312,23 +309,23 @@ public class ObjectLoopTest extends BaseJavetTest {
     public void testInterrupts() {
         JSBytecodeFunction loop = run("(n, a, o) => { for (let i = 0; i < n; i++) { a.push(i); o.last = i; } }", "[]",
                 "({ last: 0 })");
-        GeneralValueLoop plan = (GeneralValueLoop) plan(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        GeneralValueLoop plan = (GeneralValueLoop) LoopPlans.find(loop);
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             JSArray list = (JSArray) context.eval("[]");
             JSObject target = (JSObject) context.eval("({ last: -1 })");
             StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE,
                     new JSValue[]{JSNumber.of(20000), list, target}, 3, null, null, 0);
-            frame.activate(vm, null, 0, 0, false);
+            frame.activate(virtualMachine, null, 0, 0, false);
             frame.locals[3] = JSNumber.of(0);
-            vm.interruptCounter = plan.handlerCost * INTERVAL + 1;
+            virtualMachine.interruptCounter = plan.handlerCost * INTERVAL + 1;
             assertThat(plan.execute(frame, 0)).isEqualTo(INTERVAL);
             // The call of push is the only handler.
             assertThat(plan.handlerCost).isOne();
-            assertThat(vm.interruptCounter).isOne();
+            assertThat(virtualMachine.interruptCounter).isOne();
             assertThat(list.getLength()).isEqualTo(INTERVAL);
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
             context.getRuntime().clearInterrupt();
@@ -338,7 +335,7 @@ public class ObjectLoopTest extends BaseJavetTest {
             assertThat(frame.locals[3]).hasToString(Integer.toString(INTERVAL));
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -510,9 +507,10 @@ public class ObjectLoopTest extends BaseJavetTest {
         assertThat(operations("(n, h) => { for (let i = 0; i < n; i++) { if (i === 700) h.fresh = 1; h.x = i; } }",
                 "({ x: 1 })")).contains(GeneralValueLoop.PUT_VALUE);
         // The interpreter deletes a property of an object that exists.
-        assertThat(plan(run("(n, o) => { for (let i = 0; i < n; i++) delete o.x; }", "({ x: 1 })"))).isNull();
+        assertThat(LoopPlans.find(run("(n, o) => { for (let i = 0; i < n; i++) delete o.x; }", "({ x: 1 })"))).isNull();
         // What a batch looks up once must not change. The interpreter runs the iterations that would do that.
-        assertThat(plan(run("(n, o) => { for (let i = 0; i < n; i++) { o.f(); o.f = o.g; } }", "({ f() {}, g() {} })")))
+        assertThat(LoopPlans
+                .find(run("(n, o) => { for (let i = 0; i < n; i++) { o.f(); o.f = o.g; } }", "({ f() {}, g() {} })")))
                 .isNull();
         assertThat(operations("(n, o, a) => { for (let i = 0; i < n; i++) { a[0] = o.f(); if (i === 9) o.f = o.g; } }",
                 "({ f() { return 1; }, g() { return 2; } })", "[0]")).contains(GeneralValueLoop.PUT_ELEMENT)
@@ -865,18 +863,5 @@ public class ObjectLoopTest extends BaseJavetTest {
                 };
                 [run([1, 2, , 4], 6000), run([1, 2, 'x', 4], 6000), run([1, 2, { valueOf: () => 7 }], 6000)].join(' ')
                 """);
-    }
-
-    /** The plan of the first loop, which is a counted one. */
-    private static ValueLoop plan(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                CallLoop loop = function.getTemplate().getCaches()
-                        .getCallLoop(pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1), pc);
-                return loop == null ? null : loop.values;
-            }
-        }
-        throw new AssertionError("No loop");
     }
 }

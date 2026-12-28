@@ -208,17 +208,17 @@ public class HoistedDeclarationsTest extends BaseJavetTest {
     @Test
     public void testModuleVarDeclarationsNestedInBlocks() {
         moduleMode = true;
-        assertStringWithJavet("""
+        assertModuleResultWithJavet("""
                 if (false) { var binding; }
                 export { binding };
-                String(binding)""", """
+                globalThis.result = String(binding);""", """
                 try { var a = 1; } finally { for (var b of [2]) {} }
                 export { a, b as c };
-                String(a + b)""", """
+                globalThis.result = String(a + b);""", """
                 (class X {});
                 if (false) { var X; }
                 export { X };
-                String(X)""");
+                globalThis.result = String(X);""");
         assertErrorWithJavet("let binding; if (false) { var binding; }", "{ var binding; } let binding;",
                 "function f() {} { var f; }", "class C {} try {} finally { var C; }",
                 "const [x] = [1]; switch (0) { default: var x; }", "export { binding };",

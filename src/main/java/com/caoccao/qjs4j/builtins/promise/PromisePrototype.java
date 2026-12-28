@@ -40,17 +40,17 @@ public final class PromisePrototype {
 
     private static JSNativeFunction finallyHandler(JSContext context, JSValue constructor, JSValue onFinally,
             boolean rejected) {
-        return PromiseConstructor.createBuiltinFunction(context, "", 1, (ctx, thisValue, args) -> {
+        return PromiseConstructor.createBuiltinFunction(context, "", 1, (childContext, thisValue, args) -> {
             JSValue value = JSValue.argumentOrUndefined(args, 0);
-            JSValue result = JSCall.call(ctx, onFinally, JSUndefined.INSTANCE);
-            if (ctx.hasPendingException()) {
+            JSValue result = JSCall.call(childContext, onFinally, JSUndefined.INSTANCE);
+            if (childContext.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            JSValue promise = PromiseConstructor.resolve(ctx, constructor, new JSValue[]{result});
-            if (ctx.hasPendingException()) {
+            JSValue promise = PromiseConstructor.resolve(childContext, constructor, new JSValue[]{result});
+            if (childContext.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            JSNativeFunction continuation = PromiseConstructor.createBuiltinFunction(ctx, "", 0,
+            JSNativeFunction continuation = PromiseConstructor.createBuiltinFunction(childContext, "", 0,
                     (nestedContext, nestedThis, nestedArgs) -> {
                         if (rejected) {
                             nestedContext.setPendingException(value);
@@ -58,7 +58,7 @@ public final class PromisePrototype {
                         }
                         return value;
                     });
-            return invokeThen(ctx, promise, new JSValue[]{continuation});
+            return invokeThen(childContext, promise, new JSValue[]{continuation});
         });
     }
 

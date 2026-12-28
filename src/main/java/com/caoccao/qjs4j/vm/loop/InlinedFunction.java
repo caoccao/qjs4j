@@ -33,9 +33,10 @@ import java.util.BitSet;
  * <p>
  * The plan has the code of the function, not the function itself, because a closure belongs to the running script. Each
  * batch checks that the variable or the method still leads to a function with this code. Its captures come from that
- * function. If each iteration can call another function, a {@link Check} in front of the inlined code makes sure that
- * it is one with the same code. Such a function must not use captures. If the objects inherit it as a method, each
- * iteration makes sure instead that it is {@linkplain Same the function} that the batch has found first. That one can.
+ * function. If each iteration can call another function, a {@link FunctionCheck} in front of the inlined code makes
+ * sure that it is one with the same code. Such a function must not use captures. If the objects inherit it as a method,
+ * each iteration makes sure instead that it is {@linkplain Same the function} that the batch has found first. That one
+ * can.
  * <p>
  * If a plan cannot load what belongs to a function that only some iterations call, those iterations go to the
  * interpreter, and the others run on registers. The exception is a variable that the other iterations read, too, by way
@@ -107,42 +108,19 @@ final class InlinedFunction implements ValueLoop.Origin {
         /** The variable, or null when there is no such function or variable. */
         VarRef find(JSValue[] values) {
             JSBytecodeFunction target = function.find(values);
-            VarRef[] refs = target == null ? null : target.getVarRefs();
-            return refs == null || index >= refs.length ? null : refs[index];
+            VarRef[] varRefs = target == null ? null : target.getVarRefs();
+            return varRefs == null || index >= varRefs.length ? null : varRefs[index];
         }
 
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
-            VarRef ref = find(values);
-            return ref == null ? null : ref.get();
+            VarRef varRef = find(values);
+            return varRef == null ? null : varRef.get();
         }
 
         @Override
         public void store(StackFrame frame, JSValue[] values, JSValue value) {
             find(values).set(value);
-        }
-    }
-
-    /**
-     * Checks a value in an iteration, in the form of a pure callback. It returns the value, or null to leave the
-     * iteration to the interpreter.
-     *
-     * @param template
-     *            the code that a function must have, or null when any object passes
-     */
-    record Check(FunctionTemplate template) implements JSNativeCallback.Pure {
-        @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return evaluate(context, receiver, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
-        }
-
-        @Override
-        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-            boolean passes = template == null
-                    ? receiver instanceof JSObject
-                    : receiver instanceof JSBytecodeFunction function && function.getTemplate() == template
-                            && canInline(function, false, context);
-            return passes ? receiver : null;
         }
     }
 
@@ -161,16 +139,16 @@ final class InlinedFunction implements ValueLoop.Origin {
     record Closures(Shared[] shared, int[] own, BitSet declared) implements ValueLoop.Origin {
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
-            VarRef[] refs = new VarRef[shared.length];
+            VarRef[] varRefs = new VarRef[shared.length];
             for (int i = 0; i < shared.length; i++) {
                 ValueLoop.Variable variable = shared[i].variable;
-                VarRef ref = shared[i].capture.find(values);
-                refs[i] = ref;
-                if (ref == null) {
+                VarRef varRef = shared[i].capture.find(values);
+                varRefs[i] = varRef;
+                if (varRef == null) {
                     // Only a path that calls the function needs the variable, and it finds out about the function.
                     continue;
                 }
-                int local = findLocal(ref, frame, declared);
+                int local = findLocal(varRef, frame, declared);
                 if (local != (variable.source() == ValueLoop.Source.LOCAL ? variable.index() : -1)) {
                     return null;
                 }
@@ -178,12 +156,12 @@ final class InlinedFunction implements ValueLoop.Origin {
                     boolean same = variable.source() == ValueLoop.Source.CAPTURE && variable.owner() == null
                             && variable.index() == index;
                     VarRef captured = index < frame.varRefs.length ? frame.varRefs[index] : null;
-                    if (captured != null && ref.isSameBinding(captured) != same) {
+                    if (captured != null && varRef.isSameBinding(captured) != same) {
                         return null;
                     }
                 }
                 for (int j = 0; j < i; j++) {
-                    if (refs[j] != null && ref.isSameBinding(refs[j]) != variable.equals(shared[j].variable)) {
+                    if (varRefs[j] != null && varRef.isSameBinding(varRefs[j]) != variable.equals(shared[j].variable)) {
                         return null;
                     }
                 }
@@ -192,8 +170,8 @@ final class InlinedFunction implements ValueLoop.Origin {
         }
 
         /** The local of the function with the loop that a closure has captured, or -1. */
-        static int findLocal(VarRef ref, StackFrame frame, BitSet declared) {
-            int local = ref.indexIn(frame.locals);
+        static int findLocal(VarRef varRef, StackFrame frame, BitSet declared) {
+            int local = varRef.indexIn(frame.locals);
             return local >= 0 && declared.get(local) ? -1 : local;
         }
     }
@@ -320,8 +298,8 @@ final class InlinedFunction implements ValueLoop.Origin {
         FUNCTION;
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return evaluate(context, receiver, arguments.length, arguments[0], JSUndefined.INSTANCE);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return evaluate(context, thisArg, args.length, args[0], JSUndefined.INSTANCE);
         }
 
         @Override
@@ -339,5 +317,21 @@ final class InlinedFunction implements ValueLoop.Origin {
      *            what loads the variable, or null when the function with the loop has it, too
      */
     record Shared(Capture capture, ValueLoop.Variable variable, ValueLoop.Origin origin) {
+    }
+
+    /** Checks in an iteration, in the form of a pure callback, what kind of object a value is. */
+    enum ValueCheck implements JSNativeCallback.Pure {
+        ARRAY,
+        OBJECT;
+
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return evaluate(context, thisArg, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return (this == ARRAY ? receiver instanceof JSArray : receiver instanceof JSObject) ? receiver : null;
+        }
     }
 }

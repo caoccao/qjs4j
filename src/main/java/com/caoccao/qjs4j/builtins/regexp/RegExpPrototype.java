@@ -436,8 +436,8 @@ public final class RegExpPrototype {
     public enum Search implements JSNativeCallback.Recording {
         EXEC {
             @Override
-            public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-                return exec(context, receiver, arguments);
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+                return exec(context, thisArg, args);
             }
 
             @Override
@@ -447,8 +447,8 @@ public final class RegExpPrototype {
         },
         TEST {
             @Override
-            public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-                return test(context, receiver, arguments);
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+                return test(context, thisArg, args);
             }
 
             @Override

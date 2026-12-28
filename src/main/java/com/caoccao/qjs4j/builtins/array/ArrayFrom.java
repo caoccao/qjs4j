@@ -82,13 +82,13 @@ final class ArrayFrom {
 
     static JSValue from(JSContext context, JSValue thisArg, JSValue[] args) {
         JSValue items = JSValue.argumentOrUndefined(args, 0);
-        JSValue mapFn = null;
+        JSValue mapFunction = null;
         if (args.length > 1 && !(args[1] instanceof JSUndefined)) {
             // A callable proxy is a mapper as much as a function is.
             if (!JSTypeChecking.isCallable(args[1])) {
                 return context.throwTypeError(JSCall.describeNonCallable(args[1]) + " is not a function");
             }
-            mapFn = args[1];
+            mapFunction = args[1];
         }
         JSValue mapThisArg = JSValue.argumentOrUndefined(args, 2);
         if (items.isNullOrUndefined()) {
@@ -114,7 +114,7 @@ final class ArrayFrom {
             if (iterator == null) {
                 return context.getPendingException();
             }
-            long k = mapFn == null && targetArray instanceof JSArray list && list.getLength() == 0
+            long k = mapFunction == null && targetArray instanceof JSArray list && list.getLength() == 0
                     ? iterator.appendTo(list)
                     : 0;
             while (true) {
@@ -126,7 +126,7 @@ final class ArrayFrom {
                     break;
                 }
                 try {
-                    JSValue mappedValue = map(context, mapFn, mapThisArg, iterator.value(), k);
+                    JSValue mappedValue = map(context, mapFunction, mapThisArg, iterator.value(), k);
                     if (!context.hasPendingException()) {
                         define(context, targetArray, k, mappedValue);
                     }
@@ -147,7 +147,7 @@ final class ArrayFrom {
             return context.getPendingException();
         }
         JSObject target = construct(context, thisArg, new JSValue[]{JSNumber.of(length)}, 0, "Array.from");
-        if (target == null || !copyMapped(context, itemsObject, target, length, mapFn, mapThisArg, false)) {
+        if (target == null || !copyMapped(context, itemsObject, target, length, mapFunction, mapThisArg, false)) {
             return context.getPendingException();
         }
         return finish(context, target, length);

@@ -177,10 +177,10 @@ final class RegExpProgramCompiler {
     private void charge(int retries) {
         code.load(long.class, steps);
         if (skipped != UNUSED) {
-            code.load(int.class, skipped).op(JvmCode.I2L).op(JvmCode.LADD);
+            code.load(int.class, skipped).emit(JvmCode.I2L).emit(JvmCode.LADD);
         }
         if (retries > 0) {
-            code.push((long) retries).op(JvmCode.LADD);
+            code.push((long) retries).emit(JvmCode.LADD);
         }
         code.store(long.class, steps);
         code.load(long.class, backtrackLimit).load(long.class, steps).invoke(CHECK_LIMIT);
@@ -315,7 +315,7 @@ final class RegExpProgramCompiler {
         code.load(CompiledRegExpProgram.class, 0).load(RegExpMatcher.class, matcher).load(String.class, input).push(0)
                 .load(int.class, start).push(0).invoke(MATCH);
         code.jump(JvmCode.IFEQ, failure);
-        code.load(RegExpMatcher.class, matcher).invoke(CREATE_OFFSETS).op(JvmCode.ARETURN);
+        code.load(RegExpMatcher.class, matcher).invoke(CREATE_OFFSETS).emit(JvmCode.ARETURN);
         enter(failure);
         startNext(attempt, none);
         finishSearch(none);
@@ -333,7 +333,7 @@ final class RegExpProgramCompiler {
     private void finishSearch(JvmCode.Label none) {
         if (none.isUsed()) {
             code.bind(none);
-            code.op(JvmCode.ACONST_NULL).op(JvmCode.ARETURN);
+            code.emit(JvmCode.ACONST_NULL).emit(JvmCode.ARETURN);
         }
         type.addMethod(0, FIND.name(), FIND.descriptor(), code);
     }
@@ -504,7 +504,7 @@ final class RegExpProgramCompiler {
         code.load(RegExpMatcher.class, matcher).get(POSITION).store(int.class, position);
         code.jump(JvmCode.GOTO, resume);
         code.bind(none);
-        code.push(0).op(JvmCode.IRETURN);
+        code.push(0).emit(JvmCode.IRETURN);
         type.addMethod(0, MATCH.name(), MATCH.descriptor(), code);
     }
 
@@ -524,7 +524,7 @@ final class RegExpProgramCompiler {
             }
             default -> jumpBySet(program.sets()[instructions[pc + 1]], false, failure);
         }
-        code.load(int.class, position).load(int.class, character).invoke(CHAR_COUNT).op(JvmCode.IADD);
+        code.load(int.class, position).load(int.class, character).invoke(CHAR_COUNT).emit(JvmCode.IADD);
         code.store(int.class, position);
         available = 0;
     }
@@ -570,7 +570,7 @@ final class RegExpProgramCompiler {
                 } else {
                     // The minimum can be too large to add before this check.
                     pushWork(position).push(minimum).jump(JvmCode.IF_ICMPLT, failure);
-                    code.load(int.class, position).push(minimum).op(JvmCode.IADD).store(int.class, last);
+                    code.load(int.class, position).push(minimum).emit(JvmCode.IADD).store(int.class, last);
                 }
                 code.load(int.class, next).store(int.class, position);
                 if (instructions[pc + 4] != 0 || isRetried(pc)) {
@@ -622,7 +622,7 @@ final class RegExpProgramCompiler {
                 available = 0;
             }
             case RegExpProgram.MATCH -> {
-                code.push(1).op(JvmCode.IRETURN);
+                code.push(1).emit(JvmCode.IRETURN);
                 return false;
             }
             case RegExpProgram.FAIL -> {
@@ -652,13 +652,13 @@ final class RegExpProgramCompiler {
         if (choice == null) {
             if (instructions[pc + 4] != 0) {
                 code.load(int.class, skipped);
-                pushWork(position).push(minimum).op(JvmCode.ISUB).op(JvmCode.IADD).store(int.class, skipped);
+                pushWork(position).push(minimum).emit(JvmCode.ISUB).emit(JvmCode.IADD).store(int.class, skipped);
             }
             code.load(int.class, next).store(int.class, position);
             available = 0;
             return;
         }
-        code.load(int.class, position).push(minimum).op(JvmCode.IADD).store(int.class, choice.minimum);
+        code.load(int.class, position).push(minimum).emit(JvmCode.IADD).store(int.class, choice.minimum);
         code.load(int.class, next).store(int.class, choice.end);
         if (skipped != UNUSED) {
             // A run without anything to give back is not a choice.
@@ -745,18 +745,18 @@ final class RegExpProgramCompiler {
     /** Push the position behind the characters that have been matched. */
     private JvmCode pushPosition() {
         code.load(int.class, position);
-        return advance == 0 ? code : code.push(advance).op(JvmCode.IADD);
+        return advance == 0 ? code : code.push(advance).emit(JvmCode.IADD);
     }
 
     /** Push the distance from a position to the end of the run. */
     private JvmCode pushWork(int from) {
-        return code.load(int.class, next).load(int.class, from).op(JvmCode.ISUB);
+        return code.load(int.class, next).load(int.class, from).emit(JvmCode.ISUB);
     }
 
     private void readCharacter(int distance) {
         code.load(String.class, input).load(int.class, position);
         if (distance != 0) {
-            code.push(distance).op(JvmCode.IADD);
+            code.push(distance).emit(JvmCode.IADD);
         }
         code.invoke(CHAR_AT).store(int.class, character);
     }
@@ -777,7 +777,7 @@ final class RegExpProgramCompiler {
             }
         }
         available = needed;
-        code.load(int.class, length).load(int.class, position).op(JvmCode.ISUB).push(available);
+        code.load(int.class, length).load(int.class, position).emit(JvmCode.ISUB).push(available);
         code.jump(JvmCode.IF_ICMPLT, failure);
     }
 
@@ -816,15 +816,15 @@ final class RegExpProgramCompiler {
     private void returnOffsets(int[] captures) {
         code.array(int.class, captures.length);
         for (int i = 0; i < captures.length; i++) {
-            code.op(JvmCode.DUP).push(i);
+            code.emit(JvmCode.DUP).push(i);
             if (captures[i] == UNUSED) {
                 code.push(-1);
             } else {
                 code.load(int.class, captures[i]);
             }
-            code.op(JvmCode.IASTORE);
+            code.emit(JvmCode.IASTORE);
         }
-        code.op(JvmCode.ARETURN);
+        code.emit(JvmCode.ARETURN);
     }
 
     /**
@@ -836,8 +836,8 @@ final class RegExpProgramCompiler {
         JvmCode.Label end = new JvmCode.Label();
         int bound = length;
         if (maximum != UNBOUNDED) {
-            code.load(int.class, from).push(maximum).load(int.class, length).load(int.class, from).op(JvmCode.ISUB)
-                    .invoke(MIN).op(JvmCode.IADD).store(int.class, limit);
+            code.load(int.class, from).push(maximum).load(int.class, length).load(int.class, from).emit(JvmCode.ISUB)
+                    .invoke(MIN).emit(JvmCode.IADD).store(int.class, limit);
             bound = limit;
         }
         if (set.isAny() && member) {
@@ -960,15 +960,15 @@ final class RegExpProgramCompiler {
     private static int[] rangesOf(long low, long high) {
         int[] ranges = new int[RegExpCharacterSet.ASCII_SIZE + 1];
         int count = 0;
-        for (int ch = 0; ch < RegExpCharacterSet.ASCII_SIZE; ch++) {
-            if (!RegExpCharacterSet.isAscii(ch, low, high)) {
+        for (int character = 0; character < RegExpCharacterSet.ASCII_SIZE; character++) {
+            if (!RegExpCharacterSet.isAscii(character, low, high)) {
                 continue;
             }
-            if (count > 0 && ranges[count - 1] == ch - 1) {
-                ranges[count - 1] = ch;
+            if (count > 0 && ranges[count - 1] == character - 1) {
+                ranges[count - 1] = character;
             } else {
-                ranges[count++] = ch;
-                ranges[count++] = ch;
+                ranges[count++] = character;
+                ranges[count++] = character;
             }
         }
         return Arrays.copyOf(ranges, count);

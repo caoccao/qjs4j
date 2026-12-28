@@ -94,9 +94,9 @@ public final class JSSet extends JSKeyedCollection {
         if (context.hasPendingException()) {
             return CollectionInitializer.returnAbruptResult(context, prototype);
         }
-        JSSet setObj = context.createJSSet();
-        setObj.setPrototype(prototype);
-        return CollectionInitializer.initializeFromIterable(context, setObj, args, false);
+        JSSet setObject = context.createJSSet();
+        setObject.setPrototype(prototype);
+        return CollectionInitializer.initializeFromIterable(context, setObject, args, false);
     }
 
     public static final class IterationCursor {
