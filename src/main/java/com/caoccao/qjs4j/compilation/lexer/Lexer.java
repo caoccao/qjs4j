@@ -21,7 +21,7 @@ import com.caoccao.qjs4j.utils.AsciiHex;
 import com.caoccao.qjs4j.utils.StringEscapes;
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
-import com.caoccao.qjs4j.unicode.UnicodeData;
+import com.caoccao.qjs4j.utils.unicode.UnicodeData;
 
 /**
  * Lexical analyzer for JavaScript source code. Converts source text into a stream of tokens.

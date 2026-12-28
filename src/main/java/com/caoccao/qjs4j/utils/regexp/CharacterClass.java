@@ -1,0 +1,153 @@
+/*
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.utils.regexp;
+
+import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
+import com.caoccao.qjs4j.utils.unicode.UnicodeRangeBuilder;
+
+/**
+ * Represents a character class in a regex. Character classes match sets of characters (e.g., [a-z], \d, \w). Based on
+ * QuickJS libregexp.c character range implementation.
+ *
+ * @param ranges
+ *            pairs of [start, end] inclusive
+ */
+public record CharacterClass(boolean inverted, int[] ranges) {
+    /**
+     * Create a character class from ranges.
+     *
+     * @param inverted
+     *            Whether the class is inverted (e.g., [^a-z])
+     * @param ranges
+     *            Array of range pairs [start1, end1, start2, end2, ...]
+     */
+    public CharacterClass {
+    }
+
+    /**
+     * Matches any character including line terminators (dotAll mode)
+     */
+    public static CharacterClass any() {
+        return new CharacterClass(false, new int[]{0, 0x10FFFF});
+    }
+
+    /**
+     * \d - Digit character class [0-9]
+     */
+    public static CharacterClass digit() {
+        return new CharacterClass(false, new int[]{'0', '9'});
+    }
+
+    /**
+     * . (dot) - Matches any character except line terminators
+     */
+    public static CharacterClass dot() {
+        // Excludes: \n, \r, \u2028, \u2029
+        return new CharacterClass(true, new int[]{0x000A, 0x000A, // LF
+                0x000D, 0x000D, // CR
+                0x2028, 0x2029 // Line separator, paragraph separator
+        });
+    }
+
+    /**
+     * Create a character class from a range.
+     */
+    public static CharacterClass range(int start, int end) {
+        if (start > end) {
+            throw new JSSyntaxErrorException("Invalid range: " + start + "-" + end);
+        }
+        return new CharacterClass(false, new int[]{start, end});
+    }
+
+    /**
+     * Create a character class from a single character.
+     */
+    public static CharacterClass single(int codePoint) {
+        return new CharacterClass(false, new int[]{codePoint, codePoint});
+    }
+
+    /**
+     * Merge multiple character classes.
+     */
+    public static CharacterClass union(CharacterClass... classes) {
+        UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
+
+        for (CharacterClass cc : classes) {
+            if (cc.inverted) {
+                // Union with inverted classes is complex, not implemented yet.
+                throw new UnsupportedOperationException("Union with inverted classes not yet supported");
+            }
+            ranges.addAll(cc.ranges);
+        }
+
+        return new CharacterClass(false, UnicodeRangeBuilder.normalize(ranges.toArray()));
+    }
+
+    /**
+     * \s - Whitespace character class
+     */
+    public static CharacterClass whitespace() {
+        return RegExpCharacterClass.whitespace(false);
+    }
+
+    /**
+     * \w - Word character class [a-zA-Z0-9_]
+     */
+    public static CharacterClass word() {
+        return new CharacterClass(false, new int[]{'a', 'z', 'A', 'Z', '0', '9', '_', '_'});
+    }
+
+    /**
+     * Check if a code point matches this character class.
+     */
+    public boolean matches(int codePoint) {
+        boolean inRange = false;
+
+        // Check if code point is in any of the ranges
+        for (int i = 0; i < ranges.length; i += 2) {
+            int start = ranges[i];
+            int end = ranges[i + 1];
+            if (codePoint >= start && codePoint <= end) {
+                inRange = true;
+                break;
+            }
+        }
+
+        // Apply inversion if needed
+        return inverted != inRange;
+    }
+
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        sb.append(inverted ? "[^" : "[");
+        for (int i = 0; i < ranges.length; i += 2) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            int start = ranges[i];
+            int end = ranges[i + 1];
+            if (start == end) {
+                sb.append(String.format("U+%04X", start));
+            } else {
+                sb.append(String.format("U+%04X-U+%04X", start, end));
+            }
+        }
+        sb.append("]");
+        return sb.toString();
+    }
+}

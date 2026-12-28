@@ -876,9 +876,9 @@ public final class GlobalObjectInitializer {
     private void initializeRegExpConstructor() {
         // Create RegExp.prototype
         JSObject regexpPrototype = context.createJSObject();
-        defineMethod(regexpPrototype, "test", 1, RegExpPrototype::test);
+        defineMethod(regexpPrototype, "test", 1, RegExpPrototype.Search.TEST);
         regexpPrototype.defineProperty(JSPropertyKey.EXEC,
-                new JSNativeFunction(context, "exec", 1, RegExpPrototype::exec),
+                new JSNativeFunction(context, "exec", 1, RegExpPrototype.Search.EXEC),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
         defineMethod(regexpPrototype, "compile", 2, RegExpPrototype::compile);
         defineMethod(regexpPrototype, "toString", 0, RegExpPrototype::toStringMethod);

@@ -445,6 +445,17 @@ public final class AndroidSmoke {
                       return errors === 4;
                     })();
                     """);
+            check(context, "hot RegExp captures", """
+                    (() => {
+                      const pattern = /^([a-z]+)([0-9]+)$/;
+                      const input = 'a'.repeat(1024) + '42';
+                      for (let i = 0; i < 512; i++) {
+                        const match = pattern.exec(input);
+                        if (!match || match[1].length !== 1024 || match[2] !== '42') return false;
+                      }
+                      return !pattern.test('invalid');
+                    })();
+                    """);
             check(context, "Unicode lexer and RegExp", """
                     const\u2003\u03A9 = /(?<word>\\p{Script=Greek}+)/u.exec('\u03A9').groups.word;
                     \u03A9 === '\u03A9';

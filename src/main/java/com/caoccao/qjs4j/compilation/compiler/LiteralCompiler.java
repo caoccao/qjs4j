@@ -24,8 +24,8 @@ import com.caoccao.qjs4j.core.JSRegExp;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.exceptions.JSSyntaxErrorException;
-import com.caoccao.qjs4j.regexp.RegExpCompiler;
-import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
+import com.caoccao.qjs4j.utils.regexp.RegExpCompiler;
+import com.caoccao.qjs4j.utils.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.math.BigInteger;

@@ -38,7 +38,7 @@ import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-import com.caoccao.qjs4j.unicode.UnicodePropertyResolver;
+import com.caoccao.qjs4j.utils.unicode.UnicodePropertyResolver;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
@@ -1344,6 +1344,11 @@ public final class JSContext implements AutoCloseable {
 
     public String getRegExpLegacyRightContext() {
         return regExpLegacyStatics.getRightContext();
+    }
+
+    /** Where the realm keeps its last successful match. */
+    public RegExpLegacyStatics getRegExpLegacyStatics() {
+        return regExpLegacyStatics;
     }
 
     /**

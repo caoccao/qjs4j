@@ -113,7 +113,7 @@ public interface JSNativeCallback {
             JSValue result;
             try {
                 result = callback.call(context, receiver, arguments(arity, first, second));
-            } catch (JSException | JSErrorException e) {
+            } catch (JSException | JSErrorException | StackOverflowError e) {
                 result = null;
             }
             if (context.hasPendingException()) {
@@ -199,6 +199,15 @@ public interface JSNativeCallback {
     @FunctionalInterface
     interface Reader {
         JSValue apply(JSValue receiver, JSValue key);
+    }
+
+    /**
+     * A function like the pure ones, except that it records in the realm the match that it has found, from where
+     * {@code RegExp.$1} and the others read it. A caller that runs ahead can only repeat the call after it has put back
+     * the record of the last call that is certain to happen. Only a getter reads the record, and no such caller runs
+     * one.
+     */
+    interface Recording extends Pure {
     }
 
     /** Sample a fresh value for each call. The boxed form may cache the representation of the current value. */

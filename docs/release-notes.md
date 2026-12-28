@@ -4,7 +4,7 @@
 
 ### Java API changes
 
-- **New:** `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop does before it gets JVM bytecode of its own. Pass a negative number where classes cannot be defined at run time, for example in a GraalVM native image.
+- **New:** `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop or a regular expression does before it gets JVM bytecode of its own. Pass a negative number where classes cannot be defined at run time, for example in a GraalVM native image.
 - **New:** `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(boolean)` turns on the TC39 proposal "Non-extensible Applies to Private". It is off by default.
 - **Changed:** Getters, setters, targets of bound functions and handlers of promises can be any callable object, such as a proxy of a function. `JSPropertyDescriptor.getGetter()` and `getSetter()`, `JSBoundFunction.getTarget()` and `JSPromise.ReactionRecord.handler()` return `JSObject` instead of `JSFunction`.
 - **Changed:** `JSPropertyDescriptor.readDefinition(...)` takes only the context and the object that describes the property.
@@ -12,6 +12,7 @@
 - **Changed:** `toJavaObject()` throws a `JSException` when a getter or a proxy trap of the object throws.
 - **Changed:** `JSIntlDateTimeFormat` is created with a `DateFormatSettings`, which `getSettings()` returns in place of getters such as `getCalendar()`. Its parts are of the type `DatePart` in `core.intl.date`.
 - **Moved:** Most types of `com.caoccao.qjs4j.vm` are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals.
+- **Moved:** The packages `regexp` and `unicode` are now `utils.regexp` and `utils.unicode`.
 - **Removed:** `JSContext.moduleLinker()`, `JSContext.importBindingInstaller()` and the types behind them. To import a module from Java, use `JSContext.loadDynamicImportModule(specifier, referrerFilename)`.
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.
 - **Removed:** The `JSContext` methods for the engine's evaluation of `eval` code, such as `pushEvalOverlay(...)` and `evalDirectInternal(...)`.

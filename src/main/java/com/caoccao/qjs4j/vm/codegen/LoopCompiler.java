@@ -19,6 +19,8 @@ package com.caoccao.qjs4j.vm.codegen;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.value.JSStackValue;
+import com.caoccao.qjs4j.utils.jvm.JvmClass;
+import com.caoccao.qjs4j.utils.jvm.JvmCode;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ArrayOperation;
@@ -29,13 +31,11 @@ import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
 import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
 
-import java.lang.constant.ConstantDescs;
 import java.lang.invoke.MethodHandles;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
@@ -61,11 +61,8 @@ final class LoopCompiler implements StepOperands {
     private static final int BATCH = 1;
     private static final JvmClass.Member CHECK_INTERRUPT = JvmClass.Member.method(VirtualMachine.class,
             "checkExecutionInterrupt", void.class);
-    private static final JvmClass.Member CLASS_DATA = JvmClass.Member.staticMethod(MethodHandles.class, "classData",
-            Object.class, MethodHandles.Lookup.class, String.class, Class.class);
     private static final JvmClass.Member COMPUTED = JvmClass.Member.staticMethod(ValueLoop.class, "computed",
             JSValue.class, JSValue.class, JSValue.class);
-    private static final JvmClass.Member CONSTRUCTOR = JvmClass.Member.constructor(CompiledLoop.class);
     private static final JvmClass.Member CONTEXT = JvmClass.Member.field(VirtualMachine.class, "context",
             JSContext.class);
     private static final JvmClass.Member COUNT = JvmClass.Member.field(ValueLoop.Batch.class, "count", int.class);
@@ -119,13 +116,13 @@ final class LoopCompiler implements StepOperands {
             JSValue[].class);
     private static final JvmClass.Member ITEMS_SECOND = JvmClass.Member.method(JSIterator.Ahead.class, "seconds",
             JSValue[].class);
+    private static final JvmClass.Member KEEP_MATCHES = JvmClass.Member.method(ValueLoop.Batch.class, "keepMatches",
+            void.class);
     private static final JvmClass.Member LENGTH = JvmClass.Member.staticMethod(ValueLoop.class, "length", JSValue.class,
             JSValue.class);
     private static final JvmClass.Member LENGTH_OF = JvmClass.Member.staticMethod(ValueLoop.class, "lengthOf",
             long.class, JSValue.class);
     private static final JvmClass.Member LIMIT = JvmClass.Member.field(ValueLoop.Batch.class, "limit", int.class);
-    private static final JvmClass.Member LOOKUP = JvmClass.Member.staticMethod(MethodHandles.class, "lookup",
-            MethodHandles.Lookup.class);
     /** HotSpot does not compile a method with more bytes than this. */
     private static final int MAX_CODE_SIZE = 8000;
     /**
@@ -157,6 +154,8 @@ final class LoopCompiler implements StepOperands {
             JSNativeCallback.Pure.class, JSContext.class, JSValue.class);
     private static final JvmClass.Member RESOLVE_METHOD = JvmClass.Member.staticMethod(LoopCompiler.class, "resolve",
             JSNativeCallback.Pure.class, JSContext.class, JSPropertyCache.class, JSValue.class);
+    private static final JvmClass.Member RESOLVE_RECORDING = JvmClass.Member.staticMethod(LoopCompiler.class,
+            "resolveRecording", JSNativeCallback.Pure.class, JSContext.class, JSPropertyCache.class, JSValue.class);
     private static final JvmClass.Member RUN = JvmClass.Member.method(CompiledLoop.class, "run", boolean.class,
             ValueLoop.Batch.class);
     private static final JvmClass.Member RUNS_HOST_CODE = JvmClass.Member.staticMethod(BranchingValueLoop.class,
@@ -181,12 +180,8 @@ final class LoopCompiler implements StepOperands {
     private final int[] callees;
     private final JvmCode code;
     private int condition;
-    /** The fields of the objects that the code refers to. */
-    private final IdentityHashMap<Object, Integer> constants = new IdentityHashMap<>();
     private int context;
     private int count;
-    /** What the static initializer finds: a place for the new instance, and the constants. */
-    private final ArrayList<Object> data = new ArrayList<>();
     /** The sums that the operation which reads them computes, by their register. */
     private final Map<Integer, ValueLoop.Step> deferred = new HashMap<>();
     /** Where an iteration goes that the interpreter has to repeat. */
@@ -194,7 +189,6 @@ final class LoopCompiler implements StepOperands {
     private final Flow flow;
     private final NumberForms forms;
     private int global;
-    private final JvmCode initializer;
     private int items;
     /** The registers that hold an array which this iteration has checked for {@link #ITEM}. */
     private final BitSet iterable = new BitSet();
@@ -228,7 +222,6 @@ final class LoopCompiler implements StepOperands {
         this.plan = plan;
         steps = plan.steps;
         code = new JvmCode(type);
-        initializer = new JvmCode(type);
         flow = new Flow(steps);
         forms = new NumberForms(plan, flow, integers);
         numbers = newSlots(plan.numbers.length);
@@ -236,7 +229,6 @@ final class LoopCompiler implements StepOperands {
         callees = newSlots(steps.length);
         pending = newSlots(steps.length);
         sums = newSlots(plan.numbers.length);
-        data.add(null);
     }
 
     /** Push a new reference to the number of a register. */
@@ -320,7 +312,7 @@ final class LoopCompiler implements StepOperands {
         }
         mark(index);
         if (step.intrinsic() != null) {
-            constant(step.intrinsic(), JSNativeCallback.Pure.class);
+            code.push(step.intrinsic(), JSNativeCallback.Pure.class);
         } else {
             findTarget(index, step);
             code.load(JSNativeCallback.Pure.class, target);
@@ -367,7 +359,7 @@ final class LoopCompiler implements StepOperands {
                 code.load(int.class, pending[i]).jump(value ? JvmCode.IFLT : JvmCode.IFEQ, next);
             }
             if (value) {
-                constant(store.field(), JSPropertyCache.class);
+                code.push(store.field(), JSPropertyCache.class);
                 value(store.left()).cast(JSObject.class).load(int.class, pending[i]);
                 if (store.unboxed()) {
                     box(store.right());
@@ -385,7 +377,7 @@ final class LoopCompiler implements StepOperands {
                 }
             } else {
                 code.load(JSContext.class, context);
-                constant(general().writes[store.site()], JSNativeCallback.Write.class);
+                code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
                 value(store.right());
                 value(store.second()).invoke(PUT_ITEM);
@@ -394,25 +386,16 @@ final class LoopCompiler implements StepOperands {
                 code.bind(next);
             }
         }
-    }
-
-    /** Push an object of the plan. */
-    private JvmCode constant(Object object, Class<?> type) {
-        Integer field = constants.get(object);
-        if (field == null) {
-            field = this.type.addConstantField("c" + data.size(), type);
-            initializer.op(JvmCode.DUP).push(data.size()).op(JvmCode.AALOAD).cast(type).putStatic(field);
-            data.add(object);
-            constants.put(object, field);
+        if (general().records) {
+            code.load(ValueLoop.Batch.class, BATCH).invoke(KEEP_MATCHES);
         }
-        return code.getStatic(field);
     }
 
     private void create(ValueLoop.Step step) {
         Creation creation = general().creations[step.site()];
         int[] sources = creation.sources();
         Class<?> element = step.unboxed() ? double.class : JSValue.class;
-        constant(creation, Creation.class).load(JSContext.class, context);
+        code.push(creation, Creation.class).load(JSContext.class, context);
         if (!step.unboxed()) {
             if (step.left() < 0) {
                 code.op(JvmCode.ACONST_NULL);
@@ -570,7 +553,7 @@ final class LoopCompiler implements StepOperands {
     }
 
     /** Generate the class. Return null if HotSpot would not compile the method. */
-    private byte[] generate() {
+    private CompiledLoop generate() throws IllegalAccessException {
         code.addLocal(CompiledLoop.class);
         code.addLocal(ValueLoop.Batch.class);
         vm = code.addLocal(VirtualMachine.class);
@@ -592,21 +575,13 @@ final class LoopCompiler implements StepOperands {
         items = iterates ? code.addLocal(JSValue[].class) : UNUSED;
         secondItems = iterates ? code.addLocal(JSValue[].class) : UNUSED;
         declare();
-        initializer.invoke(LOOKUP).pushString(ConstantDescs.DEFAULT_NAME).pushClass(Object[].class).invoke(CLASS_DATA)
-                .cast(Object[].class);
         enter();
         generateLoop();
         if (code.size() > MAX_CODE_SIZE) {
             return null;
         }
-        initializer.push(0).newInstance().op(JvmCode.AASTORE).op(JvmCode.RETURN);
-        JvmCode constructor = new JvmCode(type);
-        constructor.load(CompiledLoop.class, constructor.addLocal(CompiledLoop.class)).invoke(CONSTRUCTOR)
-                .op(JvmCode.RETURN);
-        type.addMethod(0, "<init>", "()V", constructor);
-        type.addMethod(JvmClass.ACC_STATIC, "<clinit>", "()V", initializer);
         type.addMethod(0, RUN.name(), RUN.descriptor(), code);
-        return type.toByteArray();
+        return type.define(MethodHandles.lookup(), CompiledLoop.class);
     }
 
     private void generateLoop() {
@@ -780,8 +755,8 @@ final class LoopCompiler implements StepOperands {
     private void resolve(ValueLoop.Step step, int slot) {
         code.load(JSContext.class, context);
         if (step.callee() < 0) {
-            constant(step.field(), JSPropertyCache.class);
-            value(step.left()).invoke(RESOLVE_METHOD);
+            code.push(step.field(), JSPropertyCache.class);
+            value(step.left()).invoke(step.records() ? RESOLVE_RECORDING : RESOLVE_METHOD);
         } else {
             value(step.callee()).invoke(RESOLVE_CALLEE);
         }
@@ -858,7 +833,7 @@ final class LoopCompiler implements StepOperands {
             }
             case ValueLoop.CALL -> call(index, step);
             case ValueLoop.FIELD -> {
-                constant(step.field(), JSPropertyCache.class).load(JSContext.class, context);
+                code.push(step.field(), JSPropertyCache.class).load(JSContext.class, context);
                 value(step.left()).invoke(GET_FIELD);
                 keepResult(step, false);
             }
@@ -912,15 +887,15 @@ final class LoopCompiler implements StepOperands {
             case GeneralValueLoop.PUT_ITEM -> {
                 mark(index);
                 code.load(JSContext.class, context);
-                constant(step.field(), JSPropertyCache.class);
-                constant(general().writes[step.site()], JSNativeCallback.Write.class);
+                code.push(step.field(), JSPropertyCache.class);
+                code.push(general().writes[step.site()], JSNativeCallback.Write.class);
                 value(step.left());
                 value(step.right()).load(JSObject.class, source).invoke(ACCEPTS_ITEM).jump(JvmCode.IFEQ, failure);
                 code.load(VirtualMachine.class, vm).invoke(CHECK_INTERRUPT);
                 code.push(1).store(int.class, pending[index]);
             }
             case GeneralValueLoop.PUT_VALUE -> {
-                constant(step.field(), JSPropertyCache.class);
+                code.push(step.field(), JSPropertyCache.class);
                 value(step.left()).load(JSObject.class, global).invoke(FIND_SLOT).store(int.class, pending[index]);
                 code.load(int.class, pending[index]).jump(JvmCode.IFLT, failure);
             }
@@ -1026,14 +1001,7 @@ final class LoopCompiler implements StepOperands {
      * @return null when HotSpot would not compile the code
      */
     static CompiledLoop compile(ValueLoop plan, boolean integers) throws IllegalAccessException {
-        LoopCompiler compiler = new LoopCompiler(plan, integers);
-        byte[] file = compiler.generate();
-        if (file == null) {
-            return null;
-        }
-        Object[] data = compiler.data.toArray();
-        MethodHandles.lookup().defineHiddenClassWithClassData(file, data, true);
-        return (CompiledLoop) data[0];
+        return new LoopCompiler(plan, integers).generate();
     }
 
     /** Convert the number on the operand stack to a form that can hold it, or to a 32-bit integer. */
@@ -1081,6 +1049,13 @@ final class LoopCompiler implements StepOperands {
 
     static JSNativeCallback.Pure resolve(JSContext context, JSValue callee) {
         return callee instanceof JSNativeFunction function ? function.getPureCallback(context) : null;
+    }
+
+    /** The method that a call finds, or null when it is not one that records a match. */
+    static JSNativeCallback.Pure resolveRecording(JSContext context, JSPropertyCache field, JSValue receiver) {
+        return field.get(context, receiver) instanceof JSNativeFunction function
+                ? function.getRecordingCallback(context)
+                : null;
     }
 
     private static Class<?> widest(Class<?> first, Class<?> second) {

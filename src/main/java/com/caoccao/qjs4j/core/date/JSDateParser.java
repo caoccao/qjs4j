@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.core.date;
 
 import com.caoccao.qjs4j.core.JSDate;
-import com.caoccao.qjs4j.unicode.UnicodeData;
+import com.caoccao.qjs4j.utils.unicode.UnicodeData;
 
 /**
  * {@code Date.parse}: the ECMAScript date time string format first, then the legacy formats V8 accepts.

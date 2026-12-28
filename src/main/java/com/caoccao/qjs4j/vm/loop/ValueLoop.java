@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm.loop;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.core.regexp.RegExpLegacyStatics;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
@@ -38,9 +39,10 @@ import java.util.Set;
  * or a binding needs is a reference in {@code values}. The decoder decides which of the two each register keeps, so a
  * block-scoped binding or an intermediate string costs no operand stack traffic.
  * <p>
- * No step runs script, and none has a visible effect before the last guard of its iteration. A failed guard drops the
- * registers of the unfinished iteration and publishes the ones before it. The interpreter then repeats that iteration
- * from the loop header, where it runs any conversion, getter or exception in the ordinary way.
+ * No step runs script, and none has a visible effect before the last guard of its iteration, except that a match
+ * replaces the last one. A failed guard drops the registers of the unfinished iteration, takes its matches back and
+ * publishes the iterations before it. The interpreter then repeats that iteration from the loop header, where it runs
+ * any conversion, getter or exception in the ordinary way.
  * <p>
  * A {@code try} block adds no step, because a step that would throw fails its guard instead. A body with conditions,
  * concatenations or calls of functions runs in a {@link BranchingValueLoop}, and a loop with a test or a step of
@@ -152,6 +154,7 @@ public class ValueLoop {
             vm.interruptCounter -= steps[batch.position].cost;
             throw e;
         } finally {
+            batch.dropMatches();
             if (batch.count != 0) {
                 for (Output output : outputs) {
                     output.publish(frame, batch.numbers, batch.values);
@@ -480,6 +483,10 @@ public class ValueLoop {
         JSIterator iterator;
         /** The most iterations to complete. */
         public int limit = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        /** The last match of an iteration that is certain to complete, or null after {@link JSContext#close()}. */
+        private RegExpLegacyStatics.Match match;
+        /** Where the realm keeps its last match, or null if no step replaces it. */
+        private RegExpLegacyStatics matches;
         public final double[] numbers;
         /** The step whose call has thrown, or the exit that has ended the batch. It means nothing after another end. */
         public int position;
@@ -492,6 +499,24 @@ public class ValueLoop {
             this.vm = vm;
             this.numbers = numbers;
             this.values = values;
+        }
+
+        /** Take back the matches of an iteration that has not completed. The interpreter repeats it. */
+        void dropMatches() {
+            if (matches != null) {
+                matches.setMatch(match);
+            }
+        }
+
+        /** Keep the matches so far. The iteration is certain to complete. */
+        public void keepMatches() {
+            match = matches.getMatch();
+        }
+
+        /** Prepare for steps that replace the last match. */
+        void recordMatches() {
+            matches = vm.context.getRegExpLegacyStatics();
+            keepMatches();
         }
     }
 
@@ -860,10 +885,19 @@ public class ValueLoop {
      *            what a call without a function object runs, or null
      * @param cost
      *            the most handler dispatches of an iteration up to this step
+     * @param records
+     *            whether a call replaces the last match of the realm
      */
     public record Step(int op, int left, int right, int second, int output, int callee, int arity, int site,
             boolean stable, boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
-            JSNativeCallback.Pure intrinsic, int cost) {
+            JSNativeCallback.Pure intrinsic, int cost, boolean records) {
+        Step(int op, int left, int right, int second, int output, int callee, int arity, int site, boolean stable,
+                boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
+                JSNativeCallback.Pure intrinsic, int cost) {
+            this(op, left, right, second, output, callee, arity, site, stable, unboxed, expected, toNumber, toValue,
+                    field, intrinsic, cost, false);
+        }
+
         /** Whether this is a call of something else than a method, such as a concatenation. */
         boolean callsFunction() {
             return op == CALL && field == null;
@@ -875,13 +909,16 @@ public class ValueLoop {
                 return intrinsic;
             }
             JSValue target = callee < 0 ? field.get(context, receiver) : values[callee];
-            return target instanceof JSNativeFunction function ? function.getPureCallback(context) : null;
+            if (!(target instanceof JSNativeFunction function)) {
+                return null;
+            }
+            return records ? function.getRecordingCallback(context) : function.getPureCallback(context);
         }
 
         /** The same jump or branch with its target known. The loop steps past the position it finds here. */
         Step to(int target) {
             return new Step(op, left, right, second, target - 1, callee, arity, site, stable, unboxed, expected,
-                    toNumber, toValue, field, intrinsic, cost);
+                    toNumber, toValue, field, intrinsic, cost, records);
         }
 
         static Step jump(int op, int left, int right, boolean expected, int target, int cost) {

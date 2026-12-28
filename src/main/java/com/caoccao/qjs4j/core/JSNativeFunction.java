@@ -165,7 +165,8 @@ public final class JSNativeFunction extends JSFunction {
 
     /** The callback, when a caller can repeat a call it has already made. Check the live function on each entry. */
     public JSNativeCallback.Pure getPureCallback(JSContext context) {
-        return getDirectCallback(context) instanceof JSNativeCallback.Pure pure ? pure : null;
+        return getDirectCallback(context) instanceof JSNativeCallback.Pure pure
+                && !(pure instanceof JSNativeCallback.Recording) ? pure : null;
     }
 
     /** What {@code new} does with this constructor and arguments that convert without running script, or null. */
@@ -174,6 +175,11 @@ public final class JSNativeFunction extends JSFunction {
         return type != null && getRealmContext() == context && !context.hasPendingException()
                 ? type.getPureConstructor()
                 : null;
+    }
+
+    /** The callback, when a caller can repeat a call after it has put back the last match. */
+    public JSNativeCallback.Recording getRecordingCallback(JSContext context) {
+        return getDirectCallback(context) instanceof JSNativeCallback.Recording recording ? recording : null;
     }
 
     @Override

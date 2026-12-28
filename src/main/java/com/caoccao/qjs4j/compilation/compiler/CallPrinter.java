@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.compilation.compiler;
 import com.caoccao.qjs4j.compilation.ast.*;
 import com.caoccao.qjs4j.compilation.ast.UnaryExpression.UnaryOperator;
 import com.caoccao.qjs4j.core.JSTypeConversions;
-import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
+import com.caoccao.qjs4j.utils.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.utils.DtoaConverter;
 import com.caoccao.qjs4j.vm.bytecode.CallSites;
 

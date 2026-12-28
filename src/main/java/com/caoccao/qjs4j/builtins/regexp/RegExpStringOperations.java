@@ -139,7 +139,9 @@ final class RegExpStringOperations {
     }
 
     static long readLastIndex(JSContext context, JSObject regexp) {
-        JSValue value = regexp.get(JSPropertyKey.LAST_INDEX);
+        JSValue value = regexp instanceof JSRegExp matcher
+                ? matcher.getLastIndexValue()
+                : regexp.get(JSPropertyKey.LAST_INDEX);
         return context.hasPendingException() ? 0 : JSTypeConversions.toLength(context, value);
     }
 

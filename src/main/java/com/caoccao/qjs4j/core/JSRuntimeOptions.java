@@ -32,9 +32,10 @@ public class JSRuntimeOptions {
     @Deprecated
     public static final long BYTES_PER_STACK_FRAME = 256;
     /**
-     * Default work after which a hot loop gets JVM bytecode of its own: about a millisecond of running time.
+     * Default work after which a hot loop or regular expression gets JVM bytecode of its own: about a millisecond of
+     * running time. Android cannot define JVM hidden classes, so it defaults to interpretation.
      */
-    public static final long DEFAULT_LOOP_COMPILATION_THRESHOLD = 250_000L;
+    public static final long DEFAULT_LOOP_COMPILATION_THRESHOLD = isAndroidRuntime() ? -1 : 250_000L;
     /**
      * Default maximum call depth: 10,000 nested activations, about what V8 reaches for plain recursion.
      * <p>
@@ -118,7 +119,7 @@ public class JSRuntimeOptions {
     public JSRuntimeOptions() {
         decoratorsEnabled = false;
         javaInteropEnabled = false;
-        loopCompilationThreshold = isAndroidRuntime() ? -1 : DEFAULT_LOOP_COMPILATION_THRESHOLD;
+        loopCompilationThreshold = DEFAULT_LOOP_COMPILATION_THRESHOLD;
         maxCallDepth = DEFAULT_MAX_CALL_DEPTH;
         maxDataBlockBytes = DEFAULT_MAX_DATA_BLOCK_BYTES;
         maxOperandStackSize = DEFAULT_MAX_OPERAND_STACK_SIZE;
@@ -143,9 +144,9 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * The work after which a hot loop gets JVM bytecode of its own.
+     * The work after which a hot loop or regular expression gets JVM bytecode of its own.
      *
-     * @return the number of operations, or a negative number when no loop does
+     * @return the number of operations, or a negative number when none does
      * @see #setLoopCompilationThreshold(long)
      */
     public long getLoopCompilationThreshold() {
@@ -352,18 +353,18 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * Choose when a hot loop gets JVM bytecode of its own.
+     * Choose when a hot loop or regular expression gets JVM bytecode of its own.
      * <p>
-     * The engine runs a loop in its interpreter first. If the loop keeps running, the engine generates a hidden class
-     * with the code of the loop, which HotSpot can compile to machine code. The class goes away together with the
-     * function. A script behaves the same with and without generated code. Turn it off where a host cannot define
-     * classes at run time, such as in a GraalVM native image, or does not want to.
+     * The engine interprets both at first. If a loop keeps running, or a pattern keeps matching, the engine generates a
+     * hidden class with its code, which HotSpot can compile to machine code. The class goes away together with the
+     * function or the pattern. A script behaves the same with and without generated code. Turn it off where a host
+     * cannot define classes at run time, such as in a GraalVM native image, or does not want to.
      * <p>
      * Applies to contexts created afterwards.
      *
      * @param loopCompilationThreshold
-     *            the operations that a loop runs before it gets its code: 0 generates it at the first opportunity, and
-     *            a negative number never does
+     *            the operations that a loop runs, or about the characters that a pattern reads, before it gets its
+     *            code: 0 generates it at the first opportunity, and a negative number never does
      * @return this
      */
     public JSRuntimeOptions setLoopCompilationThreshold(long loopCompilationThreshold) {

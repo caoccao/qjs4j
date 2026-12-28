@@ -75,7 +75,7 @@ final class ValueLoopGraph {
     private final ArrayList<Operation> operations = new ArrayList<>();
     private int operationsBefore;
     private final ArrayList<Register> registers = new ArrayList<>();
-    /** Whether an operation is a store. */
+    /** Whether an operation has an effect that the end of the iteration has to make, or to confirm. */
     private boolean stores;
     /** The stores of built-in functions that the loop calls. */
     private final ArrayList<JSNativeCallback.Write> writes = new ArrayList<>();
@@ -327,7 +327,7 @@ final class ValueLoopGraph {
         steps.add(new ValueLoop.Step(operation.op, operation.left, right, second, operation.output, operation.callee,
                 arity, operation.site, stable, operation.unboxed, operation.expected, result.number, result.value,
                 operation.atom == UNASSIGNED ? null : operation.caches.getFieldReadCache(operation.atom),
-                operation.intrinsic, operation.cost));
+                operation.intrinsic, operation.cost, operation.records));
         if (result.unboxed && result.value) {
             steps.add(ValueLoop.Step.move(ValueLoop.BOX, operation.output, operation.output, operation.cost));
         }
@@ -604,7 +604,7 @@ final class ValueLoopGraph {
         }
         // A path need not test a value without which the plan does not start.
         operations.removeIf(operation -> operation.op == BranchingValueLoop.REQUIRE && isRequired(operation.left));
-        stores = operations.stream().anyMatch(Operation::isStore);
+        stores = operations.stream().anyMatch(operation -> operation.isStore() || operation.records);
         coalesce();
         ArrayList<Operation> invariants = takeInvariants(carried);
         ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
@@ -761,7 +761,7 @@ final class ValueLoopGraph {
         return operations.size();
     }
 
-    /** Whether a path makes the stores of the iteration before it ends. */
+    /** Whether a path makes or confirms the effects of the iteration before it ends. */
     private boolean stores(Edge edge) {
         return stores && edge.merge == end;
     }
@@ -936,6 +936,8 @@ final class ValueLoopGraph {
         private int op;
         /** Where the result goes, which can be a merged register that takes the place of {@link #result}. */
         private int output;
+        /** Whether a call replaces the last match of the realm. */
+        boolean records;
         /** The register that knows which forms of the result its readers need. */
         private final int result;
         private int right;

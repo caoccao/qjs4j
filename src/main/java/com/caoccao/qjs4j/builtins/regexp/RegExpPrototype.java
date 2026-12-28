@@ -19,7 +19,8 @@ package com.caoccao.qjs4j.builtins.regexp;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.property.PropertyOperations;
-import com.caoccao.qjs4j.regexp.RegExpEngine;
+import com.caoccao.qjs4j.exceptions.JSErrorException;
+import com.caoccao.qjs4j.utils.regexp.RegExpEngine;
 
 /**
  * Implementation of JavaScript RegExp.prototype methods. Based on ES2020 RegExp specification.
@@ -127,6 +128,21 @@ public final class RegExpPrototype {
         return groups;
     }
 
+    /** The array that exec returns for a match. */
+    private static JSValue createResult(JSContext context, JSRegExp regexp, JSString inputString, int[] offsets) {
+        JSValue[] captures = new JSValue[offsets.length / 2];
+        for (int i = 0; i < captures.length; i++) {
+            captures[i] = captureValue(inputString, offsets, i);
+        }
+        String[] groupNames = regexp.getBytecode().groupNames();
+        JSArray array = context.createRegExpResult(captures, offsets[0], inputString,
+                createNamedGroupsValue(context, inputString, offsets, groupNames));
+        if (regexp.hasIndices()) {
+            array.createDataProperty(JSPropertyKey.INDICES, createIndicesValue(context, offsets, groupNames));
+        }
+        return array;
+    }
+
     private static String escapeRegExpSourcePattern(String source) {
         if (source.isEmpty()) {
             return "(?:)";
@@ -195,17 +211,7 @@ public final class RegExpPrototype {
         if (offsets == null) {
             return context.hasPendingException() ? JSUndefined.INSTANCE : JSNull.INSTANCE;
         }
-        JSValue[] captures = new JSValue[offsets.length / 2];
-        for (int i = 0; i < captures.length; i++) {
-            captures[i] = captureValue(inputString, offsets, i);
-        }
-        String[] groupNames = regexp.getBytecode().groupNames();
-        JSArray array = context.createRegExpResult(captures, offsets[0], inputString,
-                createNamedGroupsValue(context, inputString, offsets, groupNames));
-        if (regexp.hasIndices()) {
-            array.createDataProperty(JSPropertyKey.INDICES, createIndicesValue(context, offsets, groupNames));
-        }
-        return array;
+        return createResult(context, regexp, inputString, offsets);
     }
 
     public static JSValue getDotAllAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -421,5 +427,84 @@ public final class RegExpPrototype {
             return JSUndefined.INSTANCE;
         }
         return new JSString("/" + sourceString.value() + "/" + flagsString.value());
+    }
+
+    /**
+     * The functions that match a regular expression against a string. Without the flags {@code g} and {@code y}, their
+     * only effect is the record of the last match.
+     */
+    public enum Search implements JSNativeCallback.Recording {
+        EXEC {
+            @Override
+            public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+                return exec(context, receiver, arguments);
+            }
+
+            @Override
+            JSValue finish(JSContext context, JSRegExp regexp, JSString input, int[] offsets) {
+                return offsets == null ? JSNull.INSTANCE : createResult(context, regexp, input, offsets);
+            }
+        },
+        TEST {
+            @Override
+            public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+                return test(context, receiver, arguments);
+            }
+
+            @Override
+            JSValue finish(JSContext context, JSRegExp regexp, JSString input, int[] offsets) {
+                return JSBoolean.valueOf(offsets != null);
+            }
+
+            @Override
+            boolean runs(JSContext context, JSRegExp regexp) {
+                return context.hasIntrinsicRegExpExec(regexp);
+            }
+        };
+
+        /** Whether the call runs no script. An object in place of the string or of {@code lastIndex} can. */
+        private boolean accepts(JSContext context, JSValue receiver, JSValue first) {
+            return receiver instanceof JSRegExp regexp && first instanceof JSString
+                    && regexp.getLastIndexValue() instanceof JSNumber && runs(context, regexp);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!accepts(context, receiver, first)) {
+                return null;
+            }
+            JSRegExp regexp = (JSRegExp) receiver;
+            if (regexp.isGlobal() || regexp.isSticky()) {
+                // The match changes lastIndex, too.
+                return null;
+            }
+            try {
+                return search(context, regexp, (JSString) first);
+            } catch (JSErrorException | StackOverflowError e) {
+                // The ordinary call meets the same error, and reports it to the script.
+                return null;
+            }
+        }
+
+        abstract JSValue finish(JSContext context, JSRegExp regexp, JSString input, int[] offsets);
+
+        /** Whether the function matches without running the script's own code. */
+        boolean runs(JSContext context, JSRegExp regexp) {
+            return true;
+        }
+
+        private JSValue search(JSContext context, JSRegExp regexp, JSString input) {
+            int[] offsets = match(context, regexp, input.value());
+            return context.hasPendingException() ? JSUndefined.INSTANCE : finish(context, regexp, input, offsets);
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!accepts(context, receiver, first)) {
+                return null;
+            }
+            context.getVirtualMachine().checkExecutionInterrupt();
+            return search(context, (JSRegExp) receiver, (JSString) first);
+        }
     }
 }

@@ -24,7 +24,7 @@ import com.caoccao.qjs4j.compilation.ast.TemplateLiteral;
 import com.caoccao.qjs4j.compilation.ast.UnaryExpression;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.exceptions.JSCompilerException;
-import com.caoccao.qjs4j.regexp.RegExpLiteralValue;
+import com.caoccao.qjs4j.utils.regexp.RegExpLiteralValue;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.List;

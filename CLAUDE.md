@@ -22,7 +22,7 @@ total**. The limit covers all processes together, including Gradle itself, not e
 - Run Gradle with one worker and a small heap. `--max-workers=1` also limits the tests to one JVM. Without it,
   `./gradlew test` starts several, each with a heap of up to 2 GB: as many as three quarters of the cores on macOS.
 - Do not run all unit tests in one go: even a single test JVM grows past 3.7 GB. Run them one part after another, each
-  in its own Gradle run: `builtins`, `compilation`, `core`, `vm`, `regexp` with `test262`, and then everything else.
+  in its own Gradle run: `builtins`, `compilation`, `core`, `vm`, `utils` with `test262`, and then everything else.
   Split `core` as well, because it reaches 3.3 GB: the classes `core.JSA*` to `core.JSI*`, the other `core.JS*` classes,
   and the rest of the package.
 
@@ -127,9 +127,10 @@ com.caoccao.qjs4j/
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,
 │                            JSRangeErrorException, JSVirtualMachineException, JSErrorException
-├── regexp/                ← RegExp engine
-├── unicode/               ← Unicode data and normalization
 ├── utils/                 ← ByteArrayAccess (bytecode operands), DtoaConverter, Float16, StringEscapes, …
+│   ├── jvm/               Writer of JVM class files (JvmClass, JvmCode) for the code that the engine generates
+│   ├── regexp/            RegExp engine, with JVM bytecode for hot patterns (RegExpProgramCompiler)
+│   └── unicode/           Unicode data and normalization
 └── cli/                   ← QuickJSInterpreter (main class), REPL
 ```
 
@@ -235,6 +236,12 @@ internals. A type or member is `public` only where another package uses it, whic
 #### Built-ins (builtins/)
 Each built-in object has a Constructor + Prototype pair (e.g., `ArrayConstructor`/`ArrayPrototype`), following ES2024 specification.
 
+#### Regular expressions (utils/regexp/)
+- **RegExpCompiler**: Pattern → bytecode of QuickJS's libregexp. **RegExpProgramDecoder** turns that into a `RegExpProgram` when the pattern first runs
+- **RegExpMatcher**: Interprets a program, with the backtracking stack and the budgets of one search
+- **RegExpProgramCompiler**: Turns the program of a hot pattern into JVM bytecode (`CompiledRegExpProgram`). The code finds the same matches as the matcher and charges the same steps and polls, so a change to one of the two needs the same change in the other. `RegExpProgramCompilerTest` compares them
+- `test` and `exec` are `JSNativeCallback.Recording` functions: their only effect is the realm's record of the last match (`RegExpLegacyStatics`), so a register plan can run them ahead and put the record back when it gives up an iteration
+
 #### Type System
 - **JSValue**: Abstract sealed class with eight subclasses, one per language type — `JSUndefined`, `JSNull`, `JSBoolean`, `JSNumber`, `JSString`, `JSSymbol`, `JSBigInt` and `JSObject` (objects, arrays, functions, typed arrays). It and `JSStackValue`, the operand-stack root, are classes rather than interfaces: from JDK 21 on, C2 does not trust a declared interface type, so storing into an interface-typed value array costs a speculative type check that deoptimizes the interpreter loop
 - **JSFunction**: Abstract sealed subclass of `JSObject` — `JSBytecodeFunction` (compiled code, including async functions and generators), `JSNativeFunction` (Java bindings), `JSBoundFunction`
@@ -291,7 +298,7 @@ For async code, always call `context.processMicrotasks()` to settle promises.
 | Built-ins | `src/test/java/com/caoccao/qjs4j/builtins/` |
 | Core/runtime | `src/test/java/com/caoccao/qjs4j/core/` |
 | VM, with the child packages of `vm` | `src/test/java/com/caoccao/qjs4j/vm/` |
-| RegExp | `src/test/java/com/caoccao/qjs4j/regexp/` |
+| RegExp | `src/test/java/com/caoccao/qjs4j/utils/regexp/` |
 | Test262 | `src/test/java/com/caoccao/qjs4j/test262/` |
 
 ## Migration from QuickJS C

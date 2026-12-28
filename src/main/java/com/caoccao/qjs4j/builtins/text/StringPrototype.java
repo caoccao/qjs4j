@@ -19,8 +19,8 @@ package com.caoccao.qjs4j.builtins.text;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
-import com.caoccao.qjs4j.unicode.UnicodeCaseMapping;
-import com.caoccao.qjs4j.unicode.UnicodeNormalization;
+import com.caoccao.qjs4j.utils.unicode.UnicodeCaseMapping;
+import com.caoccao.qjs4j.utils.unicode.UnicodeNormalization;
 
 import java.util.Locale;
 import java.util.function.DoubleUnaryOperator;
