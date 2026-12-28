@@ -39,8 +39,8 @@ final class LiteralCompiler {
 
         if (value == null) {
             compilerContext.emitter.emitOpcode(Opcode.NULL);
-        } else if (value instanceof Boolean bool) {
-            compilerContext.emitter.emitOpcode(bool ? Opcode.PUSH_TRUE : Opcode.PUSH_FALSE);
+        } else if (value instanceof Boolean booleanValue) {
+            compilerContext.emitter.emitOpcode(booleanValue ? Opcode.PUSH_TRUE : Opcode.PUSH_FALSE);
         } else if (value instanceof BigInteger bigInt) {
             // Check BigInteger before Number since BigInteger extends Number.
             // Match QuickJS: emit PUSH_BIGINT_I32 when the literal fits in signed i32.
@@ -50,17 +50,17 @@ final class LiteralCompiler {
             } else {
                 compilerContext.emitter.emitPushConstant(new JSBigInt(bigInt));
             }
-        } else if (value instanceof Number num) {
+        } else if (value instanceof Number number) {
             // Try to emit as i32 if it's an integer in range
-            if (num instanceof Integer || num instanceof Long) {
-                long longValue = num.longValue();
+            if (number instanceof Integer || number instanceof Long) {
+                long longValue = number.longValue();
                 if (longValue >= Integer.MIN_VALUE && longValue <= Integer.MAX_VALUE) {
                     compilerContext.emitter.emitIntOperand(Opcode.PUSH_I32, (int) longValue);
                     return;
                 }
             }
             // Otherwise emit as constant
-            compilerContext.emitter.emitPushConstant(JSNumber.of(num.doubleValue()));
+            compilerContext.emitter.emitPushConstant(JSNumber.of(number.doubleValue()));
         } else if (value instanceof RegExpLiteralValue regExpLiteralValue) {
             String source = regExpLiteralValue.source();
             int lastSlash = source.lastIndexOf('/');
@@ -81,8 +81,8 @@ final class LiteralCompiler {
                 }
             }
             throw new JSSyntaxErrorException("Invalid regular expression literal: " + source, literal.getLocation());
-        } else if (value instanceof String str) {
-            compilerContext.emitter.emitPushConstant(new JSString(str));
+        } else if (value instanceof String string) {
+            compilerContext.emitter.emitPushConstant(new JSString(string));
         } else {
             // Other types as constants
             throw new JSCompilerException("Unsupported literal type: " + value.getClass(), literal);

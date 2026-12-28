@@ -42,10 +42,10 @@ final class TaggedTemplateExpressionCompiler {
         List<Expression> expressions = template.getExpressions();
 
         // Check if this is a method call (tag is a member expression)
-        if (taggedTemplate.getTag() instanceof MemberExpression memberExpr) {
+        if (taggedTemplate.getTag() instanceof MemberExpression memberExpression) {
             // For method calls: obj.method`template`
             // We need to preserve obj as the 'this' value: Stack: -> receiver function
-            InvocationCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpr, false, null, callee);
+            InvocationCompiler.emitMemberCalleeWithReceiver(compilerContext, memberExpression, false, null, callee);
 
             // SWAP converts obj/func to func/obj for CallOpcodes.call and locks property chain
             emitter.emitOpcode(Opcode.SWAP);
@@ -67,8 +67,8 @@ final class TaggedTemplateExpressionCompiler {
         emitter.emitPushConstant(createTaggedTemplateObject(compilerContext, template));
 
         // Add substitution expressions as additional arguments
-        for (Expression expr : expressions) {
-            compilerContext.compileExpression(expr);
+        for (Expression expression : expressions) {
+            compilerContext.compileExpression(expression);
         }
 
         // Call the tag function

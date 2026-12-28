@@ -130,8 +130,8 @@ public final class StringPrototype {
      * Helper method to create HTML wrapper strings. Used by anchor(), big(), blink(), bold(), etc.
      */
     private static JSValue createHTML(JSContext context, JSValue thisArg, JSValue[] args, String method, String tag,
-            String attr) {
-        JSString str = toStringCheckObject(context, thisArg, method);
+            String attribute) {
+        JSString string = toStringCheckObject(context, thisArg, method);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -139,30 +139,30 @@ public final class StringPrototype {
 
         result.append('<').append(tag);
 
-        if (attr != null) {
+        if (attribute != null) {
             // Attribute requires a value from args[0]
-            JSValue attrValue = JSValue.argumentOrUndefined(args, 0);
-            JSString attrStr = JSTypeConversions.toString(context, attrValue);
+            JSValue attributeValue = JSValue.argumentOrUndefined(args, 0);
+            JSString attributeString = JSTypeConversions.toString(context, attributeValue);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            String attrText = attrStr.value();
+            String attributeText = attributeString.value();
 
-            result.append(' ').append(attr).append("=\"");
+            result.append(' ').append(attribute).append("=\"");
             // Escape quotes in attribute value
-            for (int i = 0; i < attrText.length(); i++) {
+            for (int i = 0; i < attributeText.length(); i++) {
                 context.checkExecutionInterrupt();
-                char c = attrText.charAt(i);
-                if (c == '"') {
+                char character = attributeText.charAt(i);
+                if (character == '"') {
                     result.append("&quot;");
                 } else {
-                    result.append(c);
+                    result.append(character);
                 }
             }
             result.append('"');
         }
 
-        result.append('>').append(str.value()).append("</").append(tag).append('>');
+        result.append('>').append(string.value()).append("</").append(tag).append('>');
 
         return new JSString(result.toString());
     }
@@ -178,15 +178,15 @@ public final class StringPrototype {
      * Helper method to find the first invalid code point in a string. Returns the index of the first unpaired
      * surrogate, or -1 if the string is well-formed.
      */
-    private static int findInvalidCodePoint(String str) {
-        for (int i = 0; i < str.length(); i++) {
-            char c = str.charAt(i);
+    private static int findInvalidCodePoint(String string) {
+        for (int i = 0; i < string.length(); i++) {
+            char character = string.charAt(i);
 
             // Check if it's a surrogate character
-            if (Character.isSurrogate(c)) {
+            if (Character.isSurrogate(character)) {
                 // High surrogate must be followed by low surrogate
-                if (Character.isHighSurrogate(c)) {
-                    if (i + 1 < str.length() && Character.isLowSurrogate(str.charAt(i + 1))) {
+                if (Character.isHighSurrogate(character)) {
+                    if (i + 1 < string.length() && Character.isLowSurrogate(string.charAt(i + 1))) {
                         i++; // Valid surrogate pair, skip the low surrogate
                     } else {
                         return i; // Unpaired high surrogate
@@ -251,20 +251,20 @@ public final class StringPrototype {
      * String.prototype.indexOf(searchString[, position]) ES2020 21.1.3.8
      */
     public static JSValue indexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg, "indexOf").value();
+        String text = toStringCheckObject(context, thisArg, "indexOf").value();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
         // A missing search string is undefined, which converts to "undefined": "undefined".indexOf() is 0, not -1.
-        String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
+        String searchString = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         long position = args.length > 1 ? (long) JSTypeConversions.toInteger(context, args[1]) : 0;
-        position = Math.max(0, Math.min(position, s.length()));
+        position = Math.max(0, Math.min(position, text.length()));
 
-        int index = s.indexOf(searchStr, (int) position);
+        int index = text.indexOf(searchString, (int) position);
         return JSNumber.of(index);
     }
 
@@ -316,8 +316,8 @@ public final class StringPrototype {
      * String.prototype.isWellFormed() Returns true if the string contains no unpaired surrogates.
      */
     public static JSValue isWellFormed(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg, "isWellFormed");
-        boolean wellFormed = findInvalidCodePoint(str.value()) < 0;
+        JSString string = toStringCheckObject(context, thisArg, "isWellFormed");
+        boolean wellFormed = findInvalidCodePoint(string.value()) < 0;
         return JSBoolean.valueOf(wellFormed);
     }
 
@@ -332,33 +332,33 @@ public final class StringPrototype {
      * String.prototype.lastIndexOf(searchString[, position]) ES2020 21.1.3.9
      */
     public static JSValue lastIndexOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        String s = toStringCheckObject(context, thisArg, "lastIndexOf").value();
+        String text = toStringCheckObject(context, thisArg, "lastIndexOf").value();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
         // A missing search string is undefined, which converts to "undefined": "undefined".lastIndexOf() is 0, not -1.
-        String searchStr = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
+        String searchString = JSTypeConversions.toJavaString(context, JSValue.argumentOrUndefined(args, 0));
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         // ES2024 22.1.3.9: If numPos is NaN, let pos be +∞; otherwise let pos be ToIntegerOrInfinity(numPos)
         long position;
         if (args.length > 1 && !args[1].isUndefined()) {
-            double numPos = JSTypeConversions.toDouble(context, args[1]);
-            if (Double.isNaN(numPos)) {
-                position = s.length();
+            double requestedPosition = JSTypeConversions.toDouble(context, args[1]);
+            if (Double.isNaN(requestedPosition)) {
+                position = text.length();
             } else {
                 // The cast truncates as ToIntegerOrInfinity does. Converting the argument again would run its valueOf
                 // twice.
-                position = (long) numPos;
+                position = (long) requestedPosition;
             }
         } else {
-            position = s.length();
+            position = text.length();
         }
-        position = Math.max(0, Math.min(position, s.length()));
+        position = Math.max(0, Math.min(position, text.length()));
 
-        int index = s.lastIndexOf(searchStr, (int) position);
+        int index = text.lastIndexOf(searchString, (int) position);
         return JSNumber.of(index);
     }
 
@@ -388,7 +388,7 @@ public final class StringPrototype {
      * locale.
      */
     public static JSValue localeCompare(JSContext context, JSValue thisArg, JSValue[] args) {
-        String thisStr = toStringCheckObject(context, thisArg, "localeCompare").value();
+        String thisString = toStringCheckObject(context, thisArg, "localeCompare").value();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -413,7 +413,7 @@ public final class StringPrototype {
                 context.setDefaultLocaleCompareCollator(defaultLocale, collatorValue);
             }
         }
-        return JSNumber.of(((JSIntlCollator) collatorValue).compare(thisStr, that));
+        return JSNumber.of(((JSIntlCollator) collatorValue).compare(thisString, that));
     }
 
     /**
@@ -437,7 +437,7 @@ public final class StringPrototype {
      * (default), "NFD", "NFKC", "NFKD"
      */
     public static JSValue normalize(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg, "normalize");
+        JSString string = toStringCheckObject(context, thisArg, "normalize");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
@@ -446,11 +446,11 @@ public final class StringPrototype {
         UnicodeNormalization.Form form = UnicodeNormalization.Form.NFC;
 
         if (args.length > 0 && !JSUndefined.INSTANCE.equals(args[0])) {
-            JSString formStr = JSTypeConversions.toString(context, args[0]);
+            JSString formString = JSTypeConversions.toString(context, args[0]);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
             }
-            String formName = formStr.value();
+            String formName = formString.value();
 
             // Parse normalization form
             switch (formName) {
@@ -471,51 +471,51 @@ public final class StringPrototype {
             }
         }
 
-        String normalized = UnicodeNormalization.normalize(str.value(), form);
+        String normalized = UnicodeNormalization.normalize(string.value(), form);
         return new JSString(normalized);
     }
 
     private static JSValue pad(JSContext context, JSValue thisArg, JSValue[] args, boolean atStart) {
-        JSString str = toStringCheckObject(context, thisArg, atStart ? "padStart" : "padEnd");
+        JSString string = toStringCheckObject(context, thisArg, atStart ? "padStart" : "padEnd");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String s = str.value();
+        String text = string.value();
 
         long maxLength = args.length > 0 ? (long) JSTypeConversions.toInteger(context, args[0]) : 0;
-        if (maxLength <= s.length()) {
-            return str;
+        if (maxLength <= text.length()) {
+            return string;
         }
 
-        String fillStr = args.length > 1 && !args[1].isUndefined()
+        String fillString = args.length > 1 && !args[1].isUndefined()
                 ? JSTypeConversions.toJavaString(context, args[1])
                 : " ";
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        if (fillStr.isEmpty()) {
-            return str;
+        if (fillString.isEmpty()) {
+            return string;
         }
 
         if (maxLength > JSString.MAX_LENGTH) {
             return context.throwRangeError("Invalid string length");
         }
 
-        int fillLength = (int) maxLength - s.length();
+        int fillLength = (int) maxLength - text.length();
         StringBuilder result = new StringBuilder();
         if (!atStart) {
-            result.append(s);
+            result.append(text);
         }
         // Limit uninterrupted copying even when the fill string is very large.
         for (int copied = 0; copied < fillLength;) {
             context.checkExecutionInterrupt();
-            int offset = copied % fillStr.length();
-            int count = Math.min(1024, Math.min(fillStr.length() - offset, fillLength - copied));
-            result.append(fillStr, offset, offset + count);
+            int offset = copied % fillString.length();
+            int count = Math.min(1024, Math.min(fillString.length() - offset, fillLength - copied));
+            result.append(fillString, offset, offset + count);
             copied += count;
         }
         if (atStart) {
-            result.append(s);
+            result.append(text);
         }
         return new JSString(result.toString());
     }
@@ -538,11 +538,11 @@ public final class StringPrototype {
      * String.prototype.repeat(count) ES2020 21.1.3.13
      */
     public static JSValue repeat(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg, "repeat");
+        JSString string = toStringCheckObject(context, thisArg, "repeat");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String s = str.value();
+        String text = string.value();
 
         double countDouble = args.length > 0 ? JSTypeConversions.toInteger(context, args[0]) : 0;
         if (context.hasPendingException()) {
@@ -556,23 +556,23 @@ public final class StringPrototype {
 
         long count = (long) countDouble;
 
-        if (count == 0 || s.isEmpty()) {
+        if (count == 0 || text.isEmpty()) {
             return JSString.EMPTY;
         }
 
         // Check the resulting length before allocating. Pre-sizing the builder to
-        // min(s.length() * count, Integer.MAX_VALUE) attempted a 2 GiB char[] up front and failed
+        // min(text.length() * count, Integer.MAX_VALUE) attempted a 2 GiB char[] up front and failed
         // with OutOfMemoryError instead of the RangeError the specification calls for.
         //
-        // Divide rather than multiply. `s.length() * count` is a long multiplication, and for a
+        // Divide rather than multiply. `text.length() * count` is a long multiplication, and for a
         // count above Long.MAX_VALUE the (long) cast of the double saturates, so 'xx'.repeat(1e20)
         // wrapped to -2: the length guard passed and `new StringBuilder(-2)` raised
         // NegativeArraySizeException, escaping the script's own catch as an internal engine error.
-        if (count > JSString.MAX_LENGTH / s.length()) {
+        if (count > JSString.MAX_LENGTH / text.length()) {
             return context.throwRangeError("Invalid string length");
         }
         JSString result = JSString.EMPTY;
-        JSString block = new JSString(s);
+        JSString block = new JSString(text);
         while (count != 0) {
             context.checkExecutionInterrupt();
             if ((count & 1) != 0) {
@@ -618,35 +618,36 @@ public final class StringPrototype {
             }
         }
 
-        JSString str = toStringCheckObject(context, thisArg, methodName);
+        JSString string = toStringCheckObject(context, thisArg, methodName);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String s = str.value();
-        String searchStr = JSTypeConversions.toJavaString(context, searchValue);
+        String text = string.value();
+        String searchString = JSTypeConversions.toJavaString(context, searchValue);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
         boolean functionalReplace = JSTypeChecking.isCallable(replaceValue);
-        String replaceStr = functionalReplace ? null : JSTypeConversions.toJavaString(context, replaceValue);
+        String replaceString = functionalReplace ? null : JSTypeConversions.toJavaString(context, replaceValue);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
         if (all) {
-            return replaceAllMatches(context, str, searchStr, replaceValue, replaceStr);
+            return replaceAllMatches(context, string, searchString, replaceValue, replaceString);
         }
-        int index = s.indexOf(searchStr);
+        int index = text.indexOf(searchString);
         if (index < 0) {
-            return str;
+            return string;
         }
 
-        JSString replacement = StringReplacement.forStringMatch(context, searchStr, s, index, replaceValue, replaceStr);
+        JSString replacement = StringReplacement.forStringMatch(context, searchString, text, index, replaceValue,
+                replaceString);
         if (replacement == null) {
             return JSUndefined.INSTANCE;
         }
-        return concatenateReplacement(context, new JSString(s.substring(0, index)), replacement,
-                s.substring(index + searchStr.length()));
+        return concatenateReplacement(context, new JSString(text.substring(0, index)), replacement,
+                text.substring(index + searchString.length()));
     }
 
     /**
@@ -657,32 +658,32 @@ public final class StringPrototype {
         return replace(context, thisArg, args, true);
     }
 
-    private static JSValue replaceAllMatches(JSContext context, JSString str, String searchStr, JSValue replaceValue,
-            String replaceStr) {
-        String input = str.value();
-        int position = input.indexOf(searchStr);
+    private static JSValue replaceAllMatches(JSContext context, JSString string, String searchString,
+            JSValue replaceValue, String replaceString) {
+        String input = string.value();
+        int position = input.indexOf(searchString);
         if (position < 0) {
-            return str;
+            return string;
         }
         StringResultBuilder result = new StringResultBuilder(context);
         int end = 0;
         while (position >= 0) {
             context.checkExecutionInterrupt();
             result.append(input, end, position);
-            JSString replacement = StringReplacement.forStringMatch(context, searchStr, input, position, replaceValue,
-                    replaceStr);
+            JSString replacement = StringReplacement.forStringMatch(context, searchString, input, position,
+                    replaceValue, replaceString);
             if (replacement == null || context.hasPendingException() || result.exceedsMaxLength(replacement.length())) {
                 return JSUndefined.INSTANCE;
             }
             result.append(replacement);
-            end = position + searchStr.length();
-            if (searchStr.isEmpty()) {
+            end = position + searchString.length();
+            if (searchString.isEmpty()) {
                 if (position == input.length()) {
                     break;
                 }
                 position++;
             } else {
-                position = input.indexOf(searchStr, end);
+                position = input.indexOf(searchString, end);
             }
         }
         if (result.exceedsMaxLength(input.length() - end)) {
@@ -792,13 +793,13 @@ public final class StringPrototype {
             }
         }
 
-        JSString str = toStringCheckObject(context, thisArg, "split");
+        JSString string = toStringCheckObject(context, thisArg, "split");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String s = str.value();
+        String text = string.value();
 
-        JSArray arr = context.createJSArray();
+        JSArray array = context.createJSArray();
         // Per ES2024 spec ordering: ToUint32(limit) before ToString(separator)
         long limit = !(limitArg instanceof JSUndefined) ? JSTypeConversions.toUint32(context, limitArg) : 0xFFFFFFFFL;
         if (context.hasPendingException()) {
@@ -814,38 +815,38 @@ public final class StringPrototype {
             }
         }
         if (limit == 0) {
-            return arr;
+            return array;
         }
         if (separatorArg instanceof JSUndefined) {
-            arr.push(str);
-            return arr;
+            array.push(string);
+            return array;
         }
 
         // Handle string separator (already computed above)
         if (separator.isEmpty()) {
             // Split into individual characters
-            for (int i = 0; i < s.length() && i < limit; i++) {
+            for (int i = 0; i < text.length() && i < limit; i++) {
                 context.checkExecutionInterrupt();
-                arr.push(JSString.of(s.charAt(i)));
+                array.push(JSString.of(text.charAt(i)));
             }
-            return arr;
+            return array;
         }
 
         // Manual split without using Java regex
         int start = 0;
         int index;
-        while ((index = s.indexOf(separator, start)) != -1 && arr.getLength() < limit) {
+        while ((index = text.indexOf(separator, start)) != -1 && array.getLength() < limit) {
             context.checkExecutionInterrupt();
-            arr.push(new JSString(s.substring(start, index)));
+            array.push(new JSString(text.substring(start, index)));
             start = index + separator.length();
         }
 
         // Add the remaining part if we haven't reached the limit
-        if (arr.getLength() < limit) {
-            arr.push(new JSString(s.substring(start)));
+        if (array.getLength() < limit) {
+            array.push(new JSString(text.substring(start)));
         }
 
-        return arr;
+        return array;
     }
 
     /**
@@ -921,8 +922,9 @@ public final class StringPrototype {
      * String.prototype.toLowerCase() ES2020 21.1.3.22 Handles Greek final sigma per Unicode SpecialCasing.
      */
     public static JSValue toLowerCase(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg, "toLowerCase");
-        return new JSString(UnicodeCaseMapping.lower(context.getUnicodePropertyResolver(), str.value(), Locale.ROOT));
+        JSString string = toStringCheckObject(context, thisArg, "toLowerCase");
+        return new JSString(
+                UnicodeCaseMapping.lower(context.getUnicodePropertyResolver(), string.value(), Locale.ROOT));
     }
 
     /**
@@ -945,8 +947,9 @@ public final class StringPrototype {
      * String.prototype.toUpperCase() ES2020 21.1.3.24
      */
     public static JSValue toUpperCase(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg, "toUpperCase");
-        return new JSString(UnicodeCaseMapping.upper(context.getUnicodePropertyResolver(), str.value(), Locale.ROOT));
+        JSString string = toStringCheckObject(context, thisArg, "toUpperCase");
+        return new JSString(
+                UnicodeCaseMapping.upper(context.getUnicodePropertyResolver(), string.value(), Locale.ROOT));
     }
 
     /**
@@ -954,34 +957,35 @@ public final class StringPrototype {
      * (replacement character).
      */
     public static JSValue toWellFormed(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSString str = toStringCheckObject(context, thisArg, "toWellFormed");
-        String s = str.value();
+        JSString string = toStringCheckObject(context, thisArg, "toWellFormed");
+        String text = string.value();
 
         // Check if string is already well-formed
-        int firstInvalid = findInvalidCodePoint(s);
+        int firstInvalid = findInvalidCodePoint(text);
         if (firstInvalid < 0) {
             // Already well-formed, return original string
-            return str;
+            return string;
         }
 
         // Replace unpaired surrogates with U+FFFD
-        StringBuilder result = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
+        StringBuilder result = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
             context.checkExecutionInterrupt();
-            char c = s.charAt(i);
+            char character = text.charAt(i);
 
-            if (Character.isSurrogate(c)) {
-                if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+            if (Character.isSurrogate(character)) {
+                if (Character.isHighSurrogate(character) && i + 1 < text.length()
+                        && Character.isLowSurrogate(text.charAt(i + 1))) {
                     // Valid surrogate pair
-                    result.append(c);
-                    result.append(s.charAt(i + 1));
+                    result.append(character);
+                    result.append(text.charAt(i + 1));
                     i++;
                 } else {
                     // Unpaired surrogate, replace with replacement character
                     result.append('\uFFFD');
                 }
             } else {
-                result.append(c);
+                result.append(character);
             }
         }
 
@@ -1010,19 +1014,19 @@ public final class StringPrototype {
     }
 
     private static JSValue trimString(JSContext context, JSValue thisArg, boolean leading, boolean trailing) {
-        JSString str = toStringCheckObject(context, thisArg, leading ? trailing ? "trim" : "trimLeft" : "trimRight");
-        String s = str.value();
+        JSString string = toStringCheckObject(context, thisArg, leading ? trailing ? "trim" : "trimLeft" : "trimRight");
+        String text = string.value();
         int start = 0;
-        int end = s.length();
-        while (leading && start < end && JSTypeConversions.isEcmaWhitespace(s.charAt(start))) {
+        int end = text.length();
+        while (leading && start < end && JSTypeConversions.isEcmaWhitespace(text.charAt(start))) {
             context.checkExecutionInterrupt();
             start++;
         }
-        while (trailing && end > start && JSTypeConversions.isEcmaWhitespace(s.charAt(end - 1))) {
+        while (trailing && end > start && JSTypeConversions.isEcmaWhitespace(text.charAt(end - 1))) {
             context.checkExecutionInterrupt();
             end--;
         }
-        return new JSString(s.substring(start, end));
+        return new JSString(text.substring(start, end));
     }
 
     /**
@@ -1086,8 +1090,8 @@ public final class StringPrototype {
         }
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-            JSString value = toStringCheckObject(context, receiver, methodName);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            JSString value = toStringCheckObject(context, thisArg, methodName);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
@@ -1144,8 +1148,8 @@ public final class StringPrototype {
         }
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-            JSString value = toStringCheckObject(context, receiver, methodName);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            JSString value = toStringCheckObject(context, thisArg, methodName);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }

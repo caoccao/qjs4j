@@ -59,10 +59,10 @@ public class Test262Test {
         Test262Config config = Test262Config.forQuickTest(); // Run limited tests for JUnit
         Test262Parser parser = new Test262Parser();
         HarnessLoader harnessLoader = new HarnessLoader(TEST262_ROOT);
-        Test262Executor executor = new Test262Executor(harnessLoader, config.getAsyncTimeoutMs());
+        Test262Executor executor = new Test262Executor(harnessLoader, config.getAsyncTimeoutMillis());
 
-        Path testsDir = TEST262_ROOT.resolve("test");
-        List<Path> testFiles = Test262Runner.discoverTests(testsDir, config, config.getMaxTests());
+        Path testsDirectory = TEST262_ROOT.resolve("test");
+        List<Path> testFiles = Test262Runner.discoverTests(testsDirectory, config, config.getMaxTests());
 
         return testFiles.stream().map(testFile -> DynamicTest.dynamicTest(getTestName(testFile), () -> {
             Test262TestCase testCase = new Test262TestCase(testFile);
@@ -78,7 +78,7 @@ public class Test262Test {
             if (result.isFailed()) {
                 fail(result.message());
             } else if (result.isTimeout()) {
-                fail("Test timeout after " + config.getAsyncTimeoutMs() + "ms");
+                fail("Test timeout after " + config.getAsyncTimeoutMillis() + "ms");
             }
             // Pass and skip are both successful
         })).collect(Collectors.toList());

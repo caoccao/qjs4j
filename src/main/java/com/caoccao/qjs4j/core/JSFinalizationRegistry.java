@@ -84,9 +84,9 @@ public final class JSFinalizationRegistry extends JSObject {
      * processMicrotasks() and runtime.gc() — no background thread needed.
      */
     public void pollCleanups() {
-        Reference<?> ref;
-        while ((ref = referenceQueue.poll()) != null) {
-            RegistrationRecord record = registrations.remove(ref);
+        Reference<?> reference;
+        while ((reference = referenceQueue.poll()) != null) {
+            RegistrationRecord record = registrations.remove(reference);
             if (record != null) {
                 try {
                     JSCall.call(context, cleanupCallback, JSUndefined.INSTANCE, record.heldValue);
@@ -99,7 +99,7 @@ public final class JSFinalizationRegistry extends JSObject {
                     context.recordMicrotaskFailure(e);
                 }
             }
-            ref.clear();
+            reference.clear();
         }
     }
 
@@ -153,8 +153,8 @@ public final class JSFinalizationRegistry extends JSObject {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSValue cbArg = JSValue.argumentOrUndefined(args, 0);
-        if (!(cbArg instanceof JSObject callback) || !JSTypeChecking.isCallable(callback)) {
+        JSValue callbackArg = JSValue.argumentOrUndefined(args, 0);
+        if (!(callbackArg instanceof JSObject callback) || !JSTypeChecking.isCallable(callback)) {
             return context.throwTypeError("FinalizationRegistry: cleanup must be callable");
         }
         JSObject jsObject = new JSFinalizationRegistry(context, callback);

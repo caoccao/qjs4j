@@ -482,7 +482,7 @@ public class RegExpPrototypeTest extends BaseJavetTest {
         JSObject receiver = context.createJSObject();
         receiver.set(JSPropertyKey.fromString("flags"), new JSString(""));
         receiver.set(JSPropertyKey.EXEC,
-                new JSNativeFunction(context, "exec", 1, (ctx, self, args) -> JSBoolean.FALSE));
+                new JSNativeFunction(context, "exec", 1, (context, self, args) -> JSBoolean.FALSE));
         JSValue result = callBuiltin(RegExpPrototype::symbolMatch, receiver, "x");
         assertThat(result).isSameAs(context.getPendingException());
         assertPendingTypeError(result, "RegExp exec method returned something other than an Object or null");

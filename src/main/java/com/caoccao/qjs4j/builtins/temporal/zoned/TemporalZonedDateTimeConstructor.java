@@ -61,9 +61,9 @@ public final class TemporalZonedDateTimeConstructor {
             return JSUndefined.INSTANCE;
         }
 
-        BigInteger epochNs = TemporalInstantConstructor.readEpochNanoseconds(context,
+        BigInteger epochNanoseconds = TemporalInstantConstructor.readEpochNanoseconds(context,
                 JSValue.argumentOrUndefined(args, 0));
-        if (epochNs == null) {
+        if (epochNanoseconds == null) {
             return JSUndefined.INSTANCE;
         }
 
@@ -85,7 +85,7 @@ public final class TemporalZonedDateTimeConstructor {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        return JSTemporalZonedDateTime.create(context, epochNs, timeZoneId, calendarId, resolvedPrototype);
+        return JSTemporalZonedDateTime.create(context, epochNanoseconds, timeZoneId, calendarId, resolvedPrototype);
     }
 
     private static JSValue create(JSContext context, BigInteger instant, String timeZoneId,

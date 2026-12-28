@@ -74,11 +74,11 @@ public class JSConsoleTest extends ConsoleOutputTestBase {
     @Test
     public void testAssertFalsyValues() {
         assertStderr("console.assert(0, 'zero')", "Assertion failed: zero\n");
-        errStream.reset();
+        errorStream.reset();
         assertStderr("console.assert('', 'empty')", "Assertion failed: empty\n");
-        errStream.reset();
+        errorStream.reset();
         assertStderr("console.assert(null, 'null')", "Assertion failed: null\n");
-        errStream.reset();
+        errorStream.reset();
         assertStderr("console.assert(undefined, 'undef')", "Assertion failed: undef\n");
     }
 

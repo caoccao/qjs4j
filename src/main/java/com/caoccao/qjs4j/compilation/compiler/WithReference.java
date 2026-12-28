@@ -30,28 +30,28 @@ import java.util.List;
  * code tells the two apart, as it knows the binding.
  */
 final class WithReference {
-    private final CompilerContext context;
+    private final CompilerContext compilerContext;
     private final BytecodeEmitter emitter;
     /** The binding, when a write to it throws or is ignored. */
     private final CaptureResolver.CaptureSource fixedBinding;
     private final String name;
 
-    private WithReference(CompilerContext context, String name) {
-        this.context = context;
-        this.emitter = context.emitter;
+    private WithReference(CompilerContext compilerContext, String name) {
+        this.compilerContext = compilerContext;
+        this.emitter = compilerContext.emitter;
         this.name = name;
-        var slot = context.captureResolver.resolveSlot(name);
+        var slot = compilerContext.captureResolver.resolveSlot(name);
         fixedBinding = slot != null && (slot.immutable() || slot.functionName()) ? slot : null;
     }
 
     /** Evaluate the reference. Stack: -> object name */
     void emit() {
-        List<Integer> resolved = WithBindingCompiler.REFERENCE.emitCandidates(context, name);
+        List<Integer> resolved = WithBindingCompiler.REFERENCE.emitCandidates(compilerContext, name);
         if (fixedBinding != null) {
             emitter.emitOpcode(Opcode.UNDEFINED);
             emitter.emitOpcodeAtom(Opcode.PUSH_ATOM_VALUE, name);
         } else {
-            AssignmentExpressionCompiler.emitIdentifierReference(context, name);
+            AssignmentExpressionCompiler.emitIdentifierReference(compilerContext, name);
         }
         emitter.patchJumps(resolved, emitter.currentOffset());
     }
@@ -106,7 +106,7 @@ final class WithReference {
         emitter.emitOpcode(Opcode.DROP);
         emitter.emitOpcode(Opcode.NIP);
         if (fixedBinding.functionName()) {
-            AssignmentExpressionCompiler.emitFunctionNameStore(context, fixedBinding, name, keepValue);
+            AssignmentExpressionCompiler.emitFunctionNameStore(compilerContext, fixedBinding, name, keepValue);
         } else {
             fixedBinding.emitConstError(emitter, name);
         }
@@ -118,7 +118,9 @@ final class WithReference {
      *
      * @return the reference, or null when the name can only be its binding
      */
-    static WithReference find(CompilerContext context, String name) {
-        return WithBindingCompiler.hasNearerObject(context, name) ? new WithReference(context, name) : null;
+    static WithReference find(CompilerContext compilerContext, String name) {
+        return WithBindingCompiler.hasNearerObject(compilerContext, name)
+                ? new WithReference(compilerContext, name)
+                : null;
     }
 }

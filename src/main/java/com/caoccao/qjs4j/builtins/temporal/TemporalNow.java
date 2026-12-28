@@ -37,7 +37,9 @@ public final class TemporalNow {
 
     private static IsoDateTime currentDateTime(JSContext context, JSValue[] args) {
         String timeZone = getTimeZone(context, args);
-        return timeZone == null ? null : IsoDateTime.createFromEpochNsAndTimeZoneId(systemEpochNs(), timeZone);
+        return timeZone == null
+                ? null
+                : IsoDateTime.createFromEpochNanosecondsAndTimeZoneId(systemEpochNanoseconds(), timeZone);
     }
 
     private static String getTimeZone(JSContext context, JSValue[] args) {
@@ -48,8 +50,8 @@ public final class TemporalNow {
     }
 
     public static JSValue instant(JSContext context, JSValue thisArg, JSValue[] args) {
-        BigInteger epochNs = systemEpochNs();
-        return JSTemporalInstant.create(context, epochNs);
+        BigInteger epochNanoseconds = systemEpochNanoseconds();
+        return JSTemporalInstant.create(context, epochNanoseconds);
     }
 
     public static JSValue plainDateISO(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -71,7 +73,7 @@ public final class TemporalNow {
         return isoDateTime == null ? JSUndefined.INSTANCE : JSTemporalPlainTime.create(context, isoDateTime.time());
     }
 
-    private static BigInteger systemEpochNs() {
+    private static BigInteger systemEpochNanoseconds() {
         Instant currentInstant = Instant.now();
         return BigInteger.valueOf(currentInstant.getEpochSecond()).multiply(BILLION)
                 .add(BigInteger.valueOf(currentInstant.getNano()));
@@ -86,7 +88,7 @@ public final class TemporalNow {
         if (context.hasPendingException() || timeZoneId == null) {
             return JSUndefined.INSTANCE;
         }
-        BigInteger epochNs = systemEpochNs();
-        return JSTemporalZonedDateTime.create(context, epochNs, timeZoneId, TemporalCalendarId.ISO8601);
+        BigInteger epochNanoseconds = systemEpochNanoseconds();
+        return JSTemporalZonedDateTime.create(context, epochNanoseconds, timeZoneId, TemporalCalendarId.ISO8601);
     }
 }

@@ -88,13 +88,13 @@ final class RegExpMatcher {
     }
 
     /** Whether a position differs from the one in a slot. */
-    boolean advances(int slot, int pos) {
-        return state[slot] != pos;
+    boolean advances(int slot, int position) {
+        return state[slot] != position;
     }
 
     /** The character that starts at a position. */
-    int at(int pos) {
-        return unicode ? input.codePointAt(pos) : input.charAt(pos);
+    int at(int position) {
+        return unicode ? input.codePointAt(position) : input.charAt(position);
     }
 
     /**
@@ -196,9 +196,9 @@ final class RegExpMatcher {
     }
 
     /** Whether a position is between the halves of a surrogate pair that is one character. */
-    boolean isInsidePair(int pos) {
-        return unicode && pos > 0 && pos < inputLength && Character.isLowSurrogate(input.charAt(pos))
-                && Character.isHighSurrogate(input.charAt(pos - 1));
+    boolean isInsidePair(int position) {
+        return unicode && position > 0 && position < inputLength && Character.isLowSurrogate(input.charAt(position))
+                && Character.isHighSurrogate(input.charAt(position - 1));
     }
 
     /**
@@ -208,42 +208,42 @@ final class RegExpMatcher {
      *            the height of the stack below which choices belong to the caller
      * @return false when every path has failed
      */
-    private boolean match(int pc, int pos, int base) {
+    private boolean match(int pc, int cursor, int base) {
         int[] code = program.code();
         RegExpCharacterSet[] sets = program.sets();
         while (true) {
             // An instruction that matches continues the loop. One that does not leaves the switch.
             switch (code[pc]) {
                 case RegExpProgram.CHAR -> {
-                    if (pos < inputLength && at(pos) == code[pc + 1]) {
-                        pos += Character.charCount(code[pc + 1]);
+                    if (cursor < inputLength && at(cursor) == code[pc + 1]) {
+                        cursor += Character.charCount(code[pc + 1]);
                         pc += 2;
                         continue;
                     }
                 }
                 case RegExpProgram.SET -> {
-                    if (pos < inputLength) {
-                        int ch = at(pos);
-                        if (sets[code[pc + 1]].contains(ch)) {
-                            pos += Character.charCount(ch);
+                    if (cursor < inputLength) {
+                        int character = at(cursor);
+                        if (sets[code[pc + 1]].contains(character)) {
+                            cursor += Character.charCount(character);
                             pc += 2;
                             continue;
                         }
                     }
                 }
                 case RegExpProgram.RUN -> {
-                    int end = scan(sets[code[pc + 1]], pos, code[pc + 3], true);
-                    int last = skip(pos, code[pc + 2], end);
-                    poll(end - pos);
+                    int end = scan(sets[code[pc + 1]], cursor, code[pc + 3], true);
+                    int last = skip(cursor, code[pc + 2], end);
+                    poll(end - cursor);
                     if (last <= end) {
-                        pos = end;
+                        cursor = end;
                         finishRun(pc + 5, last, end, code[pc + 4] != 0);
                         pc += 5;
                         continue;
                     }
                 }
                 case RegExpProgram.SPLIT -> {
-                    choose(code[pc + 2], pos, pos);
+                    choose(code[pc + 2], cursor, cursor);
                     pc = code[pc + 1];
                     continue;
                 }
@@ -252,68 +252,68 @@ final class RegExpMatcher {
                     continue;
                 }
                 case RegExpProgram.SAVE -> {
-                    store(code[pc + 1], pos);
+                    store(code[pc + 1], cursor);
                     pc += 2;
                     continue;
                 }
                 case RegExpProgram.EITHER -> {
-                    if (pos < inputLength) {
-                        int ch = at(pos);
-                        if (ch == code[pc + 1] || ch == code[pc + 2]) {
-                            pos += Character.charCount(ch);
+                    if (cursor < inputLength) {
+                        int character = at(cursor);
+                        if (character == code[pc + 1] || character == code[pc + 2]) {
+                            cursor += Character.charCount(character);
                             pc += 3;
                             continue;
                         }
                     }
                 }
                 case RegExpProgram.PAIR -> {
-                    if (pos + 1 < inputLength && input.charAt(pos) == code[pc + 1]
-                            && input.charAt(pos + 1) == code[pc + 2]) {
-                        pos += 2;
+                    if (cursor + 1 < inputLength && input.charAt(cursor) == code[pc + 1]
+                            && input.charAt(cursor + 1) == code[pc + 2]) {
+                        cursor += 2;
                         pc += 3;
                         continue;
                     }
                 }
                 case RegExpProgram.LINE_START -> {
-                    if (pos == 0) {
+                    if (cursor == 0) {
                         pc++;
                         continue;
                     }
                 }
                 case RegExpProgram.LINE_START_MULTILINE -> {
-                    if (startsLine(input, pos)) {
+                    if (startsLine(input, cursor)) {
                         pc++;
                         continue;
                     }
                 }
                 case RegExpProgram.LINE_END -> {
-                    if (pos == inputLength) {
+                    if (cursor == inputLength) {
                         pc++;
                         continue;
                     }
                 }
                 case RegExpProgram.LINE_END_MULTILINE -> {
-                    if (endsLine(input, pos)) {
+                    if (endsLine(input, cursor)) {
                         pc++;
                         continue;
                     }
                 }
                 case RegExpProgram.WORD_BOUNDARY -> {
-                    if (isBoundary(input, pos, code[pc + 2] != 0) == (code[pc + 1] == 0)) {
+                    if (isBoundary(input, cursor, code[pc + 2] != 0) == (code[pc + 1] == 0)) {
                         pc += 3;
                         continue;
                     }
                 }
                 case RegExpProgram.BACK_REFERENCE -> {
-                    int next = matchBackReference(code[pc + 1], pos, code[pc + 2] != 0, code[pc + 3] != 0);
+                    int next = matchBackReference(code[pc + 1], cursor, code[pc + 2] != 0, code[pc + 3] != 0);
                     if (next >= 0) {
-                        pos = next;
+                        cursor = next;
                         pc += 4;
                         continue;
                     }
                 }
                 case RegExpProgram.LOOKAROUND -> {
-                    if (matchLookaround(pc + 3, pos, code[pc + 1] != 0)) {
+                    if (matchLookaround(pc + 3, cursor, code[pc + 1] != 0)) {
                         pc = code[pc + 2];
                         continue;
                     }
@@ -333,14 +333,14 @@ final class RegExpMatcher {
                     continue;
                 }
                 case RegExpProgram.CHECK_ADVANCE -> {
-                    if (advances(code[pc + 1], pos)) {
+                    if (advances(code[pc + 1], cursor)) {
                         pc += 2;
                         continue;
                     }
                 }
                 case RegExpProgram.PREVIOUS -> {
-                    if (pos > 0) {
-                        pos = previous(pos);
+                    if (cursor > 0) {
+                        cursor = previous(cursor);
                         pc++;
                         continue;
                     }
@@ -356,21 +356,21 @@ final class RegExpMatcher {
             if (pc < 0) {
                 return false;
             }
-            pos = position;
+            cursor = position;
         }
     }
 
     /** The position after the text of a capture, or before it when matching backward; -1 when the text differs. */
-    int matchBackReference(int group, int pos, boolean ignoreCase, boolean backward) {
+    int matchBackReference(int group, int position, boolean ignoreCase, boolean backward) {
         int slot = resolveNamedGroup(group) * 2;
         int start = state[slot];
         int length = state[slot + 1] - start;
         // A capture that has not finished matches the empty string.
         if (start < 0 || state[slot + 1] < 0 || length <= 0) {
-            return pos;
+            return position;
         }
         // Characters that differ only in case have the same length.
-        int from = backward ? pos - length : pos;
+        int from = backward ? position - length : position;
         if (from < 0 || length > inputLength - from || isInsidePair(from) || isInsidePair(from + length)) {
             return -1;
         }
@@ -383,11 +383,11 @@ final class RegExpMatcher {
             }
             i += Character.charCount(captured);
         }
-        return backward ? from : pos + length;
+        return backward ? from : position + length;
     }
 
     /** Match the body of a lookaround. Only a positive one that matches keeps the captures its body has set. */
-    boolean matchLookaround(int body, int pos, boolean negative) {
+    boolean matchLookaround(int body, int position, boolean negative) {
         int height = stackTop;
         // Whether the latest choice, if there is one, has its copy of the state already.
         boolean saved = height == 0 || stack[height - 1] == SAVED_STATE;
@@ -395,7 +395,9 @@ final class RegExpMatcher {
         int base = stackTop;
         int skipped = skippedSteps;
         skippedSteps = 0;
-        boolean matched = compiled == null ? match(body, pos, base) : compiled.match(this, input, body, pos, base);
+        boolean matched = compiled == null
+                ? match(body, position, base)
+                : compiled.match(this, input, body, position, base);
         // The choices of the body go with it.
         stackTop = base;
         skippedSteps = skipped;
@@ -412,8 +414,8 @@ final class RegExpMatcher {
     }
 
     /** The start of the character before a position. */
-    int previous(int pos) {
-        return isInsidePair(pos - 1) ? pos - 2 : pos - 1;
+    int previous(int position) {
+        return isInsidePair(position - 1) ? position - 2 : position - 1;
     }
 
     private void reserve(int size) {
@@ -474,20 +476,20 @@ final class RegExpMatcher {
     }
 
     /** The position a number of characters further on, or a position after {@code limit} when that comes first. */
-    int skip(int pos, int characters, int limit) {
-        if (characters > limit - pos) {
+    int skip(int position, int characters, int limit) {
+        if (characters > limit - position) {
             return limit + 1;
         }
         if (!unicode) {
-            return pos + characters;
+            return position + characters;
         }
         for (int i = 0; i < characters; i++) {
-            if (pos >= limit) {
+            if (position >= limit) {
                 return limit + 1;
             }
-            pos += Character.charCount(input.codePointAt(pos));
+            position += Character.charCount(input.codePointAt(position));
         }
-        return pos;
+        return position;
     }
 
     private void spend(long steps) {
@@ -518,8 +520,8 @@ final class RegExpMatcher {
         return new RegExpMatcher(program, compiled, input, backtrackLimit, interruptProbe);
     }
 
-    static boolean endsLine(String input, int pos) {
-        return pos == input.length() || UnicodeData.isLineTerminator(input.charAt(pos));
+    static boolean endsLine(String input, int position) {
+        return position == input.length() || UnicodeData.isLineTerminator(input.charAt(position));
     }
 
     /**
@@ -534,29 +536,29 @@ final class RegExpMatcher {
         }
         RegExpMatcher matcher = new RegExpMatcher(program, null, input, backtrackLimit, interruptProbe);
         // A search that would start inside a character starts at it.
-        int pos = matcher.isInsidePair(startIndex) ? startIndex - 1 : startIndex;
-        if (program.anchored() && pos > 0) {
+        int position = matcher.isInsidePair(startIndex) ? startIndex - 1 : startIndex;
+        if (program.anchored() && position > 0) {
             return null;
         }
-        int last = program.sticky() || program.anchored() ? pos : matcher.inputLength;
+        int last = program.sticky() || program.anchored() ? position : matcher.inputLength;
         while (true) {
-            if (program.first() != null && pos < last) {
-                int candidate = matcher.scan(program.first(), pos, Integer.MAX_VALUE, false);
-                matcher.poll(candidate - pos);
-                pos = candidate;
+            if (program.first() != null && position < last) {
+                int candidate = matcher.scan(program.first(), position, Integer.MAX_VALUE, false);
+                matcher.poll(candidate - position);
+                position = candidate;
             }
             matcher.poll(1);
             matcher.reset();
-            if (matcher.match(0, pos, 0)) {
+            if (matcher.match(0, position, 0)) {
                 return matcher.createOffsets();
             }
             if (program.leadingRun() != null) {
-                pos = matcher.scan(program.leadingRun(), pos, Integer.MAX_VALUE, true);
+                position = matcher.scan(program.leadingRun(), position, Integer.MAX_VALUE, true);
             }
-            if (pos >= last) {
+            if (position >= last) {
                 return null;
             }
-            pos = matcher.skip(pos, 1, last);
+            position = matcher.skip(position, 1, last);
         }
     }
 
@@ -589,34 +591,34 @@ final class RegExpMatcher {
             int resume = 0;
             int minimum = 0;
             int end = 0;
-            int pos = start;
+            int position = start;
             int pc = 0;
             while (true) {
                 // Adjacent captures can start or end at the same position. Save them all in one dispatch.
                 int operation = code[pc++];
                 while (operation == RegExpProgram.SAVE) {
-                    offsets[code[pc++]] = pos;
+                    offsets[code[pc++]] = position;
                     operation = code[pc++];
                 }
                 switch (operation) {
                     case RegExpProgram.CHAR -> {
-                        if (pos < length && input.charAt(pos) == code[pc]) {
-                            pos++;
+                        if (position < length && input.charAt(position) == code[pc]) {
+                            position++;
                             pc++;
                             continue;
                         }
                     }
                     case RegExpProgram.SET -> {
-                        if (pos < length && sets[code[pc]].contains(input.charAt(pos))) {
-                            pos++;
+                        if (position < length && sets[code[pc]].contains(input.charAt(position))) {
+                            position++;
                             pc++;
                             continue;
                         }
                     }
                     case RegExpProgram.RUN -> {
-                        int next = scanUnits(input, sets[code[pc]], pos, code[pc + 2], true);
-                        countdown = poll(interruptProbe, countdown, next - pos);
-                        int extra = next - pos - code[pc + 1];
+                        int next = scanUnits(input, sets[code[pc]], position, code[pc + 2], true);
+                        countdown = poll(interruptProbe, countdown, next - position);
+                        int extra = next - position - code[pc + 1];
                         if (extra >= 0) {
                             if (extra > 0 && code[pc + 3] == 0) {
                                 resume = pc + 4;
@@ -627,18 +629,18 @@ final class RegExpMatcher {
                             } else {
                                 skipped += extra;
                             }
-                            pos = next;
+                            position = next;
                             pc += 4;
                             continue;
                         }
                     }
                     case RegExpProgram.LINE_START -> {
-                        if (pos == 0) {
+                        if (position == 0) {
                             continue;
                         }
                     }
                     case RegExpProgram.LINE_END -> {
-                        if (pos == length) {
+                        if (position == length) {
                             continue;
                         }
                     }
@@ -656,7 +658,7 @@ final class RegExpMatcher {
                 steps++;
                 checkBacktrackLimit(backtrackLimit, steps);
                 countdown = poll(interruptProbe, countdown, 1);
-                pos = --end;
+                position = --end;
                 pc = resume;
                 skipped = end == minimum ? prefixSkipped : 0;
             }
@@ -671,18 +673,18 @@ final class RegExpMatcher {
     }
 
     /** Whether a word starts or ends at a position. */
-    static boolean isBoundary(String input, int pos, boolean ignoreCase) {
-        return isWordCharacter(input, pos - 1, ignoreCase) != isWordCharacter(input, pos, ignoreCase);
+    static boolean isBoundary(String input, int position, boolean ignoreCase) {
+        return isWordCharacter(input, position - 1, ignoreCase) != isWordCharacter(input, position, ignoreCase);
     }
 
-    private static boolean isWordCharacter(String input, int pos, boolean ignoreCase) {
-        if (pos < 0 || pos >= input.length()) {
+    private static boolean isWordCharacter(String input, int position, boolean ignoreCase) {
+        if (position < 0 || position >= input.length()) {
             return false;
         }
         // No word character has surrogates.
-        int ch = input.charAt(pos);
+        int character = input.charAt(position);
         // The long s and the Kelvin sign fold to ASCII letters. The compiler asks for this in Unicode mode only.
-        return UnicodeData.isWordChar(ch) || ignoreCase && (ch == 0x017F || ch == 0x212A);
+        return UnicodeData.isWordChar(character) || ignoreCase && (character == 0x017F || character == 0x212A);
     }
 
     static long poll(Runnable interruptProbe, long countdown, int work) {
@@ -695,26 +697,26 @@ final class RegExpMatcher {
         return INTERRUPT_POLL_INTERVAL;
     }
 
-    private static int scanCodePoints(String input, RegExpCharacterSet set, int pos, int maximum, boolean member) {
-        for (int left = maximum; left > 0 && pos < input.length(); left--) {
-            int ch = input.codePointAt(pos);
-            if (set.contains(ch) != member) {
+    private static int scanCodePoints(String input, RegExpCharacterSet set, int position, int maximum, boolean member) {
+        for (int left = maximum; left > 0 && position < input.length(); left--) {
+            int character = input.codePointAt(position);
+            if (set.contains(character) != member) {
                 break;
             }
-            pos += Character.charCount(ch);
+            position += Character.charCount(character);
         }
-        return pos;
+        return position;
     }
 
-    private static int scanUnits(String input, RegExpCharacterSet set, int pos, int maximum, boolean member) {
-        int limit = pos + Math.min(maximum, input.length() - pos);
-        while (pos < limit && set.contains(input.charAt(pos)) == member) {
-            pos++;
+    private static int scanUnits(String input, RegExpCharacterSet set, int position, int maximum, boolean member) {
+        int limit = position + Math.min(maximum, input.length() - position);
+        while (position < limit && set.contains(input.charAt(position)) == member) {
+            position++;
         }
-        return pos;
+        return position;
     }
 
-    static boolean startsLine(String input, int pos) {
-        return pos == 0 || UnicodeData.isLineTerminator(input.charAt(pos - 1));
+    static boolean startsLine(String input, int position) {
+        return position == 0 || UnicodeData.isLineTerminator(input.charAt(position - 1));
     }
 }

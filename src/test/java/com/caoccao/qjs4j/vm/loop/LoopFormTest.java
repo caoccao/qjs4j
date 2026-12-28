@@ -130,8 +130,8 @@ public class LoopFormTest extends BaseJavetTest {
     public void testDecodedPlans() {
         GeneralValueLoop plan = plan(
                 loop("(a, n) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]; return s; }"));
-        assertThat(plan.invariants).extracting(ValueLoop.Step::op).containsExactly(ValueLoop.LENGTH);
-        assertThat(plan.steps).extracting(ValueLoop.Step::op).containsExactly(BranchingValueLoop.LESS,
+        assertThat(plan.invariants).extracting(ValueLoop.Step::opcode).containsExactly(ValueLoop.LENGTH);
+        assertThat(plan.steps).extracting(ValueLoop.Step::opcode).containsExactly(BranchingValueLoop.LESS,
                 BranchingValueLoop.EXIT, ValueLoop.ELEMENT, ValueLoop.ADD, ValueLoop.ADD);
         // An array that the body replaces can have another length.
         plan = plan(loop(
@@ -148,7 +148,7 @@ public class LoopFormTest extends BaseJavetTest {
         plan = plan(loop("(a, n) => { let s = 0; for (let i = 0; i < a.length; i++) { a[i] = 0; s += n; } }"));
         assertThat(plan.invariants).isEmpty();
         plan = plan(loop("(a, n) => { let s = { v: 1 }; for (let i = 0; i < a.length; i++) { s.v = a[i]; } }"));
-        assertThat(plan.invariants).extracting(ValueLoop.Step::op).containsExactly(ValueLoop.LENGTH);
+        assertThat(plan.invariants).extracting(ValueLoop.Step::opcode).containsExactly(ValueLoop.LENGTH);
         assertThat(plan(loop("(a, n) => { for (const k in a) n = k; }"))).isNull();
     }
 
@@ -157,29 +157,29 @@ public class LoopFormTest extends BaseJavetTest {
         JSBytecodeFunction loop = loop(
                 "(a, n) => { let s = 0; for (let i = 0; i < n; i += 1) { s += a.charCodeAt(0); } return s; }");
         GeneralValueLoop plan = plan(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            StackFrame frame = frame(vm, loop, new JSString("a"), JSNumber.of(300));
-            vm.interruptCounter = plan.handlerCost * INTERVAL;
+            StackFrame frame = frame(virtualMachine, loop, new JSString("a"), JSNumber.of(300));
+            virtualMachine.interruptCounter = plan.handlerCost * INTERVAL;
             assertThat(plan.execute(frame, 0)).isZero();
-            vm.interruptCounter++;
+            virtualMachine.interruptCounter++;
             assertThat(plan.execute(frame, 0)).isEqualTo(INTERVAL);
-            assertThat(vm.interruptCounter).isOne();
-            vm.interruptCounter = 10000;
+            assertThat(virtualMachine.interruptCounter).isOne();
+            virtualMachine.interruptCounter = 10000;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(() -> plan.execute(frame, 0)).isInstanceOf(JSTerminationException.class);
             context.getRuntime().clearInterrupt();
             assertNumberValue(frame.locals[2], 97 * INTERVAL);
             assertNumberValue(frame.locals[3], INTERVAL);
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             assertThat(plan.execute(frame, 0)).isEqualTo(300 - INTERVAL);
             assertThat(plan.isFinished()).isTrue();
             assertThat(plan.skip).isZero();
-            assertThat(vm.interruptCounter).isEqualTo(10000 - plan.handlerCost * (300 - INTERVAL));
+            assertThat(virtualMachine.interruptCounter).isEqualTo(10000 - plan.handlerCost * (300 - INTERVAL));
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
         // An endless loop still ends at an interrupt.
         JSBytecodeFunction endless = (JSBytecodeFunction) context.eval("(() => { let i = 0; while (true) i++; })");
@@ -255,24 +255,24 @@ public class LoopFormTest extends BaseJavetTest {
             }
         }
         assertThat(inner).isInstanceOf(NumericLoop.General.class);
-        VirtualMachine vm = context.getVirtualMachine();
-        StackFrame frame = frame(vm, loop, JSNumber.of(40));
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        StackFrame frame = frame(virtualMachine, loop, JSNumber.of(40));
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 100000;
+            virtualMachine.interruptCounter = 100000;
             for (int batch = 0; batch < 4; batch++) {
                 assertThat(inner.execute(frame, 0)).isEqualTo(INTERVAL);
             }
             // Nothing is left to run. Two jumps remain until the next poll, which charges a whole interval.
             assertThat(inner.execute(frame, 0)).isEqualTo(INTERVAL - 2);
-            assertThat(vm.interruptCounter).isEqualTo(100000);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(100000);
             assertThat(Byte.toUnsignedInt(frame.unspentJumps)).isEqualTo(INTERVAL - 2);
             // The plan returns what the loop did not use. A loop that is over at once needs no early poll.
             assertThat(inner.execute(frame, 0)).isZero();
-            assertThat(vm.interruptCounter).isEqualTo(100000 + INTERVAL - 2);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(100000 + INTERVAL - 2);
             assertThat(frame.unspentJumps).isZero();
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -281,13 +281,13 @@ public class LoopFormTest extends BaseJavetTest {
         JSBytecodeFunction loop = (JSBytecodeFunction) context
                 .eval("(n => { let i = 0; while (i < n) i++; return i; })");
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000));
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 5000;
+            virtualMachine.interruptCounter = 5000;
             // The loop ends soon after its only poll, and no later one returns the rest of the interval.
             loop.call(context, JSUndefined.INSTANCE, JSNumber.of(INTERVAL + 40));
-            assertThat(vm.interruptCounter).isLessThanOrEqualTo(5000 - INTERVAL);
+            assertThat(virtualMachine.interruptCounter).isLessThanOrEqualTo(5000 - INTERVAL);
             // The same goes for each activation of a generator.
             JSBytecodeFunction generator = (JSBytecodeFunction) context.eval("""
                     (function* (n) { for (;;) { let i = 0; while (i < n) i++; yield i; } })
@@ -297,12 +297,12 @@ public class LoopFormTest extends BaseJavetTest {
             for (int k = 0; k < 4; k++) {
                 next.call(context, steps);
             }
-            vm.interruptCounter = 5000;
+            virtualMachine.interruptCounter = 5000;
             next.call(context, steps);
             next.call(context, steps);
-            assertThat(vm.interruptCounter).isLessThanOrEqualTo(5000 - 2 * INTERVAL);
+            assertThat(virtualMachine.interruptCounter).isLessThanOrEqualTo(5000 - 2 * INTERVAL);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -320,9 +320,9 @@ public class LoopFormTest extends BaseJavetTest {
                 """);
     }
 
-    private static StackFrame frame(VirtualMachine vm, JSBytecodeFunction loop, JSValue... args) {
+    private static StackFrame frame(VirtualMachine virtualMachine, JSBytecodeFunction loop, JSValue... args) {
         StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-        frame.activate(vm, null, 0, 0, false);
+        frame.activate(virtualMachine, null, 0, 0, false);
         for (int i = args.length; i < frame.locals.length; i++) {
             frame.locals[i] = JSNumber.of(0);
         }

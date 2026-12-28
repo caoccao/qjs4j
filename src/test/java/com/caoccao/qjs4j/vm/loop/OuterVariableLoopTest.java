@@ -22,9 +22,6 @@ import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
-import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
 import org.junit.jupiter.api.Test;
 
@@ -38,12 +35,12 @@ public class OuterVariableLoopTest extends BaseJavetTest {
     private int charge(String source, int iterations) {
         // Too few iterations for a plan.
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
-        vm.interruptCounter = 100000;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
+        virtualMachine.interruptCounter = 100000;
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(iterations));
-        int charge = 100000 - vm.interruptCounter;
-        vm.interruptCounter = saved;
+        int charge = 100000 - virtualMachine.interruptCounter;
+        virtualMachine.interruptCounter = saved;
         return charge;
     }
 
@@ -217,20 +214,20 @@ public class OuterVariableLoopTest extends BaseJavetTest {
         JSValue rows = context.eval("[{ total: 1 }, { total: 2 }]");
         loop.call(context, JSUndefined.INSTANCE, rows, JSNumber.of(5000));
         assertNumberValue(context.eval("total"), 7500);
-        ValueLoop plan = plan(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        assertThat(plan.execute(frame(vm, loop, rows, JSNumber.of(300)), 0)).isEqualTo(INTERVAL);
+        ValueLoop plan = LoopPlans.find(loop);
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        assertThat(plan.execute(frame(virtualMachine, loop, rows, JSNumber.of(300)), 0)).isEqualTo(INTERVAL);
         assertNumberValue(context.eval("total"), 7500 + 384);
         // The global object is one of the rows. Its property is the variable, whose value only the register has.
         JSValue mixed = context.eval("total = 1; [{ total: 2 }, globalThis]");
-        assertThat(plan.execute(frame(vm, loop, mixed, JSNumber.of(300)), 0)).isOne();
+        assertThat(plan.execute(frame(virtualMachine, loop, mixed, JSNumber.of(300)), 0)).isOne();
         assertNumberValue(context.eval("total"), 3);
         // An object inherits from the global object. The plan can only find the property after the read cache has.
         JSValue heirs = context.eval("total = 0; const heir = Object.create(globalThis); [heir, { total: 1 }]");
         loop.call(context, JSUndefined.INSTANCE, heirs, JSNumber.of(12));
         assertNumberValue(context.eval("total"), 63);
         plan.skip = 0;
-        assertThat(plan.execute(frame(vm, loop, heirs, JSNumber.of(300)), 0)).isZero();
+        assertThat(plan.execute(frame(virtualMachine, loop, heirs, JSNumber.of(300)), 0)).isZero();
         loop.call(context, JSUndefined.INSTANCE, rows, JSNumber.of(5000));
         assertNumberValue(context.eval("total"), 63 + 7500);
     }
@@ -360,7 +357,7 @@ public class OuterVariableLoopTest extends BaseJavetTest {
             JSBytecodeFunction loop = (JSBytecodeFunction) context.eval(source);
             loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000));
             int perInterval = charge(source, INTERVAL + 44) - charge(source, 44);
-            assertThat(plan(loop).handlerCost * INTERVAL + INTERVAL).as(source).isEqualTo(perInterval);
+            assertThat(LoopPlans.find(loop).handlerCost * INTERVAL + INTERVAL).as(source).isEqualTo(perInterval);
         }
     }
 
@@ -372,10 +369,10 @@ public class OuterVariableLoopTest extends BaseJavetTest {
                 (n => { for (let i = 0; i < n; i++) { total += text.charCodeAt(1); seen = total + i; } })
                 """);
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000));
-        ValueLoop plan = plan(loop);
-        VirtualMachine vm = context.getVirtualMachine();
-        StackFrame frame = frame(vm, loop, JSNumber.of(300));
-        int saved = vm.interruptCounter;
+        ValueLoop plan = LoopPlans.find(loop);
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        StackFrame frame = frame(virtualMachine, loop, JSNumber.of(300));
+        int saved = virtualMachine.interruptCounter;
         try {
             context.eval("total = 0; seen = 0;");
             assertThat(plan.execute(frame, 0)).isEqualTo(INTERVAL);
@@ -393,7 +390,7 @@ public class OuterVariableLoopTest extends BaseJavetTest {
             assertThat(context.eval("total + seen").toString()).isEqualTo("x1");
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -407,7 +404,7 @@ public class OuterVariableLoopTest extends BaseJavetTest {
                         """);
         assertThat(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000)).toString())
                 .isEqualTo("12497500,5000,10000");
-        ValueLoop plan = plan(loop);
+        ValueLoop plan = LoopPlans.find(loop);
         assertThat(plan.getClass()).isSameAs(ValueLoop.class);
         assertThat(plan.outputs).extracting(output -> output.variable.source())
                 .containsExactlyInAnyOrder(ValueLoop.Source.GLOBAL, ValueLoop.Source.GLOBAL, ValueLoop.Source.CAPTURE);
@@ -444,9 +441,9 @@ public class OuterVariableLoopTest extends BaseJavetTest {
             }
             if (inner == loop) {
                 StackFrame frame = frame(context.getVirtualMachine(), loop, JSNumber.of(300));
-                assertThat(plan(loop).execute(frame, 0)).as(source).isEqualTo(INTERVAL);
+                assertThat(LoopPlans.find(loop).execute(frame, 0)).as(source).isEqualTo(INTERVAL);
             } else {
-                assertThat(plan(inner).outputs).as(source).hasSize(1);
+                assertThat(LoopPlans.find(inner).outputs).as(source).hasSize(1);
             }
         }
     }
@@ -470,7 +467,7 @@ public class OuterVariableLoopTest extends BaseJavetTest {
             }
             // The realm that cannot use the plan has not spoiled it for the one that can.
             own.call(context, JSUndefined.INSTANCE, JSNumber.of(20000));
-            assertThat(plan(own).outputs).hasSize(1);
+            assertThat(LoopPlans.find(own).outputs).hasSize(1);
         }
     }
 
@@ -482,10 +479,10 @@ public class OuterVariableLoopTest extends BaseJavetTest {
                 """);
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000));
         // Two references, then two operands.
-        assertThat(plan(loop).stackSpace).isEqualTo(6);
+        assertThat(LoopPlans.find(loop).stackSpace).isEqualTo(6);
         StackFrame frame = frame(context.getVirtualMachine(), loop, JSNumber.of(300));
-        assertThat(plan(loop).execute(frame, frame.stack().length - 5)).isZero();
-        assertThat(plan(loop).execute(frame, frame.stack().length - 6)).isEqualTo(INTERVAL);
+        assertThat(LoopPlans.find(loop).execute(frame, frame.stack().length - 5)).isZero();
+        assertThat(LoopPlans.find(loop).execute(frame, frame.stack().length - 6)).isEqualTo(INTERVAL);
     }
 
     @Test
@@ -518,23 +515,12 @@ public class OuterVariableLoopTest extends BaseJavetTest {
                         """);
     }
 
-    private static StackFrame frame(VirtualMachine vm, JSBytecodeFunction loop, JSValue... args) {
+    private static StackFrame frame(VirtualMachine virtualMachine, JSBytecodeFunction loop, JSValue... args) {
         StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-        frame.activate(vm, null, 0, 0, false);
+        frame.activate(virtualMachine, null, 0, 0, false);
         for (int i = args.length; i < frame.locals.length; i++) {
             frame.locals[i] = JSNumber.of(0);
         }
         return frame;
-    }
-
-    private static ValueLoop plan(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
-                return function.getTemplate().caches.getCallLoop(header, pc).values;
-            }
-        }
-        throw new AssertionError("No loop");
     }
 }

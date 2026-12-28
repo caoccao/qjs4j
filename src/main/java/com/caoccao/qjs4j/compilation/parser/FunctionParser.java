@@ -63,13 +63,13 @@ final class FunctionParser extends GrammarProduction {
      * parsing '{', check for directives, then validate parameters if strict mode was detected
      * (js_parse_function_check_names).
      *
-     * @param funcParams
+     * @param functionParameters
      *            The already-parsed function parameters
-     * @param funcName
+     * @param functionName
      *            The function name (or null for anonymous)
      * @return The parsed BlockStatement
      */
-    BlockStatement parseFunctionBody(FunctionParams funcParams, Identifier funcName) {
+    BlockStatement parseFunctionBody(FunctionParameters functionParameters, Identifier functionName) {
         SourceLocation location = tokens.getLocation();
         tokens.expect(TokenType.LBRACE);
 
@@ -83,17 +83,17 @@ final class FunctionParser extends GrammarProduction {
 
         // Validate parameters when in strict mode (either from outer context or "use strict" directive)
         if (hasUseStrict || savedStrictMode) {
-            ParameterEarlyErrors.validateStrict(parserContext, funcParams, funcName);
-        } else if (funcParams.hasNonSimpleParameters()) {
+            ParameterEarlyErrors.validateStrict(parserContext, functionParameters, functionName);
+        } else if (functionParameters.hasNonSimpleParameters()) {
             // Per ES2024 15.2.1: It is a Syntax Error if IsSimpleParameterList is false
             // and BoundNames contains any duplicate elements.
             // Following QuickJS js_parse_function_check_names: duplicates are always
             // rejected for non-simple parameter lists regardless of strict mode.
-            ParameterEarlyErrors.rejectDuplicates(funcParams);
+            ParameterEarlyErrors.rejectDuplicates(functionParameters);
         }
 
         // Non-simple parameter list with "use strict" directive is always an error (spec 15.2.1)
-        if (hasUseStrict && funcParams.hasNonSimpleParameters()) {
+        if (hasUseStrict && functionParameters.hasNonSimpleParameters()) {
             throw new JSSyntaxErrorException(
                     "Illegal 'use strict' directive in function with non-simple parameter list");
         }
@@ -105,7 +105,7 @@ final class FunctionParser extends GrammarProduction {
         // Check that parameter names don't conflict with lexical declarations in body
         // Per spec: "It is a Syntax Error if BoundNames of FormalParameters also occurs
         // in the LexicallyDeclaredNames of FunctionBody"
-        ParameterEarlyErrors.validateFormalsBodyDuplicate(funcParams, lexicalNames);
+        ParameterEarlyErrors.validateFormalsBodyDuplicate(functionParameters, lexicalNames);
 
         // Restore outer strict mode
         parserContext.setStrictMode(savedStrictMode);
@@ -164,22 +164,22 @@ final class FunctionParser extends GrammarProduction {
             }
 
             tokens.expect(TokenType.LPAREN);
-            FunctionParams funcParams = parseFunctionParameters(parametersEnd);
+            FunctionParameters functionParameters = parseFunctionParameters(parametersEnd);
             if (methodKind != null) {
-                validateMethodParameters(methodKind, funcParams);
+                validateMethodParameters(methodKind, functionParameters);
             }
 
             parserContext.inFunctionBody = true;
 
             // Parse body with "use strict" detection and parameter validation
-            BlockStatement body = parseFunctionBody(funcParams, id);
+            BlockStatement body = parseFunctionBody(functionParameters, id);
             boolean needsArguments = parserContext.needsArguments;
 
             // Use previousTokenEndOffset (position after closing '}') instead of
             // currentToken.offset() (position of NEXT token, which may include trailing comments)
             SourceLocation fullLocation = location.withEndOffset(tokens.previousEnd());
 
-            return factory.create(id, funcParams, body, isAsync, isGenerator, needsArguments, fullLocation);
+            return factory.create(id, functionParameters, body, isAsync, isGenerator, needsArguments, fullLocation);
         } finally {
             parserContext.inFunctionBody = savedInFunctionBody;
             parserContext.exitFunctionContext();
@@ -207,10 +207,10 @@ final class FunctionParser extends GrammarProduction {
      *
      * @param end
      *            the offset the ')' must have, or -1 for any
-     * @return FunctionParams containing regular params and optional rest parameter
+     * @return FunctionParameters containing regular parameters and optional rest parameter
      */
-    FunctionParams parseFunctionParameters(int end) {
-        List<Pattern> params = new ArrayList<>();
+    FunctionParameters parseFunctionParameters(int end) {
+        List<Pattern> parameters = new ArrayList<>();
         List<Expression> defaults = new ArrayList<>();
         RestParameter restParameter = null;
         boolean savedIn = parserContext.inOperatorAllowed;
@@ -234,9 +234,9 @@ final class FunctionParser extends GrammarProduction {
                 // Regular parameter or destructuring pattern
                 // Following QuickJS js_parse_function_decl2: accept identifiers,
                 // object patterns ({a, b}), and array patterns ([a, b])
-                params.add(parserContext.objectAndArray.parsePattern());
+                parameters.add(parserContext.objectAndArray.parsePattern());
 
-                // Check for default value: param = defaultExpr
+                // Check for default value: parameter = defaultExpr
                 // Following QuickJS js_parse_function_decl2 pattern
                 if (tokens.consumeIf(TokenType.ASSIGN)) {
                     defaults.add(parserContext.expressions.parseAssignmentExpression());
@@ -257,16 +257,16 @@ final class FunctionParser extends GrammarProduction {
                     : "Unexpected end of arg string");
         }
         tokens.expect(TokenType.RPAREN);
-        return new FunctionParams(params, defaults, restParameter);
+        return new FunctionParameters(parameters, defaults, restParameter);
     }
 
     FunctionExpression parseMethod(String kind, SourceLocation location, boolean async, boolean generator) {
         return parseFunctionDefinition(null, location, async, generator, kind, FunctionExpression::new);
     }
 
-    private static void validateMethodParameters(String kind, FunctionParams params) {
-        boolean rest = params.restParameter() != null;
-        int count = params.params().size() + (rest ? 1 : 0);
+    private static void validateMethodParameters(String kind, FunctionParameters parameters) {
+        boolean rest = parameters.restParameter() != null;
+        int count = parameters.parameters().size() + (rest ? 1 : 0);
         if (JSKeyword.GET.equals(kind) && count != 0) {
             throw new JSSyntaxErrorException("Getter must not have any formal parameters.");
         }
@@ -276,12 +276,12 @@ final class FunctionParser extends GrammarProduction {
         if (JSKeyword.SET.equals(kind) && count != 1) {
             throw new JSSyntaxErrorException("Setter must have exactly one formal parameter.");
         }
-        ParameterEarlyErrors.rejectDuplicates(params);
+        ParameterEarlyErrors.rejectDuplicates(parameters);
     }
 
     @FunctionalInterface
     private interface FunctionFactory<T extends ASTNode> {
-        T create(Identifier id, FunctionParams params, BlockStatement body, boolean isAsync, boolean isGenerator,
-                boolean needsArguments, SourceLocation location);
+        T create(Identifier id, FunctionParameters parameters, BlockStatement body, boolean isAsync,
+                boolean isGenerator, boolean needsArguments, SourceLocation location);
     }
 }

@@ -48,18 +48,18 @@ public class CallLoopTest extends BaseJavetTest {
         int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
         NumericLoop plan = loop.getTemplate().caches.sampleLoop(header, jump);
         assertThat(plan).isNotNull();
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-            frame.activate(vm, null, 0, 0, false);
+            frame.activate(virtualMachine, null, 0, 0, false);
             frame.locals[args.length] = JSNumber.of(0);
             frame.locals[args.length + 1] = JSNumber.of(0);
-            vm.interruptCounter = 10000;
+            virtualMachine.interruptCounter = 10000;
             assertThat(plan.execute(frame, 0)).isEqualTo(Interpreter.BACKWARD_JUMPS_PER_POLL);
             return frame.locals[args.length];
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -105,6 +105,7 @@ public class CallLoopTest extends BaseJavetTest {
 
     @Test
     public void testCallbackStateAndInterrupts() {
+        disableGeneratedCode();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((api, n) => {
                   let result;
@@ -113,28 +114,30 @@ public class CallLoopTest extends BaseJavetTest {
                 })
                 """);
         JSObject api = context.createJSObject();
-        VirtualMachine vm = context.getVirtualMachine();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
         List<JSValue[]> seen = new ArrayList<>();
-        api.set("mix", new JSNativeFunction(context, "mix", 4, (cx, receiver, args) -> {
+        api.set("mix", new JSNativeFunction(context, "mix", 4, (context, receiver, args) -> {
             assertThat(receiver).isSameAs(api);
-            assertThat(vm.nativeCallFrame).isSameAs(vm.getCurrentFrame());
-            assertThat(loop.getBytecode().readOpcode(vm.nativeCallFrame.pc)).isEqualTo(OpcodeCodes.CALL_METHOD);
+            assertThat(virtualMachine.nativeCallFrame).isSameAs(virtualMachine.getCurrentFrame());
+            assertThat(loop.getBytecode().readOpcode(virtualMachine.nativeCallFrame.pc))
+                    .isEqualTo(OpcodeCodes.CALL_METHOD);
             if (seen.size() == 700) {
                 // A re-entrant call can replace the stack while the outer caller still has live operands.
-                vm.valueStack.reserve(vm.valueStack.stack.length - vm.valueStack.stackTop + 1);
+                virtualMachine.valueStack
+                        .reserve(virtualMachine.valueStack.stack.length - virtualMachine.valueStack.stackTop + 1);
             }
             seen.add(args);
             return args[2];
         }));
-        int saved = vm.interruptCounter;
+        int saved = virtualMachine.interruptCounter;
         try {
-            int n = 1537;
+            int iterations = 1537;
             int charge = 1 + loop.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            vm.interruptCounter = 10000;
-            JSValue result = loop.call(context, JSUndefined.INSTANCE, api, JSNumber.of(n));
+            virtualMachine.interruptCounter = 10000;
+            JSValue result = loop.call(context, JSUndefined.INSTANCE, api, JSNumber.of(iterations));
             assertThat(result.toString()).isEqualTo("x");
-            assertThat(vm.interruptCounter).isEqualTo(10000 - charge - n - 1536);
-            assertThat(seen).hasSize(n);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(10000 - charge - iterations - 1536);
+            assertThat(seen).hasSize(iterations);
             assertThat(seen.get(701)).isNotSameAs(seen.get(702));
             assertNumberValue(seen.get(701)[0], 701);
             assertThat(seen.get(701)[3]).isSameAs(JSBoolean.TRUE);
@@ -142,20 +145,20 @@ public class CallLoopTest extends BaseJavetTest {
             int jump = findJump(code);
             int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
             assertThat(loop.getTemplate().caches.getCallLoop(header, jump)).isNotNull();
-            api.set("mix", new JSNativeFunction(context, "replacement", 4, (cx, receiver, args) -> {
+            api.set("mix", new JSNativeFunction(context, "replacement", 4, (context, receiver, args) -> {
                 if (((JSNumber) args[0]).value() == 700) {
-                    cx.getRuntime().requestInterrupt();
+                    context.getRuntime().requestInterrupt();
                 }
                 seen.add(args);
                 return receiver;
             }));
-            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, api, JSNumber.of(n)))
+            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, api, JSNumber.of(iterations)))
                     .isInstanceOf(JSTerminationException.class);
-            assertThat(seen).hasSize(n + 701);
-            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertThat(seen).hasSize(iterations + 701);
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -258,8 +261,8 @@ public class CallLoopTest extends BaseJavetTest {
             }
 
             @Override
-            public JSValue call(JSContext cx, JSValue receiver, JSValue... args) {
-                assertThat(cx.getVirtualMachine().nativeCallFrame).isNotNull();
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+                assertThat(context.getVirtualMachine().nativeCallFrame).isNotNull();
                 return args[0];
             }
 
@@ -284,8 +287,8 @@ public class CallLoopTest extends BaseJavetTest {
     @Test
     public void testFailedTailCallStopsNativeIteration() {
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setProperTailCalls(true));
-                JSContext cx = runtime.createContext()) {
-            assertThat(cx.eval("""
+                JSContext context = runtime.createContext()) {
+            assertThat(context.eval("""
                     let n = 0, error;
                     try {
                       [1, 2].forEach(function () {
@@ -296,12 +299,13 @@ public class CallLoopTest extends BaseJavetTest {
                     } catch (e) { error = e.name; }
                     [n, error].join()
                     """).toString()).isEqualTo("1,TypeError");
-            assertThat(cx.getVirtualMachine().valueStack.getStackTop()).isZero();
+            assertThat(context.getVirtualMachine().valueStack.getStackTop()).isZero();
         }
     }
 
     @Test
     public void testLiveMethodSelection() {
+        disableGeneratedCode();
         JSBytecodeFunction indexed = (JSBytecodeFunction) context.eval("""
                 ((table, keys, n) => {
                   let hits = 0;
@@ -332,7 +336,7 @@ public class CallLoopTest extends BaseJavetTest {
             }
 
             @Override
-            public JSValue call(JSContext cx, JSValue receiver, JSValue... args) {
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
                 return JSNumber.of(applyAsDouble(((JSNumber) args[0]).value()));
             }
         }));
@@ -406,7 +410,7 @@ public class CallLoopTest extends BaseJavetTest {
     public void testMutableReceiversAndIndependentStorage() {
         JSObject prototype = (JSObject) context.eval("Number.prototype");
         JSNativeCallback.Read plus = new JSNativeCallback.Read(
-                (cx, receiver, args) -> JSNumber.of(((JSNumber) receiver).value() + 1), JSNumber.class,
+                (context, receiver, args) -> JSNumber.of(((JSNumber) receiver).value() + 1), JSNumber.class,
                 (receiver, key) -> JSNumber.of(((JSNumber) receiver).value() + 1), false);
         prototype.set("plus", new JSNativeFunction(context, "plus", 1, plus));
         try {
@@ -428,8 +432,8 @@ public class CallLoopTest extends BaseJavetTest {
             prototype.delete("plus");
         }
         JSObject table = (JSObject) context.eval("new Map()");
-        JSNativeCallback.Read other = new JSNativeCallback.Read((cx, receiver, args) -> JSNumber.of(7), JSMap.class,
-                (receiver, key) -> JSNumber.of(7), false);
+        JSNativeCallback.Read other = new JSNativeCallback.Read((context, receiver, args) -> JSNumber.of(7),
+                JSMap.class, (receiver, key) -> JSNumber.of(7), false);
         table.set("other", new JSNativeFunction(context, "other", 1, other));
         JSFunction run = (JSFunction) context.eval("""
                 ((m, n) => {
@@ -446,6 +450,7 @@ public class CallLoopTest extends BaseJavetTest {
 
     @Test
     public void testNumberCallsAndRetry() {
+        disableGeneratedCode();
         assertIntegerWithJavet("""
                 function run(n) {
                   let s = 0;
@@ -521,11 +526,11 @@ public class CallLoopTest extends BaseJavetTest {
 
     private static int findJump(Bytecode code) {
         for (int pc = 0; pc < code.getLength();) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            if (op == Opcode.GOTO) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            if (opcode == Opcode.GOTO) {
                 return pc;
             }
-            pc += op.getSize();
+            pc += opcode.getSize();
         }
         throw new AssertionError();
     }

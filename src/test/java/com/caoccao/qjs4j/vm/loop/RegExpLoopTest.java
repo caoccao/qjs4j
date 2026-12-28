@@ -21,8 +21,6 @@ import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +42,7 @@ public class RegExpLoopTest extends BaseJavetTest {
     private ValueLoop plan(String source) {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("(" + source + ")");
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(WARM_UP), context.eval("['a1', 'b', '22', 'c33']"));
-        return planOf(loop);
+        return LoopPlans.find(loop);
     }
 
     @Test
@@ -330,19 +328,5 @@ public class RegExpLoopTest extends BaseJavetTest {
                         };
                         run(3000);
                         [found.length, found.slice(-3), [...counts], last.text, last.n].join()""");
-    }
-
-    private static ValueLoop planOf(JSBytecodeFunction loop) {
-        Bytecode code = loop.getBytecode();
-        for (int pc = 0; pc < code.getLength();) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            int next = pc + op.getSize();
-            if (op == Opcode.GOTO && code.readI32(pc + 1) < 0) {
-                CallLoop calls = loop.getTemplate().getCaches().getCallLoop(next + code.readI32(pc + 1), pc);
-                return calls == null ? null : calls.values;
-            }
-            pc = next;
-        }
-        throw new AssertionError("There is no loop");
     }
 }

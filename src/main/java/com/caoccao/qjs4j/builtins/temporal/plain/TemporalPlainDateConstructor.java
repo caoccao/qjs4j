@@ -135,11 +135,11 @@ public final class TemporalPlainDateConstructor {
             IsoDateTime localDateTime = zonedDateTime.toLocalDateTime();
             return JSTemporalPlainDate.create(context, localDateTime.date(), zonedDateTime.getCalendarId());
         }
-        if (item instanceof JSObject itemObj) {
-            return TemporalCalendarFields.dateFromFields(context, itemObj, options);
+        if (item instanceof JSObject itemObject) {
+            return TemporalCalendarFields.dateFromFields(context, itemObject, options);
         }
-        if (item instanceof JSString itemStr) {
-            return dateFromString(context, itemStr.value(), options);
+        if (item instanceof JSString itemString) {
+            return dateFromString(context, itemString.value(), options);
         }
         return TemporalError.DATE_ARGUMENT.undefined(context);
     }

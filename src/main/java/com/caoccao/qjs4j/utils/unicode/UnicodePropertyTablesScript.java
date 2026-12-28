@@ -23,7 +23,7 @@ import java.util.HexFormat;
  */
 final class UnicodePropertyTablesScript {
 
-    static final byte[] SCRIPT_EXT_TABLE = HexFormat.of()
+    static final byte[] SCRIPT_EXTENSIONS_TABLE = HexFormat.of()
             .parseHex("803600001006141b24262a2b302c2e334c5355748881830000070c1e214c519fa6090000020e4c000002020e"
                     + "4c000000024c51080000024c9f000000020e4c25000008181b1e2e4c7491960008181e2e4c7b9196a4000418"
                     + "1e4ca100052b4c91939f000b15181b1e2c2e4c7b93a1a400061b262b2c414c00051e2e4c74a100091b24384c"

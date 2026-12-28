@@ -143,9 +143,9 @@ public class HoistedDeclarationCollectorTest extends BaseTest {
         // Top-level functions take their place among the vars by source position: unknown is first. A nameless one
         // declares nothing.
         Program positioned = new Program(List.of(variable(VariableKind.VAR, "a"),
-                new FunctionDeclaration(new Identifier("b", null), new FunctionParams(List.of(), List.of(), null),
+                new FunctionDeclaration(new Identifier("b", null), new FunctionParameters(List.of(), List.of(), null),
                         new BlockStatement(List.of(), AT), false, false, false, null),
-                new FunctionDeclaration(null, new FunctionParams(List.of(), List.of(), null),
+                new FunctionDeclaration(null, new FunctionParameters(List.of(), List.of(), null),
                         new BlockStatement(List.of(), AT), false, false, false, AT),
                 new LabeledStatement(new Identifier("l", AT), new BlockStatement(List.of(), AT), AT)), false, false,
                 AT);
@@ -240,7 +240,7 @@ public class HoistedDeclarationCollectorTest extends BaseTest {
     }
 
     private static FunctionDeclaration function(String name) {
-        return new FunctionDeclaration(new Identifier(name, AT), new FunctionParams(List.of(), List.of(), null),
+        return new FunctionDeclaration(new Identifier(name, AT), new FunctionParameters(List.of(), List.of(), null),
                 new BlockStatement(List.of(), AT), false, false, false, AT);
     }
 

@@ -34,14 +34,14 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
     public static final IsoDateTime MIN_SUPPORTED = new IsoDateTime(IsoDate.MIN_SUPPORTED_INSTANT_DATE,
             IsoTime.MIDNIGHT);
 
-    public static IsoDateTime createByEpochNs(BigInteger epochNanoseconds) {
+    public static IsoDateTime createByEpochNanoseconds(BigInteger epochNanoseconds) {
         Instant instant = TemporalTimeZone.toJavaInstant(epochNanoseconds);
         LocalDateTime localDateTime = LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
         return createFromLocalDateTime(localDateTime);
     }
 
-    public static IsoDateTime createFromEpochNsAndTimeZoneId(BigInteger epochNanoseconds, String timeZoneId) {
-        return createFromEpochNsAndOffset(epochNanoseconds,
+    public static IsoDateTime createFromEpochNanosecondsAndTimeZoneId(BigInteger epochNanoseconds, String timeZoneId) {
+        return createFromEpochNanosecondsAndOffset(epochNanoseconds,
                 TemporalTimeZone.getOffsetSecondsFor(epochNanoseconds, timeZoneId));
     }
 
@@ -102,18 +102,18 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         return compareTo(MIN_SUPPORTED) >= 0 && compareTo(MAX_SUPPORTED) <= 0;
     }
 
-    public BigInteger toEpochNs(String timeZoneId, String disambiguation) {
-        return toEpochNs(timeZoneId, disambiguation, null);
+    public BigInteger toEpochNanoseconds(String timeZoneId, String disambiguation) {
+        return toEpochNanoseconds(timeZoneId, disambiguation, null);
     }
 
     /**
      * The epoch nanoseconds of this wall-clock time in a time zone. In a repeated hour the preferred offset, when it is
      * one of the two, picks the instant; otherwise the disambiguation does.
      */
-    public BigInteger toEpochNs(String timeZoneId, String disambiguation, Integer preferredOffsetSeconds) {
+    public BigInteger toEpochNanoseconds(String timeZoneId, String disambiguation, Integer preferredOffsetSeconds) {
         Integer fixedOffsetSeconds = TemporalTimeZone.parseFixedOffsetSeconds(timeZoneId);
         if (fixedOffsetSeconds != null) {
-            return TemporalTimeZone.utcDateTimeToEpochNs(date, time, fixedOffsetSeconds);
+            return TemporalTimeZone.utcDateTimeToEpochNanoseconds(date, time, fixedOffsetSeconds);
         }
 
         LocalDateTime localDateTime = toLocalDateTime();
@@ -185,8 +185,8 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
                 .add(BigInteger.valueOf(instant.getNano()));
     }
 
-    public BigInteger toEpochNs(String timeZoneId) {
-        return toEpochNs(timeZoneId, "compatible");
+    public BigInteger toEpochNanoseconds(String timeZoneId) {
+        return toEpochNanoseconds(timeZoneId, "compatible");
     }
 
     public LocalDateTime toLocalDateTime() {
@@ -207,13 +207,13 @@ public record IsoDateTime(IsoDate date, IsoTime time) implements Comparable<IsoD
         return new IsoDateTime(date, isoTime);
     }
 
-    public static IsoDateTime createFromEpochNsAndOffset(BigInteger epochNanoseconds, int offsetSeconds) {
+    public static IsoDateTime createFromEpochNanosecondsAndOffset(BigInteger epochNanoseconds, int offsetSeconds) {
         if (offsetSeconds == 0) {
-            return createByEpochNs(epochNanoseconds);
+            return createByEpochNanoseconds(epochNanoseconds);
         }
         BigInteger offsetNanoseconds = BigInteger.valueOf(offsetSeconds)
                 .multiply(TemporalConstants.BI_SECOND_NANOSECONDS);
-        return createByEpochNs(epochNanoseconds.add(offsetNanoseconds));
+        return createByEpochNanoseconds(epochNanoseconds.add(offsetNanoseconds));
     }
 
     /**

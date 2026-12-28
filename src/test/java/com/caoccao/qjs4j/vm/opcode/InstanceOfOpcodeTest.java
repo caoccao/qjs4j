@@ -134,22 +134,22 @@ public class InstanceOfOpcodeTest extends BaseJavetTest {
     public void testIntrinsicInterrupt() {
         JSBytecodeFunction check = (JSBytecodeFunction) context.eval("(function (v, C) { return v instanceof C; })");
         JSValue[] args = {context.eval("({})"), context.eval("Object")};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            assertThat(vm.execute(check, JSUndefined.INSTANCE, args)).isSameAs(JSBoolean.TRUE);
-            vm.interruptCounter = 1000;
+            assertThat(virtualMachine.execute(check, JSUndefined.INSTANCE, args)).isSameAs(JSBoolean.TRUE);
+            virtualMachine.interruptCounter = 1000;
             context.getRuntime().requestInterrupt();
             try {
-                assertThatThrownBy(() -> vm.execute(check, JSUndefined.INSTANCE, args))
+                assertThatThrownBy(() -> virtualMachine.execute(check, JSUndefined.INSTANCE, args))
                         .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
             } finally {
                 context.getRuntime().clearInterrupt();
             }
-            assertThat(vm.valueStack.getStackTop()).isZero();
-            assertThat(vm.execute(check, JSUndefined.INSTANCE, args)).isSameAs(JSBoolean.TRUE);
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+            assertThat(virtualMachine.execute(check, JSUndefined.INSTANCE, args)).isSameAs(JSBoolean.TRUE);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 

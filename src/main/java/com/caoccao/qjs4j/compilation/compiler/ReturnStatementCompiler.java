@@ -27,8 +27,8 @@ final class ReturnStatementCompiler {
     private ReturnStatementCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, ReturnStatement retStmt) {
-        if (retStmt.getArgument() == null) {
+    static void compile(CompilerContext compilerContext, ReturnStatement returnStatement) {
+        if (returnStatement.getArgument() == null) {
             // A bare return leaves the same boundaries as a value return, with no value to save.
             UnwindCompiler.emitUnwind(compilerContext, 0, null);
             emitReturnUndefined(compilerContext);
@@ -44,11 +44,11 @@ final class ReturnStatementCompiler {
         // Exclude spread calls (which use APPLY, not CALL) and super calls from TCO.
         // A call in an optional chain is not excluded, but cannot take this path: when the chain
         // short-circuits, the call never runs, and the RETURN emitted below is what returns.
-        if (tailCallsAllowed && retStmt.getArgument() instanceof CallExpression callExpression
+        if (tailCallsAllowed && returnStatement.getArgument() instanceof CallExpression callExpression
                 && !callExpression.isPartOfOptionalChain() && callExpression.hasTailCallInTailPosition()) {
             // Direct call in tail position: TAIL_CALL handles the return entirely
             compilerContext.emitTailCalls = true;
-            compilerContext.compileExpression(retStmt.getArgument());
+            compilerContext.compileExpression(returnStatement.getArgument());
             compilerContext.emitTailCalls = false;
             return;
         }
@@ -56,8 +56,8 @@ final class ReturnStatementCompiler {
         // For non-direct-call expressions with tail calls in sub-positions
         // (e.g., return a ?? f(), return 0, f(), return a ? f() : g()),
         // set emitTailCalls and fall through to emit RETURN for non-tail paths.
-        compilerContext.emitTailCalls = tailCallsAllowed && retStmt.getArgument().hasTailCallInTailPosition();
-        compilerContext.compileExpression(retStmt.getArgument());
+        compilerContext.emitTailCalls = tailCallsAllowed && returnStatement.getArgument().hasTailCallInTailPosition();
+        compilerContext.compileExpression(returnStatement.getArgument());
         compilerContext.emitTailCalls = false;
         emitReturnOfValue(compilerContext, true);
     }

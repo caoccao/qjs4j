@@ -38,8 +38,8 @@ interface StepOperands {
 
     /** Pass on the registers whose number or whose reference a step reads. */
     static void visit(ValueLoop plan, ValueLoop.Step step, StepOperands operands) {
-        int op = step.op();
-        switch (op == BranchingValueLoop.TEST ? step.site() : op) {
+        int opcode = step.opcode();
+        switch (opcode == BranchingValueLoop.TEST ? step.site() : opcode) {
             case ValueLoop.ADD, ValueLoop.AND, ValueLoop.DIV, ValueLoop.MOD, ValueLoop.MUL, ValueLoop.OR, ValueLoop.SAR,
                     ValueLoop.SHL, ValueLoop.SUB, ValueLoop.XOR, BranchingValueLoop.EQUAL, BranchingValueLoop.LESS,
                     BranchingValueLoop.LESS_EQUAL -> {

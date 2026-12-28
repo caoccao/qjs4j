@@ -37,21 +37,21 @@ public final class StringConstructor {
         JSValue value = args[0];
 
         // ES2020 21.1.1.1: When called as a function and the argument is a Symbol,
-        // return SymbolDescriptiveString(sym) instead of calling ToString (which would throw)
-        if (value instanceof JSSymbol sym) {
-            String desc = sym.getDescription();
-            if (desc == null) {
+        // return SymbolDescriptiveString(symbol) instead of calling ToString (which would throw)
+        if (value instanceof JSSymbol symbol) {
+            String description = symbol.getDescription();
+            if (description == null) {
                 return new JSString("Symbol()");
             }
-            return new JSString("Symbol(" + desc + ")");
+            return new JSString("Symbol(" + description + ")");
         }
 
         // Convert to string using ToString
-        JSString strValue = JSTypeConversions.toString(context, value);
+        JSString stringValue = JSTypeConversions.toString(context, value);
 
         // When called as a function (not via new), return primitive string
         // The VM will handle the "new" case separately in handleCallConstructor
-        return strValue;
+        return stringValue;
     }
 
     /**
@@ -139,26 +139,26 @@ public final class StringConstructor {
         // Process each segment
         for (long i = 0; i < literalSegments; i++) {
             // Get the raw string at index i
-            JSValue nextVal = raw.get(JSPropertyKey.fromIndex((int) i));
+            JSValue nextValue = raw.get(JSPropertyKey.fromIndex((int) i));
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            String nextSeg = JSTypeConversions.toJavaString(context, nextVal);
+            String nextSegment = JSTypeConversions.toJavaString(context, nextValue);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            result.append(nextSeg);
+            result.append(nextSegment);
 
             // Add substitution if available (substitutions start from args[1])
             if (i + 1 < literalSegments) {
                 int subIndex = (int) i + 1;
                 if (subIndex < args.length) {
                     JSValue sub = args[subIndex];
-                    String subStr = JSTypeConversions.toJavaString(context, sub);
+                    String subString = JSTypeConversions.toJavaString(context, sub);
                     if (context.hasPendingException()) {
                         return context.getPendingException();
                     }
-                    result.append(subStr);
+                    result.append(subString);
                 }
             }
         }
@@ -171,8 +171,8 @@ public final class StringConstructor {
         /** {@code String.fromCharCode} */
         CODE_UNIT {
             @Override
-            public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-                return fromCharCode(context, receiver, args);
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+                return fromCharCode(context, thisArg, args);
             }
 
             @Override
@@ -190,8 +190,8 @@ public final class StringConstructor {
         /** {@code String} without {@code new} */
         STRING {
             @Override
-            public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-                return StringConstructor.call(context, receiver, args);
+            public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+                return StringConstructor.call(context, thisArg, args);
             }
 
             @Override

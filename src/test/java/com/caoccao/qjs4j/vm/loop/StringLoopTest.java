@@ -19,8 +19,6 @@ package com.caoccao.qjs4j.vm.loop;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +37,7 @@ public class StringLoopTest extends BaseJavetTest {
     private ValueLoop plan(String source, JSValue argument) {
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("(" + source + ")");
         loop.call(context, JSUndefined.INSTANCE, JSNumber.of(5000), argument);
-        return planOf(loop);
+        return LoopPlans.find(loop);
     }
 
     @Test
@@ -84,7 +82,7 @@ public class StringLoopTest extends BaseJavetTest {
     @Test
     public void testDecodedPlans() {
         ValueLoop plan = plan("(n) => { let s = 0; for (let i = 0; i < n; i++) s += ('key' + i).length; return s; }");
-        assertThat(plan.steps).extracting(ValueLoop.Step::op).containsExactly(ValueLoop.CALL, ValueLoop.LENGTH,
+        assertThat(plan.steps).extracting(ValueLoop.Step::opcode).containsExactly(ValueLoop.CALL, ValueLoop.LENGTH,
                 ValueLoop.ADD);
         assertThat(intrinsics(plan)).containsExactly(Addition.APPEND);
         assertThat(plan.steps[0].unboxed()).isTrue();
@@ -92,7 +90,7 @@ public class StringLoopTest extends BaseJavetTest {
         assertThat(intrinsics(plan)).containsExactly(Addition.PREPEND);
         assertThat(plan.steps[0].unboxed()).isTrue();
         plan = plan("(n) => { let s = 0; for (let i = 0; i < n; i++) s += String(i).length; return s; }");
-        assertThat(plan.steps).extracting(ValueLoop.Step::op).containsExactly(ValueLoop.CALL, ValueLoop.LENGTH,
+        assertThat(plan.steps).extracting(ValueLoop.Step::opcode).containsExactly(ValueLoop.CALL, ValueLoop.LENGTH,
                 ValueLoop.ADD);
         assertThat(plan.steps[0].unboxed()).isTrue();
         // Such plans leave the profile of the loop that runs arithmetic and method calls alone.
@@ -118,9 +116,9 @@ public class StringLoopTest extends BaseJavetTest {
         JSValue names = context.eval("Array.from({ length: 5000 }, (_, i) => 'n' + i)");
         JSNumber count = JSNumber.of(5000);
         assertThat(loop.call(context, JSUndefined.INSTANCE, count, numbers)).isEqualTo(JSNumber.of(14996));
-        assertThat(intrinsics(planOf(loop))).isEmpty();
+        assertThat(intrinsics(LoopPlans.find(loop))).isEmpty();
         assertThat(loop.call(context, JSUndefined.INSTANCE, count, names)).hasToString("n4999n49984999");
-        assertThat(intrinsics(planOf(loop))).containsExactly(Addition.APPEND);
+        assertThat(intrinsics(LoopPlans.find(loop))).containsExactly(Addition.APPEND);
         // The same plan still adds numbers.
         assertThat(loop.call(context, JSUndefined.INSTANCE, count, numbers)).isEqualTo(JSNumber.of(14996));
     }
@@ -253,19 +251,5 @@ public class StringLoopTest extends BaseJavetTest {
 
     private static List<JSNativeCallback.Pure> intrinsics(ValueLoop plan) {
         return Arrays.stream(plan.steps).map(ValueLoop.Step::intrinsic).filter(step -> step != null).toList();
-    }
-
-    private static ValueLoop planOf(JSBytecodeFunction loop) {
-        Bytecode code = loop.getBytecode();
-        for (int pc = 0; pc < code.getLength();) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            int next = pc + op.getSize();
-            if (op == Opcode.GOTO && code.readI32(pc + 1) < 0) {
-                CallLoop calls = loop.getTemplate().getCaches().getCallLoop(next + code.readI32(pc + 1), pc);
-                return calls == null ? null : calls.values;
-            }
-            pc = next;
-        }
-        throw new AssertionError("There is no loop");
     }
 }

@@ -121,7 +121,7 @@ public final class BytecodeOperands {
     /**
      * {@code SPECIAL_OBJECT}: the running function itself.
      */
-    public static final int SPECIAL_OBJECT_THIS_FUNC = 2;
+    public static final int SPECIAL_OBJECT_THIS_FUNCTION = 2;
     /**
      * {@code SPECIAL_OBJECT}: the variable object of a sloppy direct eval.
      */

@@ -86,12 +86,12 @@ public record CharacterClass(boolean inverted, int[] ranges) {
     public static CharacterClass union(CharacterClass... classes) {
         UnicodeRangeBuilder ranges = new UnicodeRangeBuilder();
 
-        for (CharacterClass cc : classes) {
-            if (cc.inverted) {
+        for (CharacterClass characterClass : classes) {
+            if (characterClass.inverted) {
                 // Union with inverted classes is complex, not implemented yet.
                 throw new UnsupportedOperationException("Union with inverted classes not yet supported");
             }
-            ranges.addAll(cc.ranges);
+            ranges.addAll(characterClass.ranges);
         }
 
         return new CharacterClass(false, UnicodeRangeBuilder.normalize(ranges.toArray()));
@@ -133,21 +133,21 @@ public record CharacterClass(boolean inverted, int[] ranges) {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder();
-        sb.append(inverted ? "[^" : "[");
+        StringBuilder builder = new StringBuilder();
+        builder.append(inverted ? "[^" : "[");
         for (int i = 0; i < ranges.length; i += 2) {
             if (i > 0) {
-                sb.append(", ");
+                builder.append(", ");
             }
             int start = ranges[i];
             int end = ranges[i + 1];
             if (start == end) {
-                sb.append(String.format("U+%04X", start));
+                builder.append(String.format("U+%04X", start));
             } else {
-                sb.append(String.format("U+%04X-U+%04X", start, end));
+                builder.append(String.format("U+%04X-U+%04X", start, end));
             }
         }
-        sb.append("]");
-        return sb.toString();
+        builder.append("]");
+        return builder.toString();
     }
 }

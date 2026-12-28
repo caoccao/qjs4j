@@ -42,16 +42,16 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code scriptArgs}, and exit 0 after printing a Java stack trace for an uncaught error.
  */
 public class QuickJSInterpreterTest {
-    private ByteArrayOutputStream capturedErr;
+    private ByteArrayOutputStream capturedErrorStream;
 
     private ByteArrayOutputStream capturedOut;
-    private PrintStream originalErr;
+    private PrintStream originalErrorStream;
     private PrintStream originalOut;
     @TempDir
     Path workingDirectory;
 
     private String err() {
-        return captured(capturedErr);
+        return captured(capturedErrorStream);
     }
 
     private String out() {
@@ -61,17 +61,17 @@ public class QuickJSInterpreterTest {
     @BeforeEach
     public void setUp() {
         originalOut = System.out;
-        originalErr = System.err;
+        originalErrorStream = System.err;
         capturedOut = new ByteArrayOutputStream();
-        capturedErr = new ByteArrayOutputStream();
+        capturedErrorStream = new ByteArrayOutputStream();
         System.setOut(new PrintStream(capturedOut, true, StandardCharsets.UTF_8));
-        System.setErr(new PrintStream(capturedErr, true, StandardCharsets.UTF_8));
+        System.setErr(new PrintStream(capturedErrorStream, true, StandardCharsets.UTF_8));
     }
 
     @AfterEach
     public void tearDown() {
         System.setOut(originalOut);
-        System.setErr(originalErr);
+        System.setErr(originalErrorStream);
     }
 
     @Test
@@ -93,7 +93,7 @@ public class QuickJSInterpreterTest {
                 "setTimeout(() => console.log('timer'), 5); await new Promise(() => {});",
                 "await import('" + unsettled.toString().replace("\\", "\\\\") + "');",
                 "await Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0).value;"}) {
-            capturedErr.reset();
+            capturedErrorStream.reset();
             capturedOut.reset();
             assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", source})).as(source).isEqualTo(13);
             assertThat(err()).as(source).isEqualTo("qjs4j: Warning: Detected unsettled top-level await in <eval>\n");
@@ -102,7 +102,7 @@ public class QuickJSInterpreterTest {
         // Other promises that stay pending are none of the host's business, not even the value of the module.
         for (String source : new String[]{"new Promise(() => {});",
                 "import('" + unsettled.toString().replace("\\", "\\\\") + "').then(() => console.log('never'));"}) {
-            capturedErr.reset();
+            capturedErrorStream.reset();
             assertThat(QuickJSInterpreter.run(new String[]{"-m", "-e", source})).as(source).isZero();
             assertThat(err()).isEmpty();
         }
@@ -383,7 +383,7 @@ public class QuickJSInterpreterTest {
                 "setTimeout(queueMicrotask, 1); setTimeout(() => console.log('never'), 50)",
                 "setTimeout(() => Promise.reject(new Error('late')), 1); setTimeout(() => console.log('never'), 30)"}) {
             capturedOut.reset();
-            capturedErr.reset();
+            capturedErrorStream.reset();
             assertThat(QuickJSInterpreter.run(new String[]{"-e", code})).as(code).isEqualTo(1);
             assertThat(out()).as(code).doesNotContain("never");
         }
@@ -421,7 +421,7 @@ public class QuickJSInterpreterTest {
         try {
             for (String[] run : runs) {
                 capturedOut.reset();
-                capturedErr.reset();
+                capturedErrorStream.reset();
                 assertThat(QuickJSInterpreter.run(run,
                         runtime -> watchdog.schedule(runtime::requestInterrupt, 60, TimeUnit.SECONDS))).as(run[1])
                         .isEqualTo(1);

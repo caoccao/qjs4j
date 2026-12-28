@@ -110,15 +110,15 @@ final class TimSort<T> {
     }
 
     /** The end of {@link #mergeHigh}: A's remaining elements, then B's one remaining element in front of them. */
-    private void copyA(int dest, int cursorA, int lengthA, T lastOfB) {
-        System.arraycopy(work, cursorA - lengthA + 1, work, dest - lengthA + 1, lengthA);
-        work[dest - lengthA] = lastOfB;
+    private void copyA(int destination, int cursorA, int lengthA, T lastOfB) {
+        System.arraycopy(work, cursorA - lengthA + 1, work, destination - lengthA + 1, lengthA);
+        work[destination - lengthA] = lastOfB;
     }
 
     /** The end of {@link #mergeLow}: B's remaining elements, then A's one remaining element after them. */
-    private void copyB(int dest, int cursorB, int lengthB, T lastOfA) {
-        System.arraycopy(work, cursorB, work, dest, lengthB);
-        work[dest + lengthB] = lastOfA;
+    private void copyB(int destination, int cursorB, int lengthB, T lastOfA) {
+        System.arraycopy(work, cursorB, work, destination, lengthB);
+        work[destination + lengthB] = lastOfA;
     }
 
     /**
@@ -299,31 +299,31 @@ final class TimSort<T> {
     /** Merge every pending run into one. */
     private void mergeForceCollapse() {
         while (pendingRunCount > 1) {
-            int n = pendingRunCount - 2;
-            if (n > 0 && runLengths[n - 1] < runLengths[n + 1]) {
-                n--;
+            int index = pendingRunCount - 2;
+            if (index > 0 && runLengths[index - 1] < runLengths[index + 1]) {
+                index--;
             }
-            mergeAt(n);
+            mergeAt(index);
         }
     }
 
     /**
      * Merge the adjacent runs A and B in place, A the shorter: A is copied aside and the merge runs from the left.
      */
-    private void mergeHigh(int baseA, int lengthAArg, int baseB, int lengthBArg) {
-        int lengthA = lengthAArg;
-        int lengthB = lengthBArg;
+    private void mergeHigh(int baseA, int initialLengthA, int baseB, int initialLengthB) {
+        int lengthA = initialLengthA;
+        int lengthB = initialLengthB;
         T[] tempArray = temp(lengthB);
         System.arraycopy(work, baseB, tempArray, 0, lengthB);
-        int dest = baseB + lengthB - 1;
+        int destination = baseB + lengthB - 1;
         int cursorTemp = lengthB - 1;
         int cursorA = baseA + lengthA - 1;
-        work[dest--] = work[cursorA--];
+        work[destination--] = work[cursorA--];
         // A is the longer run here, so it still has an element.
         lengthA--;
         merge : {
             if (lengthB == 1) {
-                copyA(dest, cursorA, lengthA, tempArray[cursorTemp]);
+                copyA(destination, cursorA, lengthA, tempArray[cursorTemp]);
                 return;
             }
             while (true) {
@@ -331,7 +331,7 @@ final class TimSort<T> {
                 int winsB = 0;
                 while (true) {
                     if (compare(tempArray[cursorTemp], work[cursorA]) < 0) {
-                        work[dest--] = work[cursorA--];
+                        work[destination--] = work[cursorA--];
                         winsA++;
                         winsB = 0;
                         if (--lengthA == 0) {
@@ -341,11 +341,11 @@ final class TimSort<T> {
                             break;
                         }
                     } else {
-                        work[dest--] = tempArray[cursorTemp--];
+                        work[destination--] = tempArray[cursorTemp--];
                         winsB++;
                         winsA = 0;
                         if (--lengthB == 1) {
-                            copyA(dest, cursorA, lengthA, tempArray[cursorTemp]);
+                            copyA(destination, cursorA, lengthA, tempArray[cursorTemp]);
                             return;
                         }
                         if (winsB >= minGallop) {
@@ -360,27 +360,27 @@ final class TimSort<T> {
                     minGallop = Math.max(1, minGallop - 1);
                     winsA = lengthA - gallopRight(work, tempArray[cursorTemp], baseA, lengthA, lengthA - 1);
                     if (winsA > 0) {
-                        dest -= winsA;
+                        destination -= winsA;
                         cursorA -= winsA;
-                        System.arraycopy(work, cursorA + 1, work, dest + 1, winsA);
+                        System.arraycopy(work, cursorA + 1, work, destination + 1, winsA);
                         lengthA -= winsA;
                         if (lengthA == 0) {
                             break merge;
                         }
                     }
-                    work[dest--] = tempArray[cursorTemp--];
+                    work[destination--] = tempArray[cursorTemp--];
                     if (--lengthB == 1) {
-                        copyA(dest, cursorA, lengthA, tempArray[cursorTemp]);
+                        copyA(destination, cursorA, lengthA, tempArray[cursorTemp]);
                         return;
                     }
                     winsB = lengthB - gallopLeft(tempArray, work[cursorA], 0, lengthB, lengthB - 1);
                     if (winsB > 0) {
-                        dest -= winsB;
+                        destination -= winsB;
                         cursorTemp -= winsB;
-                        System.arraycopy(tempArray, cursorTemp + 1, work, dest + 1, winsB);
+                        System.arraycopy(tempArray, cursorTemp + 1, work, destination + 1, winsB);
                         lengthB -= winsB;
                         if (lengthB == 1) {
-                            copyA(dest, cursorA, lengthA, tempArray[cursorTemp]);
+                            copyA(destination, cursorA, lengthA, tempArray[cursorTemp]);
                             return;
                         }
                         // Impossible for a consistent comparator, which a script's need not be.
@@ -388,7 +388,7 @@ final class TimSort<T> {
                             break merge;
                         }
                     }
-                    work[dest--] = work[cursorA--];
+                    work[destination--] = work[cursorA--];
                     if (--lengthA == 0) {
                         break merge;
                     }
@@ -398,28 +398,28 @@ final class TimSort<T> {
             }
         }
         if (lengthB > 0) {
-            System.arraycopy(tempArray, 0, work, dest - (lengthB - 1), lengthB);
+            System.arraycopy(tempArray, 0, work, destination - (lengthB - 1), lengthB);
         }
     }
 
     /**
      * Merge the adjacent runs A and B in place, A no longer than B: A is copied aside and the merge runs from the left.
      */
-    private void mergeLow(int baseA, int lengthAArg, int baseB, int lengthBArg) {
-        int lengthA = lengthAArg;
-        int lengthB = lengthBArg;
+    private void mergeLow(int baseA, int initialLengthA, int baseB, int initialLengthB) {
+        int lengthA = initialLengthA;
+        int lengthB = initialLengthB;
         T[] tempArray = temp(lengthA);
         System.arraycopy(work, baseA, tempArray, 0, lengthA);
-        int dest = baseA;
+        int destination = baseA;
         int cursorTemp = 0;
         int cursorB = baseB;
-        work[dest++] = work[cursorB++];
+        work[destination++] = work[cursorB++];
         merge : {
             if (--lengthB == 0) {
                 break merge;
             }
             if (lengthA == 1) {
-                copyB(dest, cursorB, lengthB, tempArray[cursorTemp]);
+                copyB(destination, cursorB, lengthB, tempArray[cursorTemp]);
                 return;
             }
             while (true) {
@@ -427,7 +427,7 @@ final class TimSort<T> {
                 int winsB = 0;
                 while (true) {
                     if (compare(work[cursorB], tempArray[cursorTemp]) < 0) {
-                        work[dest++] = work[cursorB++];
+                        work[destination++] = work[cursorB++];
                         winsB++;
                         winsA = 0;
                         if (--lengthB == 0) {
@@ -437,11 +437,11 @@ final class TimSort<T> {
                             break;
                         }
                     } else {
-                        work[dest++] = tempArray[cursorTemp++];
+                        work[destination++] = tempArray[cursorTemp++];
                         winsA++;
                         winsB = 0;
                         if (--lengthA == 1) {
-                            copyB(dest, cursorB, lengthB, tempArray[cursorTemp]);
+                            copyB(destination, cursorB, lengthB, tempArray[cursorTemp]);
                             return;
                         }
                         if (winsA >= minGallop) {
@@ -456,12 +456,12 @@ final class TimSort<T> {
                     minGallop = Math.max(1, minGallop - 1);
                     winsA = gallopRight(tempArray, work[cursorB], cursorTemp, lengthA, 0);
                     if (winsA > 0) {
-                        System.arraycopy(tempArray, cursorTemp, work, dest, winsA);
-                        dest += winsA;
+                        System.arraycopy(tempArray, cursorTemp, work, destination, winsA);
+                        destination += winsA;
                         cursorTemp += winsA;
                         lengthA -= winsA;
                         if (lengthA == 1) {
-                            copyB(dest, cursorB, lengthB, tempArray[cursorTemp]);
+                            copyB(destination, cursorB, lengthB, tempArray[cursorTemp]);
                             return;
                         }
                         // Impossible for a consistent comparator, which a script's need not be.
@@ -469,23 +469,23 @@ final class TimSort<T> {
                             break merge;
                         }
                     }
-                    work[dest++] = work[cursorB++];
+                    work[destination++] = work[cursorB++];
                     if (--lengthB == 0) {
                         break merge;
                     }
                     winsB = gallopLeft(work, tempArray[cursorTemp], cursorB, lengthB, 0);
                     if (winsB > 0) {
-                        System.arraycopy(work, cursorB, work, dest, winsB);
-                        dest += winsB;
+                        System.arraycopy(work, cursorB, work, destination, winsB);
+                        destination += winsB;
                         cursorB += winsB;
                         lengthB -= winsB;
                         if (lengthB == 0) {
                             break merge;
                         }
                     }
-                    work[dest++] = tempArray[cursorTemp++];
+                    work[destination++] = tempArray[cursorTemp++];
                     if (--lengthA == 1) {
-                        copyB(dest, cursorB, lengthB, tempArray[cursorTemp]);
+                        copyB(destination, cursorB, lengthB, tempArray[cursorTemp]);
                         return;
                     }
                 }
@@ -494,7 +494,7 @@ final class TimSort<T> {
             }
         }
         if (lengthA > 0) {
-            System.arraycopy(tempArray, cursorTemp, work, dest, lengthA);
+            System.arraycopy(tempArray, cursorTemp, work, destination, lengthA);
         }
     }
 
@@ -533,24 +533,26 @@ final class TimSort<T> {
     }
 
     /**
-     * The depth in a binary merge tree of the boundary between the adjacent runs at {@code [s1, s1 + n1)} and
-     * {@code [s1 + n1, s1 + n1 + n2)} of an array of length {@code n}: the position of the first bit in which the
-     * binary expansions of their midpoints' fractions of {@code n} differ (powersort).
+     * The depth in a binary merge tree of the boundary between the adjacent runs at
+     * {@code [start, start + firstLength)} and {@code [start + firstLength, start + firstLength + secondLength)} of an
+     * array of length {@code length}: the position of the first bit in which the binary expansions of their midpoints'
+     * fractions of {@code length} differ (powersort).
      */
-    private static int power(int s1, int n1, int n2, int n) {
+    private static int power(int start, int firstLength, int secondLength, int length) {
         int result = 0;
-        long a = 2L * s1 + n1;
-        long b = a + n1 + n2;
+        // Twice the midpoints, which can lie between two elements
+        long firstMidpoint = 2L * start + firstLength;
+        long secondMidpoint = firstMidpoint + firstLength + secondLength;
         while (true) {
             result++;
-            if (a >= n) {
-                a -= n;
-                b -= n;
-            } else if (b >= n) {
+            if (firstMidpoint >= length) {
+                firstMidpoint -= length;
+                secondMidpoint -= length;
+            } else if (secondMidpoint >= length) {
                 return result;
             }
-            a <<= 1;
-            b <<= 1;
+            firstMidpoint <<= 1;
+            secondMidpoint <<= 1;
         }
     }
 

@@ -40,13 +40,18 @@ public final class JSUint8Array extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        return buf.get(index) & 0xFF; // Convert to unsigned
+    double readElement(JSByteBuffer buffer, long index) {
+        return buffer.get(index) & 0xFF; // Convert to unsigned
     }
 
     @Override
-    JSValue readJSElement(JSByteBuffer buf, long index) {
-        return JSNumber.of(buf.get(index) & 0xFF);
+    JSValue readJSElement(JSByteBuffer buffer, long index) {
+        return JSNumber.of(buffer.get(index) & 0xFF);
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.put(index, (byte) JSTypeConversions.toInt32(value));
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

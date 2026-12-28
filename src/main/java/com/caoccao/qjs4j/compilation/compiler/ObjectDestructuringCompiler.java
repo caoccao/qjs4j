@@ -29,10 +29,10 @@ final class ObjectDestructuringCompiler {
     private ObjectDestructuringCompiler() {
     }
 
-    static void compile(CompilerContext context, ObjectExpression pattern) {
-        BytecodeEmitter emitter = context.emitter;
-        CallSiteNames.PatternSource patternSource = context.objectPatternSource;
-        context.objectPatternSource = null;
+    static void compile(CompilerContext compilerContext, ObjectExpression pattern) {
+        BytecodeEmitter emitter = compilerContext.emitter;
+        CallSiteNames.PatternSource patternSource = compilerContext.objectPatternSource;
+        compilerContext.objectPatternSource = null;
         List<ObjectExpressionProperty> properties = pattern.getProperties();
         // Keep accepting hand-built trees containing spread before the end: visit their ordinary
         // properties in order, and assign the rest to the last spread target.
@@ -54,28 +54,29 @@ final class ObjectDestructuringCompiler {
             }
         }
 
-        int source = context.storeTemporary("#objectAssignSource");
+        int source = compilerContext.storeTemporary("#objectAssignSource");
         boolean hasExclusions = restTarget != null && ordinaryCount > 0;
         int exclusions = -1;
         if (hasExclusions) {
             emitter.emitIntOperand(Opcode.SPECIAL_OBJECT, BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE);
-            exclusions = context.storeTemporary("#excludeList");
+            exclusions = compilerContext.storeTemporary("#excludeList");
         }
         for (ObjectExpressionProperty property : properties) {
             if ("spread".equals(property.getKind())) {
                 continue;
             }
-            int keyLocal = saveComputedKey(context, property);
-            int depth = ExpressionDestructuringAssignmentCompiler.prepare(context, property.getValue());
+            int keyLocal = saveComputedKey(compilerContext, property);
+            int depth = ExpressionDestructuringAssignmentCompiler.prepare(compilerContext, property.getValue());
             emitter.emitGetLocal(source);
-            String atom = prepareRead(context, property, keyLocal);
-            context.callSiteNames.namePatternRead(property, patternSource);
+            String atom = prepareRead(compilerContext, property, keyLocal);
+            compilerContext.callSiteNames.namePatternRead(property, patternSource);
             read(emitter, atom);
-            CallSiteNames.useProperty(context, property.getValue(), patternSource, property);
-            ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(context, property.getValue(), depth);
+            CallSiteNames.useProperty(compilerContext, property.getValue(), patternSource, property);
+            ExpressionDestructuringAssignmentCompiler.compileFromPreEvaluated(compilerContext, property.getValue(),
+                    depth);
             if (hasExclusions) {
                 emitter.emitGetLocal(exclusions);
-                excludeKey(context, property, keyLocal);
+                excludeKey(compilerContext, property, keyLocal);
             }
         }
         if (restTarget != null) {
@@ -83,17 +84,17 @@ final class ObjectDestructuringCompiler {
                 emitter.emitGetLocal(exclusions);
             }
             emitter.emitGetLocal(source);
-            copyRest(context, hasExclusions, patternSource);
-            ExpressionDestructuringAssignmentCompiler.compile(context, restTarget);
+            copyRest(compilerContext, hasExclusions, patternSource);
+            ExpressionDestructuringAssignmentCompiler.compile(compilerContext, restTarget);
             finishRest(emitter, hasExclusions);
         }
     }
 
-    static void compile(CompilerContext context, ObjectPattern pattern) {
-        BytecodeEmitter emitter = context.emitter;
+    static void compile(CompilerContext compilerContext, ObjectPattern pattern) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         boolean hasRest = pattern.getRestElement() != null;
-        CallSiteNames.PatternSource source = context.objectPatternSource;
-        context.objectPatternSource = null;
+        CallSiteNames.PatternSource source = compilerContext.objectPatternSource;
+        compilerContext.objectPatternSource = null;
         emitter.emitRequireObjectCoercible(CallSiteNames
                 .describePattern(pattern.getProperties().isEmpty() ? null : pattern.getProperties().get(0), source));
         boolean hasExclusions = hasRest && !pattern.getProperties().isEmpty();
@@ -103,23 +104,23 @@ final class ObjectDestructuringCompiler {
         }
         for (ObjectPatternProperty property : pattern.getProperties()) {
             emitter.emitOpcode(Opcode.DUP);
-            int keyLocal = hasRest ? saveComputedKey(context, property) : -1;
-            String atom = prepareRead(context, property, keyLocal);
-            WithReference reference = findVariableReference(context, property.getValue());
+            int keyLocal = hasRest ? saveComputedKey(compilerContext, property) : -1;
+            String atom = prepareRead(compilerContext, property, keyLocal);
+            WithReference reference = findVariableReference(compilerContext, property.getValue());
             if (reference == null) {
-                context.callSiteNames.namePatternRead(property, source);
+                compilerContext.callSiteNames.namePatternRead(property, source);
                 read(emitter, atom);
-                CallSiteNames.useProperty(context, property.getValue(), source, property);
-                context.compilePattern(property.getValue());
+                CallSiteNames.useProperty(compilerContext, property.getValue(), source, property);
+                compilerContext.compilePattern(property.getValue());
             } else {
                 // The variable is resolved before its value is read, but the operands of the read are on the stack.
                 reference.emit();
-                int name = context.storeTemporary("#referenceName");
-                int object = context.storeTemporary("#referenceObject");
-                context.callSiteNames.namePatternRead(property, source);
+                int name = compilerContext.storeTemporary("#referenceName");
+                int object = compilerContext.storeTemporary("#referenceObject");
+                compilerContext.callSiteNames.namePatternRead(property, source);
                 read(emitter, atom);
                 if (property.getValue() instanceof AssignmentPattern pattern_) {
-                    PatternCompiler.emitDefaultValue(context, pattern_.getLeft(), pattern_.getRight());
+                    PatternCompiler.emitDefaultValue(compilerContext, pattern_.getLeft(), pattern_.getRight());
                 }
                 emitter.emitGetLocal(object);
                 emitter.emitGetLocal(name);
@@ -130,13 +131,13 @@ final class ObjectDestructuringCompiler {
                 // Keep both the source and the exclusion list for the following properties.
                 emitter.emitOpcode(Opcode.SWAP);
                 emitter.emitOpcode(Opcode.DUP);
-                excludeKey(context, property, keyLocal);
+                excludeKey(compilerContext, property, keyLocal);
                 emitter.emitOpcode(Opcode.SWAP);
             }
         }
         if (hasRest) {
-            copyRest(context, hasExclusions, source);
-            context.compilePattern(pattern.getRestElement().getArgument());
+            copyRest(compilerContext, hasExclusions, source);
+            compilerContext.compilePattern(pattern.getRestElement().getArgument());
             finishRest(emitter, hasExclusions);
         } else {
             emitter.emitOpcode(Opcode.DROP);
@@ -144,25 +145,26 @@ final class ObjectDestructuringCompiler {
     }
 
     /** Stack before copy: [source] or [excludedKeys, source]. Leaves a fresh result on top. */
-    private static void copyRest(CompilerContext context, boolean hasExclusions, CallSiteNames.PatternSource source) {
-        BytecodeEmitter emitter = context.emitter;
+    private static void copyRest(CompilerContext compilerContext, boolean hasExclusions,
+            CallSiteNames.PatternSource source) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         emitter.emitOpcode(Opcode.OBJECT);
         if (hasExclusions) {
-            context.callSiteNames.namePatternRest(source);
+            compilerContext.callSiteNames.namePatternRest(source);
             emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, BytecodeOperands.copyDataPropertiesMask(0, 1, 2));
         } else {
             emitter.emitOpcode(Opcode.DUP);
             emitter.emitOpcode(Opcode.ROT3L);
             emitter.emitOpcode(Opcode.NULL);
-            context.callSiteNames.namePatternRest(source);
+            compilerContext.callSiteNames.namePatternRest(source);
             emitter.emitIntOperand(Opcode.COPY_DATA_PROPERTIES, BytecodeOperands.copyDataPropertiesMask(3, 1, 0));
             emitter.emitDrops(2);
         }
     }
 
     /** Consume the exclusion object, recording the key whose value was read. */
-    private static void excludeKey(CompilerContext context, ObjectProperty<?> property, int keyLocal) {
-        BytecodeEmitter emitter = context.emitter;
+    private static void excludeKey(CompilerContext compilerContext, ObjectProperty<?> property, int keyLocal) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         String name = staticKey(property);
         if (name != null) {
             emitter.emitOpcode(Opcode.NULL);
@@ -171,7 +173,7 @@ final class ObjectDestructuringCompiler {
             if (keyLocal >= 0) {
                 emitter.emitGetLocal(keyLocal);
             } else {
-                ExpressionCompiler.compilePropertyKey(context, property.getKey());
+                ExpressionCompiler.compilePropertyKey(compilerContext, property.getKey());
             }
             emitter.emitOpcode(Opcode.NULL);
             emitter.emitOpcode(Opcode.PUT_ARRAY_EL);
@@ -180,10 +182,10 @@ final class ObjectDestructuringCompiler {
     }
 
     /** The reference that an element of a {@code var} declaration's pattern assigns through, or null. */
-    private static WithReference findVariableReference(CompilerContext context, Pattern element) {
+    private static WithReference findVariableReference(CompilerContext compilerContext, Pattern element) {
         Pattern target = element instanceof AssignmentPattern assignment ? assignment.getLeft() : element;
-        return context.useExistingBindingInParentScopes && target instanceof Identifier identifier
-                ? WithReference.find(context, identifier.getName())
+        return compilerContext.useExistingBindingInParentScopes && target instanceof Identifier identifier
+                ? WithReference.find(compilerContext, identifier.getName())
                 : null;
     }
 
@@ -195,24 +197,25 @@ final class ObjectDestructuringCompiler {
     }
 
     /** Emit a key operand if needed, or return the atom for a direct field access. */
-    private static String prepareRead(CompilerContext context, ObjectProperty<?> property, int computedKeyLocal) {
+    private static String prepareRead(CompilerContext compilerContext, ObjectProperty<?> property,
+            int computedKeyLocal) {
         Expression key = property.getKey();
         if (computedKeyLocal >= 0) {
-            context.emitter.emitGetLocal(computedKeyLocal);
+            compilerContext.emitter.emitGetLocal(computedKeyLocal);
         } else if (!property.isComputed() && key instanceof Literal literal
                 && (literal.getValue() instanceof Integer || literal.getValue() instanceof Long)) {
             long index = ((Number) literal.getValue()).longValue();
             if (index == (int) index) {
-                context.emitter.emitIntOperand(Opcode.PUSH_I32, (int) index);
+                compilerContext.emitter.emitIntOperand(Opcode.PUSH_I32, (int) index);
             } else {
-                context.emitter.emitPushConstant(JSNumber.of(index));
+                compilerContext.emitter.emitPushConstant(JSNumber.of(index));
             }
         } else {
             String name = staticKey(property);
             if (name != null) {
                 return name;
             }
-            ExpressionCompiler.compilePropertyKey(context, key);
+            ExpressionCompiler.compilePropertyKey(compilerContext, key);
         }
         return null;
     }
@@ -225,12 +228,12 @@ final class ObjectDestructuringCompiler {
         }
     }
 
-    private static int saveComputedKey(CompilerContext context, ObjectProperty<?> property) {
+    private static int saveComputedKey(CompilerContext compilerContext, ObjectProperty<?> property) {
         if (!property.isComputed()) {
             return -1;
         }
-        ExpressionCompiler.compilePropertyKey(context, property.getKey());
-        return context.storeTemporary("#objectAssignKey");
+        ExpressionCompiler.compilePropertyKey(compilerContext, property.getKey());
+        return compilerContext.storeTemporary("#objectAssignKey");
     }
 
     private static String staticKey(ObjectProperty<?> property) {

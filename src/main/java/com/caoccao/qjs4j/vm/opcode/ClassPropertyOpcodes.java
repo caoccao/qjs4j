@@ -33,14 +33,17 @@ final class ClassPropertyOpcodes {
     private ClassPropertyOpcodes() {
     }
 
-    private static JSValue accessPrivateField(VirtualMachine vm, JSValue receiver, JSValue privateName, JSValue value,
-            boolean write) {
+    private static JSValue accessPrivateField(VirtualMachine virtualMachine, JSValue receiver, JSValue privateName,
+            JSValue value, boolean write) {
         if (!(privateName instanceof JSSymbol symbol)) {
             return value;
         }
-        JSObject object = receiver instanceof JSObject obj ? obj : vm.toObject(receiver);
+        JSObject object = receiver instanceof JSObject receiverObject
+                ? receiverObject
+                : virtualMachine.toObject(receiver);
         if (object == null) {
-            vm.pendingException = vm.context.throwTypeError(describeMissingElement(receiver, symbol, write));
+            virtualMachine.pendingException = virtualMachine.context
+                    .throwTypeError(describeMissingElement(receiver, symbol, write));
             return value;
         }
         JSValue result = JSObject.PROPERTY_LAYOUT.accessPrivateField(object, symbol, write ? value : null);
@@ -50,42 +53,44 @@ final class ClassPropertyOpcodes {
         JSPropertyKey key = JSPropertyKey.fromSymbol(symbol);
         JSPropertyDescriptor descriptor = object.getOwnPrivatePropertyDescriptorDirect(key);
         if (descriptor == null) {
-            vm.pendingException = vm.context.throwTypeError(describeMissingElement(object, symbol, write));
+            virtualMachine.pendingException = virtualMachine.context
+                    .throwTypeError(describeMissingElement(object, symbol, write));
         } else {
             if (descriptor.isAccessorDescriptor()) {
                 // The functions of a private accessor are methods of the class.
                 JSFunction accessor = (JSFunction) (write ? descriptor.getSetter() : descriptor.getGetter());
                 if (accessor != null) {
                     if (!write) {
-                        return accessor.call(vm.context, object);
+                        return accessor.call(virtualMachine.context, object);
                     }
-                    accessor.call(vm.context, object, vm.singleArg(value));
+                    accessor.call(virtualMachine.context, object, virtualMachine.singleArg(value));
                     return value;
                 }
-                vm.pendingException = vm.context.throwTypeError(
+                virtualMachine.pendingException = virtualMachine.context.throwTypeError(
                         "'" + symbol.getDescription() + "' was defined without a " + (write ? "setter" : "getter"));
             } else if (!write) {
                 return descriptor.getValue();
             } else if (descriptor.isWritable()) {
                 object.setPrivatePropertyDirect(key, value);
             } else {
-                vm.pendingException = vm.context
+                virtualMachine.pendingException = virtualMachine.context
                         .throwTypeError("Private method '" + symbol.getDescription() + "' is not writable");
             }
         }
         return value;
     }
 
-    private static void definePrivateField(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue value) {
-        if (rejectsPrivateElements(vm.context, object)) {
+    private static void definePrivateField(VirtualMachine virtualMachine, JSObject object, JSPropertyKey key,
+            JSValue value) {
+        if (rejectsPrivateElements(virtualMachine.context, object)) {
             // A proxy's trap can throw an exception of its own.
-            vm.pendingException = vm.context.hasPendingException()
-                    ? vm.context.getPendingException()
-                    : vm.context.throwTypeError(notExtensible(key));
+            virtualMachine.pendingException = virtualMachine.context.hasPendingException()
+                    ? virtualMachine.context.getPendingException()
+                    : virtualMachine.context.throwTypeError(notExtensible(key));
             return;
         }
         if (object.hasOwnPrivatePropertyDirect(key)) {
-            vm.pendingException = vm.context.throwTypeError(
+            virtualMachine.pendingException = virtualMachine.context.throwTypeError(
                     "Cannot initialize " + key.asSymbol().getDescription() + " twice on the same object");
             return;
         }
@@ -126,33 +131,34 @@ final class ClassPropertyOpcodes {
                 + " twice on the same object";
     }
 
-    static void handleDefinePrivateField(Opcode op, StackFrame frame) {
+    static void handleDefinePrivateField(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue value = (JSValue) stack[--sp];
         JSValue privateSymbolValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[--sp];
 
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         if (!(objectValue instanceof JSObject object)) {
-            vm.pendingException = vm.context.throwTypeError("Cannot define private field on non-object");
+            virtualMachine.pendingException = virtualMachine.context
+                    .throwTypeError("Cannot define private field on non-object");
         } else if (privateSymbolValue instanceof JSSymbol symbol) {
-            definePrivateField(vm, object, JSPropertyKey.fromSymbol(symbol), value);
+            definePrivateField(virtualMachine, object, JSPropertyKey.fromSymbol(symbol), value);
         }
-        frame.finishWithResult(op, sp, objectValue);
+        frame.finishWithResult(opcode, sp, objectValue);
     }
 
     // Stack: object privateSymbol -> value.
-    static void handleGetPrivateField(Opcode op, StackFrame frame) {
+    static void handleGetPrivateField(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue name = (JSValue) stack[--sp];
         JSValue receiver = (JSValue) stack[--sp];
-        frame.finishWithResult(op, sp,
+        frame.finishWithResult(opcode, sp,
                 accessPrivateField(frame.virtualMachine, receiver, name, JSUndefined.INSTANCE, false));
     }
 
-    static void handleGetSuper(Opcode op, StackFrame frame) {
+    static void handleGetSuper(Opcode opcode, StackFrame frame) {
         int sp = frame.sp;
         JSStackValue[] stack = frame.stack();
         JSValue objectValue = (JSValue) stack[sp - 1];
@@ -164,20 +170,20 @@ final class ClassPropertyOpcodes {
             JSObject prototypeObject = object.getPrototype();
             stack[sp - 1] = prototypeObject != null ? prototypeObject : JSNull.INSTANCE;
         }
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
     // Stack: receiver base key -> value.
-    static void handleGetSuperValue(Opcode op, StackFrame frame) {
+    static void handleGetSuperValue(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue result = JSUndefined.INSTANCE;
         JSValue keyValue = (JSValue) stack[--sp];
         JSValue base = (JSValue) stack[--sp];
         JSValue receiver = (JSValue) stack[--sp];
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         if (base instanceof JSObject object) {
-            JSPropertyKey key = JSPropertyKey.fromValue(vm.context, keyValue);
+            JSPropertyKey key = JSPropertyKey.fromValue(virtualMachine.context, keyValue);
             // A getter receives the original receiver, including a primitive.
             result = object.getWithReceiver(key, receiver);
             if (frame.capturePendingException()) {
@@ -186,16 +192,16 @@ final class ClassPropertyOpcodes {
         } else {
             frame.raiseTypeError("super object expected");
         }
-        frame.finishWithResult(op, sp, result);
+        frame.finishWithResult(opcode, sp, result);
     }
 
     /** Stack: object privateSymbol -> boolean. Only the object itself counts: no prototype and no proxy trap. */
-    static void handlePrivateIn(Opcode op, StackFrame frame) {
+    static void handlePrivateIn(Opcode opcode, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSValue privateField = operandStack.pop();
         JSValue object = operandStack.pop();
-        if (!(object instanceof JSObject jsObj)) {
-            frame.failStackTypeError(op,
+        if (!(object instanceof JSObject jsObject)) {
+            frame.failStackTypeError(opcode,
                     "Cannot use 'in' operator to search for '" + (privateField instanceof JSSymbol symbol
                             ? describePrivateName(symbol)
                             : JSCall.describeValue(privateField)) + "' in " + JSCall.describeValue(object));
@@ -203,45 +209,45 @@ final class ClassPropertyOpcodes {
         }
         boolean result = false;
         if (privateField instanceof JSSymbol symbol) {
-            result = jsObj.hasOwnPrivatePropertyDirect(JSPropertyKey.fromSymbol(symbol));
+            result = jsObject.hasOwnPrivatePropertyDirect(JSPropertyKey.fromSymbol(symbol));
         }
         operandStack.push(JSBoolean.valueOf(result));
-        frame.finishStackOpcode(op);
+        frame.finishStackOpcode(opcode);
     }
 
-    static void handlePrivateSymbol(Opcode op, StackFrame frame) {
+    static void handlePrivateSymbol(Opcode opcode, StackFrame frame) {
         int pc = frame.pc;
         String fieldName = frame.bytecode.readAtom(pc + 1);
         frame.push(JSSymbol.privateName(fieldName));
-        frame.pc = pc + op.getSize();
+        frame.pc = pc + opcode.getSize();
     }
 
     // Stack: object value privateSymbol -> value.
-    static void handlePutPrivateField(Opcode op, StackFrame frame) {
+    static void handlePutPrivateField(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue name = (JSValue) stack[--sp];
         JSValue value = (JSValue) stack[--sp];
         JSValue receiver = (JSValue) stack[--sp];
-        frame.finishWithResult(op, sp, accessPrivateField(frame.virtualMachine, receiver, name, value, true));
+        frame.finishWithResult(opcode, sp, accessPrivateField(frame.virtualMachine, receiver, name, value, true));
     }
 
     // Stack: receiver base key assigned -> assigned.
-    static void handlePutSuperValue(Opcode op, StackFrame frame) {
+    static void handlePutSuperValue(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue result = (JSValue) stack[--sp];
         JSValue keyValue = (JSValue) stack[--sp];
         JSValue base = (JSValue) stack[--sp];
         JSValue receiver = (JSValue) stack[--sp];
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         if (base instanceof JSObject object) {
-            JSPropertyKey key = JSPropertyKey.fromValue(vm.context, keyValue);
-            putSuper(vm, object, key, receiver, result);
+            JSPropertyKey key = JSPropertyKey.fromValue(virtualMachine.context, keyValue);
+            putSuper(virtualMachine, object, key, receiver, result);
         } else {
             frame.raiseTypeError("super object expected");
         }
-        frame.finishWithResult(op, sp, result);
+        frame.finishWithResult(opcode, sp, result);
     }
 
     /** The message for a private element that an object {@linkplain #rejectsPrivateElements rejects}. */
@@ -250,8 +256,8 @@ final class ClassPropertyOpcodes {
     }
 
     /** Only a terminal read or a terminal update of the same private data property can complete here. */
-    private static JSValue privateExpression(VirtualMachine vm, JSBytecodeFunction function, JSObject receiver,
-            boolean update) {
+    private static JSValue privateExpression(VirtualMachine virtualMachine, JSBytecodeFunction function,
+            JSObject receiver, boolean update) {
         Bytecode body = function.getBytecode();
         byte[] code = body.getInstructions();
         int push = update ? 2 : 1;
@@ -277,22 +283,22 @@ final class ClassPropertyOpcodes {
         }
         JSValue value = JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name, null);
         if (update) {
-            value = tryPrivateUpdate(vm, body, receiver, name, index, value, get + 1);
+            value = tryPrivateUpdate(virtualMachine, body, receiver, name, index, value, get + 1);
         }
         return discard && value != null ? JSUndefined.INSTANCE : value;
     }
 
-    private static void putSuper(VirtualMachine vm, JSObject object, JSPropertyKey key, JSValue receiverValue,
-            JSValue value) {
-        JSObject receiver = receiverValue instanceof JSObject target ? target : vm.toObject(receiverValue);
+    private static void putSuper(VirtualMachine virtualMachine, JSObject object, JSPropertyKey key,
+            JSValue receiverValue, JSValue value) {
+        JSObject receiver = receiverValue instanceof JSObject target ? target : virtualMachine.toObject(receiverValue);
         if (receiver == null) {
-            PropertyOpcodes.setObjectProperty(vm, object, key, value);
+            PropertyOpcodes.setObjectProperty(virtualMachine, object, key, value);
         } else if (object instanceof JSProxy proxy) {
-            proxy.proxySet(vm.context, key, value, receiver);
+            proxy.proxySet(virtualMachine.context, key, value, receiver);
         } else {
             object.setWithReceiverAndException(key, value, receiver);
         }
-        vm.capturePendingExceptionFromContext(object.getContext());
+        virtualMachine.capturePendingExceptionFromContext(object.getContext());
     }
 
     /**
@@ -313,9 +319,9 @@ final class ClassPropertyOpcodes {
         if (nextPc >= frame.instructions.length) {
             return false;
         }
-        int op = frame.instructions[nextPc] & 0xFF;
-        boolean write = op == Opcode.PUT_PRIVATE_FIELD.getCode();
-        if (!write && op != Opcode.GET_PRIVATE_FIELD.getCode()) {
+        int opcode = frame.instructions[nextPc] & 0xFF;
+        boolean write = opcode == Opcode.PUT_PRIVATE_FIELD.getCode();
+        if (!write && opcode != Opcode.GET_PRIVATE_FIELD.getCode()) {
             return false;
         }
         JSStackValue[] stack = frame.stack();
@@ -356,16 +362,17 @@ final class ClassPropertyOpcodes {
             return null;
         }
         boolean update = code[1] == OpcodeCodes.DUP;
-        VirtualMachine vm = caller.virtualMachine;
+        VirtualMachine virtualMachine = caller.virtualMachine;
         // Entry plus the PUSH_CONST handler. A prefix update also needs a third slot for the name.
         int charge = 2 + code.length / Interpreter.CODE_BYTES_PER_COUNT;
-        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+        if (virtualMachine.interruptCounter <= charge
+                || caller.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()
                 || (update && base > caller.stack().length - 3) || function.isArrow() || function.isDerivedConstructor()
                 || function.getCapturedDerivedThisRef() != null || function.getSelfLocalIndex() >= 0
-                || vm.pendingException != null || vm.context.hasPendingException()) {
+                || virtualMachine.pendingException != null || virtualMachine.context.hasPendingException()) {
             return null;
         }
-        JSValue value = privateExpression(vm, function, receiver, update);
+        JSValue value = privateExpression(virtualMachine, function, receiver, update);
         if (value == null) {
             return null;
         }
@@ -373,26 +380,26 @@ final class ClassPropertyOpcodes {
             // The name push would have overwritten a dropped operand above a zero-argument call.
             caller.stack()[base + 2] = null;
         }
-        vm.interruptCounter -= charge;
-        vm.lastConstructorThisArg = receiver;
+        virtualMachine.interruptCounter -= charge;
+        virtualMachine.lastConstructorThisArg = receiver;
         return value;
     }
 
     /** Both name pushes in a prefix update must use the same constant. A miss leaves the field untouched. */
-    private static JSValue tryPrivateUpdate(VirtualMachine vm, Bytecode body, JSObject receiver, JSSymbol name,
-            int index, JSValue value, int pc) {
+    private static JSValue tryPrivateUpdate(VirtualMachine virtualMachine, Bytecode body, JSObject receiver,
+            JSSymbol name, int index, JSValue value, int pc) {
         byte[] code = body.getInstructions();
         int put = pc + UPDATE_BYTES - 1;
         if (put >= code.length || code[pc + 1] != OpcodeCodes.PUSH_CONST
                 || code[put] != Opcode.PUT_PRIVATE_FIELD.getCode() || body.readU32(pc + 2) != index) {
             return null;
         }
-        int op = code[pc] & 0xFF;
-        if ((op != OpcodeCodes.INC && op != OpcodeCodes.DEC)
+        int opcode = code[pc] & 0xFF;
+        if ((opcode != OpcodeCodes.INC && opcode != OpcodeCodes.DEC)
                 || !(value instanceof JSNumber || value instanceof JSBigInt)) {
             return null;
         }
-        JSValue next = vm.incrementNumericValue(value, op == OpcodeCodes.INC ? 1 : -1);
+        JSValue next = virtualMachine.incrementNumericValue(value, opcode == OpcodeCodes.INC ? 1 : -1);
         return JSObject.PROPERTY_LAYOUT.accessPrivateField(receiver, name, next);
     }
 }

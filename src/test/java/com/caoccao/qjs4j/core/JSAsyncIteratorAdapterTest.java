@@ -50,7 +50,7 @@ public class JSAsyncIteratorAdapterTest extends BaseTest {
         assertThat(collect(context.eval("({ [Symbol.asyncIterator]() { return this; }, next() { throw 'thrown'; } })")))
                 .isEqualTo("rejected thrown");
         context.getGlobalObject().set("rangeFailure",
-                new JSNativeFunction(context, "rangeFailure", 0, (ctx, receiver, args) -> {
+                new JSNativeFunction(context, "rangeFailure", 0, (context, receiver, args) -> {
                     throw new JSRangeErrorException("from native next");
                 }));
         assertThat(collect(context.eval("({ [Symbol.asyncIterator]() { return this; }, next: rangeFailure })")))

@@ -20,7 +20,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Tracks loop context for break/continue statements. Also used for labeled statements (where isRegularStmt is true).
+ * Tracks loop context for break/continue statements. Also used for labeled statements (where isRegularStatement is
+ * true).
  */
 final class LoopContext {
     /**
@@ -33,7 +34,7 @@ final class LoopContext {
     final List<Integer> continuePositions = new ArrayList<>();
     final int continueTargetScopeDepth;
     boolean hasIterator;
-    boolean isRegularStmt; // true for labeled non-loop statements (break allowed, continue not)
+    boolean isRegularStatement; // true for labeled non-loop statements (break allowed, continue not)
     boolean isSwitchStatement;
     final String label;
     final int startOffset;

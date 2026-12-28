@@ -28,28 +28,29 @@ final class FunctionDeclarationCompiler {
     private FunctionDeclarationCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, FunctionDeclaration funcDecl) {
+    static void compile(CompilerContext compilerContext, FunctionDeclaration functionDeclaration) {
         // Pre-declare function name as a local in the current scope (if non-global and not
         // already declared). This must happen BEFORE creating the child compiler so the
         // function body can capture the name via closure for self-reference.
         // Per QuickJS: function declarations inside blocks/switch cases create a lexical
         // binding in the current scope, even if a parent scope has the same name (e.g.,
         // a parameter). This prevents the function object from overwriting the parent binding.
-        String functionName = funcDecl.getId().getName();
+        String functionName = functionDeclaration.getId().getName();
         if (!compilerContext.inGlobalScope) {
             if (compilerContext.scopeManager.currentScope().getLocal(functionName) == null) {
                 compilerContext.scopeManager.currentScope().declareLocal(functionName);
             }
         }
 
-        JSBytecodeFunction function = FunctionCompiler.compile(compilerContext, funcDecl, false);
+        JSBytecodeFunction function = FunctionCompiler.compile(compilerContext, functionDeclaration, false);
 
         // Store the function in a variable with its name
         // Per B.3.3.1: the Annex B runtime hook only fires if no enclosing block
         // scope has a lexical binding for the same name (otherwise replacing this
         // function with var F would produce an Early Error).
-        boolean isAnnexB = compilerContext.annexBFunctionNames.contains(functionName) && !funcDecl.isAsync()
-                && !funcDecl.isGenerator() && !compilerContext.scopeManager.hasEnclosingBlockScopeLocal(functionName);
+        boolean isAnnexB = compilerContext.annexBFunctionNames.contains(functionName) && !functionDeclaration.isAsync()
+                && !functionDeclaration.isGenerator()
+                && !compilerContext.scopeManager.hasEnclosingBlockScopeLocal(functionName);
         if (isAnnexB && JSArguments.NAME.equals(functionName)) {
             function.setDisplaysAsArgumentsObjectInToString(true);
         }

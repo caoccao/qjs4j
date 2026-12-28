@@ -92,12 +92,12 @@ public final class Interpreter {
 
     private final JSContext context;
     private final CallStack valueStack;
-    private final VirtualMachine vm;
+    private final VirtualMachine virtualMachine;
 
-    Interpreter(VirtualMachine vm) {
-        this.vm = vm;
-        context = vm.context;
-        valueStack = vm.valueStack;
+    Interpreter(VirtualMachine virtualMachine) {
+        this.virtualMachine = virtualMachine;
+        context = virtualMachine.context;
+        valueStack = virtualMachine.valueStack;
     }
 
     /**
@@ -155,11 +155,11 @@ public final class Interpreter {
      */
     public void captureHandlerException(StackFrame frame, Throwable failure) {
         if (failure instanceof RuntimeException exception) {
-            if (!vm.captureHandlerException(exception)) {
+            if (!virtualMachine.captureHandlerException(exception)) {
                 throw exception;
             }
         } else {
-            vm.captureStackOverflow(frame, (StackOverflowError) failure);
+            virtualMachine.captureStackOverflow(frame, (StackOverflowError) failure);
         }
         frame.sp = valueStack.stackTop;
         frame.opcodeRequestedReturn = false;
@@ -258,19 +258,19 @@ public final class Interpreter {
     }
 
     private void pollInterrupt(int count) {
-        vm.interruptCounter -= count;
-        if (vm.interruptCounter <= 0) {
-            vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
-            vm.checkExecutionInterrupt();
+        virtualMachine.interruptCounter -= count;
+        if (virtualMachine.interruptCounter <= 0) {
+            virtualMachine.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+            virtualMachine.checkExecutionInterrupt();
         }
     }
 
     private boolean pushCapture(StackFrame frame, int pc, int sp, int opcode) {
-        VarRef ref = directVarRef(frame, pc);
-        if (ref == null) {
+        VarRef varRef = directVarRef(frame, pc);
+        if (varRef == null) {
             return false;
         }
-        JSValue operand = ref.get();
+        JSValue operand = varRef.get();
         if (opcode == OpcodeCodes.GET_VAR_REF_CHECK && operand == VirtualMachine.UNINITIALIZED_MARKER) {
             return false;
         }
@@ -304,12 +304,12 @@ public final class Interpreter {
     }
 
     private boolean putCapture(StackFrame frame, int pc, int sp, int opcode) {
-        VarRef ref = directVarRef(frame, pc);
-        if (ref == null
-                || opcode == OpcodeCodes.PUT_VAR_REF_CHECK && ref.get() == VirtualMachine.UNINITIALIZED_MARKER) {
+        VarRef varRef = directVarRef(frame, pc);
+        if (varRef == null
+                || opcode == OpcodeCodes.PUT_VAR_REF_CHECK && varRef.get() == VirtualMachine.UNINITIALIZED_MARKER) {
             return false;
         }
-        ref.set(value(valueStack.stack[sp - 1]));
+        varRef.set(value(valueStack.stack[sp - 1]));
         return true;
     }
 
@@ -332,8 +332,8 @@ public final class Interpreter {
         JSValue returnValue = (JSValue) valueStack.stack[sp - 1];
         frame.sp = sp - 1;
         frame.pc = pc;
-        vm.lastConstructorThisArg = frame.thisArg;
-        vm.finalizeExecuteReturn(frame);
+        virtualMachine.lastConstructorThisArg = frame.thisArg;
+        virtualMachine.finalizeExecuteReturn(frame);
         frame.returnValue = returnValue;
         frame.opcodeRequestedReturn = true;
         return returnValue;
@@ -362,7 +362,7 @@ public final class Interpreter {
         int backwardJumps = BACKWARD_JUMPS_PER_POLL;
         pollInterrupt(1 + (code.length - pc) / CODE_BYTES_PER_COUNT);
         activation : while (true) {
-            if (vm.pendingException != null) {
+            if (virtualMachine.pendingException != null) {
                 savePosition(frame, sp, pc);
                 if (ExceptionUnwinder.unwind(frame) == VirtualMachine.PendingExceptionAction.RETURN) {
                     return frame.returnValue;
@@ -433,10 +433,10 @@ public final class Interpreter {
                         case OpcodeCodes.LTE :
                         case OpcodeCodes.GT :
                         case OpcodeCodes.GTE : {
-                            JSNumber a = asNumber(stack[sp - 2]);
-                            JSNumber b = asNumber(stack[sp - 1]);
-                            if (a != null && b != null) {
-                                boolean result = compare(opcode, a.value(), b.value());
+                            JSNumber leftNumber = asNumber(stack[sp - 2]);
+                            JSNumber rightNumber = asNumber(stack[sp - 1]);
+                            if (leftNumber != null && rightNumber != null) {
+                                boolean result = compare(opcode, leftNumber.value(), rightNumber.value());
                                 int next = code[pc + 1] & 0xFF;
                                 if (next != OpcodeCodes.IF_FALSE && next != OpcodeCodes.IF_TRUE) {
                                     stack[sp - 2] = result ? JSBoolean.TRUE : JSBoolean.FALSE;
@@ -467,12 +467,12 @@ public final class Interpreter {
                         case OpcodeCodes.XOR :
                         case OpcodeCodes.SHL :
                         case OpcodeCodes.SAR : {
-                            JSNumber a = asNumber(stack[sp - 2]);
-                            JSNumber b = asNumber(stack[sp - 1]);
-                            if (a != null && b != null) {
+                            JSNumber leftNumber = asNumber(stack[sp - 2]);
+                            JSNumber rightNumber = asNumber(stack[sp - 1]);
+                            if (leftNumber != null && rightNumber != null) {
                                 // Apply a mask such as (x + y) | 0 before boxing the sum.
                                 if (code[pc + 1] == OpcodeCodes.PUSH_I32 && opcode == OpcodeCodes.ADD) {
-                                    JSNumber masked = tryMask(code, pc + 1, a.value() + b.value());
+                                    JSNumber masked = tryMask(code, pc + 1, leftNumber.value() + rightNumber.value());
                                     if (masked != null) {
                                         stack[sp - 2] = masked;
                                         sp--;
@@ -480,7 +480,7 @@ public final class Interpreter {
                                         continue;
                                     }
                                 }
-                                stack[sp - 2] = binaryNumber(opcode, a.value(), b.value());
+                                stack[sp - 2] = binaryNumber(opcode, leftNumber.value(), rightNumber.value());
                                 sp--;
                                 pc++;
                                 if (code[pc] == OpcodeCodes.RETURN) {
@@ -493,9 +493,9 @@ public final class Interpreter {
                         case OpcodeCodes.INC :
                         case OpcodeCodes.DEC : {
                             // a -> a+1 or a-1: DEC and INC are consecutive codes, so the step needs no branch.
-                            JSNumber a = asNumber(stack[sp - 1]);
-                            if (a != null) {
-                                stack[sp - 1] = number(a.value() + ((opcode - OpcodeCodes.DEC) * 2 - 1));
+                            JSNumber number = asNumber(stack[sp - 1]);
+                            if (number != null) {
+                                stack[sp - 1] = number(number.value() + ((opcode - OpcodeCodes.DEC) * 2 - 1));
                                 pc++;
                                 continue;
                             }
@@ -503,9 +503,9 @@ public final class Interpreter {
                         }
                         case OpcodeCodes.POST_INC : {
                             // a -> a a+1
-                            JSNumber a = asNumber(stack[sp - 1]);
-                            if (a != null) {
-                                stack[sp] = number(a.value() + 1);
+                            JSNumber number = asNumber(stack[sp - 1]);
+                            if (number != null) {
+                                stack[sp] = number(number.value() + 1);
                                 sp++;
                                 pc++;
                                 continue;
@@ -517,9 +517,9 @@ public final class Interpreter {
                         case OpcodeCodes.INC_LOC :
                         case OpcodeCodes.DEC_LOC : {
                             int index = code[pc + 1] & 0xFF;
-                            JSNumber a = asNumber(locals[index]);
-                            if (a != null) {
-                                JSNumber updated = number(a.value() + ((opcode - OpcodeCodes.DEC_LOC) * 2 - 1));
+                            JSNumber number = asNumber(locals[index]);
+                            if (number != null) {
+                                JSNumber updated = number(number.value() + ((opcode - OpcodeCodes.DEC_LOC) * 2 - 1));
                                 locals[index] = updated;
                                 pc += OpcodeCodes.SIZE_U8;
                                 // A loop increment commonly jumps straight back to the condition.
@@ -629,7 +629,7 @@ public final class Interpreter {
                                 stack[calleeSlot] = result;
                                 sp = calleeSlot + 1;
                                 pc += OpcodeCodes.SIZE_U16;
-                                if (vm.pendingException != null) {
+                                if (virtualMachine.pendingException != null) {
                                     continue activation;
                                 }
                                 continue;
@@ -743,14 +743,14 @@ public final class Interpreter {
 
                 // Every other opcode, and the operands an inline case left alone, go to the opcode's handler.
                 savePosition(frame, sp, pc);
-                Opcode op = Opcode.decode(code[pc]);
+                Opcode opcode = Opcode.decode(code[pc]);
                 pollInterrupt(1);
                 frame.opcodeRequestedReturn = false;
                 try {
                     if (callCount >= 0) {
-                        CallOpcodes.dispatchByArity(op, frame, callCount);
+                        CallOpcodes.dispatchByArity(opcode, frame, callCount);
                     } else {
-                        op.getHandler().call(op, frame);
+                        opcode.getHandler().call(opcode, frame);
                     }
                 } catch (RuntimeException | StackOverflowError e) {
                     captureHandlerException(frame, e);
@@ -761,7 +761,7 @@ public final class Interpreter {
                 sp = frame.sp;
                 pc = frame.pc;
                 stack = valueStack.stack;
-                if (vm.pendingException != null) {
+                if (virtualMachine.pendingException != null) {
                     break;
                 }
             }
@@ -1010,17 +1010,19 @@ public final class Interpreter {
     private JSNumber tryRecursiveExpression(JSBytecodeFunction function, byte[] code, JSNumber argument, double limit,
             int pc) {
         if (code.length > MAX_RECURSIVE_BYTES || !Double.isFinite(argument.value())
-                || Math.abs(argument.value() - limit) > MAX_RECURSIVE_DEPTH || vm.currentFrame == null
+                || Math.abs(argument.value() - limit) > MAX_RECURSIVE_DEPTH || virtualMachine.currentFrame == null
                 || !function.isDirectlyCallable(context) || function.isArrow()) {
             return null;
         }
-        int depth = Math.min(MAX_RECURSIVE_DEPTH, context.getMaxCallDepth() - vm.currentFrame.getFrameDepth());
-        int budget = vm.interruptCounter;
+        int depth = Math.min(MAX_RECURSIVE_DEPTH,
+                context.getMaxCallDepth() - virtualMachine.currentFrame.getFrameDepth());
+        int budget = virtualMachine.interruptCounter;
         CallStack stack = valueStack;
         NumericRecursion plan = function.getTemplate().getCaches().getNumericRecursion();
-        JSNumber result = plan.evaluate(vm, function, argument, pc, depth, stack.stack.length - stack.stackTop);
+        JSNumber result = plan.evaluate(virtualMachine, function, argument, pc, depth,
+                stack.stack.length - stack.stackTop);
         if (result == null) {
-            vm.interruptCounter = budget;
+            virtualMachine.interruptCounter = budget;
         }
         return result;
     }
@@ -1037,8 +1039,9 @@ public final class Interpreter {
         int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
         CallStack stack = valueStack;
         // An ordinary function may run under a suspended or async caller. Only the callee's kind matters here.
-        if (vm.interruptCounter <= charge || stack.stackTop > stack.stack.length - 2 || function.isGenerator()
-                || function.isAsync() || function.getSelfLocalIndex() >= 0 || count <= 0 || count > args.length) {
+        if (virtualMachine.interruptCounter <= charge || stack.stackTop > stack.stack.length - 2
+                || function.isGenerator() || function.isAsync() || function.getSelfLocalIndex() >= 0 || count <= 0
+                || count > args.length) {
             return null;
         }
         // Extra arguments cannot initialize body locals.
@@ -1049,7 +1052,7 @@ public final class Interpreter {
             // The comparison would have overwritten both popped call operands, including the receiver.
             stack.stack[stack.stackTop] = null;
             stack.stack[stack.stackTop + 1] = null;
-            vm.interruptCounter -= charge;
+            virtualMachine.interruptCounter -= charge;
         }
         return result;
     }
@@ -1079,11 +1082,11 @@ public final class Interpreter {
     JSValue tryYieldLoop(StackFrame frame, int resume) {
         YieldLoop.Plan plan = frame.caches.getYieldLoop(resume);
         int base = valueStack.stackTop;
-        if (plan == null || vm.interruptCounter <= plan.charge() || base > valueStack.stack.length - 2
-                || vm.pendingException != null || context.hasPendingException()) {
+        if (plan == null || virtualMachine.interruptCounter <= plan.charge() || base > valueStack.stack.length - 2
+                || virtualMachine.pendingException != null || context.hasPendingException()) {
             return null;
         }
-        return plan.step(vm, frame, base);
+        return plan.step(virtualMachine, frame, base);
     }
 
     /**
@@ -1194,21 +1197,21 @@ public final class Interpreter {
         JSValue value = PropertyOpcodes.readCachedField(caches, context, code, 1, receiver);
         int pc = 1 + OpcodeCodes.SIZE_I32;
         while (value != null && pc < code.length) {
-            int op = code[pc] & 0xFF;
-            if (op == OpcodeCodes.RETURN) {
+            int opcode = code[pc] & 0xFF;
+            if (opcode == OpcodeCodes.RETURN) {
                 return value;
             }
-            if (op == OpcodeCodes.PUSH_THIS && pc + 1 < code.length && code[pc + 1] == OpcodeCodes.PUT_FIELD) {
+            if (opcode == OpcodeCodes.PUSH_THIS && pc + 1 < code.length && code[pc + 1] == OpcodeCodes.PUT_FIELD) {
                 return finishFieldAssignment(caches, code, pc + 1, receiver, value);
             }
             if (!(value instanceof JSNumber left)) {
                 return null;
             }
             double right;
-            if (op == OpcodeCodes.PUSH_I32 && pc + OpcodeCodes.SIZE_I32 < code.length) {
+            if (opcode == OpcodeCodes.PUSH_I32 && pc + OpcodeCodes.SIZE_I32 < code.length) {
                 right = ByteArrayAccess.read32(code, pc + 1);
                 pc += OpcodeCodes.SIZE_I32;
-            } else if (op == OpcodeCodes.GET_LOC && pc + OpcodeCodes.SIZE_U16 < code.length) {
+            } else if (opcode == OpcodeCodes.GET_LOC && pc + OpcodeCodes.SIZE_U16 < code.length) {
                 int index = ByteArrayAccess.read16(code, pc + 1);
                 JSNumber argument = numericParameter(caller, function, firstArgument, index);
                 if (argument == null) {
@@ -1216,7 +1219,7 @@ public final class Interpreter {
                 }
                 right = argument.value();
                 pc += OpcodeCodes.SIZE_U16;
-            } else if (op == OpcodeCodes.PUSH_THIS && PropertyOpcodes.readCachedField(caches, context, code, pc + 1,
+            } else if (opcode == OpcodeCodes.PUSH_THIS && PropertyOpcodes.readCachedField(caches, context, code, pc + 1,
                     receiver) instanceof JSNumber field) {
                 right = field.value();
                 pc += 1 + OpcodeCodes.SIZE_I32;
@@ -1367,10 +1370,10 @@ public final class Interpreter {
 
     /** IsStrictlyEqual, answering two numbers and the same value without a call. */
     public static boolean strictEquals(JSStackValue left, JSStackValue right) {
-        JSNumber a = asNumber(left);
-        JSNumber b = asNumber(right);
-        if (a != null && b != null) {
-            return a.value() == b.value();
+        JSNumber leftNumber = asNumber(left);
+        JSNumber rightNumber = asNumber(right);
+        if (leftNumber != null && rightNumber != null) {
+            return leftNumber.value() == rightNumber.value();
         }
         // The same value, and not a number: NaN is the one value unequal to itself.
         return left == right || JSTypeConversions.strictEquals((JSValue) left, (JSValue) right);
@@ -1397,14 +1400,15 @@ public final class Interpreter {
                 || body.readOpcode(operator + 1) != OpcodeCodes.RETURN) {
             return null;
         }
-        VirtualMachine vm = caller.virtualMachine;
+        VirtualMachine virtualMachine = caller.virtualMachine;
         int opcode = body.readOpcode(operator);
         // DIV and MOD go through a handler, which costs one poll count in addition to entry.
         boolean division = opcode == OpcodeCodes.DIV || opcode == OpcodeCodes.MOD;
         int charge = 1 + BINARY_RETURN_BYTES / CODE_BYTES_PER_COUNT + (division ? 1 : 0);
-        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
+        if (virtualMachine.interruptCounter <= charge
+                || caller.getFrameDepth() >= virtualMachine.context.getMaxCallDepth()
                 || function.getSelfLocalIndex() >= 0 || function.isDerivedConstructor()
-                || function.getCapturedDerivedThisRef() != null || vm.context.hasPendingException()) {
+                || function.getCapturedDerivedThisRef() != null || virtualMachine.context.hasPendingException()) {
             return null;
         }
         JSNumber left = numericParameter(caller, function, firstArgument, body.readU16(1));
@@ -1421,8 +1425,8 @@ public final class Interpreter {
             result = binaryNumber(opcode, left.value(), right.value());
         }
         if (result != null) {
-            vm.lastConstructorThisArg = function.getCallReceiver(vm.context, receiver);
-            vm.interruptCounter -= charge;
+            virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, receiver);
+            virtualMachine.interruptCounter -= charge;
         }
         return result;
     }
@@ -1454,17 +1458,18 @@ public final class Interpreter {
                 || code[1] != OpcodeCodes.GET_FIELD) {
             return null;
         }
-        VirtualMachine vm = caller.virtualMachine;
+        VirtualMachine virtualMachine = caller.virtualMachine;
         int charge = 1 + code.length / CODE_BYTES_PER_COUNT;
-        if (vm.interruptCounter <= charge || caller.getFrameDepth() >= vm.context.getMaxCallDepth()
-                || function.isArrow() || function.isDerivedConstructor() || function.getCapturedDerivedThisRef() != null
-                || function.getSelfLocalIndex() >= 0 || vm.context.hasPendingException()) {
+        if (virtualMachine.interruptCounter <= charge
+                || caller.getFrameDepth() >= virtualMachine.context.getMaxCallDepth() || function.isArrow()
+                || function.isDerivedConstructor() || function.getCapturedDerivedThisRef() != null
+                || function.getSelfLocalIndex() >= 0 || virtualMachine.context.hasPendingException()) {
             return null;
         }
         JSValue result = fieldExpression(caller, function, receiver, firstArgument);
         if (result != null) {
-            vm.interruptCounter -= charge;
-            vm.lastConstructorThisArg = receiver;
+            virtualMachine.interruptCounter -= charge;
+            virtualMachine.lastConstructorThisArg = receiver;
         }
         return result;
     }
@@ -1475,13 +1480,13 @@ public final class Interpreter {
         if (next >= code.length) {
             return null;
         }
-        int op = code[next] & 0xFF;
-        if (op != OpcodeCodes.AND && op != OpcodeCodes.OR) {
+        int opcode = code[next] & 0xFF;
+        if (opcode != OpcodeCodes.AND && opcode != OpcodeCodes.OR) {
             return null;
         }
         int mask = ByteArrayAccess.read32(code, pc + 1);
         int left = int32(value);
-        return JSNumber.of(op == OpcodeCodes.AND ? left & mask : left | mask);
+        return JSNumber.of(opcode == OpcodeCodes.AND ? left & mask : left | mask);
     }
 
     /**
@@ -1526,14 +1531,14 @@ public final class Interpreter {
     private static int tryNumericImmediate(byte[] code, int pc, JSStackValue[] stack, int sp, int immediate,
             StackFrame frame) {
         int base = frame.frameStackBase;
-        int op = code[pc] & 0xFF;
-        if (op == OpcodeCodes.AND || op == OpcodeCodes.OR) {
+        int opcode = code[pc] & 0xFF;
+        if (opcode == OpcodeCodes.AND || opcode == OpcodeCodes.OR) {
             JSNumber number = asNumber(stack[sp - 1]);
             if (number == null) {
                 return 0;
             }
             int left = int32(number.value());
-            int result = op == OpcodeCodes.AND ? left & immediate : left | immediate;
+            int result = opcode == OpcodeCodes.AND ? left & immediate : left | immediate;
             if (pc + 1 < code.length && code[pc + 1] == OpcodeCodes.GET_ARRAY_EL && sp - 2 >= base
                     && tryDenseIndex(frame, stack, sp - 2, result)) {
                 return 2;
@@ -1541,19 +1546,19 @@ public final class Interpreter {
             stack[sp - 1] = JSNumber.of(result);
             return 1;
         }
-        if (op == OpcodeCodes.GET_ARRAY_EL) {
+        if (opcode == OpcodeCodes.GET_ARRAY_EL) {
             return tryDenseIndex(frame, stack, sp - 1, immediate) ? 1 : 0;
         }
         // A step such as n - 1 needs only one operation. Leave the chain scan for shifts and XOR.
-        if (op == OpcodeCodes.ADD || op == OpcodeCodes.SUB || op == OpcodeCodes.MUL) {
+        if (opcode == OpcodeCodes.ADD || opcode == OpcodeCodes.SUB || opcode == OpcodeCodes.MUL) {
             JSNumber left = asNumber(stack[sp - 1]);
             if (left == null) {
                 return 0;
             }
-            stack[sp - 1] = binaryNumber(op, left.value(), immediate);
+            stack[sp - 1] = binaryNumber(opcode, left.value(), immediate);
             return 1;
         }
-        if (op != OpcodeCodes.SAR && op != OpcodeCodes.SHL && op != OpcodeCodes.XOR) {
+        if (opcode != OpcodeCodes.SAR && opcode != OpcodeCodes.SHL && opcode != OpcodeCodes.XOR) {
             return 0;
         }
         return bitwiseChain(code, pc, stack, sp, immediate, base);

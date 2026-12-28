@@ -188,7 +188,7 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
         assertNumberValue(execute(argEmitter, 4, JSValue.NO_ARGS, JSUndefined.INSTANCE, new JSNumber(1),
                 new JSNumber(2), new JSNumber(3), new JSNumber(4)), 389);
 
-        JSValue[] closureVars = nativeArguments(1, 2, 3, 4);
+        JSValue[] closureVariables = nativeArguments(1, 2, 3, 4);
         BytecodeEmitter varRefEmitter = new BytecodeEmitter();
         emitOpcodes(varRefEmitter, Opcode.GET_VAR_REF0, Opcode.GET_VAR_REF1, Opcode.ADD);
         varRefEmitter.emitIntOperand(Opcode.PUSH_I32, 30);
@@ -218,19 +218,19 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
         emitOpcodes(varRefEmitter, Opcode.DROP, Opcode.GET_VAR_REF0, Opcode.GET_VAR_REF1, Opcode.ADD, Opcode.ADD,
                 Opcode.RETURN);
 
-        assertNumberValue(execute(varRefEmitter, 0, closureVars, JSUndefined.INSTANCE), 459);
-        assertThat(((JSNumber) closureVars[0]).value()).isEqualTo(80);
-        assertThat(((JSNumber) closureVars[1]).value()).isEqualTo(90);
-        assertThat(((JSNumber) closureVars[2]).value()).isEqualTo(72);
-        assertThat(((JSNumber) closureVars[3]).value()).isEqualTo(73);
+        assertNumberValue(execute(varRefEmitter, 0, closureVariables, JSUndefined.INSTANCE), 459);
+        assertThat(((JSNumber) closureVariables[0]).value()).isEqualTo(80);
+        assertThat(((JSNumber) closureVariables[1]).value()).isEqualTo(90);
+        assertThat(((JSNumber) closureVariables[2]).value()).isEqualTo(72);
+        assertThat(((JSNumber) closureVariables[3]).value()).isEqualTo(73);
     }
 
     @Test
     public void testShortCallAndTypeCheckOpcodes() {
-        JSNativeFunction sum = new JSNativeFunction(context, "sum", 3, (ctx, thisArg, args) -> {
+        JSNativeFunction sum = new JSNativeFunction(context, "sum", 3, (context, thisArg, args) -> {
             double value = 0;
             for (JSValue arg : args) {
-                value += JSTypeConversions.toNumber(ctx, arg).value();
+                value += JSTypeConversions.toNumber(context, arg).value();
             }
             return new JSNumber(value);
         }, false);
@@ -357,7 +357,7 @@ public class LowPriorityOpcodeTest extends OpcodeTest {
 
         assertNumberValue(execute(const8Emitter, 0), 42);
 
-        JSNativeFunction callable = new JSNativeFunction(context, "c", 0, (ctx, thisArg, args) -> new JSNumber(77),
+        JSNativeFunction callable = new JSNativeFunction(context, "c", 0, (context, thisArg, args) -> new JSNumber(77),
                 false);
         BytecodeEmitter closure8Emitter = new BytecodeEmitter();
         closure8Emitter.emitPushConstant(callable);

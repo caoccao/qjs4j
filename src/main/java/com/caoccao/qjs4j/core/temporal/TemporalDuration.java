@@ -109,18 +109,18 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
     public TemporalTimeAddResult addToTime(IsoTime time) {
         // Fast path: long arithmetic (covers virtually all real-world durations).
         try {
-            long durationNs = timeNanosecondsLong();
-            long totalNs = Math.addExact(time.totalNanoseconds(), durationNs);
-            long dayCarry = Math.floorDiv(totalNs, TemporalConstants.DAY_NANOSECONDS);
-            long remainder = Math.floorMod(totalNs, TemporalConstants.DAY_NANOSECONDS);
+            long durationNanoseconds = timeNanosecondsLong();
+            long totalNanoseconds = Math.addExact(time.totalNanoseconds(), durationNanoseconds);
+            long dayCarry = Math.floorDiv(totalNanoseconds, TemporalConstants.DAY_NANOSECONDS);
+            long remainder = Math.floorMod(totalNanoseconds, TemporalConstants.DAY_NANOSECONDS);
             return new TemporalTimeAddResult(IsoTime.createFromNanoseconds(remainder), dayCarry);
         } catch (ArithmeticException overflow) {
             // Fallback: BigInteger path for extreme durations that exceed long range.
         }
 
-        BigInteger durationTimeNs = timeNanoseconds();
-        BigInteger totalNs = BigInteger.valueOf(time.totalNanoseconds()).add(durationTimeNs);
-        BigInteger[] dayAndRemainder = totalNs.divideAndRemainder(TemporalConstants.BI_DAY_NANOSECONDS);
+        BigInteger durationTimeNanoseconds = timeNanoseconds();
+        BigInteger totalNanoseconds = BigInteger.valueOf(time.totalNanoseconds()).add(durationTimeNanoseconds);
+        BigInteger[] dayAndRemainder = totalNanoseconds.divideAndRemainder(TemporalConstants.BI_DAY_NANOSECONDS);
         BigInteger dayCarryBig = dayAndRemainder[0];
         BigInteger remainder = dayAndRemainder[1];
         if (remainder.signum() < 0) {

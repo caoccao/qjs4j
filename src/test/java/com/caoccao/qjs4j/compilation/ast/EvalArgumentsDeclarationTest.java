@@ -31,7 +31,7 @@ import org.junit.jupiter.api.Test;
  */
 public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     @Test
-    public void testAsyncGeneratorDefaultParamEvaluatedDuringCall() {
+    public void testAsyncGeneratorDefaultParameterEvaluatedDuringCall() {
         // Async generator: default parameter side-effects happen during function call
         assertIntegerWithJavet("""
                 var x = 0;
@@ -63,7 +63,7 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorDefaultParamEvaluatedDuringCall() {
+    public void testGeneratorDefaultParameterEvaluatedDuringCall() {
         // Default parameter side-effects should happen during the function call, not during .next()
         assertIntegerWithJavet("""
                 var x = 0;
@@ -73,7 +73,7 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorDefaultParamOverriddenByArgument() {
+    public void testGeneratorDefaultParameterOverriddenByArgument() {
         // Explicit argument overrides default parameter
         assertIntegerWithJavet("""
                 function* g(x = 99) { yield x; }
@@ -81,7 +81,7 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorDefaultParamThrowsDuringCall() {
+    public void testGeneratorDefaultParameterThrowsDuringCall() {
         // If default parameter evaluation throws, error propagates from the function call
         assertBooleanWithJavet("""
                 var threw = false;
@@ -94,7 +94,7 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorDefaultParamValueAvailableInBody() {
+    public void testGeneratorDefaultParameterValueAvailableInBody() {
         // Default parameter value is available when yielded
         assertIntegerWithJavet("""
                 function* g(x = 99) { yield x; }
@@ -102,7 +102,7 @@ public class EvalArgumentsDeclarationTest extends BaseJavetTest {
     }
 
     @Test
-    public void testGeneratorMultipleDefaultParams() {
+    public void testGeneratorMultipleDefaultParameters() {
         // Multiple default parameters in generator
         assertIntegerWithJavet("""
                 function* g(a = 10, b = 20) { yield a + b; }

@@ -43,42 +43,42 @@ enum ObjectIntegrity {
         };
     }
 
-    private static JSValue preventExtensions(JSContext context, JSObject obj) {
-        if (!obj.preventExtensionsWithResult()) {
+    private static JSValue preventExtensions(JSContext context, JSObject object) {
+        if (!object.preventExtensionsWithResult()) {
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (obj instanceof JSProxy) {
+            if (object instanceof JSProxy) {
                 return context.throwTypeError("'preventExtensions' on proxy: trap returned falsish");
             }
             return context.throwTypeError("Cannot prevent extensions");
         }
-        return obj;
+        return object;
     }
 
-    private static boolean testIntegrityLevel(JSContext context, JSObject obj, boolean frozen) {
+    private static boolean testIntegrityLevel(JSContext context, JSObject object, boolean frozen) {
         // Step 1: If IsExtensible(O), return false
-        if (obj.isExtensible() || context.hasPendingException()) {
+        if (object.isExtensible() || context.hasPendingException()) {
             return false;
         }
 
         // Step 3: Let keys be ? O.[[OwnPropertyKeys]]()
-        List<JSPropertyKey> keys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> keys = object.getOwnPropertyKeys();
 
         // Step 4: For each element k of keys
         for (JSPropertyKey key : keys) {
-            JSPropertyDescriptor currentDesc = obj.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor currentDescriptor = object.getOwnPropertyDescriptor(key);
             if (context.hasPendingException()) {
                 return false;
             }
-            if (currentDesc != null) {
-                // Step 4.b.i: If currentDesc.[[Configurable]] is true, return false
-                if (currentDesc.isConfigurable()) {
+            if (currentDescriptor != null) {
+                // Step 4.b.i: If currentDescriptor.[[Configurable]] is true, return false
+                if (currentDescriptor.isConfigurable()) {
                     return false;
                 }
-                // Step 4.b.ii: If level is frozen and IsDataDescriptor(currentDesc)
-                // and currentDesc.[[Writable]] is true, return false
-                if (frozen && currentDesc.isDataDescriptor() && currentDesc.isWritable()) {
+                // Step 4.b.ii: If level is frozen and IsDataDescriptor(currentDescriptor)
+                // and currentDescriptor.[[Writable]] is true, return false
+                if (frozen && currentDescriptor.isDataDescriptor() && currentDescriptor.isWritable()) {
                     return false;
                 }
             }

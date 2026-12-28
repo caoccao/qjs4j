@@ -177,8 +177,8 @@ public final class IntlLocaleTag {
 
     private static boolean isAsciiAlpha(String subtag) {
         for (int i = 0; i < subtag.length(); i++) {
-            char c = subtag.charAt(i);
-            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')) {
+            char character = subtag.charAt(i);
+            if (!(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z')) {
                 return false;
             }
         }
@@ -197,21 +197,22 @@ public final class IntlLocaleTag {
     /**
      * Check if a string is a transform extension field key (2 chars: letter/digit + letter/digit).
      */
-    private static boolean isTransformFieldKey(String s) {
-        if (s.length() != 2) {
+    private static boolean isTransformFieldKey(String key) {
+        if (key.length() != 2) {
             return false;
         }
-        char c0 = s.charAt(0);
-        char c1 = s.charAt(1);
+        char first = key.charAt(0);
+        char second = key.charAt(1);
         // BCP 47 / UTS 35: tkey = alpha digit
-        return Ascii.isLetter(c0) && Ascii.isDigit(c1);
+        return Ascii.isLetter(first) && Ascii.isDigit(second);
     }
 
     /**
      * Validate language subtag: unicode_language_subtag = alpha{2,3} | alpha{5,8}
      */
-    static boolean isValidLanguageSubtag(String lang) {
-        return lang != null && lang.length() >= 2 && lang.length() <= 8 && lang.length() != 4 && isAsciiAlpha(lang);
+    static boolean isValidLanguageSubtag(String language) {
+        return language != null && language.length() >= 2 && language.length() <= 8 && language.length() != 4
+                && isAsciiAlpha(language);
     }
 
     /**
@@ -221,11 +222,11 @@ public final class IntlLocaleTag {
         if (region == null || region.isEmpty()) {
             return false;
         }
-        int len = region.length();
-        if (len == 2) {
+        int length = region.length();
+        if (length == 2) {
             return Ascii.isLetter(region.charAt(0)) && Ascii.isLetter(region.charAt(1));
         }
-        if (len == 3) {
+        if (length == 3) {
             return Ascii.isDigit(region.charAt(0)) && Ascii.isDigit(region.charAt(1))
                     && Ascii.isDigit(region.charAt(2));
         }

@@ -42,8 +42,8 @@ public class ArrayConstructorTest extends BaseJavetTest {
     }
 
     private JSFunction doubleNumbers() {
-        return new JSNativeFunction(context, "double", 1,
-                (ctx, receiver, args) -> args[0] instanceof JSNumber num ? JSNumber.of(num.value() * 2) : args[0]);
+        return new JSNativeFunction(context, "double", 1, (context, receiver,
+                args) -> args[0] instanceof JSNumber number ? JSNumber.of(number.value() * 2) : args[0]);
     }
 
     private JSValue from(JSValue... args) {
@@ -63,8 +63,8 @@ public class ArrayConstructorTest extends BaseJavetTest {
         assertElements(from(new JSString("abc")), nativeArguments("a", "b", "c"));
         assertElements(from(nativeArray(1, 2), doubleNumbers()), nativeArguments(2, 4));
 
-        JSFunction upper = new JSNativeFunction(context, "upper", 1, (ctx, receiver,
-                args) -> args[0] instanceof JSString str ? new JSString(str.value().toUpperCase()) : args[0]);
+        JSFunction upper = new JSNativeFunction(context, "upper", 1, (context, receiver,
+                args) -> args[0] instanceof JSString string ? new JSString(string.value().toUpperCase()) : args[0]);
         assertElements(from(new JSString("hello"), upper), nativeArguments("H", "E", "L", "L", "O"));
         assertElements(from(new JSArray(context)));
         assertElements(from(new JSString("")));
@@ -579,9 +579,9 @@ public class ArrayConstructorTest extends BaseJavetTest {
     @Test
     public void testIsArray() {
         // Normal case: array
-        JSArray arr = new JSArray(context);
+        JSArray array = new JSArray(context);
         BuiltinAssertions isArray = builtin(ArrayConstructor::isArray);
-        isArray.expectValue(JSBoolean.TRUE, arr);
+        isArray.expectValue(JSBoolean.TRUE, array);
 
         // Normal case: not array
         isArray.expectValue(JSBoolean.FALSE, "not array");

@@ -20,7 +20,9 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.util.Arrays;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +35,31 @@ import static org.assertj.core.api.Assertions.assertThat;
  * engine chose.
  */
 public class JSArrayStorageTest extends BaseJavetTest {
+    /** Reads for one kind of storage give nothing for the other one, and never create an object. */
+    @Test
+    public void testAccessByStorage() {
+        String[][] cases = {
+                // receiver, unboxed elements 0 to 3 and 8, references 0 to 3 and 8
+                {"[1, 2.5, , 4]", "1.0 2.5 - 4.0 -", "- - - - -"}, {"['a', 2, , null]", "- - - - -", "a 2 - null -"},
+                {"const cut = [1, 2, 3, 4, 5, 6, 7, 8, 9]; cut.length = 2; cut", "1.0 2.0 - - -", "- - - - -"},
+                {"const short = ['a', 'b', 'c', 'd']; short.length = 1; short", "- - - - -", "a - - - -"},
+                {"Object.defineProperty([1, 2, 3], 1, { get() { return 5; } })", "- - - - -", "- - - - -"},
+                {"[]", "- - - - -", "- - - - -"}, {"({ 0: 1 })", "- - - - -", "- - - - -"},
+                {"'text'", "- - - - -", "- - - - -"}, {"new Uint8Array(4)", "- - - - -", "- - - - -"}};
+        for (String[] testCase : cases) {
+            JSValue receiver = context.eval("{ " + testCase[0] + " }");
+            int[] indices = {0, 1, 2, 3, 8};
+            assertThat(Arrays.stream(indices).mapToDouble(index -> JSArray.getUnboxed(receiver, index))
+                    .mapToObj(number -> JSArray.isDenseNumber(number) ? String.valueOf(number) : "-")
+                    .collect(Collectors.joining(" "))).as(testCase[0]).isEqualTo(testCase[1]);
+            assertThat(Arrays.stream(indices).mapToObj(index -> JSArray.getReference(receiver, index))
+                    .map(value -> value == null ? "-" : value.toString()).collect(Collectors.joining(" ")))
+                    .as(testCase[0]).isEqualTo(testCase[2]);
+            assertThat(JSArray.getReference(receiver, -1)).isNull();
+            assertThat(JSArray.isDenseNumber(JSArray.getUnboxed(receiver, -1))).isFalse();
+        }
+    }
+
     @Test
     public void testAnArrayOfASubclassIsNoStorage() throws ReflectiveOperationException {
         for (boolean takeOwnership : new boolean[]{true, false}) {

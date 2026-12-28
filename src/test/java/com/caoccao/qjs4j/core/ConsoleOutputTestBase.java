@@ -23,12 +23,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 
 abstract class ConsoleOutputTestBase extends BaseTest {
-    protected ByteArrayOutputStream errStream;
+    protected ByteArrayOutputStream errorStream;
     protected JSConsole jsConsole;
     protected ByteArrayOutputStream outStream;
 
     protected String err() {
-        return errStream.toString().replace(System.lineSeparator(), "\n");
+        return errorStream.toString().replace(System.lineSeparator(), "\n");
     }
 
     protected String out() {
@@ -39,10 +39,10 @@ abstract class ConsoleOutputTestBase extends BaseTest {
     @BeforeEach
     public void setUp() throws Exception {
         super.setUp();
-        errStream = new ByteArrayOutputStream();
+        errorStream = new ByteArrayOutputStream();
         outStream = new ByteArrayOutputStream();
         jsConsole = context.getJSGlobalObject().getConsole();
-        jsConsole.setErr(new PrintStream(errStream));
+        jsConsole.setErr(new PrintStream(errorStream));
         jsConsole.setOut(new PrintStream(outStream));
     }
 

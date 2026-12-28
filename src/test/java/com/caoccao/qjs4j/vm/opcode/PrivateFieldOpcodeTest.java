@@ -108,45 +108,46 @@ public class PrivateFieldOpcodeTest extends BaseJavetTest {
                 }
                 new Counter()
                 """);
-        JSBytecodeFunction inc = (JSBytecodeFunction) receiver.get("inc");
-        JSBytecodeFunction dec = (JSBytecodeFunction) receiver.get("dec");
+        JSBytecodeFunction increment = (JSBytecodeFunction) receiver.get("inc");
+        JSBytecodeFunction decrement = (JSBytecodeFunction) receiver.get("dec");
         JSBytecodeFunction read = (JSBytecodeFunction) receiver.get("read");
-        VirtualMachine vm = context.getVirtualMachine();
-        int base = vm.valueStack.getStackTop();
-        StackFrame caller = new StackFrame(inc, receiver, JSValue.NO_ARGS, 0, null, JSUndefined.INSTANCE, base);
-        caller.activate(vm, null, base, base, false);
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int base = virtualMachine.valueStack.getStackTop();
+        StackFrame caller = new StackFrame(increment, receiver, JSValue.NO_ARGS, 0, null, JSUndefined.INSTANCE, base);
+        caller.activate(virtualMachine, null, base, base, false);
         caller.sp = base;
-        int cost = 2 + inc.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-        vm.interruptCounter = cost;
-        caller.push(inc);
+        int cost = 2 + increment.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
+        virtualMachine.interruptCounter = cost;
+        caller.push(increment);
         caller.push(receiver);
-        vm.valueStack.setStackTop(caller.sp);
+        virtualMachine.valueStack.setStackTop(caller.sp);
         context.getRuntime().requestInterrupt();
         try {
-            assertThatThrownBy(() -> CallOpcodes.callBytecode(caller, inc, receiver, 0, base))
+            assertThatThrownBy(() -> CallOpcodes.callBytecode(caller, increment, receiver, 0, base))
                     .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
         } finally {
             context.getRuntime().clearInterrupt();
         }
-        assertThat(vm.valueStack.getStackTop()).isEqualTo(base);
+        assertThat(virtualMachine.valueStack.getStackTop()).isEqualTo(base);
         // A full call would copy this extra argument into the VM's reusable buffer.
-        JSValue[] buffer = vm.borrowArgsBuffer(1);
+        JSValue[] buffer = virtualMachine.borrowArgsBuffer(1);
         buffer[0] = JSUndefined.INSTANCE;
         caller.sp = base;
-        caller.push(inc);
+        caller.push(increment);
         caller.push(receiver);
         caller.push(JSNumber.of(42));
-        vm.valueStack.setStackTop(caller.sp);
-        vm.interruptCounter = cost + 1;
-        assertNumberValue(CallOpcodes.callBytecode(caller, inc, receiver, 1, base), 8);
+        virtualMachine.valueStack.setStackTop(caller.sp);
+        virtualMachine.interruptCounter = cost + 1;
+        assertNumberValue(CallOpcodes.callBytecode(caller, increment, receiver, 1, base), 8);
         assertThat(buffer[0]).isSameAs(JSUndefined.INSTANCE);
-        assertThat(vm.valueStack.getStackTop()).isEqualTo(base);
+        assertThat(virtualMachine.valueStack.getStackTop()).isEqualTo(base);
         assertThat(caller.stack()[base + 2]).isNull();
-        assertThat(vm.interruptCounter).isEqualTo(1);
-        assertThat(vm.getLastConstructorThisArg()).isSameAs(receiver);
-        vm.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
+        assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+        assertThat(virtualMachine.getLastConstructorThisArg()).isSameAs(receiver);
+        virtualMachine.interruptCounter = VirtualMachine.INTERRUPT_CHECK_INTERVAL;
         caller.stack()[base + 2] = context.createJSObject();
-        assertThat(ClassPropertyOpcodes.tryPrivateMethod(caller, dec, receiver, base)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(ClassPropertyOpcodes.tryPrivateMethod(caller, decrement, receiver, base))
+                .isSameAs(JSUndefined.INSTANCE);
         assertThat(caller.stack()[base + 2]).isNull();
         assertNumberValue(ClassPropertyOpcodes.tryPrivateMethod(caller, read, receiver, base), 7);
     }
@@ -179,10 +180,10 @@ public class PrivateFieldOpcodeTest extends BaseJavetTest {
                 new Box()
                 """);
         JSBytecodeFunction read = (JSBytecodeFunction) receiver.get("read");
-        VirtualMachine vm = context.getVirtualMachine();
-        int base = vm.valueStack.getStackTop();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int base = virtualMachine.valueStack.getStackTop();
         StackFrame frame = new StackFrame(read, receiver, JSValue.NO_ARGS, 0, null, JSUndefined.INSTANCE, base);
-        frame.activate(vm, null, base, base, false);
+        frame.activate(virtualMachine, null, base, base, false);
         frame.sp = base;
         Opcode.PUSH_THIS.getHandler().call(Opcode.PUSH_THIS, frame);
         assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.PUSH_CONST);
@@ -207,10 +208,10 @@ public class PrivateFieldOpcodeTest extends BaseJavetTest {
                 counter
                 """);
         JSBytecodeFunction next = (JSBytecodeFunction) receiver.get("next");
-        VirtualMachine vm = context.getVirtualMachine();
-        int base = vm.valueStack.getStackTop();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int base = virtualMachine.valueStack.getStackTop();
         StackFrame frame = new StackFrame(next, receiver, JSValue.NO_ARGS, 0, null, JSUndefined.INSTANCE, base);
-        frame.activate(vm, null, base, base, false);
+        frame.activate(virtualMachine, null, base, base, false);
         frame.sp = base;
         Opcode.PUSH_THIS.getHandler().call(Opcode.PUSH_THIS, frame);
         Opcode.DUP.getHandler().call(Opcode.DUP, frame);

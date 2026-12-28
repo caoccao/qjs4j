@@ -29,20 +29,20 @@ public final class UriCodec {
     private static final boolean[] URI_UNESCAPED_COMPONENT_TABLE = new boolean[128];
     private static final boolean[] URI_UNESCAPED_TABLE = new boolean[128];
     static {
-        for (char c = 'a'; c <= 'z'; c++) {
-            URI_UNESCAPED_COMPONENT_TABLE[c] = true;
+        for (char character = 'a'; character <= 'z'; character++) {
+            URI_UNESCAPED_COMPONENT_TABLE[character] = true;
         }
-        for (char c = 'A'; c <= 'Z'; c++) {
-            URI_UNESCAPED_COMPONENT_TABLE[c] = true;
+        for (char character = 'A'; character <= 'Z'; character++) {
+            URI_UNESCAPED_COMPONENT_TABLE[character] = true;
         }
-        for (char c = '0'; c <= '9'; c++) {
-            URI_UNESCAPED_COMPONENT_TABLE[c] = true;
+        for (char character = '0'; character <= '9'; character++) {
+            URI_UNESCAPED_COMPONENT_TABLE[character] = true;
         }
-        for (char c : "-_.!~*'()".toCharArray()) {
-            URI_UNESCAPED_COMPONENT_TABLE[c] = true;
+        for (char character : "-_.!~*'()".toCharArray()) {
+            URI_UNESCAPED_COMPONENT_TABLE[character] = true;
         }
-        for (char c : ";/?:@&=+$,#".toCharArray()) {
-            URI_RESERVED_TABLE[c] = true;
+        for (char character : ";/?:@&=+$,#".toCharArray()) {
+            URI_RESERVED_TABLE[character] = true;
         }
         for (int i = 0; i < URI_UNESCAPED_TABLE.length; i++) {
             URI_UNESCAPED_TABLE[i] = URI_UNESCAPED_COMPONENT_TABLE[i] || URI_RESERVED_TABLE[i];
@@ -52,10 +52,10 @@ public final class UriCodec {
     private UriCodec() {
     }
 
-    private static void appendPercentHex(StringBuilder result, int c) {
+    private static void appendPercentHex(StringBuilder result, int value) {
         result.append('%');
-        result.append(HEX_CHARS[(c >> 4) & 0xF]);
-        result.append(HEX_CHARS[c & 0xF]);
+        result.append(HEX_CHARS[(value >> 4) & 0xF]);
+        result.append(HEX_CHARS[value & 0xF]);
     }
 
     public static JSValue decode(JSContext context, String encodedString, boolean isComponent) {
@@ -65,24 +65,24 @@ public final class UriCodec {
 
         int length = encodedString.length();
         StringBuilder result = new StringBuilder(length);
-        int k = 0;
-        while (k < length) {
-            int c = encodedString.charAt(k);
-            if (c != '%') {
-                result.append((char) c);
-                k++;
+        int index = 0;
+        while (index < length) {
+            int character = encodedString.charAt(index);
+            if (character != '%') {
+                result.append((char) character);
+                index++;
                 continue;
             }
 
-            if (k + 2 >= length) {
+            if (index + 2 >= length) {
                 return context.throwURIError("URI malformed");
             }
-            int decodedByte = hexByte(encodedString, k);
+            int decodedByte = hexByte(encodedString, index);
             if (decodedByte < 0) {
                 return context.throwURIError("URI malformed");
             }
-            int percentIndex = k;
-            k += 3;
+            int percentIndex = index;
+            index += 3;
 
             if (decodedByte < 0x80) {
                 if (!isComponent && isURIReserved(decodedByte)) {
@@ -114,14 +114,14 @@ public final class UriCodec {
             }
 
             for (int i = 0; i < continuationCount; i++) {
-                if (k + 2 >= length || encodedString.charAt(k) != '%') {
+                if (index + 2 >= length || encodedString.charAt(index) != '%') {
                     return context.throwURIError("URI malformed");
                 }
-                int continuationByte = hexByte(encodedString, k);
+                int continuationByte = hexByte(encodedString, index);
                 if (continuationByte < 0) {
                     return context.throwURIError("URI malformed");
                 }
-                k += 3;
+                index += 3;
                 if ((continuationByte & 0xC0) != 0x80) {
                     return context.throwURIError("URI malformed");
                 }
@@ -140,50 +140,50 @@ public final class UriCodec {
     public static JSValue encode(JSContext context, String inputString, boolean isComponent) {
         int length = inputString.length();
         StringBuilder result = null;
-        int k = 0;
-        while (k < length) {
-            char ch = inputString.charAt(k);
-            int c = ch;
-            if (isURIUnescaped(c, isComponent)) {
+        int index = 0;
+        while (index < length) {
+            char character = inputString.charAt(index);
+            int codePoint = character;
+            if (isURIUnescaped(codePoint, isComponent)) {
                 if (result != null) {
-                    result.append(ch);
+                    result.append(character);
                 }
-                k++;
+                index++;
                 continue;
             }
             if (result == null) {
                 result = new StringBuilder(length + 16);
-                result.append(inputString, 0, k);
+                result.append(inputString, 0, index);
             }
-            if (ch >= Character.MIN_LOW_SURROGATE && ch <= Character.MAX_LOW_SURROGATE) {
+            if (character >= Character.MIN_LOW_SURROGATE && character <= Character.MAX_LOW_SURROGATE) {
                 return context.throwURIError("URI malformed");
             }
-            k++;
-            if (ch >= Character.MIN_HIGH_SURROGATE && ch <= Character.MAX_HIGH_SURROGATE) {
-                if (k >= length) {
+            index++;
+            if (character >= Character.MIN_HIGH_SURROGATE && character <= Character.MAX_HIGH_SURROGATE) {
+                if (index >= length) {
                     return context.throwURIError("URI malformed");
                 }
-                char c1 = inputString.charAt(k++);
-                if (c1 < Character.MIN_LOW_SURROGATE || c1 > Character.MAX_LOW_SURROGATE) {
+                char lowSurrogate = inputString.charAt(index++);
+                if (lowSurrogate < Character.MIN_LOW_SURROGATE || lowSurrogate > Character.MAX_LOW_SURROGATE) {
                     return context.throwURIError("URI malformed");
                 }
-                c = Character.toCodePoint(ch, c1);
+                codePoint = Character.toCodePoint(character, lowSurrogate);
             }
 
-            if (c < 0x80) {
-                appendPercentHex(result, c);
-            } else if (c < 0x800) {
-                appendPercentHex(result, (c >> 6) | 0xC0);
-                appendPercentHex(result, (c & 0x3F) | 0x80);
-            } else if (c < 0x10000) {
-                appendPercentHex(result, (c >> 12) | 0xE0);
-                appendPercentHex(result, ((c >> 6) & 0x3F) | 0x80);
-                appendPercentHex(result, (c & 0x3F) | 0x80);
+            if (codePoint < 0x80) {
+                appendPercentHex(result, codePoint);
+            } else if (codePoint < 0x800) {
+                appendPercentHex(result, (codePoint >> 6) | 0xC0);
+                appendPercentHex(result, (codePoint & 0x3F) | 0x80);
+            } else if (codePoint < 0x10000) {
+                appendPercentHex(result, (codePoint >> 12) | 0xE0);
+                appendPercentHex(result, ((codePoint >> 6) & 0x3F) | 0x80);
+                appendPercentHex(result, (codePoint & 0x3F) | 0x80);
             } else {
-                appendPercentHex(result, (c >> 18) | 0xF0);
-                appendPercentHex(result, ((c >> 12) & 0x3F) | 0x80);
-                appendPercentHex(result, ((c >> 6) & 0x3F) | 0x80);
-                appendPercentHex(result, (c & 0x3F) | 0x80);
+                appendPercentHex(result, (codePoint >> 18) | 0xF0);
+                appendPercentHex(result, ((codePoint >> 12) & 0x3F) | 0x80);
+                appendPercentHex(result, ((codePoint >> 6) & 0x3F) | 0x80);
+                appendPercentHex(result, (codePoint & 0x3F) | 0x80);
             }
         }
         if (result == null) {
@@ -192,26 +192,26 @@ public final class UriCodec {
         return new JSString(result.toString());
     }
 
-    public static JSString escape(String str) {
+    public static JSString escape(String string) {
         StringBuilder result = new StringBuilder();
-        for (int i = 0; i < str.length(); i++) {
-            char c = str.charAt(i);
+        for (int i = 0; i < string.length(); i++) {
+            char character = string.charAt(i);
 
             // Check if character should not be escaped
-            if (isUnescaped(c)) {
-                result.append(c);
+            if (isUnescaped(character)) {
+                result.append(character);
             } else {
                 // Escape the character
-                if (c < 256) {
+                if (character < 256) {
                     // Use %XX format for characters < 256
-                    appendPercentHex(result, c);
+                    appendPercentHex(result, character);
                 } else {
                     // Use %uXXXX format for characters >= 256
                     result.append('%').append('u');
-                    result.append(HEX_CHARS[(c >> 12) & 0xF]);
-                    result.append(HEX_CHARS[(c >> 8) & 0xF]);
-                    result.append(HEX_CHARS[(c >> 4) & 0xF]);
-                    result.append(HEX_CHARS[c & 0xF]);
+                    result.append(HEX_CHARS[(character >> 12) & 0xF]);
+                    result.append(HEX_CHARS[(character >> 8) & 0xF]);
+                    result.append(HEX_CHARS[(character >> 4) & 0xF]);
+                    result.append(HEX_CHARS[character & 0xF]);
                 }
             }
         }
@@ -225,31 +225,32 @@ public final class UriCodec {
         return low < 0 ? -1 : (high << 4) | low;
     }
 
-    private static boolean isUnescaped(char c) {
-        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '@' || c == '*'
-                || c == '_' || c == '+' || c == '-' || c == '.' || c == '/';
+    private static boolean isUnescaped(char character) {
+        return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z')
+                || (character >= '0' && character <= '9') || character == '@' || character == '*' || character == '_'
+                || character == '+' || character == '-' || character == '.' || character == '/';
     }
 
-    private static boolean isURIReserved(int c) {
-        return c < URI_RESERVED_TABLE.length && URI_RESERVED_TABLE[c];
+    private static boolean isURIReserved(int character) {
+        return character < URI_RESERVED_TABLE.length && URI_RESERVED_TABLE[character];
     }
 
-    private static boolean isURIUnescaped(int c, boolean isComponent) {
-        if (c >= URI_UNESCAPED_TABLE.length) {
+    private static boolean isURIUnescaped(int character, boolean isComponent) {
+        if (character >= URI_UNESCAPED_TABLE.length) {
             return false;
         }
-        return isComponent ? URI_UNESCAPED_COMPONENT_TABLE[c] : URI_UNESCAPED_TABLE[c];
+        return isComponent ? URI_UNESCAPED_COMPONENT_TABLE[character] : URI_UNESCAPED_TABLE[character];
     }
 
-    public static JSString unescape(String str) {
+    public static JSString unescape(String string) {
         StringBuilder result = new StringBuilder();
-        for (int i = 0; i < str.length(); i++) {
-            char c = str.charAt(i);
+        for (int i = 0; i < string.length(); i++) {
+            char character = string.charAt(i);
 
-            if (c == '%') {
+            if (character == '%') {
                 // Try to parse %uXXXX format
-                if (i + 6 <= str.length() && str.charAt(i + 1) == 'u') {
-                    int codePoint = AsciiHex.read(str, i + 2, 4);
+                if (i + 6 <= string.length() && string.charAt(i + 1) == 'u') {
+                    int codePoint = AsciiHex.read(string, i + 2, 4);
                     if (codePoint >= 0) {
                         result.append((char) codePoint);
                         i += 5; // Skip the next 5 characters (uXXXX)
@@ -258,8 +259,8 @@ public final class UriCodec {
                 }
 
                 // Try to parse %XX format
-                if (i + 3 <= str.length()) {
-                    int codePoint = AsciiHex.read(str, i + 1, 2);
+                if (i + 3 <= string.length()) {
+                    int codePoint = AsciiHex.read(string, i + 1, 2);
                     if (codePoint >= 0) {
                         result.append((char) codePoint);
                         i += 2; // Skip the next 2 characters (XX)
@@ -269,7 +270,7 @@ public final class UriCodec {
             }
 
             // Not an escape sequence, append as is
-            result.append(c);
+            result.append(character);
         }
 
         return new JSString(result.toString());

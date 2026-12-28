@@ -50,9 +50,9 @@ final class ShortestDecimal {
         return pairs;
     }
 
-    /** The largest integer that is not above log<sub>2</sub>(10<sup>e</sup>). */
-    private static int floorLog2Pow10(int e) {
-        return e * 1741647 >> 19;
+    /** The largest integer that is not above log<sub>2</sub>(10<sup>exponent</sup>). */
+    private static int floorLog2Pow10(int exponent) {
+        return exponent * 1741647 >> 19;
     }
 
     /** Lay the digits out as Number::toString prescribes. */
@@ -120,27 +120,28 @@ final class ShortestDecimal {
         long bits = Double.doubleToRawLongBits(value);
         long fraction = bits & (1L << PRECISION) - 1;
         int biased = (int) (bits >>> PRECISION) & 0x7FF;
-        // The value is c * 2^q.
-        long c = biased == 0 ? fraction : fraction | 1L << PRECISION;
-        int q = Math.max(biased, 1) - 1075;
+        // The value is significand * 2^binaryExponent.
+        long significand = biased == 0 ? fraction : fraction | 1L << PRECISION;
+        int binaryExponent = Math.max(biased, 1) - 1075;
         // The next double below a power of two is only half as far away as the one above.
         boolean narrow = fraction == 0 && biased > 1;
-        int k = q * 1262611 - (narrow ? 524031 : 0) >> 22;
-        Power power = power(-k);
-        int shift = q + floorLog2Pow10(-k) + 1;
-        // Four times the bounds of the rounding interval and the value, in units of 10^k. A bound belongs to the
-        // interval when c is even.
-        long odd = c & 1;
-        long lower = power.multiply(4 * c - (narrow ? 1 : 2) << shift) + odd;
-        long middle = power.multiply(4 * c << shift);
-        long upper = power.multiply(4 * c + 2 << shift) - odd;
+        int decimalExponent = binaryExponent * 1262611 - (narrow ? 524031 : 0) >> 22;
+        Power power = power(-decimalExponent);
+        int shift = binaryExponent + floorLog2Pow10(-decimalExponent) + 1;
+        // Four times the bounds of the rounding interval and the value, in units of 10^decimalExponent. A bound belongs
+        // to the
+        // interval when the significand is even.
+        long odd = significand & 1;
+        long lower = power.multiply(4 * significand - (narrow ? 1 : 2) << shift) + odd;
+        long middle = power.multiply(4 * significand << shift);
+        long upper = power.multiply(4 * significand + 2 << shift) - odd;
         long digits = middle >> 2;
         long tens = digits / 10;
         boolean tensBelow = lower <= 40 * tens;
         boolean tensAbove = 40 * tens + 40 <= upper;
         if (digits >= 10 && tensBelow != tensAbove) {
             digits = tensAbove ? tens + 1 : tens;
-            k++;
+            decimalExponent++;
         } else {
             boolean below = lower <= 4 * digits;
             boolean above = 4 * digits + 4 <= upper;
@@ -150,7 +151,7 @@ final class ShortestDecimal {
                 digits++;
             }
         }
-        return format(bits < 0, digits, k, exponential);
+        return format(bits < 0, digits, decimalExponent, exponential);
     }
 
     private static int length(long digits) {
@@ -162,11 +163,11 @@ final class ShortestDecimal {
     }
 
     /** A script seldom prints numbers of all magnitudes, so compute each power when a number first needs it. */
-    private static Power power(int e) {
-        Power power = POWERS[e - MIN_POWER];
+    private static Power power(int exponent) {
+        Power power = POWERS[exponent - MIN_POWER];
         if (power == null) {
-            power = Power.of(e);
-            POWERS[e - MIN_POWER] = power;
+            power = Power.of(exponent);
+            POWERS[exponent - MIN_POWER] = power;
         }
         return power;
     }
@@ -212,10 +213,10 @@ final class ShortestDecimal {
             return Math.multiplyHigh(unsigned, factor) + (unsigned >> 63 & factor);
         }
 
-        static Power of(int e) {
-            BigInteger power = BigInteger.TEN.pow(Math.abs(e));
+        static Power of(int exponent) {
+            BigInteger power = BigInteger.TEN.pow(Math.abs(exponent));
             int length = power.bitLength();
-            BigInteger bits = e < 0
+            BigInteger bits = exponent < 0
                     ? BigInteger.ONE.shiftLeft(127 + length).divide(power)
                     : power.shiftLeft(Math.max(128 - length, 0)).shiftRight(Math.max(length - 128, 0));
             bits = bits.add(BigInteger.ONE);

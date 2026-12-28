@@ -38,22 +38,23 @@ enum WithBindingCompiler {
     TYPEOF;
 
     /** A candidate that has the name branches past the remaining ones and the fallback. */
-    private void emitCandidate(CompilerContext ctx, ScopeObject object, String name, List<Integer> resolved) {
-        ctx.captureResolver.resolveSlot(object.binding()).emitRead(ctx.emitter, false);
+    private void emitCandidate(CompilerContext compilerContext, ScopeObject object, String name,
+            List<Integer> resolved) {
+        compilerContext.captureResolver.resolveSlot(object.binding()).emitRead(compilerContext.emitter, false);
         Fallback fallback = object.kind() != ScopeObject.Kind.WITH
-                ? new Fallback(emitHasPropertyTest(ctx.emitter, name), -1)
-                : emitHasBinding(ctx, name);
+                ? new Fallback(emitHasPropertyTest(compilerContext.emitter, name), -1)
+                : emitHasBinding(compilerContext, name);
         switch (this) {
-            case READ, CALL, TYPEOF -> emitRead(ctx, name, object, resolved);
+            case READ, CALL, TYPEOF -> emitRead(compilerContext, name, object, resolved);
             case DELETE, REFERENCE -> {
-                ctx.emitter.emitPushConstant(new JSString(name));
+                compilerContext.emitter.emitPushConstant(new JSString(name));
                 if (this == DELETE) {
-                    ctx.emitter.emitOpcode(Opcode.DELETE);
+                    compilerContext.emitter.emitOpcode(Opcode.DELETE);
                 }
             }
         }
-        resolved.add(ctx.emitter.emitJump(Opcode.GOTO));
-        fallback.begin(ctx.emitter);
+        resolved.add(compilerContext.emitter.emitJump(Opcode.GOTO));
+        fallback.begin(compilerContext.emitter);
     }
 
     /**
@@ -62,27 +63,27 @@ enum WithBindingCompiler {
      *
      * @return the jumps taken when one has it, to patch
      */
-    List<Integer> emitCandidates(CompilerContext ctx, String name) {
+    List<Integer> emitCandidates(CompilerContext compilerContext, String name) {
         List<Integer> resolved = new ArrayList<>();
-        int bindingLevel = ctx.captureResolver.findBindingWithLevel(name);
-        int level = ctx.scopeManager.withLevel;
-        for (ScopeObject object : ctx.scopeObjectManager.getObjects()) {
+        int bindingLevel = compilerContext.captureResolver.findBindingWithLevel(name);
+        int level = compilerContext.scopeManager.withLevel;
+        for (ScopeObject object : compilerContext.scopeObjectManager.getObjects()) {
             if (--level < bindingLevel) {
                 break;
             }
-            emitCandidate(ctx, object, name, resolved);
+            emitCandidate(compilerContext, object, name, resolved);
         }
         return resolved;
     }
 
     /** Read the name. Stack: -> value, or, for a call, -> value receiver */
-    void emitLookup(CompilerContext ctx, String name) {
-        List<Integer> resolved = emitCandidates(ctx, name);
-        IdentifierCompiler.emitBindingRead(ctx, name, this);
+    void emitLookup(CompilerContext compilerContext, String name) {
+        List<Integer> resolved = emitCandidates(compilerContext, name);
+        IdentifierCompiler.emitBindingRead(compilerContext, name, this);
         if (this == CALL) {
-            ctx.emitter.emitOpcode(Opcode.UNDEFINED);
+            compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }
-        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+        compilerContext.emitter.patchJumps(resolved, compilerContext.emitter.currentOffset());
     }
 
     /**
@@ -122,17 +123,17 @@ enum WithBindingCompiler {
         }
     }
 
-    static void emitDelete(CompilerContext ctx, String name, boolean nonDeletable) {
+    static void emitDelete(CompilerContext compilerContext, String name, boolean nonDeletable) {
         // A name that no function binds has its variables of eval code deleted by DELETE_VAR.
-        List<Integer> resolved = nonDeletable || hasNearerObject(ctx, name)
-                ? DELETE.emitCandidates(ctx, name)
+        List<Integer> resolved = nonDeletable || hasNearerObject(compilerContext, name)
+                ? DELETE.emitCandidates(compilerContext, name)
                 : List.of();
         if (nonDeletable) {
-            ctx.emitter.emitOpcode(Opcode.PUSH_FALSE);
+            compilerContext.emitter.emitOpcode(Opcode.PUSH_FALSE);
         } else {
-            ctx.emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
+            compilerContext.emitter.emitOpcodeAtom(Opcode.DELETE_VAR, name);
         }
-        ctx.emitter.patchJumps(resolved, ctx.emitter.currentOffset());
+        compilerContext.emitter.patchJumps(resolved, compilerContext.emitter.currentOffset());
     }
 
     /** On success, the with-object remains on the stack. Both failure paths enter the same fallback. */
@@ -196,22 +197,22 @@ enum WithBindingCompiler {
      * running function. They do count for a local that they hide, a parameter or the function's own name, and for a
      * binding that cannot change, as it is known when the code is compiled that a write to it fails.
      */
-    static boolean hasNearerObject(CompilerContext ctx, String name) {
-        int level = ctx.scopeManager.withLevel;
+    static boolean hasNearerObject(CompilerContext compilerContext, String name) {
+        int level = compilerContext.scopeManager.withLevel;
         if (level == 0) {
             return false;
         }
-        int bindingLevel = ctx.captureResolver.findBindingWithLevel(name);
-        for (ScopeObject object : ctx.scopeObjectManager.getObjects()) {
+        int bindingLevel = compilerContext.captureResolver.findBindingWithLevel(name);
+        for (ScopeObject object : compilerContext.scopeObjectManager.getObjects()) {
             if (--level < bindingLevel) {
                 return false;
             }
-            boolean ownVariables = object.kind() != ScopeObject.Kind.WITH && level >= ctx.outerWithLevel;
+            boolean ownVariables = object.kind() != ScopeObject.Kind.WITH && level >= compilerContext.outerWithLevel;
             if (object.kind() == ScopeObject.Kind.WITH
                     || object.kind() == ScopeObject.Kind.PARAMETER_VARIABLES && !ownVariables) {
                 return true;
             }
-            CaptureResolver.CaptureSource slot = ctx.captureResolver.resolveSlot(name);
+            CaptureResolver.CaptureSource slot = compilerContext.captureResolver.resolveSlot(name);
             if (slot != null && (!ownVariables || slot.isLocal() || slot.immutable() || slot.functionName())) {
                 return true;
             }

@@ -52,7 +52,7 @@ public class StatementContainsAwaitYieldTest {
         ExpressionStatement yieldStatement = new ExpressionStatement(
                 new YieldExpression(new Literal(1, LOCATION), false, LOCATION), LOCATION);
         FunctionDeclaration functionDeclaration = new FunctionDeclaration(new Identifier("f", LOCATION),
-                new FunctionParams(List.of(), List.of(), null),
+                new FunctionParameters(List.of(), List.of(), null),
                 new BlockStatement(List.of(awaitStatement, yieldStatement), LOCATION), false, false, false, LOCATION);
 
         // ES2024 8.1.4: Contains always returns false for function boundaries.

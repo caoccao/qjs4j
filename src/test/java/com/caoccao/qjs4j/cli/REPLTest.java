@@ -40,14 +40,14 @@ public class REPLTest {
 
     private Output runRepl(String input, Consumer<JSRuntime> setup) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        ByteArrayOutputStream errorOutput = new ByteArrayOutputStream();
         try (PrintStream outStream = new PrintStream(out, true, StandardCharsets.UTF_8);
-                PrintStream errStream = new PrintStream(err, true, StandardCharsets.UTF_8);
+                PrintStream errorStream = new PrintStream(errorOutput, true, StandardCharsets.UTF_8);
                 REPL repl = new REPL(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)), outStream,
-                        errStream, setup)) {
+                        errorStream, setup)) {
             repl.run();
         }
-        return new Output(out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+        return new Output(out.toString(StandardCharsets.UTF_8), errorOutput.toString(StandardCharsets.UTF_8));
     }
 
     @Test
@@ -120,9 +120,10 @@ public class REPLTest {
     @Test
     public void testTheReplClosesItsRuntime() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        ByteArrayOutputStream errorOutput = new ByteArrayOutputStream();
         REPL repl = new REPL(new ByteArrayInputStream("exit\n".getBytes(StandardCharsets.UTF_8)),
-                new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8));
+                new PrintStream(out, true, StandardCharsets.UTF_8),
+                new PrintStream(errorOutput, true, StandardCharsets.UTF_8));
         repl.run();
         repl.close();
         // Closing twice is the harmless case a try-with-resources plus an explicit close produces.

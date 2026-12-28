@@ -67,10 +67,10 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSValue result = context.eval("Date()");
         assertThat(result).isInstanceOf(JSString.class);
 
-        String str = ((JSString) result).value();
+        String string = ((JSString) result).value();
 
         // Should follow V8 format
-        assertThat(str).matches(
+        assertThat(string).matches(
                 "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([^()]{5,}\\)$");
     }
 
@@ -146,16 +146,16 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 0); // Unix epoch
 
         JSValue result = callBuiltin(DatePrototype::toStringMethod, date);
-        String str = ((JSString) result).value();
+        String string = ((JSString) result).value();
 
         // Should contain 1970 (epoch year)
-        assertThat(str).contains("1970");
+        assertThat(string).contains("1970");
 
         // Should contain "Jan" (epoch month)
-        assertThat(str).contains("Jan");
+        assertThat(string).contains("Jan");
 
         // Should have GMT offset
-        assertThat(str).contains("GMT");
+        assertThat(string).contains("GMT");
     }
 
     @Test
@@ -166,30 +166,30 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSValue result = callBuiltin(DatePrototype::toStringMethod, date);
         assertThat(result).isInstanceOf(JSString.class);
 
-        String str = ((JSString) result).value();
+        String string = ((JSString) result).value();
 
         // V8 format: "EEE MMM dd yyyy HH:mm:ss 'GMT'Z (zzzz)"
         // Should contain:
         // - Day name (Mon, Tue, Wed, etc.)
-        assertThat(str).matches("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) .*");
+        assertThat(string).matches("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) .*");
 
         // - Month name (Jan, Feb, Mar, etc.)
-        assertThat(str).contains("Jan");
+        assertThat(string).contains("Jan");
 
         // - Two-digit day (01 not 1)
-        assertThat(str).contains(" 01 ");
+        assertThat(string).contains(" 01 ");
 
         // - Four-digit year
-        assertThat(str).contains("2025");
+        assertThat(string).contains("2025");
 
         // - "GMT" prefix
-        assertThat(str).contains("GMT");
+        assertThat(string).contains("GMT");
 
         // - Timezone offset (+xxxx or -xxxx)
-        assertThat(str).matches(".*GMT[+-]\\d{4}.*");
+        assertThat(string).matches(".*GMT[+-]\\d{4}.*");
 
         // - Full time zone name in parentheses
-        assertThat(str).matches(".*\\([^()]{5,}\\)$");
+        assertThat(string).matches(".*\\([^()]{5,}\\)$");
     }
 
     @Test
@@ -230,10 +230,10 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSValue result = context.eval("d.toString();");
 
         assertThat(result).isInstanceOf(JSString.class);
-        String str = ((JSString) result).value();
+        String string = ((JSString) result).value();
 
         // Should match V8 format pattern
-        assertThat(str).matches("^\\w{3} \\w{3} \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([^()]{5,}\\)$");
+        assertThat(string).matches("^\\w{3} \\w{3} \\d{2} \\d{4} \\d{2}:\\d{2}:\\d{2} GMT[+-]\\d{4} \\([^()]{5,}\\)$");
     }
 
     @Test
@@ -285,8 +285,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 1704067200000L);
 
         var getDay = nativeMethod(DatePrototype.Component.DAY);
-        assertThat(getDay.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isBetween(0.0, 6.0);
+        assertThat(getDay.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isBetween(0.0, 6.0);
         });
 
         // Edge case: called on non-Date
@@ -299,8 +299,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 1704067200000L);
 
         var getHours = nativeMethod(DatePrototype.Component.HOURS);
-        assertThat(getHours.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isBetween(0.0, 23.0);
+        assertThat(getHours.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isBetween(0.0, 23.0);
         });
 
         // Edge case: called on non-Date
@@ -334,8 +334,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 1704067200000L);
 
         var toISOString = nativeMethod(DatePrototype::toISOString);
-        assertThat(toISOString.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {
-            assertThat(jsStr.value()).startsWith("2024-01-01T00:00:00");
+        assertThat(toISOString.call(date)).isInstanceOfSatisfying(JSString.class, jsString -> {
+            assertThat(jsString.value()).startsWith("2024-01-01T00:00:00");
         });
 
         // Edge case: called on non-Date
@@ -348,8 +348,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSDate date = context.createJSDate(1704067200000L);
 
         var toJSON = nativeMethod(DatePrototype::toJSON);
-        assertThat(toJSON.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {
-            assertThat(jsStr.value()).startsWith("2024-01-01T00:00:00");
+        assertThat(toJSON.call(date)).isInstanceOfSatisfying(JSString.class, jsString -> {
+            assertThat(jsString.value()).startsWith("2024-01-01T00:00:00");
         });
 
         // Edge case: called on non-Date
@@ -391,8 +391,8 @@ public class DatePrototypeTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 1735689600000L);
 
         var toStringMethod = nativeMethod(DatePrototype::toStringMethod);
-        assertThat(toStringMethod.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {
-            assertThat(jsStr.value()).isNotEmpty();
+        assertThat(toStringMethod.call(date)).isInstanceOfSatisfying(JSString.class, jsString -> {
+            assertThat(jsString.value()).isNotEmpty();
         });
 
         // Edge case: called on non-Date

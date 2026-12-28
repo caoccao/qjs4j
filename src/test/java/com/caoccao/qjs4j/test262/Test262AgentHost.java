@@ -69,10 +69,10 @@ final class Test262AgentHost implements AutoCloseable {
 
     public JSObject createAgentObject(JSContext context, List<JSRuntime> realmRuntimes, Test262Agent agent) {
         JSObject agentObject = context.createJSObject();
-        agentObject.set("sleep", createAgentFunction(context, "sleep", 1, (ctx, thisArg, args) -> {
+        agentObject.set("sleep", createAgentFunction(context, "sleep", 1, (childContext, thisArg, args) -> {
             long milliseconds = 0;
             if (args.length > 0) {
-                milliseconds = (long) JSTypeConversions.toInteger(ctx, args[0]);
+                milliseconds = (long) JSTypeConversions.toInteger(childContext, args[0]);
             }
             if (milliseconds > 0) {
                 try {
@@ -84,38 +84,39 @@ final class Test262AgentHost implements AutoCloseable {
             return JSUndefined.INSTANCE;
         }));
         agentObject.set("monotonicNow", createAgentFunction(context, "monotonicNow", 0,
-                (ctx, thisArg, args) -> JSNumber.of(System.nanoTime() / 1_000_000.0)));
+                (childContext, thisArg, args) -> JSNumber.of(System.nanoTime() / 1_000_000.0)));
 
         if (agent == null) {
-            agentObject.set("start", createAgentFunction(context, "start", 1, (ctx, thisArg, args) -> {
-                String script = args.length > 0 ? JSTypeConversions.toString(ctx, args[0]).value() : "";
+            agentObject.set("start", createAgentFunction(context, "start", 1, (childContext, thisArg, args) -> {
+                String script = args.length > 0 ? JSTypeConversions.toString(childContext, args[0]).value() : "";
                 Test262Agent newAgent = new Test262Agent(test262Executor, script, realmRuntimes, this);
                 agents.add(newAgent);
                 newAgent.start();
                 return JSUndefined.INSTANCE;
             }));
-            agentObject.set("broadcast", createAgentFunction(context, "broadcast", 1, (ctx, thisArg, args) -> {
+            agentObject.set("broadcast", createAgentFunction(context, "broadcast", 1, (childContext, thisArg, args) -> {
                 JSValue sharedValue = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
                 for (Test262Agent item : agents) {
                     item.sendBroadcast(sharedValue);
                 }
                 return JSUndefined.INSTANCE;
             }));
-            agentObject.set("getReport", createAgentFunction(context, "getReport", 0, (ctx, thisArg, args) -> {
+            agentObject.set("getReport", createAgentFunction(context, "getReport", 0, (childContext, thisArg, args) -> {
                 String report = reports.poll();
                 return report == null ? JSNull.INSTANCE : new JSString(report);
             }));
         } else {
             agentObject.set("receiveBroadcast",
-                    createAgentFunction(context, "receiveBroadcast", 1, (ctx, thisArg, args) -> {
+                    createAgentFunction(context, "receiveBroadcast", 1, (childContext, thisArg, args) -> {
                         if (args.length < 1 || !(args[0] instanceof JSFunction callback)) {
-                            return ctx.throwTypeError("$262.agent.receiveBroadcast callback must be a function");
+                            return childContext
+                                    .throwTypeError("$262.agent.receiveBroadcast callback must be a function");
                         }
                         JSValue broadcastValue = agent.awaitBroadcast();
                         if (broadcastValue == null) {
                             return JSUndefined.INSTANCE;
                         }
-                        JSValue result = callback.call(ctx, JSUndefined.INSTANCE, broadcastValue);
+                        JSValue result = callback.call(childContext, JSUndefined.INSTANCE, broadcastValue);
                         if (agent.getRuntime() != null) {
                             synchronized (agent.getRuntime()) {
                                 agent.getRuntime().runJobs();
@@ -123,39 +124,41 @@ final class Test262AgentHost implements AutoCloseable {
                         }
                         return result;
                     }));
-            agentObject.set("report", createAgentFunction(context, "report", 1, (ctx, thisArg, args) -> {
-                String report = args.length > 0 ? JSTypeConversions.toString(ctx, args[0]).value() : "undefined";
+            agentObject.set("report", createAgentFunction(context, "report", 1, (childContext, thisArg, args) -> {
+                String report = args.length > 0
+                        ? JSTypeConversions.toString(childContext, args[0]).value()
+                        : "undefined";
                 reports.offer(report);
                 return JSUndefined.INSTANCE;
             }));
-            agentObject.set("leaving", createAgentFunction(context, "leaving", 0, (ctx, thisArg, args) -> {
+            agentObject.set("leaving", createAgentFunction(context, "leaving", 0, (childContext, thisArg, args) -> {
                 agent.markLeaving();
                 return JSUndefined.INSTANCE;
             }));
             agentObject.set("getReport",
-                    createAgentFunction(context, "getReport", 0, (ctx, thisArg, args) -> JSNull.INSTANCE));
-            agentObject.set("start", createAgentFunction(context, "start", 1, (ctx, thisArg, args) -> ctx
-                    .throwTypeError("$262.agent.start is only available on the main agent")));
-            agentObject.set("broadcast", createAgentFunction(context, "broadcast", 1, (ctx, thisArg, args) -> ctx
-                    .throwTypeError("$262.agent.broadcast is only available on the main agent")));
+                    createAgentFunction(context, "getReport", 0, (childContext, thisArg, args) -> JSNull.INSTANCE));
+            agentObject.set("start", createAgentFunction(context, "start", 1, (childContext, thisArg,
+                    args) -> childContext.throwTypeError("$262.agent.start is only available on the main agent")));
+            agentObject.set("broadcast", createAgentFunction(context, "broadcast", 1, (childContext, thisArg,
+                    args) -> childContext.throwTypeError("$262.agent.broadcast is only available on the main agent")));
         }
         return agentObject;
     }
 
     public JSNativeFunction createSetTimeoutFunction(JSContext context) {
-        return createAgentFunction(context, "setTimeout", 2, (ctx, thisArg, args) -> {
+        return createAgentFunction(context, "setTimeout", 2, (childContext, thisArg, args) -> {
             if (args.length < 1 || !(args[0] instanceof JSFunction callback)) {
-                return ctx.throwTypeError("setTimeout callback must be a function");
+                return childContext.throwTypeError("setTimeout callback must be a function");
             }
             long delayMillis = 0;
             if (args.length > 1) {
-                delayMillis = Math.max(0L, (long) JSTypeConversions.toInteger(ctx, args[1]));
-                if (ctx.hasPendingException()) {
+                delayMillis = Math.max(0L, (long) JSTypeConversions.toInteger(childContext, args[1]));
+                if (childContext.hasPendingException()) {
                     return JSUndefined.INSTANCE;
                 }
             }
             final long scheduledDelayMillis = delayMillis;
-            JSRuntime runtime = ctx.getRuntime();
+            JSRuntime runtime = childContext.getRuntime();
             long timerId = timerIds.getAndIncrement();
             Thread timerThread = new Thread(() -> {
                 try {
@@ -170,10 +173,10 @@ final class Test262AgentHost implements AutoCloseable {
                 // Do NOT call runJobs()/processMicrotasks() here
                 // because eval() may still be running on the main thread.
                 // The main event loop will process the microtask.
-                ctx.enqueueMicrotask(() -> {
-                    callback.call(ctx, JSUndefined.INSTANCE);
-                    if (ctx.hasPendingException()) {
-                        ctx.clearAllPendingExceptions();
+                childContext.enqueueMicrotask(() -> {
+                    callback.call(childContext, JSUndefined.INSTANCE);
+                    if (childContext.hasPendingException()) {
+                        childContext.clearAllPendingExceptions();
                     }
                 });
             }, "qjs4j-test262-setTimeout");
@@ -202,8 +205,8 @@ final class Test262AgentHost implements AutoCloseable {
             return;
         }
         agentObject.set(JSPropertyKey.fromString("getReportAsync"),
-                createAgentFunction(context, "getReportAsync", 0, (ctx, thisArg, args) -> {
-                    JSPromise promise = ctx.createJSPromise();
+                createAgentFunction(context, "getReportAsync", 0, (childContext, thisArg, args) -> {
+                    JSPromise promise = childContext.createJSPromise();
                     String immediateReport = reports.poll();
                     if (immediateReport != null) {
                         promise.fulfill(new JSString(immediateReport));
@@ -224,7 +227,7 @@ final class Test262AgentHost implements AutoCloseable {
                     }
                 }));
         agentObject.set(JSPropertyKey.fromString("tryYield"),
-                createAgentFunction(context, "tryYield", 0, (ctx, thisArg, args) -> {
+                createAgentFunction(context, "tryYield", 0, (childContext, thisArg, args) -> {
                     try {
                         Thread.sleep(10L);
                     } catch (InterruptedException interruptedException) {
@@ -233,11 +236,11 @@ final class Test262AgentHost implements AutoCloseable {
                     return JSUndefined.INSTANCE;
                 }));
         agentObject.set(JSPropertyKey.fromString("trySleep"),
-                createAgentFunction(context, "trySleep", 1, (ctx, thisArg, args) -> {
+                createAgentFunction(context, "trySleep", 1, (childContext, thisArg, args) -> {
                     long sleepMilliseconds = 0L;
                     if (args.length > 0) {
-                        sleepMilliseconds = Math.max(0L, (long) JSTypeConversions.toInteger(ctx, args[0]));
-                        if (ctx.hasPendingException()) {
+                        sleepMilliseconds = Math.max(0L, (long) JSTypeConversions.toInteger(childContext, args[0]));
+                        if (childContext.hasPendingException()) {
                             return JSUndefined.INSTANCE;
                         }
                     }

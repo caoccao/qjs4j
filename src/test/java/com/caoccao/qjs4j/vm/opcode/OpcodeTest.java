@@ -26,15 +26,15 @@ public abstract class OpcodeTest extends BaseTest {
         return execute(emitter, localCount, JSValue.NO_ARGS, JSUndefined.INSTANCE);
     }
 
-    protected JSValue execute(BytecodeEmitter emitter, int localCount, JSValue[] closureVars, JSValue thisArg,
+    protected JSValue execute(BytecodeEmitter emitter, int localCount, JSValue[] closureVariables, JSValue thisArg,
             JSValue... args) {
-        return executeWithStrict(strict(), emitter, localCount, closureVars, thisArg, args);
+        return executeWithStrict(strict(), emitter, localCount, closureVariables, thisArg, args);
     }
 
-    protected JSValue executeWithStrict(boolean strict, BytecodeEmitter emitter, int localCount, JSValue[] closureVars,
-            JSValue thisArg, JSValue... args) {
+    protected JSValue executeWithStrict(boolean strict, BytecodeEmitter emitter, int localCount,
+            JSValue[] closureVariables, JSValue thisArg, JSValue... args) {
         JSBytecodeFunction function = new JSBytecodeFunction(context, emitter.build(localCount), "test", args.length,
-                closureVars, null, true, false, false, false, strict, "function test() { [bytecode] }");
+                closureVariables, null, true, false, false, false, strict, "function test() { [bytecode] }");
         return context.getVirtualMachine().execute(function, thisArg, args);
     }
 

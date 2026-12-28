@@ -202,17 +202,17 @@ public final class BytecodeEmitter {
     /**
      * Emit an atom (interned string) reference. Returns the atom index.
      */
-    public int emitAtom(String str) {
-        // Cached the same way emitConstant is. A linear atomPool.indexOf(str) per emitted atom
+    public int emitAtom(String string) {
+        // Cached the same way emitConstant is. A linear atomPool.indexOf(string) per emitted atom
         // cost O(A^2) for A distinct atoms in a function.
-        Integer cached = atomIndexCache.get(str);
+        Integer cached = atomIndexCache.get(string);
         int index;
         if (cached != null) {
             index = cached;
         } else {
             index = atomPool.size();
-            atomPool.add(str);
-            atomIndexCache.put(str, index);
+            atomPool.add(string);
+            atomIndexCache.put(string, index);
         }
         emitU32(index);
         return index;
@@ -337,23 +337,23 @@ public final class BytecodeEmitter {
     }
 
     /** Emit an instruction whose only operand is an integer of the width specified by the opcode table. */
-    public void emitIntOperand(Opcode op, int value) {
-        switch (op.getSize()) {
-            case 2 -> emitOpcodeU8(op, value);
-            case 3 -> emitOpcodeU16(op, value);
-            case 5 -> emitOpcodeU32(op, value);
-            default -> throw new IllegalArgumentException("Expected a single integer operand for " + op);
+    public void emitIntOperand(Opcode opcode, int value) {
+        switch (opcode.getSize()) {
+            case 2 -> emitOpcodeU8(opcode, value);
+            case 3 -> emitOpcodeU16(opcode, value);
+            case 5 -> emitOpcodeU32(opcode, value);
+            default -> throw new IllegalArgumentException("Expected a single integer operand for " + opcode);
         }
     }
 
     /**
      * Reserve space for a jump offset and return the position to patch later.
      */
-    public int emitJump(Opcode jumpOp) {
-        emitOpcode(jumpOp);
-        int jumpPos = currentOffset();
+    public int emitJump(Opcode jumpOpcode) {
+        emitOpcode(jumpOpcode);
+        int jumpPosition = currentOffset();
         emitU32(0xFFFFFFFF); // Placeholder
-        return jumpPos;
+        return jumpPosition;
     }
 
     /** Stack on entry is empty or already contains the evaluated call argument in a local. */
@@ -370,45 +370,45 @@ public final class BytecodeEmitter {
     /**
      * Emit a single opcode.
      */
-    public void emitOpcode(Opcode op) {
+    public void emitOpcode(Opcode opcode) {
         if (lookupSite != null) {
             emitCallSite(lookupSite);
         }
-        int opcode = op.getCode();
-        if (opcode <= 0xFF) {
-            write(opcode);
+        int code = opcode.getCode();
+        if (code <= 0xFF) {
+            write(code);
         } else {
             // Extended opcode encoding:
             // - prefix 0x00 (INVALID opcode slot)
             // - second byte stores opcode - 256
             // The VM decoder maps this pair back to the original Opcode enum entry.
             write(0);
-            write(opcode - 0x100);
+            write(code - 0x100);
         }
     }
 
     /**
      * Emit an opcode with an atom operand.
      */
-    public void emitOpcodeAtom(Opcode op, String atom) {
-        emitOpcode(op);
+    public void emitOpcodeAtom(Opcode opcode, String atom) {
+        emitOpcode(opcode);
         emitAtom(atom);
     }
 
     /**
      * Emit an opcode with a constant operand.
      */
-    public void emitOpcodeConstant(Opcode op, JSValue constant) {
-        emitOpcode(op);
+    public void emitOpcodeConstant(Opcode opcode, JSValue constant) {
+        emitOpcode(opcode);
         emitConstant(constant);
     }
 
     /**
      * Emit an opcode with a u16 operand.
      */
-    public void emitOpcodeU16(Opcode op, int value) {
-        emitOpcode(op);
-        if (op.getSize() == 5) {
+    public void emitOpcodeU16(Opcode opcode, int value) {
+        emitOpcode(opcode);
+        if (opcode.getSize() == 5) {
             emitU32(value);
         } else {
             emitU16(value);
@@ -418,16 +418,16 @@ public final class BytecodeEmitter {
     /**
      * Emit an opcode with a u32 operand.
      */
-    public void emitOpcodeU32(Opcode op, int value) {
-        emitOpcode(op);
+    public void emitOpcodeU32(Opcode opcode, int value) {
+        emitOpcode(opcode);
         emitU32(value);
     }
 
     /**
      * Emit an opcode with a u8 operand.
      */
-    public void emitOpcodeU8(Opcode op, int value) {
-        emitOpcode(op);
+    public void emitOpcodeU8(Opcode opcode, int value) {
+        emitOpcode(opcode);
         emitU8(value);
     }
 
@@ -519,10 +519,10 @@ public final class BytecodeEmitter {
     }
 
     /**
-     * Append one byte, growing the buffer when needed.
+     * Grow the buffer when it has no room for more bytes.
      *
-     * @param value
-     *            the value whose low 8 bits are appended
+     * @param count
+     *            the number of bytes that will be appended
      */
     private void ensureCodeCapacity(int count) {
         if (count > code.length - codeSize) {

@@ -21,13 +21,13 @@ package com.caoccao.qjs4j.compilation.ast;
  */
 public final class ArrowFunctionExpression extends Expression implements FunctionNode {
     private final ASTNode body;
-    private final FunctionParams functionParams;
+    private final FunctionParameters functionParameters;
     private final boolean isAsync;
 
-    public ArrowFunctionExpression(FunctionParams functionParams, ASTNode body, boolean isAsync,
+    public ArrowFunctionExpression(FunctionParameters functionParameters, ASTNode body, boolean isAsync,
             SourceLocation location) {
         super(location);
-        this.functionParams = functionParams;
+        this.functionParameters = functionParameters;
         this.body = body;
         this.isAsync = isAsync;
     }
@@ -38,7 +38,7 @@ public final class ArrowFunctionExpression extends Expression implements Functio
         // calls.
         return switch (kind) {
             case ARROW_SUPER_CALL, SUPER_CALL ->
-                functionParams.contains(SyntaxQuery.SUPER_CALL::in) || SyntaxQuery.SUPER_CALL.in(body);
+                functionParameters.contains(SyntaxQuery.SUPER_CALL::in) || SyntaxQuery.SUPER_CALL.in(body);
             case CLOSURE -> true;
             default -> false;
         };
@@ -49,8 +49,8 @@ public final class ArrowFunctionExpression extends Expression implements Functio
     }
 
     @Override
-    public FunctionParams getFunctionParams() {
-        return functionParams;
+    public FunctionParameters getFunctionParameters() {
+        return functionParameters;
     }
 
     @Override

@@ -43,7 +43,7 @@ final class CompilerScope {
     /** Whether this function scope holds only the parameters, its body's vars being in a scope of their own. */
     private boolean parameterScope;
     private final int scopeDepth;
-    private final Set<String> simpleCatchParams = new HashSet<>();
+    private final Set<String> simpleCatchParameters = new HashSet<>();
     /**
      * Where the scope's own unwind boundary is among the function's; see {@link UnwindOrder}. It is the scope's entry,
      * or later for a loop scope whose resources are per iteration, inside the loop.
@@ -153,7 +153,7 @@ final class CompilerScope {
     }
 
     boolean hasLexicalLocal(String name) {
-        return locals.containsKey(name) && !simpleCatchParams.contains(name);
+        return locals.containsKey(name) && !simpleCatchParameters.contains(name);
     }
 
     boolean isConstLocal(String name) {
@@ -177,8 +177,8 @@ final class CompilerScope {
         return parameterScope;
     }
 
-    boolean isSimpleCatchParam(String name) {
-        return simpleCatchParams.contains(name);
+    boolean isSimpleCatchParameter(String name) {
+        return simpleCatchParameters.contains(name);
     }
 
     boolean isUsingStackAsync() {
@@ -215,8 +215,8 @@ final class CompilerScope {
         parameterScope = true;
     }
 
-    void markSimpleCatchParam(String name) {
-        simpleCatchParams.add(name);
+    void markSimpleCatchParameter(String name) {
+        simpleCatchParameters.add(name);
     }
 
     void markUsingStackAsync() {

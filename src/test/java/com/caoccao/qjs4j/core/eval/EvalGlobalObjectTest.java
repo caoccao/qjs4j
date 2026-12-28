@@ -30,7 +30,7 @@ public class EvalGlobalObjectTest extends BaseJavetTest {
     @Test
     public void testAScriptRunDuringAnEvalDeclaresGlobalVariables() {
         JSNativeFunction run = new JSNativeFunction(context, "run", 1,
-                (ctx, thisArg, args) -> ctx.eval(args[0].toString()));
+                (context, thisArg, args) -> context.eval(args[0].toString()));
         run.initializePrototypeChain(context);
         context.getGlobalObject().set(JSPropertyKey.fromString("run"), run);
         assertThat(context.eval("""
@@ -190,7 +190,7 @@ public class EvalGlobalObjectTest extends BaseJavetTest {
     @Test
     public void testHostEvaluatesInTheRunningFunction() {
         JSNativeFunction host = new JSNativeFunction(context, "host", 1,
-                (ctx, thisArg, args) -> ctx.evalDirect(args[0].toString(), "host.js", false));
+                (context, thisArg, args) -> context.evalDirect(args[0].toString(), "host.js", false));
         host.initializePrototypeChain(context);
         context.getGlobalObject().set(JSPropertyKey.fromString("host"), host);
         assertThat(context.eval("""

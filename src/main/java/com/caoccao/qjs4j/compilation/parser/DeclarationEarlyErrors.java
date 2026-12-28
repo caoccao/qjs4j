@@ -32,7 +32,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
 
     void collectPatternBoundNames(Pattern pattern, Set<String> names) {
         List<String> boundNames = pattern.getBoundNames();
-        if (parserContext.inClassStaticInit) {
+        if (parserContext.inClassStaticInitializer) {
             for (String name : boundNames) {
                 if (JSKeyword.AWAIT.equals(name)) {
                     throw new JSSyntaxErrorException("Unexpected reserved word");
@@ -44,7 +44,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
 
     void collectPatternBoundNamesAndCheckDuplicates(Pattern pattern, Set<String> names) {
         for (String name : pattern.getBoundNames()) {
-            if (parserContext.inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
+            if (parserContext.inClassStaticInitializer && JSKeyword.AWAIT.equals(name)) {
                 throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             if (!names.add(name)) {
@@ -112,7 +112,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
     void validateBlockEarlyErrors(List<Statement> statements, int varStart) {
         // Without a direct lexical declaration there can be no lexical/var conflict.
         // Static initializers still need to inspect var patterns for a forbidden "await".
-        if (!parserContext.inClassStaticInit && !hasLexicalDeclaration(statements, true)) {
+        if (!parserContext.inClassStaticInitializer && !hasLexicalDeclaration(statements, true)) {
             return;
         }
         BlockBindings bindings = new BlockBindings();
@@ -134,7 +134,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
      */
     void validateBoundNames(VariableKind kind, Pattern pattern, Set<String> lexicalNames) {
         for (String name : pattern.getBoundNames()) {
-            if (parserContext.inClassStaticInit && JSKeyword.AWAIT.equals(name)) {
+            if (parserContext.inClassStaticInitializer && JSKeyword.AWAIT.equals(name)) {
                 throw new JSSyntaxErrorException("Unexpected reserved word");
             }
             if (parserContext.strictMode && (JSKeyword.EVAL.equals(name) || JSKeyword.ARGUMENTS.equals(name))) {
@@ -162,7 +162,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
      */
     Set<String> validateFunctionBodyEarlyErrors(List<Statement> statements) {
         Set<String> lexicalNames = collectFunctionBodyLexicalNames(statements);
-        if (lexicalNames.isEmpty() && !parserContext.inClassStaticInit) {
+        if (lexicalNames.isEmpty() && !parserContext.inClassStaticInitializer) {
             return lexicalNames;
         }
         Set<String> varNames = new HashSet<>();
@@ -232,7 +232,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
         if (declaration == null || declaration.getKind() == VariableKind.VAR) {
             return;
         }
-        if (!parserContext.inClassStaticInit && parserContext.hoisting.varCount() == varStart) {
+        if (!parserContext.inClassStaticInitializer && parserContext.hoisting.varCount() == varStart) {
             return;
         }
         Set<String> boundNames = new HashSet<>();
@@ -255,7 +255,7 @@ record DeclarationEarlyErrors(ParserContext parserContext) {
      */
     void validateProgramEarlyErrors(List<Statement> statements, int[] statementVarEnds) {
         // Script-level functions are var-scoped. Without lexicals there can be no redeclaration conflict.
-        if (!parserContext.inClassStaticInit && !hasLexicalDeclaration(statements, false)) {
+        if (!parserContext.inClassStaticInitializer && !hasLexicalDeclaration(statements, false)) {
             return;
         }
         Set<String> lexicalNames = new HashSet<>();

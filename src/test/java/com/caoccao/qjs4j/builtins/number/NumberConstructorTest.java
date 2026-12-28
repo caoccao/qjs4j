@@ -39,7 +39,7 @@ public class NumberConstructorTest extends BaseTest {
         assertThat(result1.isNumberObject()).isTrue();
 
         assertThat(result1).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj1 -> assertThat(numObj1.getValue().value()).isEqualTo(42.0));
+                numberObject1 -> assertThat(numberObject1.getValue().value()).isEqualTo(42.0));
 
         // Test new Number(3.14) creates JSNumberObject
         JSValue result2 = context.eval("new Number(3.14);");
@@ -47,70 +47,70 @@ public class NumberConstructorTest extends BaseTest {
         assertThat(result2.isNumberObject()).isTrue();
 
         assertThat(result2).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj2 -> assertThat(numObj2.getValue().value()).isCloseTo(3.14, offset(0.001)));
+                numberObject2 -> assertThat(numberObject2.getValue().value()).isCloseTo(3.14, offset(0.001)));
     }
 
     @Test
     public void testNumberConstructorWithDifferentValues() {
         // Test with integer
         assertThat(context.eval("new Number(100);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(100.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(100.0));
 
         // Test with negative number
         assertThat(context.eval("new Number(-42);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(-42.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(-42.0));
 
         // Test with zero
         assertThat(context.eval("new Number(0);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(0.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(0.0));
 
         // Test with string to number conversion
         assertThat(context.eval("new Number('123');")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(123.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(123.0));
 
         // Test with boolean to number conversion
         assertThat(context.eval("new Number(true);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(1.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(1.0));
 
         assertThat(context.eval("new Number(false);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(0.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(0.0));
 
         // Test with undefined (should be NaN)
         assertThat(context.eval("new Number(undefined);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(Double.isNaN(numObj.getValue().value())).isTrue());
+                numberObject -> assertThat(Double.isNaN(numberObject.getValue().value())).isTrue());
 
         // Test with null (should be 0)
         assertThat(context.eval("new Number(null);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(0.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(0.0));
     }
 
     @Test
     public void testNumberConstructorWithNoArguments() {
         // Test new Number() without arguments (should be 0)
         assertThat(context.eval("new Number();")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(0.0));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(0.0));
     }
 
     @Test
     public void testNumberObjectSpecialValues() {
         // Test NaN
         assertThat(context.eval("new Number(NaN);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(Double.isNaN(numObj.getValue().value())).isTrue());
+                numberObject -> assertThat(Double.isNaN(numberObject.getValue().value())).isTrue());
 
         // Test Infinity
         assertThat(context.eval("new Number(Infinity);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(Double.POSITIVE_INFINITY));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(Double.POSITIVE_INFINITY));
 
         // Test -Infinity
         assertThat(context.eval("new Number(-Infinity);")).isInstanceOfSatisfying(JSNumberObject.class,
-                numObj -> assertThat(numObj.getValue().value()).isEqualTo(Double.NEGATIVE_INFINITY));
+                numberObject -> assertThat(numberObject.getValue().value()).isEqualTo(Double.NEGATIVE_INFINITY));
     }
 
     @Test
     public void testNumberObjectToExponential() {
         assertThat(context.eval("(new Number(12345)).toExponential(2);").asString().map(JSString::value).orElseThrow())
-                .satisfies(resultStr -> assertThat(resultStr.startsWith("1.23e+4") || resultStr.startsWith("1.23E+4"))
-                        .isTrue());
+                .satisfies(resultString -> assertThat(
+                        resultString.startsWith("1.23e+4") || resultString.startsWith("1.23E+4")).isTrue());
     }
 
     @Test
@@ -158,6 +158,6 @@ public class NumberConstructorTest extends BaseTest {
         assertThat(result2).isInstanceOf(JSNumber.class);
         assertThat(result2).isNotInstanceOf(JSNumberObject.class);
         assertThat(result2).isInstanceOfSatisfying(JSNumber.class,
-                num -> assertThat(num.value()).isCloseTo(3.14, offset(0.001)));
+                number -> assertThat(number.value()).isCloseTo(3.14, offset(0.001)));
     }
 }

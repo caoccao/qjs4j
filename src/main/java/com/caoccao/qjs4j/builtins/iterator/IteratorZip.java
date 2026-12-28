@@ -58,7 +58,7 @@ final class IteratorZip {
         for (int i = 0; i < keys.length; i++) {
             descriptors[i] = JSPropertyDescriptor.defaultData(values[i]);
         }
-        row.initProperties(keys.clone(), descriptors, values);
+        row.initializeProperties(keys.clone(), descriptors, values);
         return row;
     }
 
@@ -243,12 +243,12 @@ final class IteratorZip {
      */
     private static JSObject getOptionsObject(JSContext context, JSValue options) {
         if (options instanceof JSUndefined) {
-            JSObject nullProto = context.createJSObject();
-            nullProto.setPrototype(null);
-            return nullProto;
+            JSObject nullPrototype = context.createJSObject();
+            nullPrototype.setPrototype(null);
+            return nullPrototype;
         }
-        if (options instanceof JSObject obj) {
-            return obj;
+        if (options instanceof JSObject object) {
+            return object;
         }
         return context.rejectTypeError("options called on non-object");
     }

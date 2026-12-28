@@ -213,7 +213,7 @@ public enum JSConstructorType {
     /** A collection without a source. Taking the elements of one can run script. */
     private record Empty(Function<JSContext, JSValue> constructor) implements JSNativeCallback.Pure {
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
             return constructor.apply(context);
         }
 

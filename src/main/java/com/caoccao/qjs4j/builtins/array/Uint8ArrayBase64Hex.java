@@ -52,11 +52,11 @@ public final class Uint8ArrayBase64Hex {
     private Uint8ArrayBase64Hex() {
     }
 
-    private static int base64CharValue(char ch, int[] decodeTable) {
-        if (ch >= 128) {
+    private static int base64CharValue(char character, int[] decodeTable) {
+        if (character >= 128) {
             return -1;
         }
-        return decodeTable[ch];
+        return decodeTable[character];
     }
 
     private static JSValue decodeBase64(JSContext context, String input, JSValue options, JSUint8Array target) {
@@ -103,11 +103,11 @@ public final class Uint8ArrayBase64Hex {
      * Uint8Array.fromBase64(string [, options])
      */
     public static JSValue fromBase64(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 1 || !(args[0] instanceof JSString inputStr)) {
+        if (args.length < 1 || !(args[0] instanceof JSString inputString)) {
             return context.throwTypeError("input argument must be a string");
         }
 
-        return decodeBase64(context, inputStr.value(), JSValue.argumentOrUndefined(args, 1), null);
+        return decodeBase64(context, inputString.value(), JSValue.argumentOrUndefined(args, 1), null);
     }
 
     /**
@@ -141,14 +141,14 @@ public final class Uint8ArrayBase64Hex {
         int length = input.length();
 
         while (index < length) {
-            char ch = input.charAt(index);
+            char character = input.charAt(index);
             index++;
 
-            if (isAsciiWhitespace(ch)) {
+            if (isAsciiWhitespace(character)) {
                 continue;
             }
 
-            if (ch == '=') {
+            if (character == '=') {
                 // Padding encountered
                 if (chunkLength < 2) {
                     return DecodeResult.invalidBase64(read, output, outputIndex);
@@ -206,7 +206,7 @@ public final class Uint8ArrayBase64Hex {
             }
 
             // Regular base64 character
-            int charValue = base64CharValue(ch, decodeTable);
+            int charValue = base64CharValue(character, decodeTable);
             if (charValue == -1) {
                 return DecodeResult.invalidBase64(read, output, outputIndex);
             }
@@ -281,11 +281,11 @@ public final class Uint8ArrayBase64Hex {
      * Uint8Array.fromHex(string)
      */
     public static JSValue fromHex(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length < 1 || !(args[0] instanceof JSString inputStr)) {
+        if (args.length < 1 || !(args[0] instanceof JSString inputString)) {
             return context.throwTypeError("input argument must be a string");
         }
 
-        return finishDecode(context, fromHexCore(inputStr.value(), Integer.MAX_VALUE), null);
+        return finishDecode(context, fromHexCore(inputString.value(), Integer.MAX_VALUE), null);
     }
 
     /**
@@ -326,11 +326,11 @@ public final class Uint8ArrayBase64Hex {
         if (JSTypeChecking.isUndefinedOrMissing(options)) {
             return false;
         }
-        if (!(options instanceof JSObject optionsObj)) {
+        if (!(options instanceof JSObject optionsObject)) {
             context.throwTypeError("invalid_argument");
             return false;
         }
-        JSValue omitPaddingValue = optionsObj.get(JSPropertyKey.fromString("omitPadding"));
+        JSValue omitPaddingValue = optionsObject.get(JSPropertyKey.fromString("omitPadding"));
         if (context.hasPendingException()) {
             return false;
         }
@@ -342,28 +342,28 @@ public final class Uint8ArrayBase64Hex {
         if (JSTypeChecking.isUndefinedOrMissing(options)) {
             return fallback;
         }
-        if (!(options instanceof JSObject optionsObj)) {
+        if (!(options instanceof JSObject optionsObject)) {
             return context.rejectTypeError("invalid_argument");
         }
-        JSValue raw = optionsObj.get(JSPropertyKey.fromString(key));
+        JSValue raw = optionsObject.get(JSPropertyKey.fromString(key));
         if (context.hasPendingException()) {
             return null;
         }
         if (raw instanceof JSUndefined) {
             return fallback;
         }
-        if (!(raw instanceof JSString str)) {
+        if (!(raw instanceof JSString string)) {
             return context.rejectTypeError("invalid option " + JSCall.describeValue(raw));
         }
-        String value = str.value();
+        String value = string.value();
         if (!allowed.contains(value)) {
             return context.rejectTypeError("invalid option " + value);
         }
         return value;
     }
 
-    private static boolean isAsciiWhitespace(char ch) {
-        return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\f' || ch == '\r';
+    private static boolean isAsciiWhitespace(char character) {
+        return character == ' ' || character == '\t' || character == '\n' || character == '\f' || character == '\r';
     }
 
     /** The error of a method that writes: V8 tells other typed arrays from values that are none. */
@@ -387,11 +387,11 @@ public final class Uint8ArrayBase64Hex {
             return BuiltinErrors.invalidView(context, "Uint8Array.prototype.setFromBase64");
         }
 
-        if (args.length < 1 || !(args[0] instanceof JSString inputStr)) {
+        if (args.length < 1 || !(args[0] instanceof JSString inputString)) {
             return context.throwTypeError("input argument must be a string");
         }
 
-        return decodeBase64(context, inputStr.value(), JSValue.argumentOrUndefined(args, 1), uint8Array);
+        return decodeBase64(context, inputString.value(), JSValue.argumentOrUndefined(args, 1), uint8Array);
     }
 
     /**
@@ -405,12 +405,13 @@ public final class Uint8ArrayBase64Hex {
             return BuiltinErrors.invalidView(context, "Uint8Array.prototype.setFromHex");
         }
 
-        if (args.length < 1 || !(args[0] instanceof JSString inputStr)) {
+        if (args.length < 1 || !(args[0] instanceof JSString inputString)) {
             return context.throwTypeError("input argument must be a string");
         }
 
         return finishDecode(context,
-                fromHexCore(inputStr.value(), (int) Math.min(uint8Array.getLength(), Integer.MAX_VALUE)), uint8Array);
+                fromHexCore(inputString.value(), (int) Math.min(uint8Array.getLength(), Integer.MAX_VALUE)),
+                uint8Array);
     }
 
     /**
@@ -458,40 +459,40 @@ public final class Uint8ArrayBase64Hex {
             return context.throwRangeError("Invalid string length");
         }
         int length = (int) sourceLength;
-        StringBuilder sb = new StringBuilder();
+        StringBuilder builder = new StringBuilder();
 
         int i = 0;
         while (i + 2 < length) {
             int byte1 = (int) uint8Array.getElement(i) & 0xFF;
             int byte2 = (int) uint8Array.getElement(i + 1) & 0xFF;
             int byte3 = (int) uint8Array.getElement(i + 2) & 0xFF;
-            sb.append(chars.charAt(byte1 >> 2));
-            sb.append(chars.charAt(((byte1 & 0x3) << 4) | (byte2 >> 4)));
-            sb.append(chars.charAt(((byte2 & 0xF) << 2) | (byte3 >> 6)));
-            sb.append(chars.charAt(byte3 & 0x3F));
+            builder.append(chars.charAt(byte1 >> 2));
+            builder.append(chars.charAt(((byte1 & 0x3) << 4) | (byte2 >> 4)));
+            builder.append(chars.charAt(((byte2 & 0xF) << 2) | (byte3 >> 6)));
+            builder.append(chars.charAt(byte3 & 0x3F));
             i += 3;
         }
 
         int remaining = length - i;
         if (remaining == 1) {
             int byte1 = (int) uint8Array.getElement(i) & 0xFF;
-            sb.append(chars.charAt(byte1 >> 2));
-            sb.append(chars.charAt((byte1 & 0x3) << 4));
+            builder.append(chars.charAt(byte1 >> 2));
+            builder.append(chars.charAt((byte1 & 0x3) << 4));
             if (!omitPadding) {
-                sb.append("==");
+                builder.append("==");
             }
         } else if (remaining == 2) {
             int byte1 = (int) uint8Array.getElement(i) & 0xFF;
             int byte2 = (int) uint8Array.getElement(i + 1) & 0xFF;
-            sb.append(chars.charAt(byte1 >> 2));
-            sb.append(chars.charAt(((byte1 & 0x3) << 4) | (byte2 >> 4)));
-            sb.append(chars.charAt((byte2 & 0xF) << 2));
+            builder.append(chars.charAt(byte1 >> 2));
+            builder.append(chars.charAt(((byte1 & 0x3) << 4) | (byte2 >> 4)));
+            builder.append(chars.charAt((byte2 & 0xF) << 2));
             if (!omitPadding) {
-                sb.append('=');
+                builder.append('=');
             }
         }
 
-        return new JSString(sb.toString());
+        return new JSString(builder.toString());
     }
 
     /**
@@ -510,13 +511,13 @@ public final class Uint8ArrayBase64Hex {
             return context.throwRangeError("Invalid string length");
         }
         int length = (int) sourceLength;
-        StringBuilder sb = new StringBuilder(length * 2);
+        StringBuilder builder = new StringBuilder(length * 2);
         for (int i = 0; i < length; i++) {
             int byteValue = (int) uint8Array.getElement(i) & 0xFF;
-            sb.append(Character.forDigit((byteValue >> 4) & 0xF, 16));
-            sb.append(Character.forDigit(byteValue & 0xF, 16));
+            builder.append(Character.forDigit((byteValue >> 4) & 0xF, 16));
+            builder.append(Character.forDigit(byteValue & 0xF, 16));
         }
-        return new JSString(sb.toString());
+        return new JSString(builder.toString());
     }
 
     /**

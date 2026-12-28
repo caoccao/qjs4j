@@ -31,73 +31,73 @@ final class StatementCompiler {
     private StatementCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, Statement stmt) {
-        if (stmt == null) {
+    static void compile(CompilerContext compilerContext, Statement statement) {
+        if (statement == null) {
             // An absent statement, such as the hoisted-away body of an Annex B `else function f() {}`.
             return;
         }
         // The fallback position of everything the statement emits, for stack traces.
-        compilerContext.emitter.emitSourcePosition(stmt.getLocation());
-        compilerContext.callSiteNames.setStatementPosition(stmt.getLocation());
-        if (stmt instanceof ExpressionStatement exprStmt) {
-            compileExpressionStatement(compilerContext, exprStmt.getExpression());
-        } else if (stmt instanceof BlockStatement block) {
+        compilerContext.emitter.emitSourcePosition(statement.getLocation());
+        compilerContext.callSiteNames.setStatementPosition(statement.getLocation());
+        if (statement instanceof ExpressionStatement expressionStatement) {
+            compileExpressionStatement(compilerContext, expressionStatement.getExpression());
+        } else if (statement instanceof BlockStatement block) {
             BlockStatementCompiler.compile(compilerContext, block);
-        } else if (stmt instanceof IfStatement ifStmt) {
-            ConditionalCompiler.compile(compilerContext, ifStmt);
-        } else if (stmt instanceof WhileLoop loop) {
+        } else if (statement instanceof IfStatement ifStatement) {
+            ConditionalCompiler.compile(compilerContext, ifStatement);
+        } else if (statement instanceof WhileLoop loop) {
             WhileStatementCompiler.compile(compilerContext, loop);
-        } else if (stmt instanceof ForStatement forStmt) {
-            ForLoopCompiler.compile(compilerContext, forStmt);
-        } else if (stmt instanceof ForEachStatement forEach) {
+        } else if (statement instanceof ForStatement forStatement) {
+            ForLoopCompiler.compile(compilerContext, forStatement);
+        } else if (statement instanceof ForEachStatement forEach) {
             ForLoopCompiler.compile(compilerContext, forEach);
-        } else if (stmt instanceof ReturnStatement retStmt) {
-            ReturnStatementCompiler.compile(compilerContext, retStmt);
-        } else if (stmt instanceof JumpStatement jump) {
+        } else if (statement instanceof ReturnStatement returnStatement) {
+            ReturnStatementCompiler.compile(compilerContext, returnStatement);
+        } else if (statement instanceof JumpStatement jump) {
             JumpStatementCompiler.compile(compilerContext, jump);
-        } else if (stmt instanceof ThrowStatement throwStmt) {
-            ThrowStatementCompiler.compile(compilerContext, throwStmt);
-        } else if (stmt instanceof TryStatement tryStmt) {
-            TryStatementCompiler.compile(compilerContext, tryStmt);
-        } else if (stmt instanceof SwitchStatement switchStmt) {
-            SwitchStatementCompiler.compile(compilerContext, switchStmt);
-        } else if (stmt instanceof WithStatement withStmt) {
-            WithStatementCompiler.compile(compilerContext, withStmt);
-        } else if (stmt instanceof DebuggerStatement) {
+        } else if (statement instanceof ThrowStatement throwStatement) {
+            ThrowStatementCompiler.compile(compilerContext, throwStatement);
+        } else if (statement instanceof TryStatement tryStatement) {
+            TryStatementCompiler.compile(compilerContext, tryStatement);
+        } else if (statement instanceof SwitchStatement switchStatement) {
+            SwitchStatementCompiler.compile(compilerContext, switchStatement);
+        } else if (statement instanceof WithStatement withStatement) {
+            WithStatementCompiler.compile(compilerContext, withStatement);
+        } else if (statement instanceof DebuggerStatement) {
             // No-op in runtime unless a debugger is attached.
-        } else if (stmt instanceof VariableDeclaration varDecl) {
-            VariableDeclarationCompiler.compile(compilerContext, varDecl);
-        } else if (stmt instanceof FunctionDeclaration funcDecl) {
-            FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
-        } else if (stmt instanceof ClassDeclaration classDecl) {
-            ClassExpressionCompiler.compile(compilerContext, classDecl);
-        } else if (stmt instanceof LabeledStatement labeledStmt) {
-            LabeledStatementCompiler.compile(compilerContext, labeledStmt);
+        } else if (statement instanceof VariableDeclaration variableDeclaration) {
+            VariableDeclarationCompiler.compile(compilerContext, variableDeclaration);
+        } else if (statement instanceof FunctionDeclaration functionDeclaration) {
+            FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
+        } else if (statement instanceof ClassDeclaration classDeclaration) {
+            ClassExpressionCompiler.compile(compilerContext, classDeclaration);
+        } else if (statement instanceof LabeledStatement labeledStatement) {
+            LabeledStatementCompiler.compile(compilerContext, labeledStatement);
         }
     }
 
     static void compileBlockStatements(CompilerContext compilerContext, List<Statement> statements) {
         boolean savedIsLastInProgram = compilerContext.isLastInProgram;
         compilerContext.isLastInProgram = false;
-        for (Statement stmt : statements) {
-            FunctionDeclaration hoistedFunction = stmt.unwrapLabeledFunctionDeclaration();
+        for (Statement statement : statements) {
+            FunctionDeclaration hoistedFunction = statement.unwrapLabeledFunctionDeclaration();
             if (hoistedFunction != null) {
                 // Per Annex B.3.3: emit the var store at the source position
                 IdentifierCompiler.emitDeferredAnnexBVarStore(compilerContext, hoistedFunction);
                 continue;
             }
-            compilerContext.compileStatement(stmt);
+            compilerContext.compileStatement(statement);
         }
         compilerContext.isLastInProgram = savedIsLastInProgram;
     }
 
-    private static void compileExpressionStatement(CompilerContext compilerContext, Expression expr) {
+    private static void compileExpressionStatement(CompilerContext compilerContext, Expression expression) {
         BytecodeEmitter emitter = compilerContext.emitter;
         if (compilerContext.evalReturnLocalIndex < 0 && !compilerContext.isLastInProgram) {
-            ExpressionCompiler.compileForEffect(compilerContext, expr);
+            ExpressionCompiler.compileForEffect(compilerContext, expression);
             return;
         }
-        compilerContext.compileExpression(expr);
+        compilerContext.compileExpression(expression);
         if (compilerContext.evalReturnLocalIndex >= 0) {
             emitter.emitPutLocal(compilerContext.evalReturnLocalIndex);
         } else if (!compilerContext.isLastInProgram) {
@@ -138,13 +138,13 @@ final class StatementCompiler {
     static void hoistBlockFunctions(CompilerContext compilerContext, List<Statement> statements) {
         boolean namesDeclared = false;
         for (int index = 0; index < statements.size(); index++) {
-            FunctionDeclaration funcDecl = statements.get(index).unwrapLabeledFunctionDeclaration();
-            if (funcDecl != null) {
+            FunctionDeclaration functionDeclaration = statements.get(index).unwrapLabeledFunctionDeclaration();
+            if (functionDeclaration != null) {
                 if (!namesDeclared) {
                     declareBlockFunctionNames(compilerContext, statements.subList(index, statements.size()));
                     namesDeclared = true;
                 }
-                FunctionDeclarationCompiler.compile(compilerContext, funcDecl);
+                FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
             }
         }
     }

@@ -191,21 +191,21 @@ public final class JSPropertyKey {
      * Get the integer value (if this is an index key).
      */
     public int asIndex() {
-        return value instanceof Integer i ? i : -1;
+        return value instanceof Integer index ? index : -1;
     }
 
     /**
      * Get the string value (if this is a string key).
      */
     public String asString() {
-        return value instanceof String s ? s : null;
+        return value instanceof String string ? string : null;
     }
 
     /**
      * Get the symbol value (if this is a symbol key).
      */
     public JSSymbol asSymbol() {
-        return value instanceof JSSymbol s ? s : null;
+        return value instanceof JSSymbol symbol ? symbol : null;
     }
 
     /**
@@ -221,11 +221,11 @@ public final class JSPropertyKey {
      * ({@code "Symbol(x)"}) is not a property name.
      */
     @Override
-    public boolean equals(Object obj) {
-        if (this == obj) {
+    public boolean equals(Object object) {
+        if (this == object) {
             return true;
         }
-        if (!(obj instanceof JSPropertyKey other)) {
+        if (!(object instanceof JSPropertyKey other)) {
             return false;
         }
         if (value instanceof JSSymbol || other.value instanceof JSSymbol) {
@@ -408,8 +408,8 @@ public final class JSPropertyKey {
     /**
      * Create a property key from a string.
      */
-    public static JSPropertyKey fromString(String str) {
-        return new JSPropertyKey(str);
+    public static JSPropertyKey fromString(String string) {
+        return new JSPropertyKey(string);
     }
 
     /**
@@ -423,15 +423,15 @@ public final class JSPropertyKey {
      * Create a property key from a JSValue. Converts the value to an appropriate key.
      */
     public static JSPropertyKey fromValue(JSContext context, JSValue value) {
-        if (value instanceof JSString s) {
-            return fromString(s.value());
+        if (value instanceof JSString string) {
+            return fromString(string.value());
         }
-        if (value instanceof JSSymbol s) {
-            return fromSymbol(s);
+        if (value instanceof JSSymbol symbol) {
+            return fromSymbol(symbol);
         }
-        if (value instanceof JSNumber n) {
+        if (value instanceof JSNumber number) {
             // Check if it's an array index
-            double doubleValue = n.value();
+            double doubleValue = number.value();
             if (doubleValue >= 0 && doubleValue <= Integer.MAX_VALUE && doubleValue == Math.floor(doubleValue)) {
                 return fromIndex((int) doubleValue);
             }
@@ -440,19 +440,19 @@ public final class JSPropertyKey {
         // If result is a symbol, use it directly as property key
         if (value instanceof JSObject) {
             JSValue primitive = JSTypeConversions.toPrimitive(context, value, JSTypeConversions.PreferredType.STRING);
-            if (primitive instanceof JSSymbol sym) {
-                return fromSymbol(sym);
+            if (primitive instanceof JSSymbol symbol) {
+                return fromSymbol(symbol);
             }
-            if (primitive instanceof JSString s) {
-                return fromString(s.value());
+            if (primitive instanceof JSString string) {
+                return fromString(string.value());
             }
             // Continue with toString for other primitive results
-            JSString str = JSTypeConversions.toString(context, primitive);
-            return fromString(str.value());
+            JSString string = JSTypeConversions.toString(context, primitive);
+            return fromString(string.value());
         }
         // Convert to string for other types
-        JSString str = JSTypeConversions.toString(context, value);
-        return fromString(str.value());
+        JSString string = JSTypeConversions.toString(context, value);
+        return fromString(string.value());
     }
 
     private static final class IndexStrings {

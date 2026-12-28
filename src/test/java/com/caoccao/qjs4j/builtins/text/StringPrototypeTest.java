@@ -29,12 +29,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * Unit tests for StringPrototype methods.
  */
 public class StringPrototypeTest extends BaseJavetTest {
-    protected JSString str;
+    protected JSString string;
 
     @BeforeEach
     public void setUp() throws Exception {
         super.setUp();
-        str = new JSString("hello world");
+        string = new JSString("hello world");
     }
 
     @Test
@@ -44,7 +44,7 @@ public class StringPrototypeTest extends BaseJavetTest {
 
         // Test quote escaping
         assertThat(callBuiltin(StringPrototype::anchor, "test", "my\"anchor")).isInstanceOfSatisfying(JSString.class,
-                jsStr -> assertThat(jsStr.value()).isEqualTo("<a name=\"my&quot;anchor\">test</a>"));
+                jsString -> assertThat(jsString.value()).isEqualTo("<a name=\"my&quot;anchor\">test</a>"));
     }
 
     @Test
@@ -119,34 +119,35 @@ public class StringPrototypeTest extends BaseJavetTest {
     public void testCharacterAccessConvention() {
         JSNativeFunction code = (JSNativeFunction) context.eval("String.prototype.charCodeAt");
         JSNumber index = JSNumber.of(1);
-        assertNumberValue(code.tryCallUnary(context, str, index), 101);
-        assertThat(code.tryCallUnary(context, str, new JSString("1"))).isNull();
+        assertNumberValue(code.tryCallUnary(context, string, index), 101);
+        assertThat(code.tryCallUnary(context, string, new JSString("1"))).isNull();
         assertThat(code.tryCallUnary(context, index, index)).isNull();
         try (JSContext foreign = context.getRuntime().createContext()) {
-            assertThat(code.tryCallUnary(foreign, str, index)).isNull();
+            assertThat(code.tryCallUnary(foreign, string, index)).isNull();
         }
         try {
             context.setPendingException(index);
-            assertThat(code.tryCallUnary(context, str, index)).isNull();
+            assertThat(code.tryCallUnary(context, string, index)).isNull();
             assertThat(context.getPendingException()).isSameAs(index);
         } finally {
             context.clearPendingException();
         }
         try {
             context.getRuntime().requestInterrupt();
-            assertThatThrownBy(() -> code.tryCallUnary(context, str, index)).isInstanceOf(JSTerminationException.class);
+            assertThatThrownBy(() -> code.tryCallUnary(context, string, index))
+                    .isInstanceOf(JSTerminationException.class);
         } finally {
             context.getRuntime().clearInterrupt();
         }
         JSNativeFunction host = new JSNativeFunction(context, "charCodeAt", 1, StringPrototype::charCodeAt);
         assertThat(host.getCallingConvention()).isEqualTo(CallingConvention.CALLBACK);
-        assertThat(host.tryCallUnary(context, str, index)).isNull();
+        assertThat(host.tryCallUnary(context, string, index)).isNull();
     }
 
     @Test
     public void testCharAt() {
         // Normal case
-        BuiltinAssertions charAt = builtin(StringPrototype::charAt, str);
+        BuiltinAssertions charAt = builtin(StringPrototype::charAt, string);
         charAt.expectString("h", 0);
 
         charAt.expectString("o", 4);
@@ -174,7 +175,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testCharCodeAt() {
         // Normal case
-        BuiltinAssertions charCodeAt = builtin(StringPrototype::charCodeAt, str);
+        BuiltinAssertions charCodeAt = builtin(StringPrototype::charCodeAt, string);
         charCodeAt.expectNumber(104.0, 0);
 
         charCodeAt.expectNumber(111.0, 4);
@@ -190,13 +191,13 @@ public class StringPrototypeTest extends BaseJavetTest {
         // Empty string
         JSString empty = new JSString("");
         assertThat(callBuiltin(StringPrototype::charCodeAt, empty, 0)).isInstanceOfSatisfying(JSNumber.class,
-                jsNum -> assertThat(jsNum.value()).isNaN());
+                jsNumber -> assertThat(jsNumber.value()).isNaN());
     }
 
     @Test
     public void testCodePointAt() {
         // Normal case
-        BuiltinAssertions codePointAt = builtin(StringPrototype::codePointAt, str);
+        BuiltinAssertions codePointAt = builtin(StringPrototype::codePointAt, string);
         codePointAt.expectNumber(104.0, 0);
 
         // Surrogate pair (if applicable)
@@ -212,7 +213,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testConcat() {
         // Normal case
-        BuiltinAssertions concat = builtin(StringPrototype::concat, str);
+        BuiltinAssertions concat = builtin(StringPrototype::concat, string);
         concat.expectString("hello world test", " test");
 
         // Multiple args
@@ -226,7 +227,7 @@ public class StringPrototypeTest extends BaseJavetTest {
 
         // Empty string
         JSString empty = new JSString("");
-        assertStringValue(callBuiltin(StringPrototype::concat, empty, str), "hello world");
+        assertStringValue(callBuiltin(StringPrototype::concat, empty, string), "hello world");
     }
 
     @Test
@@ -238,7 +239,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testEndsWith() {
         // Normal case
-        BuiltinAssertions endsWith = builtin(StringPrototype::endsWith, str);
+        BuiltinAssertions endsWith = builtin(StringPrototype::endsWith, string);
         endsWith.expectValue(JSBoolean.TRUE, "world");
 
         endsWith.expectValue(JSBoolean.FALSE, "hello");
@@ -294,7 +295,7 @@ public class StringPrototypeTest extends BaseJavetTest {
 
         // Test quote escaping
         assertThat(callBuiltin(StringPrototype::fontcolor, "test", "\"red\"")).isInstanceOfSatisfying(JSString.class,
-                jsStr -> assertThat(jsStr.value()).isEqualTo("<font color=\"&quot;red&quot;\">test</font>"));
+                jsString -> assertThat(jsString.value()).isEqualTo("<font color=\"&quot;red&quot;\">test</font>"));
     }
 
     @Test
@@ -311,7 +312,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testGetLength() {
         // ASCII string
-        assertThat(str.value().length()).isEqualTo(11);
+        assertThat(string.value().length()).isEqualTo(11);
 
         // Chinese characters
         assertThat(new JSString("你好世界").value().length()).isEqualTo(4);
@@ -350,7 +351,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testIncludes() {
         // Normal case
-        BuiltinAssertions includes = builtin(StringPrototype::includes, str);
+        BuiltinAssertions includes = builtin(StringPrototype::includes, string);
         includes.expectValue(JSBoolean.TRUE, "world");
 
         includes.expectValue(JSBoolean.FALSE, "test");
@@ -371,7 +372,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testIndexOf() {
         // Normal case
-        BuiltinAssertions indexOf = builtin(StringPrototype::indexOf, str);
+        BuiltinAssertions indexOf = builtin(StringPrototype::indexOf, string);
         indexOf.expectNumber(6.0, "world");
 
         indexOf.expectNumber(-1.0, "test");
@@ -412,10 +413,10 @@ public class StringPrototypeTest extends BaseJavetTest {
         // Test unpaired surrogates
         var isWellFormed = nativeMethod(StringPrototype::isWellFormed);
         assertThat(isWellFormed.call("hello\uD800world")).isInstanceOfSatisfying(JSBoolean.class,
-                jsBool -> assertThat(jsBool.value()).isFalse());
+                jsBoolean -> assertThat(jsBoolean.value()).isFalse());
 
         assertThat(isWellFormed.call("\uDFFFtest")).isInstanceOfSatisfying(JSBoolean.class,
-                jsBool -> assertThat(jsBool.value()).isFalse());
+                jsBoolean -> assertThat(jsBoolean.value()).isFalse());
     }
 
     @Test
@@ -426,7 +427,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testLastIndexOf() {
         // Normal case
-        BuiltinAssertions lastIndexOf = builtin(StringPrototype::lastIndexOf, str);
+        BuiltinAssertions lastIndexOf = builtin(StringPrototype::lastIndexOf, string);
         lastIndexOf.expectNumber(7.0, "o");
 
         lastIndexOf.expectNumber(-1.0, "test");
@@ -452,7 +453,7 @@ public class StringPrototypeTest extends BaseJavetTest {
 
         // Test quote escaping
         assertThat(StringPrototype.link(context, new JSString("test"), stringArgs("http://example.com?q=\"hello\"")))
-                .isInstanceOfSatisfying(JSString.class, jsStr -> assertThat(jsStr.value())
+                .isInstanceOfSatisfying(JSString.class, jsString -> assertThat(jsString.value())
                         .isEqualTo("<a href=\"http://example.com?q=&quot;hello&quot;\">test</a>"));
     }
 
@@ -544,23 +545,23 @@ public class StringPrototypeTest extends BaseJavetTest {
 
         // Test that Angstrom sign normalizes correctly
         var normalizeMethod = nativeMethod(StringPrototype::normalize);
-        assertThat(normalizeMethod.call("\u212B", "NFC")).isInstanceOfSatisfying(JSString.class, jsStr -> {
+        assertThat(normalizeMethod.call("\u212B", "NFC")).isInstanceOfSatisfying(JSString.class, jsString -> {
             // Both \u212B (Angstrom) and \u00C5 (A with ring) normalize to \u00C5 in NFC
-            assertThat(jsStr.value()).isEqualTo("\u00C5");
+            assertThat(jsString.value()).isEqualTo("\u00C5");
         });
 
         // Test NFD produces decomposed form
-        assertThat(normalizeMethod.call("\u00C5", "NFD")).isInstanceOfSatisfying(JSString.class, jsStr -> {
+        assertThat(normalizeMethod.call("\u00C5", "NFD")).isInstanceOfSatisfying(JSString.class, jsString -> {
             // \u00C5 decomposes to A (\u0041) + combining ring above (\u030A)
-            assertThat(jsStr.value()).isEqualTo("\u0041\u030A");
+            assertThat(jsString.value()).isEqualTo("\u0041\u030A");
         });
 
         // Test undefined form defaults to NFC
         JSValue result1 = normalizeMethod.call("\u212B", JSUndefined.INSTANCE);
         JSValue result2 = normalizeMethod.call("\u212B", "NFC");
         assertThat(result1).isInstanceOfSatisfying(JSString.class,
-                jsStr1 -> assertThat(result2).isInstanceOfSatisfying(JSString.class,
-                        jsStr2 -> assertThat(jsStr1.value()).isEqualTo(jsStr2.value())));
+                jsString1 -> assertThat(result2).isInstanceOfSatisfying(JSString.class,
+                        jsString2 -> assertThat(jsString1.value()).isEqualTo(jsString2.value())));
 
         // Test invalid form
         assertErrorWithJavet("'test'.normalize('INVALID')", "'test'.normalize('nfc')", "'test'.normalize('ABC')");
@@ -580,7 +581,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testPadEnd() {
         // Normal case
-        BuiltinAssertions padEnd = builtin(StringPrototype::padEnd, str);
+        BuiltinAssertions padEnd = builtin(StringPrototype::padEnd, string);
         padEnd.expectString("hello world****", 15, "*");
 
         // Shorter target length
@@ -603,7 +604,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testPadStart() {
         // Normal case
-        BuiltinAssertions padStart = builtin(StringPrototype::padStart, str);
+        BuiltinAssertions padStart = builtin(StringPrototype::padStart, string);
         padStart.expectString("****hello world", 15, "*");
 
         // Shorter target length
@@ -664,7 +665,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testRepeat() {
         // Normal case
-        BuiltinAssertions repeat = builtin(StringPrototype::repeat, str);
+        BuiltinAssertions repeat = builtin(StringPrototype::repeat, string);
         repeat.expectString("hello worldhello world", 2);
 
         // Zero count
@@ -675,7 +676,7 @@ public class StringPrototypeTest extends BaseJavetTest {
 
         // Negative count
         var repeatMethod = nativeMethod(StringPrototype::repeat);
-        repeatMethod.call(str, -1);
+        repeatMethod.call(string, -1);
         assertPendingException();
 
         // Empty string
@@ -686,7 +687,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testReplace() {
         // Normal case
-        BuiltinAssertions replace = builtin(StringPrototype::replace, str);
+        BuiltinAssertions replace = builtin(StringPrototype::replace, string);
         replace.expectString("hello universe", "world", "universe");
 
         // No match
@@ -704,10 +705,10 @@ public class StringPrototypeTest extends BaseJavetTest {
     public void testReplaceAll() {
         // Normal case
         var replaceAll = nativeMethod(StringPrototype::replaceAll);
-        assertStringValue(replaceAll.call(str, "o", "x"), "hellx wxrld");
+        assertStringValue(replaceAll.call(string, "o", "x"), "hellx wxrld");
 
         // No match
-        assertStringValue(replaceAll.call(str, "test", "universe"), "hello world");
+        assertStringValue(replaceAll.call(string, "test", "universe"), "hello world");
 
         // Empty string
         JSString empty = new JSString("");
@@ -830,7 +831,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testSlice() {
         // Normal case
-        BuiltinAssertions slice = builtin(StringPrototype::slice, str);
+        BuiltinAssertions slice = builtin(StringPrototype::slice, string);
         slice.expectString("world", 6);
 
         slice.expectString("hello", 0, 5);
@@ -857,31 +858,31 @@ public class StringPrototypeTest extends BaseJavetTest {
     public void testSplit() {
         // Normal case
         var split = nativeMethod(StringPrototype::split);
-        JSValue result = split.call(str, " ");
-        JSArray arr = result.asArray().orElseThrow();
-        assertThat(arr.getLength()).isEqualTo(2);
-        assertStringElements(arr, 0, "hello", "world");
+        JSValue result = split.call(string, " ");
+        JSArray array = result.asArray().orElseThrow();
+        assertThat(array.getLength()).isEqualTo(2);
+        assertStringElements(array, 0, "hello", "world");
 
         // No separator
-        arr = split.call(str).asArray().orElseThrow();
-        assertThat(arr.getLength()).isEqualTo(1);
-        assertStringValue(arr.get(0), "hello world");
+        array = split.call(string).asArray().orElseThrow();
+        assertThat(array.getLength()).isEqualTo(1);
+        assertStringValue(array.get(0), "hello world");
 
         // Empty separator
-        arr = split.call(str, "").asArray().orElseThrow();
-        assertThat(arr.getLength()).isEqualTo(11); // "h","e","l","l","o"," ","w","o","r","l","d"
+        array = split.call(string, "").asArray().orElseThrow();
+        assertThat(array.getLength()).isEqualTo(11); // "h","e","l","l","o"," ","w","o","r","l","d"
 
         // Limit
-        result = split.call(str, " ", 1);
-        arr = result.asArray().orElseThrow();
-        assertThat(arr.getLength()).isEqualTo(1);
-        assertStringValue(arr.get(0), "hello");
+        result = split.call(string, " ", 1);
+        array = result.asArray().orElseThrow();
+        assertThat(array.getLength()).isEqualTo(1);
+        assertStringValue(array.get(0), "hello");
 
         // Empty string
         JSString empty = new JSString("");
-        arr = split.call(empty, " ").asArray().orElseThrow();
-        assertThat(arr.getLength()).isEqualTo(1);
-        assertStringValue(arr.get(0), "");
+        array = split.call(empty, " ").asArray().orElseThrow();
+        assertThat(array.getLength()).isEqualTo(1);
+        assertStringValue(array.get(0), "");
     }
 
     @Test
@@ -918,7 +919,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testStartsWith() {
         // Normal case
-        BuiltinAssertions startsWith = builtin(StringPrototype::startsWith, str);
+        BuiltinAssertions startsWith = builtin(StringPrototype::startsWith, string);
         startsWith.expectValue(JSBoolean.TRUE, "hello");
 
         startsWith.expectValue(JSBoolean.FALSE, "world");
@@ -979,7 +980,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testSubstr() {
         // Normal case
-        BuiltinAssertions substr = builtin(StringPrototype::substr, str);
+        BuiltinAssertions substr = builtin(StringPrototype::substr, string);
         substr.expectString("world", 6, 5);
 
         // No length
@@ -1015,23 +1016,23 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testSubstrAbruptConversions() {
         int[] lengthCallCount = new int[]{0};
-        JSObject lenValueOf = context.createJSObject();
-        lenValueOf.set("valueOf", new JSNativeFunction(context, "valueOf", 0, (ctx, thisArg, args) -> {
+        JSObject lengthValueOf = context.createJSObject();
+        lengthValueOf.set("valueOf", new JSNativeFunction(context, "valueOf", 0, (context, thisArg, args) -> {
             lengthCallCount[0]++;
             return new JSNumber(1);
         }));
 
         var substr = nativeMethod(StringPrototype::substr);
-        substr.call("", new JSSymbol("x"), lenValueOf);
+        substr.call("", new JSSymbol("x"), lengthValueOf);
         assertThat(lengthCallCount[0]).isEqualTo(0);
         assertPendingException();
 
         lengthCallCount[0] = 0;
         JSObject startValueOf = context.createJSObject();
         startValueOf.set("valueOf",
-                new JSNativeFunction(context, "valueOf", 0, (ctx, thisArg, args) -> ctx.throwError("x")));
+                new JSNativeFunction(context, "valueOf", 0, (context, thisArg, args) -> context.throwError("x")));
 
-        substr.call("", startValueOf, lenValueOf);
+        substr.call("", startValueOf, lengthValueOf);
         assertThat(lengthCallCount[0]).isEqualTo(0);
         assertPendingException();
 
@@ -1042,7 +1043,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testSubstring() {
         // Normal case
-        BuiltinAssertions substring = builtin(StringPrototype::substring, str);
+        BuiltinAssertions substring = builtin(StringPrototype::substring, string);
         substring.expectString("world", 6);
 
         substring.expectString("hello", 0, 5);
@@ -1135,7 +1136,7 @@ public class StringPrototypeTest extends BaseJavetTest {
         assertStringValue(toLowerCase.call(upper), "hello world");
 
         // Already lower
-        assertStringValue(toLowerCase.call(str), "hello world");
+        assertStringValue(toLowerCase.call(string), "hello world");
 
         // Mixed
         JSString mixed = new JSString("HeLLo WoRLd");
@@ -1150,7 +1151,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     public void testToString() {
         // Normal case
         var toString_ = nativeMethod(StringPrototype::toString_);
-        assertStringValue(toString_.call(str), "hello world");
+        assertStringValue(toString_.call(string), "hello world");
 
         // Empty string
         JSString empty = new JSString("");
@@ -1169,7 +1170,7 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testToUpperCase() {
         var toUpperCase = nativeMethod(StringPrototype::toUpperCase);
-        assertStringValue(toUpperCase.call(str), "HELLO WORLD");
+        assertStringValue(toUpperCase.call(string), "HELLO WORLD");
 
         // Already upper
         JSString upper = new JSString("HELLO WORLD");
@@ -1209,7 +1210,7 @@ public class StringPrototypeTest extends BaseJavetTest {
         assertStringValue(trim.call(spaced), "hello world");
 
         // No spaces
-        assertStringValue(trim.call(str), "hello world");
+        assertStringValue(trim.call(string), "hello world");
 
         // Only spaces
         JSString spaces = new JSString("   ");

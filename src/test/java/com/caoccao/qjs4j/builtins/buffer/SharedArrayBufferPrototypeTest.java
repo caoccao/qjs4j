@@ -29,15 +29,15 @@ public class SharedArrayBufferPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testGetByteLength() {
-        JSSharedArrayBuffer sab = new JSSharedArrayBuffer(context, 64);
+        JSSharedArrayBuffer sharedArrayBuffer = new JSSharedArrayBuffer(context, 64);
 
         // Normal case: get byte length
         var getByteLength = nativeMethod(SharedArrayBufferPrototype::getByteLength);
-        assertNumberValue(getByteLength.call(sab), 64.0);
+        assertNumberValue(getByteLength.call(sharedArrayBuffer), 64.0);
 
         // Normal case: empty buffer
-        JSSharedArrayBuffer emptySab = new JSSharedArrayBuffer(context, 0);
-        assertNumberValue(getByteLength.call(emptySab), 0.0);
+        JSSharedArrayBuffer emptySharedArrayBuffer = new JSSharedArrayBuffer(context, 0);
+        assertNumberValue(getByteLength.call(emptySharedArrayBuffer), 0.0);
 
         // Edge case: called on non-SharedArrayBuffer
         assertPendingTypeError(getByteLength.call("not sab"));
@@ -91,32 +91,32 @@ public class SharedArrayBufferPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testSlice() {
-        JSSharedArrayBuffer sab = new JSSharedArrayBuffer(context, 16);
+        JSSharedArrayBuffer sharedArrayBuffer = new JSSharedArrayBuffer(context, 16);
 
         // Normal case: slice entire buffer
-        var sliceMethod = builtin(SharedArrayBufferPrototype::slice, sab);
+        var sliceMethod = builtin(SharedArrayBufferPrototype::slice, sharedArrayBuffer);
         assertThat(sliceMethod.call()).isInstanceOfSatisfying(JSSharedArrayBuffer.class,
-                jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(16));
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(16));
 
         // Normal case: slice with start only
         assertThat(sliceMethod.call(4)).isInstanceOfSatisfying(JSSharedArrayBuffer.class,
-                jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(12)); // 16 - 4
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(12)); // 16 - 4
 
         // Normal case: slice with start and end
         assertThat(sliceMethod.call(4, 12)).isInstanceOfSatisfying(JSSharedArrayBuffer.class,
-                jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(8)); // 12 - 4
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(8)); // 12 - 4
 
         // Normal case: negative start (from end)
         assertThat(sliceMethod.call(-8)).isInstanceOfSatisfying(JSSharedArrayBuffer.class,
-                jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(8)); // 16 - 8
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(8)); // 16 - 8
 
         // Normal case: negative end (from end)
         assertThat(sliceMethod.call(4, -4)).isInstanceOfSatisfying(JSSharedArrayBuffer.class,
-                jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(8)); // 12 - 4
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(8)); // 12 - 4
 
         // Edge case: start >= end (empty slice)
         assertThat(sliceMethod.call(8, 4)).isInstanceOfSatisfying(JSSharedArrayBuffer.class,
-                jsSab -> assertThat(jsSab.getByteLength()).isEqualTo(0));
+                jsSharedArrayBuffer -> assertThat(jsSharedArrayBuffer.getByteLength()).isEqualTo(0));
 
         // Edge case: called on non-SharedArrayBuffer
         assertPendingTypeError(callBuiltin(SharedArrayBufferPrototype::slice, "not sab"));

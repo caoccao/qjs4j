@@ -26,8 +26,8 @@ final class SequenceExpressionCompiler {
     private SequenceExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, SequenceExpression seqExpr) {
-        List<Expression> expressions = seqExpr.getExpressions();
+    static void compile(CompilerContext compilerContext, SequenceExpression sequenceExpression) {
+        List<Expression> expressions = sequenceExpression.getExpressions();
         for (int i = 0; i < expressions.size(); i++) {
             if (i > 0) {
                 compilerContext.callSiteNames.setStatementPosition(expressions.get(i));

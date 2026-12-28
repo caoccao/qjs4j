@@ -67,20 +67,20 @@ public final class JSIterator extends JSObject {
         this.exhausted = false;
 
         // Use shared iterator-type-specific prototype if available
-        JSObject iterProto = (toStringTag != null) ? context.getIteratorPrototype(toStringTag) : null;
-        if (iterProto != null) {
-            this.setPrototype(iterProto);
+        JSObject iteratorPrototype = (toStringTag != null) ? context.getIteratorPrototype(toStringTag) : null;
+        if (iteratorPrototype != null) {
+            this.setPrototype(iteratorPrototype);
         } else {
             context.transferPrototype(this, NAME);
         }
 
-        if (defineOwnNext && iterProto == null) {
+        if (defineOwnNext && iteratorPrototype == null) {
             // Set up 'next' as an own property for iterator kinds that do not
             // rely on prototype-dispatched next semantics.
             // When a shared prototype exists, the prototype's next() handles dispatch.
             JSNativeFunction nextMethod = new JSNativeFunction(context, "next", 0, (childContext, thisArg, args) -> {
-                if (thisArg instanceof JSIterator iter) {
-                    return iter.next();
+                if (thisArg instanceof JSIterator iterator) {
+                    return iterator.next();
                 }
                 return this.next();
             });
@@ -89,7 +89,7 @@ public final class JSIterator extends JSObject {
         }
 
         // Only set own toStringTag if no shared prototype provides it
-        if (toStringTag != null && iterProto == null) {
+        if (toStringTag != null && iteratorPrototype == null) {
             defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, JSPropertyDescriptor
                     .dataDescriptor(new JSString(toStringTag), JSPropertyDescriptor.DataState.Configurable));
         }
@@ -146,6 +146,16 @@ public final class JSIterator extends JSObject {
      */
     public Ahead peek(int limit) {
         return ((Lookahead) iteratorFunction).peek(limit);
+    }
+
+    /**
+     * Read the next values without taking them like {@link #peek}, for a caller that only uses numbers.
+     *
+     * @return the numbers. For any other value, {@link JSArray#isDenseNumber} is false. Fewer than asked for means the
+     *         same as there.
+     */
+    public double[] peekNumbers(int limit) {
+        return ((Lookahead) iteratorFunction).peekNumbers(limit);
     }
 
     /** Take a number of values that {@link #peek} has read. */
@@ -314,6 +324,15 @@ public final class JSIterator extends JSObject {
      */
     public record Ahead(JSValue[] values, JSValue[] seconds, int count) {
         private static final Ahead NONE = new Ahead(new JSValue[0], new JSValue[0], 0);
+
+        /** The values as numbers. For any other value, {@link JSArray#isDenseNumber} is false. */
+        public double[] toNumbers() {
+            double[] numbers = new double[count];
+            for (int i = 0; i < count; i++) {
+                numbers[i] = JSArray.toDenseNumber(values[i]);
+            }
+            return numbers;
+        }
     }
 
     /** The same cursor backs direct iteration and calls to next(), including calls from an element getter. */
@@ -344,6 +363,14 @@ public final class JSIterator extends JSObject {
             }
             JSValue[] values = new JSValue[(int) Math.min(limit, Math.max(array.getLength() - index, 0))];
             return new Ahead(values, null, array.copyDense(index, values));
+        }
+
+        @Override
+        public double[] peekNumbers(int limit) {
+            double[] numbers = array == null
+                    ? null
+                    : array.copyUnboxed(index, (int) Math.min(limit, Math.max(array.getLength() - index, 0)));
+            return numbers != null ? numbers : peek(limit).toNumbers();
         }
 
         @Override
@@ -536,6 +563,10 @@ public final class JSIterator extends JSObject {
         }
 
         Ahead peek(int limit);
+
+        default double[] peekNumbers(int limit) {
+            return peek(limit).toNumbers();
+        }
 
         void skip(int count);
 

@@ -40,8 +40,13 @@ public final class JSInt8Array extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        return buf.get(index);
+    double readElement(JSByteBuffer buffer, long index) {
+        return buffer.get(index);
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.put(index, (byte) JSTypeConversions.toInt32(value));
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

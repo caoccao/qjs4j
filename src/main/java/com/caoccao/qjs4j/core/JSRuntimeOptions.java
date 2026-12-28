@@ -324,7 +324,8 @@ public class JSRuntimeOptions {
      *
      * @param loopCompilationThreshold
      *            the operations that a loop runs, or about the characters that a pattern reads, before it gets its
-     *            code: 0 generates it at the first opportunity, and a negative number never does
+     *            code: 0 generates it at the first opportunity, and a negative number never does. A simple loop over
+     *            numbers is fast from the start and runs four times as many
      * @return this
      */
     public JSRuntimeOptions setLoopCompilationThreshold(long loopCompilationThreshold) {

@@ -39,7 +39,7 @@ import java.util.Map;
  * running in two activations at once, because a running generator cannot be resumed.
  */
 public final class StackFrame {
-    private static final VarRef[] EMPTY_VARREFS = new VarRef[0];
+    private static final VarRef[] EMPTY_VAR_REFS = new VarRef[0];
 
     /** {@link #freeNameScope}: the function's free names resolve in the global scope alone. */
     private static final byte FREE_NAMES_GLOBAL = 1;
@@ -150,8 +150,8 @@ public final class StackFrame {
         this.caller = caller;
         frameDepth = caller == null ? 1 : caller.frameDepth + 1;
 
-        if (function instanceof JSBytecodeFunction bytecodeFunc) {
-            FunctionTemplate template = bytecodeFunc.getTemplate();
+        if (function instanceof JSBytecodeFunction bytecodeFunction) {
+            FunctionTemplate template = bytecodeFunction.getTemplate();
             bytecode = template.bytecode;
             caches = template.caches;
             instructions = bytecode.getInstructions();
@@ -167,11 +167,11 @@ public final class StackFrame {
                 System.arraycopy(args, 0, snapshot, 0, argCount);
                 arguments = snapshot;
             }
-            locals = localCount == 0 ? arguments : initializeLocals(bytecodeFunc, args, argCount, localCount);
+            locals = localCount == 0 ? arguments : initializeLocals(bytecodeFunction, args, argCount, localCount);
 
             // Prefer reference-based captures over value-based captures.
-            VarRef[] funcVarRefs = bytecodeFunc.getVarRefs();
-            varRefs = funcVarRefs != null ? funcVarRefs : EMPTY_VARREFS;
+            VarRef[] functionVarRefs = bytecodeFunction.getVarRefs();
+            varRefs = functionVarRefs != null ? functionVarRefs : EMPTY_VAR_REFS;
             readsClosedLocals = template.getAnalysis().varRefOperandLimit() > varRefs.length;
         } else {
             // A native call already owns its arguments.
@@ -180,7 +180,7 @@ public final class StackFrame {
             instructions = null;
             arguments = args;
             locals = args;
-            varRefs = EMPTY_VARREFS;
+            varRefs = EMPTY_VAR_REFS;
             readsClosedLocals = false;
         }
     }
@@ -214,8 +214,8 @@ public final class StackFrame {
     }
 
     /** Advance by the encoded instruction width, including any operands. */
-    public void advance(Opcode op) {
-        pc += op.getSize();
+    public void advance(Opcode opcode) {
+        pc += opcode.getSize();
     }
 
     /** Assign a var that {@link #getParameterVar(String)} finds. */
@@ -250,14 +250,14 @@ public final class StackFrame {
      * the value the local had when it was closed.
      */
     public void closeLocal(int index) {
-        VarRef ref = localVarRefs == null || index < 0 || index >= localVarRefs.length ? null : localVarRefs[index];
-        if (ref == null) {
+        VarRef varRef = localVarRefs == null || index < 0 || index >= localVarRefs.length ? null : localVarRefs[index];
+        if (varRef == null) {
             if (readsClosedLocals) {
                 closeUncapturedLocal(index);
             }
             return;
         }
-        closeVarRef(index, ref);
+        closeVarRef(index, varRef);
     }
 
     /** Close a local no closure captured, for code that reads it afterwards by a closure variable index. */
@@ -268,9 +268,9 @@ public final class StackFrame {
         }
     }
 
-    private void closeVarRef(int index, VarRef ref) {
+    private void closeVarRef(int index, VarRef varRef) {
         // Detach from locals array — copies current value to standalone storage
-        ref.close();
+        varRef.close();
 
         // Clear localVarRefs entry so next FCLOSURE creates a fresh VarRef
         localVarRefs[index] = null;
@@ -279,7 +279,7 @@ public final class StackFrame {
         if (closedVarRefs == null) {
             closedVarRefs = new VarRef[locals.length];
         }
-        closedVarRefs[index] = ref;
+        closedVarRefs[index] = varRef;
     }
 
     /**
@@ -294,13 +294,13 @@ public final class StackFrame {
      * locals by name later, and so is a frame that aliases eval-declared names onto its locals.
      */
     void closeVarRefsOnExit() {
-        VarRef[] refs = localVarRefs;
-        if (refs == null || evalDynamicScopeRetained || dynamicVarBindingLocalIndexes != null) {
+        VarRef[] varRefs = localVarRefs;
+        if (varRefs == null || evalDynamicScopeRetained || dynamicVarBindingLocalIndexes != null) {
             return;
         }
-        for (VarRef ref : refs) {
-            if (ref != null) {
-                ref.close();
+        for (VarRef varRef : varRefs) {
+            if (varRef != null) {
+                varRef.close();
             }
         }
         localVarRefs = null;
@@ -366,18 +366,18 @@ public final class StackFrame {
     public void detachLocalVarRef(int index) {
         // The slot index comes from the compiler, so it is in range whenever the table exists.
         if (localVarRefs != null) {
-            VarRef ref = localVarRefs[index];
-            if (ref != null) {
-                ref.close();
+            VarRef varRef = localVarRefs[index];
+            if (varRef != null) {
+                varRef.close();
                 localVarRefs[index] = null;
             }
         }
     }
 
-    public void failStackTypeError(Opcode op, String message) {
+    public void failStackTypeError(Opcode opcode, String message) {
         raiseTypeError(message);
         virtualMachine.valueStack.push(JSUndefined.INSTANCE);
-        finishStackOpcode(op);
+        finishStackOpcode(opcode);
     }
 
     /** Publish the next instruction and the operand stack depth after a handler completes. */
@@ -386,8 +386,8 @@ public final class StackFrame {
         pc = nextPc;
     }
 
-    public void finishOpcode(Opcode op, int stackPointer) {
-        finishOpcode(pc + op.getSize(), stackPointer);
+    public void finishOpcode(Opcode opcode, int stackPointer) {
+        finishOpcode(pc + opcode.getSize(), stackPointer);
     }
 
     /** A handler using CallStack.push/pop takes its final depth from that stack. */
@@ -395,14 +395,14 @@ public final class StackFrame {
         finishOpcode(nextPc, virtualMachine.valueStack.stackTop);
     }
 
-    public void finishStackOpcode(Opcode op) {
-        finishOpcode(op, virtualMachine.valueStack.stackTop);
+    public void finishStackOpcode(Opcode opcode) {
+        finishOpcode(opcode, virtualMachine.valueStack.stackTop);
     }
 
     /** A getter or call can grow the backing stack while it runs. Publish to its current array. */
-    public void finishWithResult(Opcode op, int resultSlot, JSValue value) {
+    public void finishWithResult(Opcode opcode, int resultSlot, JSValue value) {
         virtualMachine.valueStack.stack[resultSlot] = value;
-        finishOpcode(op, resultSlot + 1);
+        finishOpcode(opcode, resultSlot + 1);
     }
 
     /**
@@ -589,14 +589,14 @@ public final class StackFrame {
         }
         // Check closed VarRefs (from CLOSE_LOC — promotes local to var ref space)
         if (closedVarRefs != null && index >= 0 && index < closedVarRefs.length) {
-            VarRef ref = closedVarRefs[index];
-            if (ref != null) {
-                return ref.get();
+            VarRef varRef = closedVarRefs[index];
+            if (varRef != null) {
+                return varRef.get();
             }
         }
-        JSValue[] closureVars = valueCaptures();
-        if (index >= 0 && index < closureVars.length) {
-            JSValue value = closureVars[index];
+        JSValue[] closureVariables = valueCaptures();
+        if (index >= 0 && index < closureVariables.length) {
+            JSValue value = closureVariables[index];
             return value != null ? value : JSUndefined.INSTANCE;
         }
         return JSUndefined.INSTANCE;
@@ -903,15 +903,15 @@ public final class StackFrame {
         }
         // Check closed VarRefs (from CLOSE_LOC)
         if (closedVarRefs != null && index >= 0 && index < closedVarRefs.length) {
-            VarRef ref = closedVarRefs[index];
-            if (ref != null) {
-                ref.set(value);
+            VarRef varRef = closedVarRefs[index];
+            if (varRef != null) {
+                varRef.set(value);
                 return;
             }
         }
-        JSValue[] closureVars = valueCaptures();
-        if (index >= 0 && index < closureVars.length) {
-            closureVars[index] = value;
+        JSValue[] closureVariables = valueCaptures();
+        if (index >= 0 && index < closureVariables.length) {
+            closureVariables[index] = value;
         }
     }
 
@@ -940,7 +940,7 @@ public final class StackFrame {
     /** Only the legacy fallback uses captures by value. The function owns that array for its lifetime. */
     private JSValue[] valueCaptures() {
         return function instanceof JSBytecodeFunction bytecodeFunction && bytecodeFunction.getVarRefs() == null
-                ? bytecodeFunction.getClosureVars()
+                ? bytecodeFunction.getClosureVariables()
                 : JSValue.NO_ARGS;
     }
 

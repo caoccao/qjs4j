@@ -159,11 +159,11 @@ public final class TemporalPlainDateTimeConstructor {
             IsoDateTime localDateTime = zonedDateTime.toLocalDateTime();
             return JSTemporalPlainDateTime.create(context, localDateTime, zonedDateTime.getCalendarId());
         }
-        if (item instanceof JSObject itemObj) {
-            return dateTimeFromFields(context, itemObj, options);
+        if (item instanceof JSObject itemObject) {
+            return dateTimeFromFields(context, itemObject, options);
         }
-        if (item instanceof JSString itemStr) {
-            return dateTimeFromString(context, itemStr.value(), options);
+        if (item instanceof JSString itemString) {
+            return dateTimeFromString(context, itemString.value(), options);
         }
         return TemporalError.DATE_TIME_ARGUMENT.undefined(context);
     }

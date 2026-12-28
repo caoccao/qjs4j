@@ -99,7 +99,7 @@ public class SequenceExpressionTest extends BaseJavetTest {
     }
 
     @Test
-    public void testCommaWithLogicalOps() {
+    public void testCommaWithLogicalOperators() {
         assertBooleanWithJavet("""
                 let a = 0, b = 0;
                 ((a = 10, a > 5) && (b = 20, b > 15));""");

@@ -22,7 +22,7 @@ class SortOperationsTest extends BaseJavetTest {
                 [values, saved.map(pair => Array.from(pair).join('/'))].join('|')
                 """);
         List<JSValue[]> saved = new ArrayList<>();
-        JSNativeFunction comparator = new JSNativeFunction(context, "compare", 2, (ctx, receiver, args) -> {
+        JSNativeFunction comparator = new JSNativeFunction(context, "compare", 2, (context, receiver, args) -> {
             saved.add(args);
             return JSNumber.of(((JSNumber) args[0]).value() - ((JSNumber) args[1]).value());
         });
@@ -131,7 +131,7 @@ class SortOperationsTest extends BaseJavetTest {
     @Test
     void nativeCallbackPendingExceptionStopsSortWithoutWriteback() {
         JSNativeFunction comparator = new JSNativeFunction(context, "compare", 2,
-                (ctx, receiver, args) -> ctx.throwTypeError("native failure"));
+                (context, receiver, args) -> context.throwTypeError("native failure"));
         JSArray array = (JSArray) context.eval("[3,2,1]");
         callBuiltin(ArrayPrototype::sort, array, comparator);
         assertThat(context.hasPendingException()).isTrue();

@@ -32,11 +32,11 @@ public final class BooleanConstructor {
         JSValue value = JSValue.argumentOrUndefined(args, 0);
 
         // Convert to boolean using ToBoolean
-        JSBoolean boolValue = JSTypeConversions.toBoolean(value);
+        JSBoolean booleanValue = JSTypeConversions.toBoolean(value);
 
         // When called as a function (not via new), return primitive boolean
         // The VM will handle the "new" case separately in handleCallConstructor
-        return boolValue;
+        return booleanValue;
     }
 
     /** {@code Boolean} without {@code new}. An object converts without running script. */
@@ -44,8 +44,8 @@ public final class BooleanConstructor {
         BOOLEAN;
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-            return BooleanConstructor.call(context, receiver, args);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return BooleanConstructor.call(context, thisArg, args);
         }
 
         @Override

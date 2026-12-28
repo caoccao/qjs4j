@@ -41,8 +41,8 @@ public class ArrayPrototypeTest extends BaseJavetTest {
     }
 
     // Helper method to create a simple test function
-    private JSFunction createTestFunction(Function<JSValue[], JSValue> impl) {
-        return new JSNativeFunction(context, "test", 1, (context, thisArg, args) -> impl.apply(args));
+    private JSFunction createTestFunction(Function<JSValue[], JSValue> implementation) {
+        return new JSNativeFunction(context, "test", 1, (context, thisArg, args) -> implementation.apply(args));
     }
 
     private JSFunction descendingNumberComparator() {
@@ -59,10 +59,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testAt() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case: positive index
-        BuiltinAssertions at = builtin(ArrayPrototype::at, arr);
+        BuiltinAssertions at = builtin(ArrayPrototype::at, array);
         at.expectNumber(1.0, 0);
 
         at.expectNumber(3.0, 2);
@@ -77,13 +77,13 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
         at.expectValue(JSUndefined.INSTANCE, -4);
 
-        // No arguments: ToIntegerOrInfinity(undefined) = 0, so returns arr[0]
+        // No arguments: ToIntegerOrInfinity(undefined) = 0, so returns array[0]
         at.expectNumber(1.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
+        JSArray emptyArray = new JSArray(context);
         var atMethod = nativeMethod(ArrayPrototype::at);
-        assertThat(atMethod.call(emptyArr, 0)).isEqualTo(JSUndefined.INSTANCE);
+        assertThat(atMethod.call(emptyArray, 0)).isEqualTo(JSUndefined.INSTANCE);
 
         // Generic: at works on non-array objects via ToObject + LengthOfArrayLike
         JSValue nonArray = new JSString("abc");
@@ -104,26 +104,26 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testConcat() {
-        JSArray arr = nativeArray(1, 2);
+        JSArray array = nativeArray(1, 2);
 
-        JSArray arr2 = nativeArray(3, 4);
+        JSArray array2 = nativeArray(3, 4);
 
         // Normal case: concat arrays
-        var concatMethod = builtin(ArrayPrototype::concat, arr);
-        JSValue result = concatMethod.call(arr2);
+        var concatMethod = builtin(ArrayPrototype::concat, array);
+        JSValue result = concatMethod.call(array2);
         JSArray concatenated = result.asArray().orElseThrow();
         assertThat(concatenated.getLength()).isEqualTo(4);
         assertNumberElements(concatenated, 0, 1.0, 2.0, 3.0, 4.0);
 
         // Concat with values
-        result = concatMethod.call(5, arr2);
+        result = concatMethod.call(5, array2);
         concatenated = result.asArray().orElseThrow();
         assertThat(concatenated.getLength()).isEqualTo(5);
         assertNumberValue(concatenated.get(2), 5.0);
 
         // Edge case: concat with empty arrays
-        JSArray emptyArr = new JSArray(context);
-        result = callBuiltin(ArrayPrototype::concat, emptyArr, arr);
+        JSArray emptyArray = new JSArray(context);
+        result = callBuiltin(ArrayPrototype::concat, emptyArray, array);
         concatenated = result.asArray().orElseThrow();
         assertThat(concatenated.getLength()).isEqualTo(2);
 
@@ -136,27 +136,27 @@ public class ArrayPrototypeTest extends BaseJavetTest {
     @Test
     public void testCopyWithin() {
         // Normal case: copyWithin(0, 3, 5)
-        JSArray arr = nativeArray(1, 2, 3, 4, 5);
+        JSArray array = nativeArray(1, 2, 3, 4, 5);
 
         var copyWithinMethod = nativeMethod(ArrayPrototype::copyWithin);
-        assertThat(copyWithinMethod.call(arr, 0, 3, 5)).isSameAs(arr);
-        assertThat(arr.getLength()).isEqualTo(5);
-        assertNumberElements(arr, 0, 4.0, 5.0, 3.0, 4.0, 5.0);
+        assertThat(copyWithinMethod.call(array, 0, 3, 5)).isSameAs(array);
+        assertThat(array.getLength()).isEqualTo(5);
+        assertNumberElements(array, 0, 4.0, 5.0, 3.0, 4.0, 5.0);
 
         // With negative indices
-        JSArray arr2 = nativeArray(1, 2, 3, 4, 5);
+        JSArray array2 = nativeArray(1, 2, 3, 4, 5);
 
-        assertThat(copyWithinMethod.call(arr2, -2, 0, 2)).isSameAs(arr2);
-        assertThat(arr2.getLength()).isEqualTo(5);
-        assertNumberElements(arr2, 0, 1.0, 2.0, 3.0, 1.0, 2.0);
+        assertThat(copyWithinMethod.call(array2, -2, 0, 2)).isSameAs(array2);
+        assertThat(array2.getLength()).isEqualTo(5);
+        assertNumberElements(array2, 0, 1.0, 2.0, 3.0, 1.0, 2.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(copyWithinMethod.call(emptyArr, 0, 1)).isSameAs(emptyArr);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(copyWithinMethod.call(emptyArray, 0, 1)).isSameAs(emptyArray);
 
         // Edge case: no arguments
-        JSArray arr3 = nativeArray(1);
-        assertThat(copyWithinMethod.call(arr3)).isSameAs(arr3);
+        JSArray array3 = nativeArray(1);
+        assertThat(copyWithinMethod.call(array3)).isSameAs(array3);
 
         // Edge case: copyWithin on non-array
         JSValue nonArray = new JSString("not an array");
@@ -173,30 +173,31 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testEvery() {
-        JSArray arr = nativeArray(2, 4, 6);
+        JSArray array = nativeArray(2, 4, 6);
 
         // Normal case: all even
-        JSFunction isEvenFn = evenPredicate();
+        JSFunction isEvenFunction = evenPredicate();
 
-        var everyMethod = builtin(ArrayPrototype::every, arr);
-        assertThat(everyMethod.call(isEvenFn)).isSameAs(JSBoolean.TRUE);
+        var everyMethod = builtin(ArrayPrototype::every, array);
+        assertThat(everyMethod.call(isEvenFunction)).isSameAs(JSBoolean.TRUE);
 
         // Not all pass
-        JSArray arr2 = nativeArray(2, 3, 4);
+        JSArray array2 = nativeArray(2, 3, 4);
 
-        assertThat(callBuiltin(ArrayPrototype::every, arr2, isEvenFn)).isEqualTo(JSBoolean.FALSE);
+        assertThat(callBuiltin(ArrayPrototype::every, array2, isEvenFunction)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: empty array (vacuously true)
-        JSArray emptyArr = new JSArray(context);
-        assertThat(callBuiltin(ArrayPrototype::every, emptyArr, isEvenFn)).isEqualTo(JSBoolean.TRUE);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(callBuiltin(ArrayPrototype::every, emptyArray, isEvenFunction)).isEqualTo(JSBoolean.TRUE);
 
         // Edge case: no callback
         assertPendingTypeError(everyMethod.call());
 
         // Edge case: every on non-array (generic, works on any object via ToObject)
         JSValue nonArray = new JSString("ab");
-        JSFunction isStringFn = createTestFunction(a -> a[0] instanceof JSString ? JSBoolean.TRUE : JSBoolean.FALSE);
-        assertThat(callBuiltin(ArrayPrototype::every, nonArray, isStringFn)).isEqualTo(JSBoolean.TRUE);
+        JSFunction isStringFunction = createTestFunction(
+                args -> args[0] instanceof JSString ? JSBoolean.TRUE : JSBoolean.FALSE);
+        assertThat(callBuiltin(ArrayPrototype::every, nonArray, isStringFunction)).isEqualTo(JSBoolean.TRUE);
     }
 
     @Test
@@ -232,37 +233,37 @@ public class ArrayPrototypeTest extends BaseJavetTest {
     @Test
     public void testFill() {
         // Normal case: fill entire array
-        JSArray arr = nativeArray(1, 2, 3, 4);
+        JSArray array = nativeArray(1, 2, 3, 4);
 
         var fillMethod = nativeMethod(ArrayPrototype::fill);
-        assertThat(fillMethod.call(arr, 0)).isSameAs(arr);
-        assertThat(arr.getLength()).isEqualTo(4);
-        assertNumberElements(arr, 0, 0.0, 0.0, 0.0, 0.0);
+        assertThat(fillMethod.call(array, 0)).isSameAs(array);
+        assertThat(array.getLength()).isEqualTo(4);
+        assertNumberElements(array, 0, 0.0, 0.0, 0.0, 0.0);
 
         // Fill with start index
-        JSArray arr2 = nativeArray(1, 2, 3, 4);
+        JSArray array2 = nativeArray(1, 2, 3, 4);
 
-        assertThat(fillMethod.call(arr2, 0, 2)).isSameAs(arr2);
-        assertThat(arr2.getLength()).isEqualTo(4);
-        assertNumberElements(arr2, 0, 1.0, 2.0, 0.0, 0.0);
+        assertThat(fillMethod.call(array2, 0, 2)).isSameAs(array2);
+        assertThat(array2.getLength()).isEqualTo(4);
+        assertNumberElements(array2, 0, 1.0, 2.0, 0.0, 0.0);
 
         // Fill with start and end
-        JSArray arr3 = nativeArray(1, 2, 3, 4);
+        JSArray array3 = nativeArray(1, 2, 3, 4);
 
-        assertThat(fillMethod.call(arr3, 0, 1, 3)).isSameAs(arr3);
-        assertThat(arr3.getLength()).isEqualTo(4);
-        assertNumberElements(arr3, 0, 1.0, 0.0, 0.0, 4.0);
+        assertThat(fillMethod.call(array3, 0, 1, 3)).isSameAs(array3);
+        assertThat(array3.getLength()).isEqualTo(4);
+        assertNumberElements(array3, 0, 1.0, 0.0, 0.0, 4.0);
 
         // With negative indices
-        JSArray arr4 = nativeArray(1, 2, 3, 4);
+        JSArray array4 = nativeArray(1, 2, 3, 4);
 
-        assertThat(fillMethod.call(arr4, 0, -3, -1)).isSameAs(arr4);
-        assertThat(arr4.getLength()).isEqualTo(4);
-        assertNumberElements(arr4, 0, 1.0, 0.0, 0.0, 4.0);
+        assertThat(fillMethod.call(array4, 0, -3, -1)).isSameAs(array4);
+        assertThat(array4.getLength()).isEqualTo(4);
+        assertNumberElements(array4, 0, 1.0, 0.0, 0.0, 4.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(fillMethod.call(emptyArr, 1)).isSameAs(emptyArr);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(fillMethod.call(emptyArray, 1)).isSameAs(emptyArray);
 
         // Edge case: fill on null/undefined should throw TypeError
         assertPendingTypeError(fillMethod.call(JSNull.INSTANCE, 0));
@@ -284,38 +285,38 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testFilter() {
-        JSArray arr = nativeArray(1, 2, 3, 4);
+        JSArray array = nativeArray(1, 2, 3, 4);
 
         // Normal case: filter even numbers
-        JSFunction evenFn = evenPredicate();
+        JSFunction evenFunction = evenPredicate();
 
-        var filterMethod = builtin(ArrayPrototype::filter, arr);
-        JSValue result = filterMethod.call(evenFn);
+        var filterMethod = builtin(ArrayPrototype::filter, array);
+        JSValue result = filterMethod.call(evenFunction);
         JSArray filtered = result.asArray().orElseThrow();
         assertThat(filtered.getLength()).isEqualTo(2);
         assertNumberElements(filtered, 0, 2.0, 4.0);
 
         // Edge case: no elements pass filter
-        JSFunction noneFn = createTestFunction(args -> JSBoolean.FALSE);
-        result = filterMethod.call(noneFn);
+        JSFunction noneFunction = createTestFunction(args -> JSBoolean.FALSE);
+        result = filterMethod.call(noneFunction);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: all elements pass filter
-        JSFunction allFn = createTestFunction(args -> JSBoolean.TRUE);
-        result = filterMethod.call(allFn);
+        JSFunction allFunction = createTestFunction(args -> JSBoolean.TRUE);
+        result = filterMethod.call(allFunction);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(4);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        result = callBuiltin(ArrayPrototype::filter, emptyArr, evenFn);
+        JSArray emptyArray = new JSArray(context);
+        result = callBuiltin(ArrayPrototype::filter, emptyArray, evenFunction);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: no callback
         assertPendingTypeError(filterMethod.call());
 
         // Edge case: filter on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::filter, JSNull.INSTANCE, evenFn));
-        assertPendingTypeError(callFunction(ArrayPrototype::filter, evenFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::filter, JSNull.INSTANCE, evenFunction));
+        assertPendingTypeError(callFunction(ArrayPrototype::filter, evenFunction));
 
         assertStringWithJavet(
                 "(() => { var obj = {0: 1, 1: 2, 2: 3, length: 3}; return Array.prototype.filter.call(obj, x => x > 1).join(','); })()",
@@ -350,16 +351,16 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         // Create nested arrays
         JSArray nested = nativeArray(1, 2);
 
-        JSArray arr2 = nativeArray(3);
-        arr2.push(nested);
-        arr2.push(new JSNumber(4));
+        JSArray array2 = nativeArray(3);
+        array2.push(nested);
+        array2.push(new JSNumber(4));
 
-        JSArray arr = nativeArray(0);
-        arr.push(arr2);
-        arr.push(new JSNumber(5));
+        JSArray array = nativeArray(0);
+        array.push(array2);
+        array.push(new JSNumber(5));
 
         // Normal case: flat()
-        var flatMethod = builtin(ArrayPrototype::flat, arr);
+        var flatMethod = builtin(ArrayPrototype::flat, array);
         JSValue result = flatMethod.call();
         JSArray flattened = result.asArray().orElseThrow();
         assertThat(flattened.getLength()).isEqualTo(5);
@@ -372,8 +373,8 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(3); // No flattening
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(callBuiltin(ArrayPrototype::flat, emptyArr).asArray().orElseThrow().getLength()).isEqualTo(0);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(callBuiltin(ArrayPrototype::flat, emptyArray).asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: flat on null/undefined
         assertPendingTypeError(callBuiltin(ArrayPrototype::flat, JSNull.INSTANCE));
@@ -381,36 +382,36 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testFlatMap() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case: flatMap with function that returns arrays
-        JSFunction doubleAndWrapFn = createTestFunction(args -> {
-            double val = args[0].asNumber().map(JSNumber::value).orElseThrow();
-            JSArray result = nativeArray(val);
-            result.push(new JSNumber(val * 2));
+        JSFunction doubleAndWrapFunction = createTestFunction(args -> {
+            double value = args[0].asNumber().map(JSNumber::value).orElseThrow();
+            JSArray result = nativeArray(value);
+            result.push(new JSNumber(value * 2));
             return result;
         });
 
-        var flatMapMethod = builtin(ArrayPrototype::flatMap, arr);
-        JSValue result = flatMapMethod.call(doubleAndWrapFn);
+        var flatMapMethod = builtin(ArrayPrototype::flatMap, array);
+        JSValue result = flatMapMethod.call(doubleAndWrapFunction);
         JSArray flattened = result.asArray().orElseThrow();
         assertThat(flattened.getLength()).isEqualTo(6);
         assertNumberElements(flattened, 0, 1.0, 2.0, 2.0, 4.0, 3.0, 6.0);
 
         // Case where callback returns non-array
-        JSFunction identityFn = createTestFunction(args -> args[0]);
-        result = flatMapMethod.call(identityFn);
+        JSFunction identityFunction = createTestFunction(args -> args[0]);
+        result = flatMapMethod.call(identityFunction);
         flattened = result.asArray().orElseThrow();
         assertThat(flattened.getLength()).isEqualTo(3);
         assertNumberElements(flattened, 0, 1.0, 2.0, 3.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        result = callBuiltin(ArrayPrototype::flatMap, emptyArr, doubleAndWrapFn);
+        JSArray emptyArray = new JSArray(context);
+        result = callBuiltin(ArrayPrototype::flatMap, emptyArray, doubleAndWrapFunction);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: flatMap on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::flatMap, JSNull.INSTANCE, doubleAndWrapFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::flatMap, JSNull.INSTANCE, doubleAndWrapFunction));
 
         // Edge case: no callback
         assertPendingTypeError(flatMapMethod.call());
@@ -418,59 +419,59 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testForEach() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case
         final int[] count = {0};
         final double[] sum = {0};
-        JSFunction collectFn = createTestFunction(args -> {
+        JSFunction collectFunction = createTestFunction(args -> {
             count[0]++;
             sum[0] += args[0].asNumber().map(JSNumber::value).orElseThrow();
             return JSUndefined.INSTANCE;
         });
 
-        var forEachMethod = builtin(ArrayPrototype::forEach, arr);
-        assertThat(forEachMethod.call(collectFn).isUndefined()).isTrue();
+        var forEachMethod = builtin(ArrayPrototype::forEach, array);
+        assertThat(forEachMethod.call(collectFunction).isUndefined()).isTrue();
         assertThat(count[0]).isEqualTo(3);
         assertThat(sum[0]).isEqualTo(6.0);
 
         // With thisArg
         JSValue thisArg = new JSObject(context);
-        assertThat(forEachMethod.call(collectFn, thisArg).isUndefined()).isTrue();
+        assertThat(forEachMethod.call(collectFunction, thisArg).isUndefined()).isTrue();
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(callBuiltin(ArrayPrototype::forEach, emptyArr, collectFn).isUndefined()).isTrue();
+        JSArray emptyArray = new JSArray(context);
+        assertThat(callBuiltin(ArrayPrototype::forEach, emptyArray, collectFunction).isUndefined()).isTrue();
 
         // Edge case: no callback
         assertPendingTypeError(forEachMethod.call());
 
         // Edge case: forEach on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::forEach, JSNull.INSTANCE, collectFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::forEach, JSNull.INSTANCE, collectFunction));
     }
 
     @Test
     public void testGetLength() {
         // Normal case: non-empty array
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
-        BuiltinAssertions getLength = builtin(ArrayPrototype::getLength, arr);
+        BuiltinAssertions getLength = builtin(ArrayPrototype::getLength, array);
         getLength.expectNumber(3.0);
 
         // Empty array
-        JSArray emptyArr = new JSArray(context);
+        JSArray emptyArray = new JSArray(context);
         var getLengthMethod = nativeMethod(ArrayPrototype::getLength);
-        assertNumberValue(getLengthMethod.call(emptyArr), 0.0);
+        assertNumberValue(getLengthMethod.call(emptyArray), 0.0);
 
         // Array with specific length
-        JSArray arrWithLength = new JSArray(context, 10);
-        assertNumberValue(getLengthMethod.call(arrWithLength), 10.0);
+        JSArray arrayWithLength = new JSArray(context, 10);
+        assertNumberValue(getLengthMethod.call(arrayWithLength), 10.0);
 
         // After modifying array
-        arr.push(new JSNumber(4));
+        array.push(new JSNumber(4));
         getLength.expectNumber(4.0);
 
-        arr.pop();
+        array.pop();
         getLength.expectNumber(3.0);
 
         // Edge case: getLength on non-array
@@ -487,7 +488,7 @@ public class ArrayPrototypeTest extends BaseJavetTest {
     @Test
     public void testGetSymbolUnscopables() {
         // Normal case: get unscopables
-        JSArray arr = new JSArray(context);
+        JSArray array = new JSArray(context);
         JSValue result = ArrayPrototype.createUnscopablesObject(context);
 
         assertThat(result.isObject()).isTrue();
@@ -513,10 +514,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testIncludes() {
-        JSArray arr = new JSArray(context, new JSNumber(1), new JSNumber(2), JSUndefined.INSTANCE, new JSNumber(4));
+        JSArray array = new JSArray(context, new JSNumber(1), new JSNumber(2), JSUndefined.INSTANCE, new JSNumber(4));
 
         // Normal case
-        BuiltinAssertions includes = builtin(ArrayPrototype::includes, arr);
+        BuiltinAssertions includes = builtin(ArrayPrototype::includes, array);
         includes.expectValue(JSBoolean.TRUE, 2);
 
         // Not found
@@ -532,15 +533,15 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         includes.expectValue(JSBoolean.TRUE, JSUndefined.INSTANCE);
 
         // Edge case: includes NaN (special case)
-        JSArray nanArr = nativeArray(Double.NaN);
+        JSArray nanArray = nativeArray(Double.NaN);
         var includesMethod = nativeMethod(ArrayPrototype::includes);
-        assertThat(includesMethod.call(nanArr, Double.NaN)).isEqualTo(JSBoolean.TRUE);
+        assertThat(includesMethod.call(nanArray, Double.NaN)).isEqualTo(JSBoolean.TRUE);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(includesMethod.call(emptyArr, 1)).isEqualTo(JSBoolean.FALSE);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(includesMethod.call(emptyArray, 1)).isEqualTo(JSBoolean.FALSE);
 
-        // Edge case: no search element (searches for undefined, which is in arr)
+        // Edge case: no search element (searches for undefined, which is in array)
         includes.expectValue(JSBoolean.TRUE);
 
         // Edge case: includes on null/undefined
@@ -549,10 +550,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testIndexOf() {
-        JSArray arr = nativeArray(1, 2, 3, 2);
+        JSArray array = nativeArray(1, 2, 3, 2);
 
         // Normal case
-        BuiltinAssertions indexOf = builtin(ArrayPrototype::indexOf, arr);
+        BuiltinAssertions indexOf = builtin(ArrayPrototype::indexOf, array);
         indexOf.expectNumber(1.0, 2);
 
         // With fromIndex
@@ -565,13 +566,13 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         indexOf.expectNumber(3.0, 2, -2);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
+        JSArray emptyArray = new JSArray(context);
         var indexOfMethod = nativeMethod(ArrayPrototype::indexOf);
-        JSValue result = indexOfMethod.call(emptyArr, 1);
+        JSValue result = indexOfMethod.call(emptyArray, 1);
         assertNumberValue(result, -1.0);
 
         // Edge case: no search element
-        result = indexOfMethod.call(arr);
+        result = indexOfMethod.call(array);
         assertThat(((JSNumber) result).value()).isEqualTo(-1.0);
 
         // Edge case: indexOf on null/undefined
@@ -580,10 +581,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testJoin() {
-        JSArray arr = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
+        JSArray array = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
 
         // Normal case
-        BuiltinAssertions join = builtin(ArrayPrototype::join, arr);
+        BuiltinAssertions join = builtin(ArrayPrototype::join, array);
         join.expectString("a-b-c", "-");
 
         // Default separator
@@ -593,14 +594,14 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         join.expectString("abc", "");
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
+        JSArray emptyArray = new JSArray(context);
         var joinMethod = nativeMethod(ArrayPrototype::join);
-        assertStringValue(joinMethod.call(emptyArr), "");
+        assertStringValue(joinMethod.call(emptyArray), "");
 
         // Edge case: array with null/undefined
-        JSArray mixedArr = new JSArray(context, new JSString("a"), JSNull.INSTANCE, JSUndefined.INSTANCE,
+        JSArray mixedArray = new JSArray(context, new JSString("a"), JSNull.INSTANCE, JSUndefined.INSTANCE,
                 new JSString("b"));
-        assertStringValue(joinMethod.call(mixedArr), "a,,,b");
+        assertStringValue(joinMethod.call(mixedArray), "a,,,b");
 
         // Edge case: join on a primitive, which ToObject makes an array-like of its characters (as in V8)
         JSValue nonArray = new JSString("not an array");
@@ -620,10 +621,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testLastIndexOf() {
-        JSArray arr = nativeArray(1, 2, 3, 2);
+        JSArray array = nativeArray(1, 2, 3, 2);
 
         // Normal case
-        BuiltinAssertions lastIndexOf = builtin(ArrayPrototype::lastIndexOf, arr);
+        BuiltinAssertions lastIndexOf = builtin(ArrayPrototype::lastIndexOf, array);
         lastIndexOf.expectNumber(3.0, 2);
 
         // With fromIndex
@@ -636,13 +637,13 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         lastIndexOf.expectNumber(3.0, 2, -1);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
+        JSArray emptyArray = new JSArray(context);
         var lastIndexOfMethod = nativeMethod(ArrayPrototype::lastIndexOf);
-        JSValue result = lastIndexOfMethod.call(emptyArr, 1);
+        JSValue result = lastIndexOfMethod.call(emptyArray, 1);
         assertNumberValue(result, -1.0);
 
         // Edge case: no search element
-        result = lastIndexOfMethod.call(arr);
+        result = lastIndexOfMethod.call(array);
         assertThat(((JSNumber) result).value()).isEqualTo(-1.0);
 
         // Edge case: lastIndexOf on null/undefined
@@ -651,28 +652,28 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testMap() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case: double each element
-        JSFunction doubleFn = createTestFunction(args -> {
-            double val = args[0].asNumber().map(JSNumber::value).orElseThrow();
-            return new JSNumber(val * 2);
+        JSFunction doubleFunction = createTestFunction(args -> {
+            double value = args[0].asNumber().map(JSNumber::value).orElseThrow();
+            return new JSNumber(value * 2);
         });
 
-        var mapMethod = builtin(ArrayPrototype::map, arr);
-        JSValue result = mapMethod.call(doubleFn);
+        var mapMethod = builtin(ArrayPrototype::map, array);
+        JSValue result = mapMethod.call(doubleFunction);
         JSArray mapped = result.asArray().orElseThrow();
         assertThat(mapped.getLength()).isEqualTo(3);
         assertNumberElements(mapped, 0, 2.0, 4.0, 6.0);
 
         // With thisArg
         JSValue thisArg = new JSObject(context);
-        result = mapMethod.call(doubleFn, thisArg);
+        result = mapMethod.call(doubleFunction, thisArg);
         assertThat(result.isArray()).isTrue();
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        result = callBuiltin(ArrayPrototype::map, emptyArr, doubleFn);
+        JSArray emptyArray = new JSArray(context);
+        result = callBuiltin(ArrayPrototype::map, emptyArray, doubleFunction);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: no callback
@@ -682,27 +683,27 @@ public class ArrayPrototypeTest extends BaseJavetTest {
         assertPendingTypeError(mapMethod.call("not a function"));
 
         // Edge case: map on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::map, JSNull.INSTANCE, doubleFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::map, JSNull.INSTANCE, doubleFunction));
     }
 
     @Test
     public void testPop() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case
-        BuiltinAssertions pop = builtin(ArrayPrototype::pop, arr);
+        BuiltinAssertions pop = builtin(ArrayPrototype::pop, array);
         pop.expectNumber(3.0);
-        assertThat(arr.getLength()).isEqualTo(2);
+        assertThat(array.getLength()).isEqualTo(2);
 
         pop.expectNumber(2.0);
-        assertThat(arr.getLength()).isEqualTo(1);
+        assertThat(array.getLength()).isEqualTo(1);
 
         // Pop from empty array
         pop.expectNumber(1.0);
-        assertThat(arr.getLength()).isEqualTo(0);
+        assertThat(array.getLength()).isEqualTo(0);
 
         var popMethod = nativeMethod(ArrayPrototype::pop);
-        assertThat(popMethod.call(arr).isUndefined()).isTrue();
+        assertThat(popMethod.call(array).isUndefined()).isTrue();
 
         // Edge case: pop from null/undefined
         assertPendingTypeError(popMethod.call(JSNull.INSTANCE));
@@ -716,15 +717,15 @@ public class ArrayPrototypeTest extends BaseJavetTest {
     @Test
     public void testPush() {
         // Normal case
-        JSArray arr = new JSArray(context);
-        var pushMethod = builtin(ArrayPrototype::push, arr);
+        JSArray array = new JSArray(context);
+        var pushMethod = builtin(ArrayPrototype::push, array);
         assertNumberValue(pushMethod.call(1, 2), 2);
-        assertThat(arr.getLength()).isEqualTo(2);
-        assertNumberElements(arr, 0, 1.0, 2.0);
+        assertThat(array.getLength()).isEqualTo(2);
+        assertNumberElements(array, 0, 1.0, 2.0);
 
         // Push more
         assertNumberValue(pushMethod.call(3), 3);
-        assertThat(arr.getLength()).isEqualTo(3);
+        assertThat(array.getLength()).isEqualTo(3);
 
         // Edge case: push to null/undefined
         assertPendingTypeError(callBuiltin(ArrayPrototype::push, JSNull.INSTANCE, 1));
@@ -732,94 +733,94 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testReduce() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case: sum
-        JSFunction sumFn = createTestFunction(args -> {
-            double acc = args[0].asNumber().map(JSNumber::value).orElseThrow();
-            double curr = args[1].asNumber().map(JSNumber::value).orElseThrow();
-            return new JSNumber(acc + curr);
+        JSFunction sumFunction = createTestFunction(args -> {
+            double accumulator = args[0].asNumber().map(JSNumber::value).orElseThrow();
+            double current = args[1].asNumber().map(JSNumber::value).orElseThrow();
+            return new JSNumber(accumulator + current);
         });
 
-        var reduceMethod = builtin(ArrayPrototype::reduce, arr);
-        assertNumberValue(reduceMethod.call(sumFn), 6.0);
+        var reduceMethod = builtin(ArrayPrototype::reduce, array);
+        assertNumberValue(reduceMethod.call(sumFunction), 6.0);
 
         // With initial value
-        assertNumberValue(reduceMethod.call(sumFn, 10), 16.0);
+        assertNumberValue(reduceMethod.call(sumFunction, 10), 16.0);
 
         // Edge case: empty array without initial value
-        JSArray emptyArr = new JSArray(context);
-        assertPendingTypeError(callBuiltin(ArrayPrototype::reduce, emptyArr, sumFn));
+        JSArray emptyArray = new JSArray(context);
+        assertPendingTypeError(callBuiltin(ArrayPrototype::reduce, emptyArray, sumFunction));
 
         // Edge case: empty array with initial value
-        assertNumberValue(callBuiltin(ArrayPrototype::reduce, emptyArr, sumFn, 42), 42.0);
+        assertNumberValue(callBuiltin(ArrayPrototype::reduce, emptyArray, sumFunction, 42), 42.0);
 
         // Edge case: single element without initial value
-        JSArray singleArr = nativeArray(5);
-        assertNumberValue(callBuiltin(ArrayPrototype::reduce, singleArr, sumFn), 5.0);
+        JSArray singleArray = nativeArray(5);
+        assertNumberValue(callBuiltin(ArrayPrototype::reduce, singleArray, sumFunction), 5.0);
 
         // Edge case: no callback
         assertPendingTypeError(reduceMethod.call());
 
         // Edge case: reduce on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::reduce, JSNull.INSTANCE, sumFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::reduce, JSNull.INSTANCE, sumFunction));
     }
 
     @Test
     public void testReduceRight() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case: concatenate strings in reverse
-        JSFunction concatFn = createTestFunction(args -> {
-            String acc = args[0].asString().map(JSString::value).orElseThrow();
-            String curr = args[1].asString().map(JSString::value).orElseThrow();
-            return new JSString(acc + curr);
+        JSFunction concatFunction = createTestFunction(args -> {
+            String accumulator = args[0].asString().map(JSString::value).orElseThrow();
+            String current = args[1].asString().map(JSString::value).orElseThrow();
+            return new JSString(accumulator + current);
         });
 
-        JSArray strArr = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
+        JSArray stringArray = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
 
-        var reduceRightMethod = builtin(ArrayPrototype::reduceRight, strArr);
-        assertStringValue(reduceRightMethod.call(concatFn), "cba");
+        var reduceRightMethod = builtin(ArrayPrototype::reduceRight, stringArray);
+        assertStringValue(reduceRightMethod.call(concatFunction), "cba");
 
         // With initial value
-        assertStringValue(reduceRightMethod.call(concatFn, "d"), "dcba");
+        assertStringValue(reduceRightMethod.call(concatFunction, "d"), "dcba");
 
         // Edge case: empty array without initial value
-        JSArray emptyArr = new JSArray(context);
-        assertPendingTypeError(callBuiltin(ArrayPrototype::reduceRight, emptyArr, concatFn));
+        JSArray emptyArray = new JSArray(context);
+        assertPendingTypeError(callBuiltin(ArrayPrototype::reduceRight, emptyArray, concatFunction));
 
         // Edge case: empty array with initial value
-        assertStringValue(callBuiltin(ArrayPrototype::reduceRight, emptyArr, concatFn, "x"), "x");
+        assertStringValue(callBuiltin(ArrayPrototype::reduceRight, emptyArray, concatFunction, "x"), "x");
 
         // Edge case: single element without initial value
-        JSArray singleArr = new JSArray(context, new JSString("z"));
-        assertStringValue(callBuiltin(ArrayPrototype::reduceRight, singleArr, concatFn), "z");
+        JSArray singleArray = new JSArray(context, new JSString("z"));
+        assertStringValue(callBuiltin(ArrayPrototype::reduceRight, singleArray, concatFunction), "z");
 
         // Edge case: no callback
         assertPendingTypeError(reduceRightMethod.call());
 
         // Edge case: reduceRight on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::reduceRight, JSNull.INSTANCE, concatFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::reduceRight, JSNull.INSTANCE, concatFunction));
     }
 
     @Test
     public void testReverse() {
-        JSArray arr = nativeArray(1, 2, 3, 4);
+        JSArray array = nativeArray(1, 2, 3, 4);
 
         // Normal case
         var reverseMethod = nativeMethod(ArrayPrototype::reverse);
-        assertThat(reverseMethod.call(arr)).isSameAs(arr);
-        assertThat(arr.getLength()).isEqualTo(4);
-        assertNumberElements(arr, 0, 4.0, 3.0, 2.0, 1.0);
+        assertThat(reverseMethod.call(array)).isSameAs(array);
+        assertThat(array.getLength()).isEqualTo(4);
+        assertNumberElements(array, 0, 4.0, 3.0, 2.0, 1.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(reverseMethod.call(emptyArr)).isSameAs(emptyArr);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(reverseMethod.call(emptyArray)).isSameAs(emptyArray);
 
         // Edge case: single element
-        JSArray singleArr = nativeArray(42);
-        assertThat(reverseMethod.call(singleArr)).isSameAs(singleArr);
-        assertNumberValue(singleArr.get(0), 42.0);
+        JSArray singleArray = nativeArray(42);
+        assertThat(reverseMethod.call(singleArray)).isSameAs(singleArray);
+        assertNumberValue(singleArray.get(0), 42.0);
 
         // Edge case: reverse on null/undefined
         assertPendingTypeError(reverseMethod.call(JSNull.INSTANCE));
@@ -827,17 +828,17 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testShift() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case
         var shiftMethod = nativeMethod(ArrayPrototype::shift);
-        assertNumberValue(shiftMethod.call(arr), 1.0);
-        assertThat(arr.getLength()).isEqualTo(2);
-        assertNumberElements(arr, 0, 2.0, 3.0);
+        assertNumberValue(shiftMethod.call(array), 1.0);
+        assertThat(array.getLength()).isEqualTo(2);
+        assertNumberElements(array, 0, 2.0, 3.0);
 
         // Edge case: shift from empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(shiftMethod.call(emptyArr).isUndefined()).isTrue();
+        JSArray emptyArray = new JSArray(context);
+        assertThat(shiftMethod.call(emptyArray).isUndefined()).isTrue();
 
         // Edge case: shift from null/undefined
         assertPendingTypeError(shiftMethod.call(JSNull.INSTANCE));
@@ -845,10 +846,10 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testSlice() {
-        JSArray arr = nativeArray(0, 1, 2, 3, 4);
+        JSArray array = nativeArray(0, 1, 2, 3, 4);
 
         // Normal case: slice(1, 4)
-        var sliceMethod = builtin(ArrayPrototype::slice, arr);
+        var sliceMethod = builtin(ArrayPrototype::slice, array);
         JSValue result = sliceMethod.call(1, 4);
         JSArray sliced = result.asArray().orElseThrow();
         assertThat(sliced.getLength()).isEqualTo(3);
@@ -874,60 +875,60 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testSome() {
-        JSArray arr = nativeArray(1, 3, 5);
+        JSArray array = nativeArray(1, 3, 5);
 
         // Normal case: some odd
-        JSFunction isOddFn = createTestFunction(args -> {
-            double val = args[0].asNumber().map(JSNumber::value).orElseThrow();
-            return (val % 2 != 0) ? JSBoolean.TRUE : JSBoolean.FALSE;
+        JSFunction isOddFunction = createTestFunction(args -> {
+            double value = args[0].asNumber().map(JSNumber::value).orElseThrow();
+            return (value % 2 != 0) ? JSBoolean.TRUE : JSBoolean.FALSE;
         });
 
-        var someMethod = builtin(ArrayPrototype::some, arr);
-        assertThat(someMethod.call(isOddFn)).isEqualTo(JSBoolean.TRUE);
+        var someMethod = builtin(ArrayPrototype::some, array);
+        assertThat(someMethod.call(isOddFunction)).isEqualTo(JSBoolean.TRUE);
 
         // None pass
-        JSArray arr2 = nativeArray(2, 4, 6);
+        JSArray array2 = nativeArray(2, 4, 6);
 
-        assertThat(callBuiltin(ArrayPrototype::some, arr2, isOddFn)).isEqualTo(JSBoolean.FALSE);
+        assertThat(callBuiltin(ArrayPrototype::some, array2, isOddFunction)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: empty array (vacuously false)
-        JSArray emptyArr = new JSArray(context);
-        assertThat(callBuiltin(ArrayPrototype::some, emptyArr, isOddFn)).isEqualTo(JSBoolean.FALSE);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(callBuiltin(ArrayPrototype::some, emptyArray, isOddFunction)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: no callback
         assertPendingTypeError(someMethod.call());
 
         // Edge case: some on null/undefined
-        assertPendingTypeError(callBuiltin(ArrayPrototype::some, JSNull.INSTANCE, isOddFn));
+        assertPendingTypeError(callBuiltin(ArrayPrototype::some, JSNull.INSTANCE, isOddFunction));
     }
 
     @Test
     public void testSort() {
-        JSArray arr = nativeArray(3, 1, 4, 1, 5);
+        JSArray array = nativeArray(3, 1, 4, 1, 5);
 
         // Normal case: default sort (string comparison)
         var sortMethod = nativeMethod(ArrayPrototype::sort);
-        assertThat(sortMethod.call(arr)).isSameAs(arr);
-        assertThat(arr.getLength()).isEqualTo(5);
-        assertNumberElements(arr, 0, 1.0, 1.0, 3.0, 4.0, 5.0);
+        assertThat(sortMethod.call(array)).isSameAs(array);
+        assertThat(array.getLength()).isEqualTo(5);
+        assertNumberElements(array, 0, 1.0, 1.0, 3.0, 4.0, 5.0);
 
         // With compare function
-        JSArray arr2 = nativeArray(3, 1, 4);
+        JSArray array2 = nativeArray(3, 1, 4);
 
-        JSFunction descCompare = descendingNumberComparator();
+        JSFunction descendingComparator = descendingNumberComparator();
 
-        assertThat(sortMethod.call(arr2, descCompare)).isSameAs(arr2);
-        assertThat(arr2.getLength()).isEqualTo(3);
-        assertNumberElements(arr2, 0, 4.0, 3.0, 1.0);
+        assertThat(sortMethod.call(array2, descendingComparator)).isSameAs(array2);
+        assertThat(array2.getLength()).isEqualTo(3);
+        assertNumberElements(array2, 0, 4.0, 3.0, 1.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(sortMethod.call(emptyArr)).isSameAs(emptyArr);
+        JSArray emptyArray = new JSArray(context);
+        assertThat(sortMethod.call(emptyArray)).isSameAs(emptyArray);
 
         // Edge case: single element
-        JSArray singleArr = nativeArray(42);
-        assertThat(sortMethod.call(singleArr)).isSameAs(singleArr);
-        assertNumberValue(singleArr.get(0), 42.0);
+        JSArray singleArray = nativeArray(42);
+        assertThat(sortMethod.call(singleArray)).isSameAs(singleArray);
+        assertNumberValue(singleArray.get(0), 42.0);
 
         // Edge case: sort on null/undefined
         assertPendingTypeError(sortMethod.call(JSNull.INSTANCE));
@@ -953,24 +954,24 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testSplice() {
-        JSArray arr = nativeArray(0, 1, 2, 3, 4);
+        JSArray array = nativeArray(0, 1, 2, 3, 4);
 
         // Normal case: splice(2, 2, 10, 11)
         var spliceMethod = nativeMethod(ArrayPrototype::splice);
-        JSValue result = spliceMethod.call(arr, 2, 2, 10, 11);
+        JSValue result = spliceMethod.call(array, 2, 2, 10, 11);
         JSArray deleted = result.asArray().orElseThrow();
         assertThat(deleted.getLength()).isEqualTo(2);
         assertNumberElements(deleted, 0, 2.0, 3.0);
 
         // Check modified array
-        assertThat(arr.getLength()).isEqualTo(5);
-        assertNumberElements(arr, 0, 0.0, 1.0, 10.0, 11.0, 4.0);
+        assertThat(array.getLength()).isEqualTo(5);
+        assertNumberElements(array, 0, 0.0, 1.0, 10.0, 11.0, 4.0);
 
         // Edge case: splice with no deletions
-        JSArray arr2 = nativeArray(1, 2);
-        deleted = spliceMethod.call(arr2, 1, 0, 1.5).asArray().orElseThrow();
+        JSArray array2 = nativeArray(1, 2);
+        deleted = spliceMethod.call(array2, 1, 0, 1.5).asArray().orElseThrow();
         assertThat(deleted.getLength()).isEqualTo(0);
-        assertThat(arr2.getLength()).isEqualTo(3);
+        assertThat(array2.getLength()).isEqualTo(3);
 
         // Edge case: splice on null/undefined
         assertPendingTypeError(spliceMethod.call(JSNull.INSTANCE, 0, 1));
@@ -978,26 +979,26 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testSymbolIterator() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
-        context.transferPrototype(arr, JSArray.NAME);
+        context.transferPrototype(array, JSArray.NAME);
 
         // Get Symbol.iterator
         JSPropertyKey iteratorKey = JSPropertyKey.SYMBOL_ITERATOR;
-        JSValue iteratorFn = arr.get(iteratorKey);
-        assertThat(iteratorFn).isNotNull();
-        assertThat(iteratorFn.isFunction()).isTrue();
+        JSValue iteratorFunction = array.get(iteratorKey);
+        assertThat(iteratorFunction).isNotNull();
+        assertThat(iteratorFunction.isFunction()).isTrue();
 
         // Get values function
-        JSValue valuesFn = arr.get("values");
-        assertThat(valuesFn).isNotNull();
-        assertThat(valuesFn.isFunction()).isTrue();
+        JSValue valuesFunction = array.get("values");
+        assertThat(valuesFunction).isNotNull();
+        assertThat(valuesFunction.isFunction()).isTrue();
 
         // Symbol.iterator should be the same as values
-        assertThat(valuesFn).isSameAs(iteratorFn);
+        assertThat(valuesFunction).isSameAs(iteratorFunction);
 
         // Test that calling Symbol.iterator works
-        JSValue iteratorResult = ((JSFunction) iteratorFn).call(context, arr);
+        JSValue iteratorResult = ((JSFunction) iteratorFunction).call(context, array);
         assertThat(iteratorResult.isIterator()).isTrue();
 
         // Test iteration
@@ -1022,25 +1023,25 @@ public class ArrayPrototypeTest extends BaseJavetTest {
     @Test
     public void testToLocaleString() {
         // Normal case
-        JSArray arr = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
+        JSArray array = new JSArray(context, new JSString("a"), new JSString("b"), new JSString("c"));
 
         var toLocaleStringMethod = nativeMethod(ArrayPrototype::toLocaleString);
-        assertStringValue(toLocaleStringMethod.call(arr), "a,b,c");
+        assertStringValue(toLocaleStringMethod.call(array), "a,b,c");
 
         // With numbers
-        JSArray arr2 = nativeArray(1, 2, 3);
+        JSArray array2 = nativeArray(1, 2, 3);
 
-        assertStringValue(toLocaleStringMethod.call(arr2), "1,2,3");
+        assertStringValue(toLocaleStringMethod.call(array2), "1,2,3");
 
         // With null and undefined
-        JSArray arr3 = new JSArray(context, new JSString("a"), JSNull.INSTANCE, JSUndefined.INSTANCE,
+        JSArray array3 = new JSArray(context, new JSString("a"), JSNull.INSTANCE, JSUndefined.INSTANCE,
                 new JSString("b"));
 
-        assertStringValue(toLocaleStringMethod.call(arr3), "a,,,b");
+        assertStringValue(toLocaleStringMethod.call(array3), "a,,,b");
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        assertThat(toLocaleStringMethod.call(emptyArr).asString().map(JSString::value).orElse("FAIL")).isEqualTo("");
+        JSArray emptyArray = new JSArray(context);
+        assertThat(toLocaleStringMethod.call(emptyArray).asString().map(JSString::value).orElse("FAIL")).isEqualTo("");
 
         // Edge case: toLocaleString on null/undefined
         assertPendingTypeError(toLocaleStringMethod.call(JSNull.INSTANCE));
@@ -1048,26 +1049,26 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToReversed() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case
         var toReversedMethod = nativeMethod(ArrayPrototype::toReversed);
-        JSValue result = toReversedMethod.call(arr);
+        JSValue result = toReversedMethod.call(array);
         JSArray reversed = result.asArray().orElseThrow();
         assertThat(reversed.getLength()).isEqualTo(3);
         assertNumberElements(reversed, 0, 3.0, 2.0, 1.0);
 
         // Original array should be unchanged
-        assertNumberElements(arr, 0, 1.0, 2.0, 3.0);
+        assertNumberElements(array, 0, 1.0, 2.0, 3.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        result = toReversedMethod.call(emptyArr);
+        JSArray emptyArray = new JSArray(context);
+        result = toReversedMethod.call(emptyArray);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: single element
-        JSArray singleArr = nativeArray(42);
-        JSArray singleReversed = toReversedMethod.call(singleArr).asArray().orElseThrow();
+        JSArray singleArray = nativeArray(42);
+        JSArray singleReversed = toReversedMethod.call(singleArray).asArray().orElseThrow();
         assertThat(singleReversed.getLength()).isEqualTo(1);
         assertNumberValue(singleReversed.get(0), 42.0);
 
@@ -1077,34 +1078,34 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToSorted() {
-        JSArray arr = nativeArray(3, 1, 2);
+        JSArray array = nativeArray(3, 1, 2);
 
         // Normal case: default sort (string comparison)
-        var toSortedMethod = builtin(ArrayPrototype::toSorted, arr);
+        var toSortedMethod = builtin(ArrayPrototype::toSorted, array);
         JSValue result = toSortedMethod.call();
         JSArray sorted = result.asArray().orElseThrow();
         assertThat(sorted.getLength()).isEqualTo(3);
         assertNumberElements(sorted, 0, 1.0, 2.0, 3.0);
 
         // Original array should be unchanged
-        assertNumberElements(arr, 0, 3.0, 1.0, 2.0);
+        assertNumberElements(array, 0, 3.0, 1.0, 2.0);
 
         // With custom compare function
-        JSFunction compareFn = descendingNumberComparator();
+        JSFunction compareFunction = descendingNumberComparator();
 
-        result = toSortedMethod.call(compareFn);
-        JSArray sortedDesc = result.asArray().orElseThrow();
-        assertThat(sortedDesc.getLength()).isEqualTo(3);
-        assertNumberElements(sortedDesc, 0, 3.0, 2.0, 1.0);
+        result = toSortedMethod.call(compareFunction);
+        JSArray sortedDescending = result.asArray().orElseThrow();
+        assertThat(sortedDescending.getLength()).isEqualTo(3);
+        assertNumberElements(sortedDescending, 0, 3.0, 2.0, 1.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        result = callBuiltin(ArrayPrototype::toSorted, emptyArr);
+        JSArray emptyArray = new JSArray(context);
+        result = callBuiltin(ArrayPrototype::toSorted, emptyArray);
         assertThat(result.asArray().orElseThrow().getLength()).isEqualTo(0);
 
         // Edge case: single element
-        JSArray singleArr = nativeArray(42);
-        result = callBuiltin(ArrayPrototype::toSorted, singleArr);
+        JSArray singleArray = nativeArray(42);
+        result = callBuiltin(ArrayPrototype::toSorted, singleArray);
         JSArray singleSorted = result.asArray().orElseThrow();
         assertThat(singleSorted.getLength()).isEqualTo(1);
         assertNumberValue(singleSorted.get(0), 42.0);
@@ -1116,18 +1117,18 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToSpliced() {
-        JSArray arr = nativeArray(1, 2, 3, 4);
+        JSArray array = nativeArray(1, 2, 3, 4);
 
         // Normal case: remove 2 elements starting at index 1
-        var toSplicedMethod = builtin(ArrayPrototype::toSpliced, arr);
+        var toSplicedMethod = builtin(ArrayPrototype::toSpliced, array);
         JSValue result = toSplicedMethod.call(1, 2);
         JSArray spliced = result.asArray().orElseThrow();
         assertThat(spliced.getLength()).isEqualTo(2);
         assertNumberElements(spliced, 0, 1.0, 4.0);
 
         // Original array should be unchanged
-        assertThat(arr.getLength()).isEqualTo(4);
-        assertNumberElements(arr, 0, 1.0, 2.0, 3.0, 4.0);
+        assertThat(array.getLength()).isEqualTo(4);
+        assertNumberElements(array, 0, 1.0, 2.0, 3.0, 4.0);
 
         // Insert elements
         JSArray inserted = toSplicedMethod.call(1, 0, 5, 6).asArray().orElseThrow();
@@ -1141,13 +1142,13 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
         // Negative start index
         result = toSplicedMethod.call(-2, 1);
-        JSArray negStart = result.asArray().orElseThrow();
-        assertThat(negStart.getLength()).isEqualTo(3);
-        assertNumberElements(negStart, 0, 1.0, 2.0, 4.0);
+        JSArray negativeStart = result.asArray().orElseThrow();
+        assertThat(negativeStart.getLength()).isEqualTo(3);
+        assertNumberElements(negativeStart, 0, 1.0, 2.0, 4.0);
 
         // Edge case: empty array
-        JSArray emptyArr = new JSArray(context);
-        JSArray emptySpliced = callBuiltin(ArrayPrototype::toSpliced, emptyArr, 0, 0, 1).asArray().orElseThrow();
+        JSArray emptyArray = new JSArray(context);
+        JSArray emptySpliced = callBuiltin(ArrayPrototype::toSpliced, emptyArray, 0, 0, 1).asArray().orElseThrow();
         assertThat(emptySpliced.getLength()).isEqualTo(1);
         assertNumberValue(emptySpliced.get(0), 1.0);
 
@@ -1209,22 +1210,22 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testUnshift() {
-        JSArray arr = nativeArray(2, 3);
+        JSArray array = nativeArray(2, 3);
 
         // Normal case
-        var unshiftMethod = builtin(ArrayPrototype::unshift, arr);
+        var unshiftMethod = builtin(ArrayPrototype::unshift, array);
         assertNumberValue(unshiftMethod.call(1), 3.0);
-        assertThat(arr.getLength()).isEqualTo(3);
-        assertNumberElements(arr, 0, 1.0, 2.0, 3.0);
+        assertThat(array.getLength()).isEqualTo(3);
+        assertNumberElements(array, 0, 1.0, 2.0, 3.0);
 
         // Unshift multiple
         assertNumberValue(unshiftMethod.call(-1, 0), 5.0);
-        assertThat(arr.getLength()).isEqualTo(5);
+        assertThat(array.getLength()).isEqualTo(5);
 
         // Edge case: unshift to empty array
-        JSArray emptyArr = new JSArray(context);
-        assertNumberValue(callBuiltin(ArrayPrototype::unshift, emptyArr, 1), 1.0);
-        assertThat(emptyArr.getLength()).isEqualTo(1);
+        JSArray emptyArray = new JSArray(context);
+        assertNumberValue(callBuiltin(ArrayPrototype::unshift, emptyArray, 1), 1.0);
+        assertThat(emptyArray.getLength()).isEqualTo(1);
 
         // Edge case: unshift to null/undefined
         assertPendingTypeError(callBuiltin(ArrayPrototype::unshift, JSNull.INSTANCE, 1));
@@ -1232,22 +1233,22 @@ public class ArrayPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testWith() {
-        JSArray arr = nativeArray(1, 2, 3);
+        JSArray array = nativeArray(1, 2, 3);
 
         // Normal case: replace element at index 1
-        var withMethod = builtin(ArrayPrototype::with, arr);
+        var withMethod = builtin(ArrayPrototype::with, array);
         JSValue result = withMethod.call(1, 42);
         JSArray withResult = result.asArray().orElseThrow();
         assertThat(withResult.getLength()).isEqualTo(3);
         assertNumberElements(withResult, 0, 1.0, 42.0, 3.0);
 
         // Original array should be unchanged
-        assertNumberElements(arr, 0, 1.0, 2.0, 3.0);
+        assertNumberElements(array, 0, 1.0, 2.0, 3.0);
 
         // Negative index
-        JSArray negIndex = withMethod.call(-1, 99).asArray().orElseThrow();
-        assertThat(negIndex.getLength()).isEqualTo(3);
-        assertNumberElements(negIndex, 0, 1.0, 2.0, 99.0);
+        JSArray negativeIndex = withMethod.call(-1, 99).asArray().orElseThrow();
+        assertThat(negativeIndex.getLength()).isEqualTo(3);
+        assertNumberElements(negativeIndex, 0, 1.0, 2.0, 99.0);
 
         // Edge case: index 0
         JSArray zeroIndex = withMethod.call(0, 100).asArray().orElseThrow();

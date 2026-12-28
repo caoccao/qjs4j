@@ -45,8 +45,8 @@ public final class JSBigUint64Array extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        long value = buf.getLong(index * BYTES_PER_ELEMENT);
+    double readElement(JSByteBuffer buffer, long index) {
+        long value = buffer.getLong(index * BYTES_PER_ELEMENT);
         // Convert unsigned long to double (may lose precision for very large values)
         return Long.compareUnsigned(value, 0) < 0
                 ? (double) (value & Long.MAX_VALUE) + Math.pow(2, 63)
@@ -54,13 +54,18 @@ public final class JSBigUint64Array extends JSTypedArray {
     }
 
     @Override
-    JSValue readJSElement(JSByteBuffer buf, long index) {
-        return JSBigInt.fromUnsignedLong(buf.getLong(index * BYTES_PER_ELEMENT));
+    JSValue readJSElement(JSByteBuffer buffer, long index) {
+        return JSBigInt.fromUnsignedLong(buffer.getLong(index * BYTES_PER_ELEMENT));
     }
 
     @Override
     protected void setJSElement(long index, JSValue value) {
         setBigIntElement(index, value);
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.putLong(index * BYTES_PER_ELEMENT, (long) value);
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

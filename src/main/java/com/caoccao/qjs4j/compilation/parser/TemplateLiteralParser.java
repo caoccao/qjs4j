@@ -26,8 +26,8 @@ import java.util.List;
 
 /** Parses template literals: their text, which the lexer returns in pieces, and the expressions in between. */
 final class TemplateLiteralParser extends GrammarProduction {
-    TemplateLiteralParser(ParserContext context) {
-        super(context);
+    TemplateLiteralParser(ParserContext parserContext) {
+        super(parserContext);
     }
 
     private Expression parseSubstitution() {
@@ -65,20 +65,20 @@ final class TemplateLiteralParser extends GrammarProduction {
         }
     }
 
-    private static String normalizeTemplateLineTerminators(String str) {
-        if (str.indexOf('\r') < 0) {
-            return str;
+    private static String normalizeTemplateLineTerminators(String string) {
+        if (string.indexOf('\r') < 0) {
+            return string;
         }
-        StringBuilder normalized = new StringBuilder(str.length());
-        for (int i = 0; i < str.length(); i++) {
-            char c = str.charAt(i);
-            if (c == '\r') {
-                if (i + 1 < str.length() && str.charAt(i + 1) == '\n') {
+        StringBuilder normalized = new StringBuilder(string.length());
+        for (int i = 0; i < string.length(); i++) {
+            char character = string.charAt(i);
+            if (character == '\r') {
+                if (i + 1 < string.length() && string.charAt(i + 1) == '\n') {
                     i++;
                 }
                 normalized.append('\n');
             } else {
-                normalized.append(c);
+                normalized.append(character);
             }
         }
         return normalized.toString();

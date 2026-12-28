@@ -203,7 +203,7 @@ public class JSSpreadOperatorTest extends BaseJavetTest {
     }
 
     @Test
-    public void testRestParameterAfterRegularParam() {
+    public void testRestParameterAfterRegularParameter() {
         assertIntegerWithJavet("""
                 const fn = (first, ...rest) => first + rest.length;
                 fn(10, 1, 2, 3)""");

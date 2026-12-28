@@ -51,15 +51,15 @@ public final class TemporalInstantConstructor {
         if (!TemporalUtils.requireNewTarget(context, "Instant")) {
             return JSUndefined.INSTANCE;
         }
-        BigInteger epochNs = readEpochNanoseconds(context, JSValue.argumentOrUndefined(args, 0));
-        if (epochNs == null) {
+        BigInteger epochNanoseconds = readEpochNanoseconds(context, JSValue.argumentOrUndefined(args, 0));
+        if (epochNanoseconds == null) {
             return JSUndefined.INSTANCE;
         }
         JSObject resolvedPrototype = TemporalUtils.resolveTemporalPrototype(context, "Instant");
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        return JSTemporalInstant.create(context, epochNs, resolvedPrototype);
+        return JSTemporalInstant.create(context, epochNanoseconds, resolvedPrototype);
     }
 
     /**
@@ -83,23 +83,23 @@ public final class TemporalInstantConstructor {
                 || epochMilliseconds < Long.MIN_VALUE || epochMilliseconds >= -(double) Long.MIN_VALUE) {
             return TemporalError.EXPECTED_FINITE_INTEGER.undefined(context);
         }
-        BigInteger epochNs = BigInteger.valueOf((long) epochMilliseconds)
+        BigInteger epochNanoseconds = BigInteger.valueOf((long) epochMilliseconds)
                 .multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS);
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
+        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
             return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
-        return JSTemporalInstant.create(context, epochNs);
+        return JSTemporalInstant.create(context, epochNanoseconds);
     }
 
     /**
      * Temporal.Instant.fromEpochNanoseconds(epochNanoseconds)
      */
     public static JSValue fromEpochNanoseconds(JSContext context, JSValue thisArg, JSValue[] args) {
-        BigInteger epochNs = readEpochNanoseconds(context, JSValue.argumentOrUndefined(args, 0));
-        if (epochNs == null) {
+        BigInteger epochNanoseconds = readEpochNanoseconds(context, JSValue.argumentOrUndefined(args, 0));
+        if (epochNanoseconds == null) {
             return JSUndefined.INSTANCE;
         }
-        return JSTemporalInstant.create(context, epochNs);
+        return JSTemporalInstant.create(context, epochNanoseconds);
     }
 
     public static BigInteger readEpochNanoseconds(JSContext context, JSValue epochNanosecondsArgument) {
@@ -113,11 +113,11 @@ public final class TemporalInstantConstructor {
         if (context.hasPendingException()) {
             return null;
         }
-        BigInteger epochNs = bigInt.value();
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
+        BigInteger epochNanoseconds = bigInt.value();
+        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
             return TemporalError.NANOSECONDS_OUT_OF_RANGE.reject(context);
         }
-        return epochNs;
+        return epochNanoseconds;
     }
 
     public static JSValue toTemporalInstant(JSContext context, JSValue item) {
@@ -143,12 +143,12 @@ public final class TemporalInstantConstructor {
         if (parsed == null) {
             return JSUndefined.INSTANCE;
         }
-        BigInteger epochNs = TemporalTimeZone.utcDateTimeToEpochNs(parsed.date(), parsed.time(),
+        BigInteger epochNanoseconds = TemporalTimeZone.utcDateTimeToEpochNanoseconds(parsed.date(), parsed.time(),
                 BigInteger.valueOf(parsed.offset().nanoseconds()));
-        if (!TemporalUtils.isValidEpochNanoseconds(epochNs)) {
+        if (!TemporalUtils.isValidEpochNanoseconds(epochNanoseconds)) {
             return TemporalError.INSTANT_OUT_OF_RANGE.undefined(context);
         }
-        return JSTemporalInstant.create(context, epochNs);
+        return JSTemporalInstant.create(context, epochNanoseconds);
     }
 
 }

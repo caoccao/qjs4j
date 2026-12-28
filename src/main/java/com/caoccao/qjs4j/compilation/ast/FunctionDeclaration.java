@@ -21,17 +21,17 @@ package com.caoccao.qjs4j.compilation.ast;
  */
 public final class FunctionDeclaration extends Declaration implements OrdinaryFunctionNode {
     private final BlockStatement body;
-    private final FunctionParams functionParams;
+    private final FunctionParameters functionParameters;
     private final Identifier id;
     private final boolean isAsync;
     private final boolean isGenerator;
     private final boolean needsArguments;
 
-    public FunctionDeclaration(Identifier id, FunctionParams functionParams, BlockStatement body, boolean isAsync,
-            boolean isGenerator, boolean needsArguments, SourceLocation location) {
+    public FunctionDeclaration(Identifier id, FunctionParameters functionParameters, BlockStatement body,
+            boolean isAsync, boolean isGenerator, boolean needsArguments, SourceLocation location) {
         super(location);
         this.id = id;
-        this.functionParams = functionParams;
+        this.functionParameters = functionParameters;
         this.body = body;
         this.isAsync = isAsync;
         this.isGenerator = isGenerator;
@@ -50,8 +50,8 @@ public final class FunctionDeclaration extends Declaration implements OrdinaryFu
     }
 
     @Override
-    public FunctionParams getFunctionParams() {
-        return functionParams;
+    public FunctionParameters getFunctionParameters() {
+        return functionParameters;
     }
 
     @Override

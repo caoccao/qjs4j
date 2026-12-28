@@ -38,7 +38,7 @@ public class JvmCodeTest {
 
     /** Load the class with one static method, which returns what the code leaves on the operand stack. */
     private MethodHandle define(MethodType signature) throws Exception {
-        code.op(signature.returnType() == int.class ? JvmCode.IRETURN : 0xAF);
+        code.emit(signature.returnType() == int.class ? JvmCode.IRETURN : 0xAF);
         type.addMethod(JvmClass.ACC_STATIC, "run", signature.toMethodDescriptorString(), code);
         MethodHandles.Lookup lookup = MethodHandles.lookup().defineHiddenClass(type.toByteArray(), true);
         return lookup.findStatic(lookup.lookupClass(), "run", signature);
@@ -49,19 +49,19 @@ public class JvmCodeTest {
         double sum = 0;
         code.push(0.0);
         for (double value : new double[]{0, -0.0, 1, -1, 1e300, 4.9e-324, 0.1}) {
-            code.push(value).op(JvmCode.DADD);
+            code.push(value).emit(JvmCode.DADD);
             sum += value;
         }
         for (int value : new int[]{-2, -1, 0, 5, 6, 127, 128, -128, -129, 32767, 32768, -32768, -32769,
                 Integer.MIN_VALUE, Integer.MAX_VALUE}) {
-            code.push(value).op(JvmCode.I2D).op(JvmCode.DADD);
+            code.push(value).emit(JvmCode.I2D).emit(JvmCode.DADD);
             sum += value;
         }
         for (long value : new long[]{0, 1, -1, 1L << 40, Long.MIN_VALUE}) {
-            code.push(value).op(JvmCode.L2D).op(JvmCode.DADD);
+            code.push(value).emit(JvmCode.L2D).emit(JvmCode.DADD);
             sum += value;
         }
-        code.push(-0.0).invoke(ABS).op(JvmCode.DADD);
+        code.push(-0.0).invoke(ABS).emit(JvmCode.DADD);
         assertThat((double) define(MethodType.methodType(double.class)).invokeExact()).isEqualTo(sum);
     }
 
@@ -78,17 +78,17 @@ public class JvmCodeTest {
         JvmCode.Label end = new JvmCode.Label();
         code.bind(start);
         code.bind(same);
-        code.load(double.class, parameter).push(1.0).op(JvmCode.DCMPG).jump(JvmCode.IFLT, far);
+        code.load(double.class, parameter).push(1.0).emit(JvmCode.DCMPG).jump(JvmCode.IFLT, far);
         for (int i = 0; i < 100; i++) {
             code.increment(result, 1);
         }
         code.jump(JvmCode.GOTO, end);
         code.bind(far);
-        code.load(double.class, parameter).push(0.0).op(JvmCode.DCMPG).jump(JvmCode.IFGE, end);
-        code.load(double.class, parameter).push(1.0).op(JvmCode.DADD).store(double.class, parameter);
+        code.load(double.class, parameter).push(0.0).emit(JvmCode.DCMPG).jump(JvmCode.IFGE, end);
+        code.load(double.class, parameter).push(1.0).emit(JvmCode.DADD).store(double.class, parameter);
         code.increment(result, 1).jump(JvmCode.GOTO, start);
         code.bind(end);
-        code.load(int.class, result).load(long.class, wide).op(JvmCode.L2I).op(JvmCode.IADD).op(JvmCode.IRETURN);
+        code.load(int.class, result).load(long.class, wide).emit(JvmCode.L2I).emit(JvmCode.IADD).emit(JvmCode.IRETURN);
         code.bindHandler(start, end);
         code.instanceOf(RuntimeException.class);
         MethodHandle run = define(MethodType.methodType(int.class, double.class));
@@ -113,7 +113,7 @@ public class JvmCodeTest {
         assertThat(total).isGreaterThan(511);
         code.push(0.0).store(double.class, total).load(int.class, parameter).store(int.class, counter);
         for (int slot = 1; slot <= last; slot += 2) {
-            code.load(double.class, total).load(double.class, slot).op(JvmCode.DADD).store(double.class, total);
+            code.load(double.class, total).load(double.class, slot).emit(JvmCode.DADD).store(double.class, total);
         }
         JvmCode.Label start = new JvmCode.Label();
         JvmCode.Label end = new JvmCode.Label();
@@ -124,8 +124,8 @@ public class JvmCodeTest {
         code.increment(parameter, 100).increment(parameter, -5000).increment(parameter, 40_000);
         code.jump(JvmCode.GOTO, start);
         code.bind(end);
-        code.load(int.class, counter).op(JvmCode.I2D).load(double.class, total).op(JvmCode.DADD);
-        code.load(int.class, parameter).op(JvmCode.I2D).op(JvmCode.DADD);
+        code.load(int.class, counter).emit(JvmCode.I2D).load(double.class, total).emit(JvmCode.DADD);
+        code.load(int.class, parameter).emit(JvmCode.I2D).emit(JvmCode.DADD);
         MethodHandle run = define(MethodType.methodType(double.class, int.class));
         assertThat((double) run.invokeExact(7)).isEqualTo(7 + 998 * 101 + sum + 7 + 35_100 * 101);
         assertThat((double) run.invokeExact(200_000)).isEqualTo(200_000 + sum + 200_000);
@@ -149,7 +149,7 @@ public class JvmCodeTest {
             JvmCode.Label again = new JvmCode.Label();
             JvmCode.Label[] targets = {new JvmCode.Label(), again, new JvmCode.Label()};
             JvmCode.Label other = new JvmCode.Label();
-            code.op(JvmCode.NOP);
+            code.emit(JvmCode.NOP);
             code.bind(again);
             code.increment(result, 1).increment(parameter, -1);
             code.load(int.class, parameter).tableSwitch(targets, other);

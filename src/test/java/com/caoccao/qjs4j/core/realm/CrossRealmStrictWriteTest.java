@@ -41,39 +41,40 @@ public class CrossRealmStrictWriteTest extends BaseTest {
               catch (e) { return 'threw ' + e.name + (e instanceof TypeError ? ' (this realm)' : ' (other realm)'); } })()""";
 
     private JSContext[] realms() {
-        JSContext a = resetContext();
-        JSContext b = a.getRuntime().createContext();
-        JSObject global = a.getGlobalObject();
-        global.set(JSPropertyKey.fromString("frozenB"), b.eval("Object.freeze({ x: 1 })"));
-        global.set(JSPropertyKey.fromString("nonExtensibleB"), b.eval("Object.preventExtensions({ y: 1 })"));
-        global.set(JSPropertyKey.fromString("frozenArrayB"), b.eval("Object.freeze([1, 2])"));
-        global.set(JSPropertyKey.fromString("getterB"), b.eval("({ get g() { return 1; } })"));
-        global.set(JSPropertyKey.fromString("sealedB"), b.eval("Object.seal({ s: 1 })"));
-        global.set(JSPropertyKey.fromString("namespaceB"), new JSImportNamespaceObject(b, new TreeMap<>()));
-        return new JSContext[]{a, b};
+        JSContext firstRealm = resetContext();
+        JSContext secondRealm = firstRealm.getRuntime().createContext();
+        JSObject global = firstRealm.getGlobalObject();
+        global.set(JSPropertyKey.fromString("frozenB"), secondRealm.eval("Object.freeze({ x: 1 })"));
+        global.set(JSPropertyKey.fromString("nonExtensibleB"), secondRealm.eval("Object.preventExtensions({ y: 1 })"));
+        global.set(JSPropertyKey.fromString("frozenArrayB"), secondRealm.eval("Object.freeze([1, 2])"));
+        global.set(JSPropertyKey.fromString("getterB"), secondRealm.eval("({ get g() { return 1; } })"));
+        global.set(JSPropertyKey.fromString("sealedB"), secondRealm.eval("Object.seal({ s: 1 })"));
+        global.set(JSPropertyKey.fromString("namespaceB"), new JSImportNamespaceObject(secondRealm, new TreeMap<>()));
+        return new JSContext[]{firstRealm, secondRealm};
     }
 
     @Test
     public void testAnErrorFromAnotherRealmsObjectBelongsToTheRunningRealm() {
-        JSContext a = realms()[0];
-        a.getGlobalObject().set(JSPropertyKey.fromString("arrB"), a.getRuntime().createContext().eval("[1, 2]"));
+        JSContext firstRealm = realms()[0];
+        firstRealm.getGlobalObject().set(JSPropertyKey.fromString("arrB"),
+                firstRealm.getRuntime().createContext().eval("[1, 2]"));
         for (String code : new String[]{"arrB.length = -1", "'use strict'; arrB.length = 1.5"}) {
-            assertThat(
-                    a.eval("""
+            assertThat(firstRealm
+                    .eval("""
                             (function () { try { %s; return 'no throw'; } catch (e) {
                               return e.name + ' ' + (e instanceof RangeError ? 'this realm' : 'other realm') + ': ' + e.message; } })()"""
-                            .formatted(code)).toString())
-                    .as(code).isEqualTo("RangeError this realm: Invalid array length");
+                            .formatted(code))
+                    .toString()).as(code).isEqualTo("RangeError this realm: Invalid array length");
         }
     }
 
     @Test
     public void testCodeOfOneRealmWritingToObjectsOfAnother() {
         for (boolean strict : new boolean[]{true, false}) {
-            JSContext a = realms()[0];
+            JSContext firstRealm = realms()[0];
             for (Map.Entry<String, String> operation : operations(strict).entrySet()) {
                 String code = (strict ? "'use strict'; " : "") + CHECK.formatted(operation.getKey());
-                assertThat(a.eval(code).toString()).as(code).isEqualTo(operation.getValue());
+                assertThat(firstRealm.eval(code).toString()).as(code).isEqualTo(operation.getValue());
             }
         }
     }
@@ -81,15 +82,16 @@ public class CrossRealmStrictWriteTest extends BaseTest {
     @Test
     public void testTheRunningFunctionDecidesNotTheCaller() {
         JSContext[] realms = realms();
-        JSContext a = realms[0];
-        JSContext b = realms[1];
-        JSObject global = a.getGlobalObject();
-        global.set(JSPropertyKey.fromString("strictCallerB"), b.eval("(function (cb) { 'use strict'; return cb(); })"));
-        global.set(JSPropertyKey.fromString("sloppyCallerB"), b.eval("(function (cb) { return cb(); })"));
-        global.set(JSPropertyKey.fromString("strictWriterB"),
-                b.eval("""
+        JSContext firstRealm = realms[0];
+        JSContext secondRealm = realms[1];
+        JSObject global = firstRealm.getGlobalObject();
+        global.set(JSPropertyKey.fromString("strictCallerB"),
+                secondRealm.eval("(function (cb) { 'use strict'; return cb(); })"));
+        global.set(JSPropertyKey.fromString("sloppyCallerB"), secondRealm.eval("(function (cb) { return cb(); })"));
+        global.set(JSPropertyKey.fromString("strictWriterB"), secondRealm
+                .eval("""
                         (function (o) { 'use strict'; try { o.x = 2; return 'no throw'; } catch (e) { return 'threw ' + e.name; } })"""));
-        global.set(JSPropertyKey.fromString("sloppyWriterB"), b.eval("""
+        global.set(JSPropertyKey.fromString("sloppyWriterB"), secondRealm.eval("""
                 (function (o) { try { o.x = 2; return 'no throw'; } catch (e) { return 'threw ' + e.name; } })"""));
         Map<String, String> cases = new LinkedHashMap<>();
         cases.put(
@@ -104,9 +106,9 @@ public class CrossRealmStrictWriteTest extends BaseTest {
         cases.put("'use strict'; var frozenA3 = Object.freeze({ x: 1 }); sloppyWriterB(frozenA3)", "no throw");
         cases.put("'use strict'; strictWriterB(frozenB)", "threw TypeError");
         for (Map.Entry<String, String> entry : cases.entrySet()) {
-            assertThat(a.eval(entry.getKey()).toString()).as(entry.getKey()).isEqualTo(entry.getValue());
+            assertThat(firstRealm.eval(entry.getKey()).toString()).as(entry.getKey()).isEqualTo(entry.getValue());
         }
-        assertThat(b.hasPendingException()).isFalse();
+        assertThat(secondRealm.hasPendingException()).isFalse();
     }
 
     private static Map<String, String> operations(boolean strict) {

@@ -39,9 +39,9 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
     static final int MAX_ELEMENTS = 3;
 
     @Override
-    public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-        return evaluate(context, receiver, arguments.length, JSValue.argumentOrUndefined(arguments, 0),
-                JSValue.argumentOrUndefined(arguments, 1));
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+        return evaluate(context, thisArg, args.length, JSValue.argumentOrUndefined(args, 0),
+                JSValue.argumentOrUndefined(args, 1));
     }
 
     private JSValue checkOrRead(JSContext context, JSValue receiver, int index) {

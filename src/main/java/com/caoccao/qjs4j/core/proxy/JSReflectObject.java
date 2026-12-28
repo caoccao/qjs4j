@@ -57,14 +57,14 @@ public final class JSReflectObject {
             return FunctionPrototype.throwNotFunction(context, "apply", target);
         }
 
-        JSValue funcThisArg = JSValue.argumentOrUndefined(args, 1);
+        JSValue functionThisArg = JSValue.argumentOrUndefined(args, 1);
         JSValue arrayArg = JSValue.argumentOrUndefined(args, 2);
-        JSValue[] funcArgs = JSCall.argumentsFromArrayLike(context, arrayArg);
-        if (funcArgs == null) {
+        JSValue[] functionArgs = JSCall.argumentsFromArrayLike(context, arrayArg);
+        if (functionArgs == null) {
             return context.getPendingException();
         }
 
-        return JSCall.call(context, target, funcThisArg, funcArgs);
+        return JSCall.call(context, target, functionThisArg, functionArgs);
     }
 
     private static void applyConstructorPrototype(JSContext context, JSObject object, JSFunction constructor,
@@ -285,11 +285,11 @@ public final class JSReflectObject {
         JSValue result = target.get(key, receiver);
         // Cross-realm: if the getter moved the exception to the receiver's context,
         // transfer it back to the caller's context so it can be properly thrown.
-        if (!context.hasPendingException() && receiver instanceof JSObject receiverObj
-                && receiverObj.getContext() != null && receiverObj.getContext() != context
-                && receiverObj.getContext().hasPendingException()) {
-            context.setPendingException(receiverObj.getContext().getPendingException());
-            receiverObj.getContext().clearPendingException();
+        if (!context.hasPendingException() && receiver instanceof JSObject receiverObject
+                && receiverObject.getContext() != null && receiverObject.getContext() != context
+                && receiverObject.getContext().hasPendingException()) {
+            context.setPendingException(receiverObject.getContext().getPendingException());
+            receiverObject.getContext().clearPendingException();
         }
         return result;
     }
@@ -327,10 +327,12 @@ public final class JSReflectObject {
      * Reflect.has(target, propertyKey) ES2020 26.1.9 Checks if an object has a property (like the 'in' operator).
      */
     public static JSValue has(JSContext context, JSValue thisArg, JSValue[] args) {
-        return ReflectTarget.apply(context, "has", args, (ctx, target, arguments) -> {
-            JSPropertyKey key = JSPropertyKey.fromValue(ctx, JSTypeConversions.toPrimitiveNatively(ctx,
-                    JSValue.argumentOrUndefined(arguments, 1), JSTypeConversions.PreferredType.STRING));
-            return ctx.hasPendingException() ? ctx.getPendingException() : JSBoolean.valueOf(target.has(key));
+        return ReflectTarget.apply(context, "has", args, (childContext, target, arguments) -> {
+            JSPropertyKey key = JSPropertyKey.fromValue(childContext, JSTypeConversions.toPrimitiveNatively(
+                    childContext, JSValue.argumentOrUndefined(arguments, 1), JSTypeConversions.PreferredType.STRING));
+            return childContext.hasPendingException()
+                    ? childContext.getPendingException()
+                    : JSBoolean.valueOf(target.has(key));
         });
     }
 
@@ -339,7 +341,7 @@ public final class JSReflectObject {
      */
     public static JSValue isExtensible(JSContext context, JSValue thisArg, JSValue[] args) {
         return ReflectTarget.apply(context, "isExtensible", args,
-                (ctx, target, arguments) -> JSBoolean.valueOf(target.isExtensible()));
+                (childContext, target, arguments) -> JSBoolean.valueOf(target.isExtensible()));
     }
 
     private static JSObject newTargetPrototype(JSContext context, JSFunction function, JSValue newTarget) {
@@ -372,7 +374,7 @@ public final class JSReflectObject {
      */
     public static JSValue preventExtensions(JSContext context, JSValue thisArg, JSValue[] args) {
         return ReflectTarget.apply(context, "preventExtensions", args,
-                (ctx, target, arguments) -> JSBoolean.valueOf(target.preventExtensionsWithResult()));
+                (childContext, target, arguments) -> JSBoolean.valueOf(target.preventExtensionsWithResult()));
     }
 
     /**
@@ -404,22 +406,22 @@ public final class JSReflectObject {
 
     private static JSValue setPrototypeOfOnTarget(JSContext context, JSObject target, JSValue[] args) {
         JSValue prototypeArg = JSValue.argumentOrUndefined(args, 1);
-        JSObject proto;
+        JSObject prototype;
         if (prototypeArg instanceof JSNull) {
-            proto = null;
-        } else if (prototypeArg instanceof JSObject p) {
-            proto = p;
+            prototype = null;
+        } else if (prototypeArg instanceof JSObject prototypeObject) {
+            prototype = prototypeObject;
         } else {
             return context.throwTypeError(
                     "Object prototype may only be an Object or null: " + JSCall.describeValue(prototypeArg));
         }
 
         if (target instanceof JSProxy proxy) {
-            return JSBoolean.valueOf(proxy.setPrototypeWithResult(proto));
+            return JSBoolean.valueOf(proxy.setPrototypeWithResult(prototype));
         }
 
         // Following QuickJS: Reflect.setPrototypeOf uses throw_flag=FALSE (returns boolean)
-        JSObject.SetPrototypeResult result = target.setPrototypeChecked(proto);
+        JSObject.SetPrototypeResult result = target.setPrototypeChecked(prototype);
         return JSBoolean.valueOf(result == JSObject.SetPrototypeResult.SUCCESS);
     }
 }

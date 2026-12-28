@@ -31,13 +31,13 @@ import java.util.List;
  */
 final class FunctionParametersCompiler {
     private final CompilerContext functionContext;
-    private final FunctionParams parameters;
+    private final FunctionParameters parameters;
 
-    FunctionParametersCompiler(CompilerContext functionContext, FunctionParams parameters) {
+    FunctionParametersCompiler(CompilerContext functionContext, FunctionParameters parameters) {
         this.functionContext = functionContext;
         this.parameters = parameters;
         CompilerScope scope = functionContext.scopeManager.currentScope();
-        for (Pattern parameter : parameters.params()) {
+        for (Pattern parameter : parameters.parameters()) {
             if (parameter instanceof Identifier identifier) {
                 scope.declareParameter(identifier.getName());
             } else {
@@ -117,15 +117,15 @@ final class FunctionParametersCompiler {
                 functionContext.tdzLocals.add(name);
             });
         }
-        List<Pattern> params = parameters.params();
+        List<Pattern> patterns = parameters.parameters();
         List<Expression> defaults = parameters.defaults();
-        for (int i = 0; i < params.size(); i++) {
+        for (int i = 0; i < patterns.size(); i++) {
             Expression defaultValue = defaults != null && i < defaults.size() ? defaults.get(i) : null;
-            emitValue(i, params.get(i), defaultValue);
-            emitBinding(params.get(i), defaultValue);
+            emitValue(i, patterns.get(i), defaultValue);
+            emitBinding(patterns.get(i), defaultValue);
         }
         if (parameters.restParameter() != null) {
-            functionContext.emitter.emitIntOperand(Opcode.REST, params.size());
+            functionContext.emitter.emitIntOperand(Opcode.REST, patterns.size());
             emitBinding(parameters.restParameter().getArgument(), null);
         }
     }
@@ -137,7 +137,7 @@ final class FunctionParametersCompiler {
     private boolean needsTemporalDeadZone() {
         List<Expression> defaults = parameters.defaults();
         return defaults != null && defaults.stream().anyMatch(value -> value != null && !isConstant(value))
-                || parameters.params().stream().anyMatch(FunctionParametersCompiler::evaluatesExpression)
+                || parameters.parameters().stream().anyMatch(FunctionParametersCompiler::evaluatesExpression)
                 || parameters.restParameter() != null && evaluatesExpression(parameters.restParameter().getArgument());
     }
 

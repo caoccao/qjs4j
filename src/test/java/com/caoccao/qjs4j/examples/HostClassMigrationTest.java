@@ -32,21 +32,24 @@ public class HostClassMigrationTest {
     public void testAHostClassFromANativeConstructor() {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             // The constructor: `new Widget(size)` gives the callback the new object as `this`.
-            JSNativeFunction widget = new JSNativeFunction(context, "Widget", 1, (ctx, thisArg, args) -> {
+            JSNativeFunction widget = new JSNativeFunction(context, "Widget", 1, (childContext, thisArg, args) -> {
                 ((JSObject) thisArg).set("size", args.length > 0 ? args[0] : JSUndefined.INSTANCE);
                 return JSUndefined.INSTANCE;
             }, true, true);
             // Instance methods live on the prototype, static methods on the constructor.
             JSObject prototype = context.createJSObject();
-            prototype.set("area", new JSNativeFunction(context, "area", 0, (ctx, thisArg, args) -> {
-                double size = JSTypeConversions.toNumber(ctx, ((JSObject) thisArg).get("size")).value();
+            prototype.set("area", new JSNativeFunction(context, "area", 0, (childContext, thisArg, args) -> {
+                double size = JSTypeConversions.toNumber(childContext, ((JSObject) thisArg).get("size")).value();
                 return JSNumber.of(size * size);
             }));
             prototype.defineProperty(JSPropertyKey.CONSTRUCTOR, widget,
                     JSPropertyDescriptor.DataState.ConfigurableWritable);
             widget.defineProperty(JSPropertyKey.PROTOTYPE, prototype, JSPropertyDescriptor.DataState.None);
-            widget.set("unit", new JSNativeFunction(context, "unit", 0, (ctx, thisArg, args) -> JSReflectObject
-                    .construct(ctx, JSUndefined.INSTANCE, new JSValue[]{widget, ctx.createJSArray(JSNumber.of(1))})));
+            widget.set("unit",
+                    new JSNativeFunction(context, "unit", 0,
+                            (childContext, thisArg, args) -> JSReflectObject.construct(childContext,
+                                    JSUndefined.INSTANCE,
+                                    new JSValue[]{widget, childContext.createJSArray(JSNumber.of(1))})));
             context.getGlobalObject().set(JSPropertyKey.fromString("Widget"), widget);
 
             assertThat(context.eval("""

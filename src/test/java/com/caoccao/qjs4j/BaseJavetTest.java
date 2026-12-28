@@ -63,8 +63,9 @@ public class BaseJavetTest extends BaseTest {
     protected V8Runtime v8Runtime;
 
     protected void assertBigIntegerObjectWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueLongObject.class, v -> BigInteger.valueOf(v.valueOf().getValue()),
-                v -> v.asBigIntObject().map(JSBigIntObject::getValue).map(JSBigInt::value).orElseThrow());
+        assertResultsWithJavet(codeArray, V8ValueLongObject.class,
+                v8Value -> BigInteger.valueOf(v8Value.valueOf().getValue()),
+                v8Value -> v8Value.asBigIntObject().map(JSBigIntObject::getValue).map(JSBigInt::value).orElseThrow());
     }
 
     protected void assertBigIntegerWithJavet(String... codeArray) {
@@ -72,7 +73,7 @@ public class BaseJavetTest extends BaseTest {
     }
 
     protected void assertBooleanObjectWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueBooleanObject.class, v -> v.valueOf().getValue(),
+        assertResultsWithJavet(codeArray, V8ValueBooleanObject.class, v8Value -> v8Value.valueOf().getValue(),
                 JSValue::toJavaObject);
     }
 
@@ -102,14 +103,14 @@ public class BaseJavetTest extends BaseTest {
      * negative zero or a number that {@code int} does not have is not an integer.
      */
     protected void assertIntegerWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueInteger.class, v -> v.getValue().doubleValue(), value -> {
+        assertResultsWithJavet(codeArray, V8ValueInteger.class, v8Value -> v8Value.getValue().doubleValue(), value -> {
             assertThat(value).isInstanceOf(JSNumber.class);
             return ((JSNumber) value).value();
         });
     }
 
     protected void assertLongWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueLong.class, v -> BigInteger.valueOf(v.getValue()),
+        assertResultsWithJavet(codeArray, V8ValueLong.class, v8Value -> BigInteger.valueOf(v8Value.getValue()),
                 JSValue::toJavaObject);
     }
 
@@ -228,7 +229,7 @@ public class BaseJavetTest extends BaseTest {
     }
 
     protected void assertUndefinedWithJavet(String... codeArray) {
-        assertResultsWithJavet(codeArray, V8ValueUndefined.class, v -> true, JSValue::isUndefined);
+        assertResultsWithJavet(codeArray, V8ValueUndefined.class, v8Value -> true, JSValue::isUndefined);
     }
 
     protected <E extends Exception, T> void assertWithJavet(IJavetSupplier<T, E> javetSupplier,

@@ -66,11 +66,13 @@ public class JSObjectPropertyStorageTest extends BaseJavetTest {
     }
 
     @Test
-    public void testInitPropertiesWithAccessor() {
+    public void testInitializePropertiesWithAccessor() {
         resetContext();
         JSObject object = context.createJSObject();
-        JSNativeFunction getter = new JSNativeFunction(context, "get", 0, (ctx, thisArg, args) -> new JSString("got"));
-        object.initProperties(new JSPropertyKey[]{JSPropertyKey.fromString("value"), JSPropertyKey.fromString("plain")},
+        JSNativeFunction getter = new JSNativeFunction(context, "get", 0,
+                (context, thisArg, args) -> new JSString("got"));
+        object.initializeProperties(
+                new JSPropertyKey[]{JSPropertyKey.fromString("value"), JSPropertyKey.fromString("plain")},
                 new JSPropertyDescriptor[]{
                         JSPropertyDescriptor.accessorDescriptor(getter, null, JSPropertyDescriptor.AccessorState.All),
                         JSPropertyDescriptor.defaultData(new JSString("data"))},

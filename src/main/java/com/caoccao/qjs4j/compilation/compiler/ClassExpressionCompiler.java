@@ -33,13 +33,13 @@ final class ClassExpressionCompiler {
     private ClassExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, ClassDeclaration classDecl) {
+    static void compile(CompilerContext compilerContext, ClassDeclaration classDeclaration) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        compile(compilerContext, classDecl.asExpression());
+        compile(compilerContext, classDeclaration.asExpression());
 
         // Store the class constructor in a variable
-        if (classDecl.getId() != null) {
-            String varName = classDecl.getId().getName();
+        if (classDeclaration.getId() != null) {
+            String varName = classDeclaration.getId().getName();
             if (!compilerContext.inGlobalScope) {
                 emitter.emitPutLocal(compilerContext.scopeManager.currentScope().declareLocal(varName));
             } else if (compilerContext.tdzLocals.contains(varName)) {
@@ -63,9 +63,9 @@ final class ClassExpressionCompiler {
         }
     }
 
-    static void compile(CompilerContext compilerContext, ClassExpression classExpr) {
-        compile(compilerContext, classExpr, classExpr.getId() != null ? classExpr.getId().getName() : "",
-                Opcode.DEFINE_CLASS);
+    static void compile(CompilerContext compilerContext, ClassExpression classExpression) {
+        compile(compilerContext, classExpression,
+                classExpression.getId() != null ? classExpression.getId().getName() : "", Opcode.DEFINE_CLASS);
     }
 
     /**
@@ -75,10 +75,10 @@ final class ClassExpressionCompiler {
      *            {@link Opcode#DEFINE_CLASS}, or {@link Opcode#DEFINE_CLASS_COMPUTED} to name it by the property key
      *            that is on the stack
      */
-    private static void compile(CompilerContext compilerContext, ClassExpression classExpr, String className,
+    private static void compile(CompilerContext compilerContext, ClassExpression classExpression, String className,
             Opcode definition) {
         int classNameLocalIndex = -1;
-        boolean hasClassNameScope = classExpr.getId() != null;
+        boolean hasClassNameScope = classExpression.getId() != null;
         boolean classNameWasTDZ = hasClassNameScope && compilerContext.tdzLocals.contains(className);
         if (hasClassNameScope) {
             compilerContext.scopeManager.enterScope();
@@ -88,7 +88,7 @@ final class ClassExpressionCompiler {
         }
 
         // Every part of a class is strict mode code, and its heritage and computed keys are part of this function.
-        boolean beginsStrictCode = !compilerContext.strictMode && evaluatesExpressions(classExpr);
+        boolean beginsStrictCode = !compilerContext.strictMode && evaluatesExpressions(classExpression);
         compilerContext.pushState();
         try {
             if (beginsStrictCode) {
@@ -96,9 +96,9 @@ final class ClassExpressionCompiler {
             }
             compilerContext.strictMode = true;
 
-            boolean derived = classExpr.getSuperClass() != null;
+            boolean derived = classExpression.getSuperClass() != null;
             if (derived) {
-                compilerContext.compileExpression(classExpr.getSuperClass());
+                compilerContext.compileExpression(classExpression.getSuperClass());
             } else {
                 compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
             }
@@ -114,7 +114,7 @@ final class ClassExpressionCompiler {
             MethodDefinition constructor = null;
             LinkedHashMap<String, String> privateNameKinds = new LinkedHashMap<>();
 
-            for (ClassElement element : classExpr.getBody()) {
+            for (ClassElement element : classExpression.getBody()) {
                 if (element instanceof MethodDefinition method) {
                     if (method.isConstructor()) {
                         constructor = method;
@@ -191,27 +191,27 @@ final class ClassExpressionCompiler {
             boolean hasInstanceElements = !instanceFields.isEmpty() || !privateInstanceMethodFunctions.isEmpty();
             String instanceInitializer = constructor != null && hasInstanceElements
                     ? elements.declareInstanceInitializer(compilerContext, constructor, derived,
-                            classExpr.getLocation())
+                            classExpression.getLocation())
                     : null;
 
-            JSBytecodeFunction constructorFunc;
+            JSBytecodeFunction constructorFunction;
             if (constructor != null) {
-                constructorFunc = elements.compileMethodAsFunction(compilerContext, constructor, className, derived,
+                constructorFunction = elements.compileMethodAsFunction(compilerContext, constructor, className, derived,
                         instanceFields, privateInstanceMethodFunctions, true);
             } else {
-                constructorFunc = elements.createDefaultConstructor(compilerContext, className, derived, instanceFields,
-                        privateInstanceMethodFunctions, classExpr.getLocation());
+                constructorFunction = elements.createDefaultConstructor(compilerContext, className, derived,
+                        instanceFields, privateInstanceMethodFunctions, classExpression.getLocation());
             }
 
-            String source = compilerContext.extractSourceCode(classExpr.getLocation());
+            String source = compilerContext.extractSourceCode(classExpression.getLocation());
             if (source != null) {
-                constructorFunc.setSourceCode(source);
+                constructorFunction.setSourceCode(source);
             }
-            constructorFunc.setClassPrivateSymbols(ownPrivateSymbols.values());
+            constructorFunction.setClassPrivateSymbols(ownPrivateSymbols.values());
 
-            compilerContext.emitClosure(constructorFunc);
+            compilerContext.emitClosure(constructorFunction);
             if (derived && keyedMembers.isEmpty()) {
-                compilerContext.emitter.emitCallSite(CallSiteNames.describeLeftover(classExpr.getSuperClass()));
+                compilerContext.emitter.emitCallSite(CallSiteNames.describeLeftover(classExpression.getSuperClass()));
             }
             compilerContext.emitter.emitOpcodeAtom(definition, className);
             compilerContext.emitter.emitU8(derived ? BytecodeOperands.DEFINE_CLASS_HAS_HERITAGE : 0);
@@ -222,7 +222,7 @@ final class ClassExpressionCompiler {
 
             if (instanceInitializer != null) {
                 compilerContext.emitClosure(elements.compileInstanceInitializer(compilerContext,
-                        privateInstanceMethodFunctions, instanceFields, className, classExpr.getLocation()));
+                        privateInstanceMethodFunctions, instanceFields, className, classExpression.getLocation()));
                 compilerContext.emitter.emitOpcode(Opcode.SET_HOME_OBJECT);
                 int local = compilerContext.scopeManager.currentScope().getLocal(instanceInitializer);
                 compilerContext.emitter.emitPutLocal(local);
@@ -259,8 +259,8 @@ final class ClassExpressionCompiler {
                     compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 }
                 String methodName = method.getSimpleName();
-                JSBytecodeFunction methodFunc = elements.compileMethod(compilerContext, method, methodName);
-                elements.emitClassMethodDefinition(compilerContext, method, methodFunc, methodName);
+                JSBytecodeFunction methodFunction = elements.compileMethod(compilerContext, method, methodName);
+                elements.emitClassMethodDefinition(compilerContext, method, methodFunction, methodName);
                 if (method.isStatic()) {
                     compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 }
@@ -283,19 +283,19 @@ final class ClassExpressionCompiler {
             }
 
             for (ClassElement staticInitializer : staticInitializers) {
-                JSBytecodeFunction staticInitializerFunc;
+                JSBytecodeFunction staticInitializerFunction;
                 if (staticInitializer instanceof PropertyDefinition staticField) {
-                    staticInitializerFunc = elements.compileStaticFieldInitializer(compilerContext, staticField,
-                            className, classExpr.getLocation());
+                    staticInitializerFunction = elements.compileStaticFieldInitializer(compilerContext, staticField,
+                            className, classExpression.getLocation());
                 } else if (staticInitializer instanceof StaticBlock staticBlock) {
-                    staticInitializerFunc = elements.compileStaticBlock(compilerContext, staticBlock, className,
-                            classExpr.getLocation());
+                    staticInitializerFunction = elements.compileStaticBlock(compilerContext, staticBlock, className,
+                            classExpression.getLocation());
                 } else {
                     continue;
                 }
 
                 compilerContext.emitter.emitOpcode(Opcode.DUP);
-                compilerContext.emitClosure(staticInitializerFunc);
+                compilerContext.emitClosure(staticInitializerFunction);
                 compilerContext.emitter.emitOpcode(Opcode.SWAP);
                 compilerContext.emitter.emitIntOperand(Opcode.CALL, 0);
                 compilerContext.emitter.emitOpcode(Opcode.DROP);
@@ -317,18 +317,18 @@ final class ClassExpressionCompiler {
     }
 
     /** Compile an anonymous class that gets a name from where it is, which it has while its static parts run. */
-    static void compileNamed(CompilerContext compilerContext, ClassExpression classExpr, String name) {
-        compile(compilerContext, classExpr, name, Opcode.DEFINE_CLASS);
+    static void compileNamed(CompilerContext compilerContext, ClassExpression classExpression, String name) {
+        compile(compilerContext, classExpression, name, Opcode.DEFINE_CLASS);
     }
 
     /** Compile an anonymous class that is named by a property key. Stack: key -> key class */
-    static void compileNamedByKey(CompilerContext compilerContext, ClassExpression classExpr) {
-        compile(compilerContext, classExpr, "", Opcode.DEFINE_CLASS_COMPUTED);
+    static void compileNamedByKey(CompilerContext compilerContext, ClassExpression classExpression) {
+        compile(compilerContext, classExpression, "", Opcode.DEFINE_CLASS_COMPUTED);
     }
 
     /** Whether the definition of a class evaluates its heritage or a computed key in the code around it. */
-    private static boolean evaluatesExpressions(ClassExpression classExpr) {
-        return classExpr.getSuperClass() != null || classExpr.getBody().stream().anyMatch(
+    private static boolean evaluatesExpressions(ClassExpression classExpression) {
+        return classExpression.getSuperClass() != null || classExpression.getBody().stream().anyMatch(
                 element -> element instanceof ClassMember<?> member && member.isComputed() && !member.isPrivate());
     }
 

@@ -223,11 +223,11 @@ public final class IteratorPrototype {
                 return context.throwTypeError(
                         notCallableProperty(iteratorMethod, JSPropertyKey.SYMBOL_ITERATOR, lookupObject));
             }
-            JSValue iterValue = callSafe(context, iteratorMethod, callThis);
+            JSValue iteratorValue = callSafe(context, iteratorMethod, callThis);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            if (!(iterValue instanceof JSObject jsObject)) {
+            if (!(iteratorValue instanceof JSObject jsObject)) {
                 return context.throwTypeError(JSCall.describeValue(lookupObject) + " is not iterable");
             }
             iteratorObject = jsObject;
@@ -584,21 +584,21 @@ public final class IteratorPrototype {
             return context.throwTypeError("String.prototype[Symbol.iterator] called on null or undefined");
         }
         // Step 2: Let S be ? ToString(O).
-        if (thisArg instanceof JSString str) {
-            return JSIterator.stringIterator(context, str);
+        if (thisArg instanceof JSString primitive) {
+            return JSIterator.stringIterator(context, primitive);
         }
-        if (thisArg instanceof JSObject obj) {
+        if (thisArg instanceof JSObject object) {
             // Fast path for boxed strings
-            JSValue primitiveValue = obj.getPrimitiveValue();
-            if (primitiveValue instanceof JSString boxedStr) {
-                return JSIterator.stringIterator(context, boxedStr);
+            JSValue primitiveValue = object.getPrimitiveValue();
+            if (primitiveValue instanceof JSString boxedString) {
+                return JSIterator.stringIterator(context, boxedString);
             }
             // General object: use ToString coercion (handles custom toString)
-            JSString str = JSTypeConversions.toString(context, obj);
+            JSString string = JSTypeConversions.toString(context, object);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
-            return JSIterator.stringIterator(context, str);
+            return JSIterator.stringIterator(context, string);
         }
         JSString string = JSTypeConversions.toString(context, thisArg);
         return context.hasPendingException()

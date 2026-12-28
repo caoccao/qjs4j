@@ -95,12 +95,12 @@ final class NumericCallLinker {
         if (first.atom < 0 || first.args.length > 0 && isReference(first.args[0]) || first.args.length > 1) {
             return linkDirect(body, first, null);
         }
-        var h = body.header;
+        var header = body.header;
         if (first.args.length == 0 && body.saw(first, JSObject.class)) {
             // The private name occupies one more slot than the call operands.
-            return new NumericLoop.PrivateUpdate(h.counter(), h.limit(), h.comparison(), h.increment(),
-                    body.destination, body.result, Math.max(first.base + 3, body.space), body.cost - 1, body.inputs(),
-                    body.initial, body.operations, first.method(), linkNumbers(body));
+            return new NumericLoop.PrivateUpdate(header.counter(), header.limit(), header.comparison(),
+                    header.increment(), body.destination, body.result, Math.max(first.base + 3, body.space),
+                    body.cost - 1, body.inputs(), body.initial, body.operations, first.method(), linkNumbers(body));
         }
         return linkNumbers(body);
     }
@@ -112,26 +112,27 @@ final class NumericCallLinker {
                 || count == 2 && !number(body, call.args[start + 1])) {
             return null;
         }
-        var h = body.header;
+        var header = body.header;
         var target = new NumericLoop.Call(call.position, call.base, call.source, call.atom, call.args[start],
                 count == 2 ? call.args[start + 1] : -1, call.output);
         if (start == 0) {
-            return new NumericLoop.DirectCall(h.counter(), h.limit(), h.comparison(), h.increment(), body.destination,
-                    body.result, body.space, body.cost - 1, body.inputs(), body.initial, body.operations, target,
-                    alternate);
+            return new NumericLoop.DirectCall(header.counter(), header.limit(), header.comparison(), header.increment(),
+                    body.destination, body.result, body.space, body.cost - 1, body.inputs(), body.initial,
+                    body.operations, target, alternate);
         }
         Load self = loads[call.args[0]];
-        JSValue literal = switch (self.op) {
+        JSValue literal = switch (self.opcode) {
             case NULL -> JSNull.INSTANCE;
             case UNDEFINED -> JSUndefined.INSTANCE;
             default -> null;
         };
-        if (literal == null && self.op != Opcode.GET_VAR) {
+        if (literal == null && self.opcode != Opcode.GET_VAR) {
             return null;
         }
         var forward = new NumericLoop.Forward(call.atom, literal, self.atom, call.cost);
-        return new NumericLoop.ForwardedCall(h.counter(), h.limit(), h.comparison(), h.increment(), body.destination,
-                body.result, body.space, body.cost, body.inputs(), body.initial, body.operations, target, forward);
+        return new NumericLoop.ForwardedCall(header.counter(), header.limit(), header.comparison(), header.increment(),
+                body.destination, body.result, body.space, body.cost, body.inputs(), body.initial, body.operations,
+                target, forward);
     }
 
     private NumericLoop linkEffects(Body body, Invocation first) {
@@ -150,9 +151,9 @@ final class NumericCallLinker {
                 return null;
             }
             if (first.args.length == 1 && body.guard == null && body.saw(first, JSObject.class)) {
-                var h = body.header;
-                return new NumericLoop.FieldUpdate(h.counter(), h.limit(), h.comparison(), h.increment(), body.space,
-                        body.inputs(), body.initial, body.operations, write);
+                var header = body.header;
+                return new NumericLoop.FieldUpdate(header.counter(), header.limit(), header.comparison(),
+                        header.increment(), body.space, body.inputs(), body.initial, body.operations, write);
             }
             return new NumericLoop.MethodCalls(body, write, null, false, false);
         }
@@ -168,7 +169,7 @@ final class NumericCallLinker {
     }
 
     private NumericLoop linkIndexed(Body body, Invocation call) {
-        var h = body.header;
+        var header = body.header;
         var read = body.read;
         if (read.atom() >= 0 || call.atom < 0 || call.position != read.position()) {
             return null;
@@ -176,9 +177,9 @@ final class NumericCallLinker {
         if (!conditional && call.source == read.output() && call.args.length == 0) {
             var element = new NumericLoop.IndexedRead(read.position(), read.source(), read.index(), call.output, -1, -1,
                     read.targets());
-            return new NumericLoop.IndexedMethod(h.counter(), h.limit(), h.comparison(), h.increment(),
-                    body.destination, body.result, body.space, body.cost - 1, body.inputs(), body.initial,
-                    body.operations, element, call.atom);
+            return new NumericLoop.IndexedMethod(header.counter(), header.limit(), header.comparison(),
+                    header.increment(), body.destination, body.result, body.space, body.cost - 1, body.inputs(),
+                    body.initial, body.operations, element, call.atom);
         }
         if (call.source < locals && call.args.length == 1 && call.args[0] == read.output()) {
             return new NumericLoop.MethodCalls(body, null, call.method(), conditional, present);
@@ -195,7 +196,7 @@ final class NumericCallLinker {
             Invocation call = calls.get(i);
             int global = -1;
             if (isReference(call.source)) {
-                if (loads[call.source].op != Opcode.GET_VAR) {
+                if (loads[call.source].opcode != Opcode.GET_VAR) {
                     return null;
                 }
                 global = loads[call.source].atom;
@@ -209,18 +210,19 @@ final class NumericCallLinker {
             targets[i] = new NumericLoop.NumberCall(call.position, global, call.source, call.atom, input, call.output,
                     call.cost);
         }
-        var h = body.header;
+        var header = body.header;
         // A unary method can bind a numeric operator, a user-defined function or a keyed read.
         Invocation first = calls.get(0);
         NumericLoop alternate = calls.size() == 1 && first.source < locals && first.args.length == 1
                 ? linkDirect(body, first, new NumericLoop.MethodCalls(body, null, first.method(), false, false))
                 : null;
-        return new NumericLoop.NumberCalls(h.counter(), h.limit(), h.comparison(), h.increment(), body.destination,
-                body.result, body.space, body.cost, body.inputs(), body.initial, body.operations, targets, alternate);
+        return new NumericLoop.NumberCalls(header.counter(), header.limit(), header.comparison(), header.increment(),
+                body.destination, body.result, body.space, body.cost, body.inputs(), body.initial, body.operations,
+                targets, alternate);
     }
 
-    void load(int slot, Opcode op, int atom, int receiver) {
-        loads[slot] = new Load(op, atom, receiver);
+    void load(int slot, Opcode opcode, int atom, int receiver) {
+        loads[slot] = new Load(opcode, atom, receiver);
     }
 
     private boolean number(Body body, int slot) {
@@ -246,9 +248,11 @@ final class NumericCallLinker {
         int target = stack[base];
         int receiver = stack[base + 1];
         Load method = isReference(target) ? loads[target] : null;
-        boolean named = method != null && method.op == Opcode.GET_FIELD2;
+        boolean named = method != null && method.opcode == Opcode.GET_FIELD2;
         // Only a matching method/receiver pair or a plain call with undefined this can elide the receiver load.
-        if (named ? method.receiver != receiver : !isReference(receiver) || loads[receiver].op != Opcode.UNDEFINED) {
+        if (named
+                ? method.receiver != receiver
+                : !isReference(receiver) || loads[receiver].opcode != Opcode.UNDEFINED) {
             return false;
         }
         int source = named ? receiver : target;
@@ -277,6 +281,6 @@ final class NumericCallLinker {
         }
     }
 
-    private record Load(Opcode op, int atom, int receiver) {
+    private record Load(Opcode opcode, int atom, int receiver) {
     }
 }

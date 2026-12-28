@@ -72,16 +72,16 @@ public final class JSValueFactory {
 
     public JSValue createJSArraySpecies(JSObject originalArray, long length) {
         // Step 3: If IsArray(originalArray) is false, return ArrayCreate(length)
-        int isArr = JSTypeChecking.isArray(context, originalArray);
-        if (isArr < 0) {
+        int arrayStatus = JSTypeChecking.isArray(context, originalArray);
+        if (arrayStatus < 0) {
             return null;
         }
-        if (isArr == 0) {
+        if (arrayStatus == 0) {
             return createDefaultSpeciesArray(length);
         }
 
         // Step 4: Let C be ? Get(originalArray, "constructor")
-        JSValue ctor = originalArray.get(JSPropertyKey.CONSTRUCTOR);
+        JSValue constructor = originalArray.get(JSPropertyKey.CONSTRUCTOR);
         if (context.hasPendingException()) {
             return null;
         }
@@ -90,42 +90,42 @@ public final class JSValueFactory {
         // ES2024 10.4.2.3 ArraySpeciesCreate step 6.a-c:
         // if constructor realm differs and C is that realm's intrinsic %Array%,
         // treat C as undefined.
-        if (JSTypeChecking.isConstructor(ctor) && ctor instanceof JSObject ctorObject) {
-            JSContext constructorRealm = context.getFunctionRealm(ctorObject);
+        if (JSTypeChecking.isConstructor(constructor) && constructor instanceof JSObject constructorObject) {
+            JSContext constructorRealm = context.getFunctionRealm(constructorObject);
             if (context.hasPendingException()) {
                 return null;
             }
             if (constructorRealm != context) {
                 JSValue realmArrayConstructor = constructorRealm.getIntrinsicGlobal(JSArray.NAME);
-                if (ctor == realmArrayConstructor) {
-                    ctor = JSUndefined.INSTANCE;
+                if (constructor == realmArrayConstructor) {
+                    constructor = JSUndefined.INSTANCE;
                 }
             }
         }
 
         // Step 6: If Type(C) is Object, get Symbol.species
-        if (ctor instanceof JSObject ctorObj) {
-            ctor = ctorObj.get(JSPropertyKey.SYMBOL_SPECIES);
+        if (constructor instanceof JSObject constructorObject) {
+            constructor = constructorObject.get(JSPropertyKey.SYMBOL_SPECIES);
             if (context.hasPendingException()) {
                 return null;
             }
-            if (ctor instanceof JSNull) {
-                ctor = JSUndefined.INSTANCE;
+            if (constructor instanceof JSNull) {
+                constructor = JSUndefined.INSTANCE;
             }
         }
 
         // Step 7: If C is undefined, return ArrayCreate(length)
-        if (ctor instanceof JSUndefined) {
+        if (constructor instanceof JSUndefined) {
             return createDefaultSpeciesArray(length);
         }
 
         // Step 8: If IsConstructor(C) is false, throw a TypeError exception
-        if (!JSTypeChecking.isConstructor(ctor)) {
+        if (!JSTypeChecking.isConstructor(constructor)) {
             return JSCall.rejectSpecies(context);
         }
 
         // Step 9: Return ? Construct(C, « length »)
-        JSValue result = JSReflectObject.constructSimple(context, ctor, new JSValue[]{JSNumber.of(length)});
+        JSValue result = JSReflectObject.constructSimple(context, constructor, new JSValue[]{JSNumber.of(length)});
         if (context.hasPendingException()) {
             return null;
         }

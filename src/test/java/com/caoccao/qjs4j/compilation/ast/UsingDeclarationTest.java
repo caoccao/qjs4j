@@ -61,11 +61,11 @@ public class UsingDeclarationTest {
                 for (using item of items) {
                     item;
                 }""", ForOfStatement.class);
-        VariableDeclaration leftDecl = (VariableDeclaration) forOfStatement.getLeft();
-        assertThat(leftDecl.getKind()).isEqualTo(VariableKind.USING);
-        assertThat(leftDecl.getDeclarations()).hasSize(1);
-        assertThat(leftDecl.getDeclarations().get(0).getId()).isInstanceOf(Identifier.class);
-        assertThat(leftDecl.getDeclarations().get(0).getInit()).isNull();
+        VariableDeclaration leftDeclaration = (VariableDeclaration) forOfStatement.getLeft();
+        assertThat(leftDeclaration.getKind()).isEqualTo(VariableKind.USING);
+        assertThat(leftDeclaration.getDeclarations()).hasSize(1);
+        assertThat(leftDeclaration.getDeclarations().get(0).getId()).isInstanceOf(Identifier.class);
+        assertThat(leftDeclaration.getDeclarations().get(0).getInitializer()).isNull();
     }
 
     @Test
@@ -96,7 +96,7 @@ public class UsingDeclarationTest {
         assertThat(declaration.getDeclarations()).hasSize(1);
         assertThat(declaration.getDeclarations().get(0).getId()).isInstanceOf(Identifier.class);
         assertThat(((Identifier) declaration.getDeclarations().get(0).getId()).getName()).isEqualTo("value");
-        assertThat(declaration.getDeclarations().get(0).getInit()).isInstanceOf(Identifier.class);
+        assertThat(declaration.getDeclarations().get(0).getInitializer()).isInstanceOf(Identifier.class);
     }
 
     @Test

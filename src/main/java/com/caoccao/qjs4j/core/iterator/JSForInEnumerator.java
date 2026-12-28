@@ -40,11 +40,11 @@ public class JSForInEnumerator {
     private final JSObject rootObject;
 
     /** Collect the keys of a value; what script that this runs throws is left pending in the context. */
-    public JSForInEnumerator(JSContext context, JSValue obj) {
+    public JSForInEnumerator(JSContext context, JSValue object) {
         this.context = context;
         this.keys = new ArrayList<>();
         this.index = 0;
-        this.rootObject = obj instanceof JSObject jsObject ? jsObject : null;
+        this.rootObject = object instanceof JSObject jsObject ? jsObject : null;
         if (rootObject != null) {
             collectKeys();
         }

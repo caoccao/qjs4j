@@ -34,16 +34,16 @@ public final class TypedArrayConstructor {
         }
 
         JSValue items = JSValue.argumentOrUndefined(args, 0);
-        JSValue mapFnValue = JSValue.argumentOrUndefined(args, 1);
+        JSValue mapFunctionValue = JSValue.argumentOrUndefined(args, 1);
         JSValue thisArgValue = JSValue.argumentOrUndefined(args, 2);
 
         // A callable proxy is a mapper too; anything else is named as V8 names a value it cannot call.
-        JSValue mapFn = null;
-        if (!(mapFnValue instanceof JSUndefined)) {
-            if (!JSTypeChecking.isCallable(mapFnValue)) {
-                return JSCall.throwNotFunction(context, mapFnValue);
+        JSValue mapFunction = null;
+        if (!(mapFunctionValue instanceof JSUndefined)) {
+            if (!JSTypeChecking.isCallable(mapFunctionValue)) {
+                return JSCall.throwNotFunction(context, mapFunctionValue);
             }
-            mapFn = mapFnValue;
+            mapFunction = mapFunctionValue;
         }
 
         JSObject source;
@@ -81,7 +81,7 @@ public final class TypedArrayConstructor {
             return context.getPendingException();
         }
 
-        return ArrayFrom.copyMapped(context, source, target, itemsLength, mapFn, thisArgValue, true)
+        return ArrayFrom.copyMapped(context, source, target, itemsLength, mapFunction, thisArgValue, true)
                 ? target
                 : context.getPendingException();
     }
@@ -96,21 +96,21 @@ public final class TypedArrayConstructor {
             return JSCall.throwNotConstructor(context, thisArg);
         }
 
-        int len = args.length;
+        int length = args.length;
         // TypedArrayCreate(C, [len]) - construct using the constructor
-        JSTypedArray newObj = typedArrayCreate(context, thisArg, len, "of");
-        if (newObj == null) {
+        JSTypedArray newObject = typedArrayCreate(context, thisArg, length, "of");
+        if (newObject == null) {
             return context.getPendingException();
         }
 
         // Set each item
-        for (int k = 0; k < len; k++) {
-            newObj.set(JSPropertyKey.fromIndex(k), args[k]);
+        for (int k = 0; k < length; k++) {
+            newObject.set(JSPropertyKey.fromIndex(k), args[k]);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
         }
-        return newObj;
+        return newObject;
     }
 
     private static JSTypedArray typedArrayCreate(JSContext context, JSValue constructor, long length,

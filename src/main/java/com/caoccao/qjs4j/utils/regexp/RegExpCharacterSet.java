@@ -104,17 +104,17 @@ final class RegExpCharacterSet {
             size += ranges[i + 1] - ranges[i] + 1;
         }
         if (size > LATIN1_SIZE) {
-            for (int ch = 0; ch < LATIN1_SIZE; ch++) {
-                if (containsVariant(ch)) {
-                    addLatin1(ch, ch);
+            for (int character = 0; character < LATIN1_SIZE; character++) {
+                if (containsVariant(character)) {
+                    addLatin1(character, character);
                 }
             }
             return;
         }
         // Most classes and all literals are small. Their own characters are then fewer to look up.
         for (int i = 0; i < ranges.length; i += 2) {
-            for (int ch = ranges[i]; ch <= ranges[i + 1]; ch++) {
-                for (int variant : CaseVariants.of(ch, unicode)) {
+            for (int character = ranges[i]; character <= ranges[i + 1]; character++) {
+                for (int variant : CaseVariants.of(character, unicode)) {
                     if (variant < LATIN1_SIZE) {
                         addLatin1(variant, variant);
                     }
@@ -128,8 +128,8 @@ final class RegExpCharacterSet {
         return latin1[word];
     }
 
-    boolean contains(int ch) {
-        return ch < LATIN1_SIZE ? (latin1[ch >>> 6] >>> ch & 1) != 0 : containsWide(ch);
+    boolean contains(int character) {
+        return character < LATIN1_SIZE ? (latin1[character >>> 6] >>> character & 1) != 0 : containsWide(character);
     }
 
     /** Whether the characters from U+0080 on are either all in the set or all outside it. */
@@ -138,14 +138,14 @@ final class RegExpCharacterSet {
         return this == ANY || !wide && latin1[2] == rest && latin1[3] == rest;
     }
 
-    private boolean containsSorted(int ch) {
+    private boolean containsSorted(int character) {
         int low = 0;
         int high = ranges.length / 2 - 1;
         while (low <= high) {
             int middle = (low + high) >>> 1;
-            if (ch < ranges[middle * 2]) {
+            if (character < ranges[middle * 2]) {
                 high = middle - 1;
-            } else if (ch > ranges[middle * 2 + 1]) {
+            } else if (character > ranges[middle * 2 + 1]) {
                 low = middle + 1;
             } else {
                 return true;
@@ -154,8 +154,8 @@ final class RegExpCharacterSet {
         return false;
     }
 
-    private boolean containsVariant(int ch) {
-        for (int variant : CaseVariants.of(ch, unicode)) {
+    private boolean containsVariant(int character) {
+        for (int variant : CaseVariants.of(character, unicode)) {
             if (containsSorted(variant)) {
                 return true;
             }
@@ -163,8 +163,8 @@ final class RegExpCharacterSet {
         return false;
     }
 
-    private boolean containsWide(int ch) {
-        return (wide && (containsSorted(ch) || ignoreCase && containsVariant(ch))) != negated;
+    private boolean containsWide(int character) {
+        return (wide && (containsSorted(character) || ignoreCase && containsVariant(character))) != negated;
     }
 
     /** Whether some character is in both sets. True is also the answer when finding out would take too long. */
@@ -204,17 +204,17 @@ final class RegExpCharacterSet {
      * The canonical character for a comparison that ignores case (ES2024 22.2.2.7.3): simple case folding in Unicode
      * mode. Otherwise it is the upper case, unless that would turn a character outside ASCII into one inside it.
      */
-    static int canonicalize(int ch, boolean unicode) {
+    static int canonicalize(int character, boolean unicode) {
         if (unicode) {
-            return CharacterProperties.caseFold(ch);
+            return CharacterProperties.caseFold(character);
         }
-        int upper = Character.toUpperCase(ch);
-        return ch >= ASCII_SIZE && upper < ASCII_SIZE ? ch : upper;
+        int upper = Character.toUpperCase(character);
+        return character >= ASCII_SIZE && upper < ASCII_SIZE ? character : upper;
     }
 
     /** The other characters that equal a character when case is ignored. The caller must not change the array. */
-    static int[] caseVariants(int ch, boolean unicode) {
-        return CaseVariants.of(ch, unicode);
+    static int[] caseVariants(int character, boolean unicode) {
+        return CaseVariants.of(character, unicode);
     }
 
     /**
@@ -232,8 +232,8 @@ final class RegExpCharacterSet {
     }
 
     /** Whether an ASCII character is in a set with these bits, which has no other characters. */
-    static boolean isAscii(int ch, long low, long high) {
-        return ch < ASCII_SIZE && ((ch < Long.SIZE ? low : high) >>> ch & 1) != 0;
+    static boolean isAscii(int character, long low, long high) {
+        return character < ASCII_SIZE && ((character < Long.SIZE ? low : high) >>> character & 1) != 0;
     }
 
     /** The given characters, which must be in ascending order. */
@@ -275,9 +275,9 @@ final class RegExpCharacterSet {
         RegExpCharacterSet set = folded(ranges, false, true);
         UnicodeRangeBuilder result = new UnicodeRangeBuilder();
         result.addAll(ranges);
-        for (int ch : CaseVariants.CodePoints.VARIANTS.keySet()) {
-            if (set.contains(ch)) {
-                result.add(ch, ch);
+        for (int character : CaseVariants.CodePoints.VARIANTS.keySet()) {
+            if (set.contains(character)) {
+                result.add(character, character);
             }
         }
         return UnicodeRangeBuilder.normalize(result.toArray());
@@ -295,27 +295,28 @@ final class RegExpCharacterSet {
         private static Map<Integer, int[]> collect(boolean unicode) {
             Map<Integer, List<Integer>> classes = new HashMap<>();
             int last = unicode ? LAST_CASED_PLANE_END : Character.MAX_VALUE;
-            for (int ch = 0; ch <= last; ch++) {
-                int canonical = canonicalize(ch, unicode);
-                if (canonical != ch) {
-                    classes.computeIfAbsent(canonical, key -> new ArrayList<>(List.of(key))).add(ch);
+            for (int character = 0; character <= last; character++) {
+                int canonical = canonicalize(character, unicode);
+                if (canonical != character) {
+                    classes.computeIfAbsent(canonical, key -> new ArrayList<>(List.of(key))).add(character);
                 }
             }
             Map<Integer, int[]> variants = new HashMap<>();
             for (List<Integer> members : classes.values()) {
                 for (int member : members) {
-                    variants.put(member, members.stream().mapToInt(ch -> ch).filter(ch -> ch != member).toArray());
+                    variants.put(member, members.stream().mapToInt(character -> character)
+                            .filter(character -> character != member).toArray());
                 }
             }
             return variants;
         }
 
-        static int[] of(int ch, boolean unicode) {
+        static int[] of(int character, boolean unicode) {
             // Only the Kelvin sign and the long s equal an ASCII character, and only in Unicode mode.
-            if (ch < ASCII_SIZE && !(unicode && "KkSs".indexOf(ch) >= 0)) {
-                return Character.isLetter(ch) ? new int[]{ch ^ 0x20} : NONE;
+            if (character < ASCII_SIZE && !(unicode && "KkSs".indexOf(character) >= 0)) {
+                return Character.isLetter(character) ? new int[]{character ^ 0x20} : NONE;
             }
-            return (unicode ? CodePoints.VARIANTS : CodeUnits.VARIANTS).getOrDefault(ch, NONE);
+            return (unicode ? CodePoints.VARIANTS : CodeUnits.VARIANTS).getOrDefault(character, NONE);
         }
 
         private static final class CodePoints {

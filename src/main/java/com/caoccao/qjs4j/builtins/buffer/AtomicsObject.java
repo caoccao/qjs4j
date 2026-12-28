@@ -54,7 +54,7 @@ public final class AtomicsObject implements AutoCloseable {
     /**
      * How long {@link #close()} waits for the timer thread to stop.
      */
-    private static final long TIMER_SHUTDOWN_TIMEOUT_MS = 5_000L;
+    private static final long TIMER_SHUTDOWN_TIMEOUT_MILLIS = 5_000L;
     /**
      * The {@code Atomics.waitAsync} operations in flight, of all runtimes that share this object. Each knows the
      * context whose script started it, so closing a context or a runtime can end its own waits and no others.
@@ -164,10 +164,10 @@ public final class AtomicsObject implements AutoCloseable {
         // The timer runs nothing that blocks; waiting makes close a point after which the object
         // holds no thread, rather than a request that it stop soon.
         try {
-            if (!timer.awaitTermination(TIMER_SHUTDOWN_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            if (!timer.awaitTermination(TIMER_SHUTDOWN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)) {
                 // The thread is a daemon, so it cannot outlive the JVM.
                 Logger.getLogger(AtomicsObject.class.getName()).log(Level.WARNING,
-                        "The Atomics timer did not stop within " + TIMER_SHUTDOWN_TIMEOUT_MS + " ms");
+                        "The Atomics timer did not stop within " + TIMER_SHUTDOWN_TIMEOUT_MILLIS + " ms");
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

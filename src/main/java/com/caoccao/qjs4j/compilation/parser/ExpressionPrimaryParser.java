@@ -134,35 +134,35 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         return args;
     }
 
-    private Expression parseCallChain(Expression expr) {
+    private Expression parseCallChain(Expression expression) {
         // V8 locates a property at its name before the first call or optional link of a chain, and at its dot after it.
-        boolean member = !(expr instanceof CallExpression) || parserContext.isParenthesizedExpression(expr);
+        boolean member = !(expression instanceof CallExpression) || parserContext.isParenthesizedExpression(expression);
         while (true) {
             switch (tokens.current().type()) {
                 case TEMPLATE_SPAN, TEMPLATE_TAIL -> {
-                    if (expr.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(expr)) {
+                    if (expression.isPartOfOptionalChain() && !parserContext.isParenthesizedExpression(expression)) {
                         throw new JSSyntaxErrorException("Invalid tagged template on optional chain");
                     }
-                    expr = parseTaggedTemplate(expr);
+                    expression = parseTaggedTemplate(expression);
                 }
                 case LPAREN -> {
-                    if (expr instanceof Identifier identifier && JSKeyword.IMPORT.equals(identifier.getName())) {
+                    if (expression instanceof Identifier identifier && JSKeyword.IMPORT.equals(identifier.getName())) {
                         throw new JSSyntaxErrorException("Unexpected token '('");
                     }
-                    expr = parseCallSuffix(expr);
+                    expression = parseCallSuffix(expression);
                     member = false;
                 }
                 case OPTIONAL_CHAINING -> {
-                    expr = parseOptionalLink(expr);
+                    expression = parseOptionalLink(expression);
                     member = false;
                 }
                 case DOT -> {
                     SourceLocation dot = tokens.consumeLocation();
-                    expr = parseNamedMember(expr, member ? tokens.getLocation() : dot);
+                    expression = parseNamedMember(expression, member ? tokens.getLocation() : dot);
                 }
-                case LBRACKET -> expr = parseComputedMember(expr, false, tokens.getLocation());
+                case LBRACKET -> expression = parseComputedMember(expression, false, tokens.getLocation());
                 default -> {
-                    return expr;
+                    return expression;
                 }
             }
         }
@@ -170,12 +170,12 @@ final class ExpressionPrimaryParser extends GrammarProduction {
 
     Expression parseCallExpression() {
         boolean startsWithAsync = tokens.match(TokenType.ASYNC);
-        Expression expr = parseMemberExpression();
-        if (startsWithAsync && expr instanceof Identifier && tokens.match(TokenType.LPAREN)
+        Expression expression = parseMemberExpression();
+        if (startsWithAsync && expression instanceof Identifier && tokens.match(TokenType.LPAREN)
                 && !tokens.hasNewlineBefore()) {
-            expr = parseAsyncCallOrParameters(expr);
+            expression = parseAsyncCallOrParameters(expression);
         }
-        return parseCallChain(expr);
+        return parseCallChain(expression);
     }
 
     private Expression parseCallSuffix(Expression callee) {
@@ -340,19 +340,19 @@ final class ExpressionPrimaryParser extends GrammarProduction {
             return new NewExpression(callee, args, location);
         }
 
-        Expression expr = parsePrimaryExpression();
+        Expression expression = parsePrimaryExpression();
         while (true) {
             if (tokens.match(TokenType.DOT)) {
                 tokens.advance();
-                expr = parseNamedMember(expr, tokens.getLocation());
+                expression = parseNamedMember(expression, tokens.getLocation());
             } else if (tokens.match(TokenType.LBRACKET)) {
                 // A computed member is located at its `[`, as in the call loop and as V8 reports it.
-                expr = parseComputedMember(expr, false, tokens.getLocation());
+                expression = parseComputedMember(expression, false, tokens.getLocation());
             } else {
                 break;
             }
         }
-        return expr;
+        return expression;
     }
 
     Expression parseMemberPropertyName() {
@@ -438,16 +438,16 @@ final class ExpressionPrimaryParser extends GrammarProduction {
     }
 
     Expression parsePostfixExpression() {
-        Expression expr = parseCallExpression();
+        Expression expression = parseCallExpression();
 
         if (!tokens.hasNewlineBefore() && (tokens.match(TokenType.INC) || tokens.match(TokenType.DEC))) {
-            validateUpdateTarget(expr, "postfix");
-            UnaryOperator op = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
+            validateUpdateTarget(expression, "postfix");
+            UnaryOperator operator = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
             SourceLocation location = tokens.consumeLocation();
-            return new UnaryExpression(op, expr, false, location);
+            return new UnaryExpression(operator, expression, false, location);
         }
 
-        return expr;
+        return expression;
     }
 
     Expression parsePrimaryExpression() {
@@ -511,10 +511,10 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                 // Allow 'in' operator inside computed property names
                 boolean savedInOperatorAllowed = parserContext.inOperatorAllowed;
                 parserContext.inOperatorAllowed = true;
-                Expression expr = parserContext.expressions.parseAssignmentExpression();
+                Expression expression = parserContext.expressions.parseAssignmentExpression();
                 parserContext.inOperatorAllowed = savedInOperatorAllowed;
                 tokens.expect(TokenType.RBRACKET);
-                yield expr;
+                yield expression;
             }
             case NULL -> {
                 tokens.advance();
@@ -580,18 +580,18 @@ final class ExpressionPrimaryParser extends GrammarProduction {
         }
 
         if (tokens.match(TokenType.INC) || tokens.match(TokenType.DEC)) {
-            UnaryOperator op = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
+            UnaryOperator operator = tokens.match(TokenType.INC) ? UnaryOperator.INC : UnaryOperator.DEC;
             SourceLocation location = tokens.consumeLocation();
             Expression operand = parseUnaryExpression();
             validateUpdateTarget(operand, "prefix");
-            return new UnaryExpression(op, operand, true, location);
+            return new UnaryExpression(operator, operand, true, location);
         }
 
-        UnaryOperator op = UnaryOperator.prefixOperator(tokens.current().type());
-        if (op != null) {
+        UnaryOperator operator = UnaryOperator.prefixOperator(tokens.current().type());
+        if (operator != null) {
             SourceLocation location = tokens.consumeLocation();
             Expression operand = parseUnaryExpression();
-            if (op == UnaryOperator.DELETE) {
+            if (operator == UnaryOperator.DELETE) {
                 // The early error is stated over IdentifierReference. `this` and `new.target` are
                 // parsed as Identifier nodes but are a PrimaryExpression and a MetaProperty, so
                 // `delete this` and `delete new.target` are legal in strict mode and evaluate to
@@ -603,7 +603,7 @@ final class ExpressionPrimaryParser extends GrammarProduction {
                     throw new JSSyntaxErrorException("Private fields can not be deleted");
                 }
             }
-            return new UnaryExpression(op, operand, true, location);
+            return new UnaryExpression(operator, operand, true, location);
         }
 
         return parsePostfixExpression();

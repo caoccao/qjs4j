@@ -36,7 +36,7 @@ public class JSConsoleFormatTest extends ConsoleOutputTestBase {
 
     private String log(String code) {
         outStream.reset();
-        errStream.reset();
+        errorStream.reset();
         context.eval(code);
         return out() + err();
     }
@@ -134,9 +134,9 @@ public class JSConsoleFormatTest extends ConsoleOutputTestBase {
                 "console.warn('%i', { toString() { throw new Error('i') } })",
                 "console.error('%s', { toString() { throw new Error('s') } })"}) {
             outStream.reset();
-            errStream.reset();
+            errorStream.reset();
             assertThatThrownBy(() -> context.eval(code)).hasMessageContaining("Error");
-            assertThat(outStream.size() + errStream.size()).as(code).isZero();
+            assertThat(outStream.size() + errorStream.size()).as(code).isZero();
         }
     }
 }

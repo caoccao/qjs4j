@@ -27,7 +27,9 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 /**
@@ -292,6 +294,28 @@ public final class JSPropertyCache {
             }
         }
         return null;
+    }
+
+    public JSPropertyKey getKey() {
+        return key;
+    }
+
+    /**
+     * The receivers that the cache knows now, except for primitives and for those that an assignment adds the property
+     * to.
+     *
+     * @return the layouts, none of which is certain to stay in the cache
+     */
+    public List<CachedLayout> getLayouts() {
+        ArrayList<CachedLayout> layouts = new ArrayList<>();
+        for (Entry entry : megamorphic ? NO_ENTRIES : entries) {
+            if (entry != null && entry.shape != null && entry.newShape == null) {
+                layouts.add(new CachedLayout(entry.type, entry.shape,
+                        entry.shape.isShared() ? CachedLayout.FIXED : entry.version, entry.offset,
+                        entry.chain != null));
+            }
+        }
+        return layouts;
     }
 
     /** A hint for the loop decoder. An empty cache that has backed off can be an implicit call site. */

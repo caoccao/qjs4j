@@ -677,7 +677,7 @@ public class MathObjectTest extends BaseJavetTest {
             assertNumberValue(foreign.eval("sqrt(Math.abs(-16))"), 4);
         }
         var calls = new ArrayList<JSValue[]>();
-        JSNativeFunction replacement = new JSNativeFunction(context, "sqrt", 1, (cx, receiver, args) -> {
+        JSNativeFunction replacement = new JSNativeFunction(context, "sqrt", 1, (context, receiver, args) -> {
             calls.add(args);
             return args[0];
         });

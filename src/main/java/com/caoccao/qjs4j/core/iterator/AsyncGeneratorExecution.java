@@ -75,7 +75,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
     }
 
     @Override
-    public JSPromise executeNext(JSValue value, AsyncGeneratorRequestKind kind) {
+    public JSPromise executeNext(JSValue inputValue, AsyncGeneratorRequestKind requestKind) {
         JSPromise request = context.createJSPromise();
         request.markHandled();
         if (state.isCompleted()) {
@@ -83,35 +83,35 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
             return request;
         }
         try {
-            AsyncGeneratorRequestKind resumeKind = kind;
-            if (kind == AsyncGeneratorRequestKind.RETURN && !state.hasPendingResumeRecord()) {
+            AsyncGeneratorRequestKind resumeKind = requestKind;
+            if (requestKind == AsyncGeneratorRequestKind.RETURN && !state.hasPendingResumeRecord()) {
                 // AsyncGeneratorUnwrapYieldResumption: a return request reaches the body only where it is suspended at
                 // a yield or a yield* step (one that has not started completes without running it), and its value is
                 // awaited first, so finally blocks run, or the delegate's return() is called, after the await; a
                 // rejection, or a constructor getter that throws, resumes with a throw completion instead. A request
                 // resumed from an await carries its pending record and is not awaited again.
-                JSPromise awaited = JSPromise.promiseResolve(context, value);
+                JSPromise awaited = JSPromise.promiseResolve(context, inputValue);
                 if (awaited == null) {
-                    value = context.takeExecutionException();
+                    inputValue = context.takeExecutionException();
                     resumeKind = AsyncGeneratorRequestKind.THROW;
                 } else {
-                    awaited.addReactions(awaitReaction(JSGeneratorState.ResumeKind.RETURN, kind),
-                            awaitReaction(JSGeneratorState.ResumeKind.THROW, kind));
+                    awaited.addReactions(awaitReaction(JSGeneratorState.ResumeKind.RETURN, requestKind),
+                            awaitReaction(JSGeneratorState.ResumeKind.THROW, requestKind));
                     return request;
                 }
             }
             JSObject result = switch (resumeKind) {
-                case NEXT -> driver.next(value);
-                case RETURN -> driver.returnMethod(value);
-                case THROW -> driver.throwMethod(value);
+                case NEXT -> driver.next(inputValue);
+                case RETURN -> driver.returnMethod(inputValue);
+                case THROW -> driver.throwMethod(inputValue);
             };
             if (state.isAwaitSuspended()) {
                 JSPromise awaited = context.getVirtualMachine().consumeAwaitSuspensionPromise();
                 if (awaited == null) {
                     request.reject(new JSString("Async generator await suspension promise is missing"));
                 } else {
-                    awaited.addReactions(awaitReaction(JSGeneratorState.ResumeKind.NEXT, kind),
-                            awaitReaction(JSGeneratorState.ResumeKind.THROW, kind));
+                    awaited.addReactions(awaitReaction(JSGeneratorState.ResumeKind.NEXT, requestKind),
+                            awaitReaction(JSGeneratorState.ResumeKind.THROW, requestKind));
                 }
             } else if (!request.rejectPendingException(context)) {
                 // AsyncGeneratorCompleteStep: the bytecode has already awaited what the specification awaits (a

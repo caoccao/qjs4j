@@ -107,13 +107,13 @@ public final class IteratorOpcodes {
 
     /** Whether an instruction puts the top of the stack into a local that takes it. */
     private static boolean canStore(Bytecode code, int pc, JSValue[] locals) {
-        int op = code.readOpcode(pc);
-        if (op != OpcodeCodes.PUT_LOC && op != OpcodeCodes.PUT_LOC_CHECK) {
+        int opcode = code.readOpcode(pc);
+        if (opcode != OpcodeCodes.PUT_LOC && opcode != OpcodeCodes.PUT_LOC_CHECK) {
             return false;
         }
         int local = code.readU16(pc + 1);
         return local < locals.length
-                && (op == OpcodeCodes.PUT_LOC || locals[local] != VirtualMachine.UNINITIALIZED_MARKER);
+                && (opcode == OpcodeCodes.PUT_LOC || locals[local] != VirtualMachine.UNINITIALIZED_MARKER);
     }
 
     private static int findIteratorCloseMarker(JSStackValue[] stack, int top, int base) {
@@ -125,7 +125,7 @@ public final class IteratorOpcodes {
         return -1;
     }
 
-    static void handleAppend(Opcode op, StackFrame frame) {
+    static void handleAppend(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue enumerableObject = (JSValue) stack[--sp];
@@ -145,10 +145,10 @@ public final class IteratorOpcodes {
         stack = frame.stack();
         stack[sp++] = nextPosition == null ? JSUndefined.INSTANCE : array;
         stack[sp++] = nextPosition == null ? JSUndefined.INSTANCE : nextPosition;
-        frame.finishOpcode(op, sp);
+        frame.finishOpcode(opcode, sp);
     }
 
-    static void handleForAwaitOfNext(Opcode op, StackFrame frame) {
+    static void handleForAwaitOfNext(Opcode opcode, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSStackValue catchOffset = operandStack.popStackValue();
         JSValue nextMethod = operandStack.peek(0);
@@ -160,18 +160,18 @@ public final class IteratorOpcodes {
         }
         operandStack.pushStackValue(catchOffset);
         operandStack.push(result);
-        frame.finishStackOpcode(op);
+        frame.finishStackOpcode(opcode);
     }
 
-    static void handleForAwaitOfStart(Opcode op, StackFrame frame) {
+    static void handleForAwaitOfStart(Opcode opcode, StackFrame frame) {
         int nextPc = frame.pc + 1;
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         frame.beginStackOpcode();
-        startForOf(frame, vm.valueStack.pop(), true);
+        startForOf(frame, virtualMachine.valueStack.pop(), true);
         frame.finishStackOpcode(nextPc);
     }
 
-    static void handleForInNext(Opcode op, StackFrame frame) {
+    static void handleForInNext(Opcode opcode, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSStackValue stackValue = operandStack.popStackValue();
         if (!(stackValue instanceof JSInternalValue internal)
@@ -181,11 +181,11 @@ public final class IteratorOpcodes {
         JSValue nextKey = enumerator.next();
         operandStack.pushStackValue(new JSInternalValue(enumerator));
         operandStack.push(nextKey);
-        frame.finishStackOpcode(op);
+        frame.finishStackOpcode(opcode);
         frame.capturePendingException();
     }
 
-    static void handleForInStart(Opcode op, StackFrame frame) {
+    static void handleForInStart(Opcode opcode, StackFrame frame) {
         CallStack operandStack = frame.beginStackOpcode();
         JSValue sourceValue = operandStack.pop();
         JSValue enumerableValue = sourceValue;
@@ -199,7 +199,7 @@ public final class IteratorOpcodes {
         }
         JSForInEnumerator enumerator = new JSForInEnumerator(frame.virtualMachine.context, enumerableValue);
         operandStack.pushStackValue(new JSInternalValue(enumerator));
-        frame.finishStackOpcode(op);
+        frame.finishStackOpcode(opcode);
         frame.capturePendingException();
     }
 
@@ -208,7 +208,7 @@ public final class IteratorOpcodes {
      * leave the record and operands in place. A nested step can run arbitrary JavaScript, including another
      * destructuring pattern that needs its own operands.
      */
-    static void handleForOfNext(Opcode op, StackFrame frame) {
+    static void handleForOfNext(Opcode opcode, StackFrame frame) {
         int depth = frame.operandU8();
         CallStack stack = frame.beginStackOpcode();
         int marker = findIteratorCloseMarker(stack.stack, frame.sp - depth, frame.frameStackBase);
@@ -241,25 +241,25 @@ public final class IteratorOpcodes {
         boolean done = step == ITERATOR_DONE;
         stack.push(done ? JSUndefined.INSTANCE : (JSValue) step);
         stack.push(JSBoolean.valueOf(done));
-        frame.finishStackOpcode(op);
+        frame.finishStackOpcode(opcode);
     }
 
-    static void handleForOfStart(Opcode op, StackFrame frame) {
+    static void handleForOfStart(Opcode opcode, StackFrame frame) {
         int nextPc = frame.pc + 1;
-        VirtualMachine vm = frame.virtualMachine;
+        VirtualMachine virtualMachine = frame.virtualMachine;
         if (frame.stack()[frame.sp - 1] instanceof JSArray array) {
-            ArrayIterationGuard guard = vm.context.getArrayIterationGuard();
+            ArrayIterationGuard guard = virtualMachine.context.getArrayIterationGuard();
             if (guard != null && frame.stack().length - frame.sp >= PATTERN_SPACE && guard.covers(array)) {
                 startArray(frame, array, guard);
                 return;
             }
         }
         frame.beginStackOpcode();
-        startForOf(frame, vm.valueStack.pop(), false);
+        startForOf(frame, virtualMachine.valueStack.pop(), false);
         frame.finishStackOpcode(nextPc);
     }
 
-    static void handleIteratorCall(Opcode op, StackFrame frame) {
+    static void handleIteratorCall(Opcode opcode, StackFrame frame) {
         int flags = frame.operandU8();
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
@@ -293,19 +293,19 @@ public final class IteratorOpcodes {
         }
         // The getter and the call run JavaScript, which can replace the backing array.
         frame.push(JSBoolean.valueOf(noMethod));
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
-    static void handleIteratorCheckObject(Opcode op, StackFrame frame) {
+    static void handleIteratorCheckObject(Opcode opcode, StackFrame frame) {
         JSValue iteratorResult = frame.peek(0);
         if (!(iteratorResult instanceof JSObject)) {
             frame.raiseTypeError(notObjectMessage(iteratorResult));
             return;
         }
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
-    static void handleIteratorClose(Opcode op, StackFrame frame) {
+    static void handleIteratorClose(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue originalPendingException = frame.virtualMachine.pendingException;
@@ -317,7 +317,7 @@ public final class IteratorOpcodes {
             }
         }
         if (markerIndex < 2) {
-            frame.advance(op);
+            frame.advance(opcode);
             return;
         }
 
@@ -338,18 +338,19 @@ public final class IteratorOpcodes {
 
         if (!asyncIterator && !iteratorAlreadyExhausted && iteratorValue instanceof JSObject iteratorObject
                 && !hasNothingToClose(frame.virtualMachine.context, iteratorObject)) {
-            VirtualMachine vm = frame.virtualMachine;
+            VirtualMachine virtualMachine = frame.virtualMachine;
             if (originalPendingException != null) {
                 // Leaving with a throw completion: nothing return() does can replace it.
-                JSIteratorHelper.closeAfterThrow(vm.context, iteratorObject);
-            } else if (!JSIteratorHelper.close(vm.context, iteratorObject, JSIteratorHelper.CloseWording.STATEMENT)) {
-                vm.pendingException = vm.context.takePendingException();
+                JSIteratorHelper.closeAfterThrow(virtualMachine.context, iteratorObject);
+            } else if (!JSIteratorHelper.close(virtualMachine.context, iteratorObject,
+                    JSIteratorHelper.CloseWording.STATEMENT)) {
+                virtualMachine.pendingException = virtualMachine.context.takePendingException();
             }
         }
-        frame.finishOpcode(op, sp);
+        frame.finishOpcode(opcode, sp);
     }
 
-    static void handleIteratorGetValueDone(Opcode op, StackFrame frame) {
+    static void handleIteratorGetValueDone(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue iteratorResult = (JSValue) stack[sp - 1];
@@ -372,10 +373,10 @@ public final class IteratorOpcodes {
         frame.set(0, value);
         frame.set(1, JSNumber.of(0));
         frame.push(JSBoolean.valueOf(done));
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
-    static void handleIteratorNext(Opcode op, StackFrame frame) {
+    static void handleIteratorNext(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSValue argumentValue = (JSValue) stack[sp - 1];
@@ -394,7 +395,7 @@ public final class IteratorOpcodes {
         // The call runs JavaScript, which can replace the backing array.
         frame.set(0, nextResult);
         frame.set(1, catchOffsetValue);
-        frame.advance(op);
+        frame.advance(opcode);
     }
 
     /** Whether a lookup of {@code return} would run no script and find nothing. */
@@ -477,11 +478,11 @@ public final class IteratorOpcodes {
     }
 
     private static void startForOf(StackFrame frame, JSValue iterable, boolean async) {
-        VirtualMachine vm = frame.virtualMachine;
-        JSContext context = vm.context;
-        JSObject object = vm.toObject(iterable);
+        VirtualMachine virtualMachine = frame.virtualMachine;
+        JSContext context = virtualMachine.context;
+        JSObject object = virtualMachine.toObject(iterable);
         if (object == null) {
-            vm.pendingException = context.throwTypeError(async
+            virtualMachine.pendingException = context.throwTypeError(async
                     ? "Cannot read properties of " + iterable + " (reading 'Symbol(Symbol.asyncIterator)')"
                     : notIterableMessage(frame, iterable));
             return;
@@ -500,7 +501,7 @@ public final class IteratorOpcodes {
         }
         if (!JSTypeChecking.isCallable(method)) {
             // V8 calls the method of an async iteration without a check.
-            vm.pendingException = async
+            virtualMachine.pendingException = async
                     ? JSCall.throwNotFunction(context, method)
                     : context.throwTypeError(notIterableMessage(frame, iterable));
             return;
@@ -513,14 +514,14 @@ public final class IteratorOpcodes {
             frame.setErrorAsPending(e.getErrorValue());
             return;
         } catch (JSVirtualMachineException e) {
-            vm.captureVMException(e);
+            virtualMachine.captureVMException(e);
             return;
         }
         if (frame.capturePendingException()) {
             return;
         }
         if (!(result instanceof JSObject iterator)) {
-            vm.pendingException = context.throwTypeError("Result of the "
+            virtualMachine.pendingException = context.throwTypeError("Result of the "
                     + (syncMethod ? "Symbol.iterator" : "Symbol.asyncIterator") + " method is not an object");
             return;
         }
@@ -536,9 +537,9 @@ public final class IteratorOpcodes {
             // A loop's early exit awaits the wrapper's return(); yield* also delegates return() and throw() to it.
             iterator = JSAsyncIterator.createAsyncFromSyncIterator(context, iterator);
         }
-        vm.valueStack.push(iterator);
-        vm.valueStack.push(next == null ? JSUndefined.INSTANCE : next);
-        vm.valueStack.pushStackValue(
+        virtualMachine.valueStack.push(iterator);
+        virtualMachine.valueStack.push(next == null ? JSUndefined.INSTANCE : next);
+        virtualMachine.valueStack.pushStackValue(
                 async ? JSCatchOffset.ASYNC_ITERATOR_CLOSE_MARKER : JSCatchOffset.ITERATOR_CLOSE_MARKER);
     }
 

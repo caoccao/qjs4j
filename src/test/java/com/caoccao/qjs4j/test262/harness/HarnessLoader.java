@@ -33,10 +33,10 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class HarnessLoader {
     private final Map<String, String> cache = new ConcurrentHashMap<>();
-    private final Path harnessDir;
+    private final Path harnessDirectory;
 
     public HarnessLoader(Path test262Root) {
-        this.harnessDir = test262Root.resolve("harness");
+        this.harnessDirectory = test262Root.resolve("harness");
     }
 
     /**
@@ -54,15 +54,15 @@ public class HarnessLoader {
      * @return The harness file content
      */
     public String loadHarness(String filename) {
-        return cache.computeIfAbsent(filename, fn -> {
+        return cache.computeIfAbsent(filename, name -> {
             try {
-                Path file = harnessDir.resolve(fn);
+                Path file = harnessDirectory.resolve(name);
                 if (!Files.exists(file)) {
                     throw new IllegalArgumentException("Harness file not found: " + file);
                 }
                 return Files.readString(file);
             } catch (IOException e) {
-                throw new UncheckedIOException("Failed to load harness file: " + fn, e);
+                throw new UncheckedIOException("Failed to load harness file: " + name, e);
             }
         });
     }

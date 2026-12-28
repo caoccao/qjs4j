@@ -55,7 +55,7 @@ final class IntlDurationFormatBuiltins {
         options = new IntlOptions(context, options.object(), "Intl.DurationFormat");
 
         // Process unit options
-        String prevStyle = null;
+        String previousStyle = null;
         String[] unitStyles = new String[JSIntlDurationFormat.UNIT_NAMES.size()];
         String[] unitDisplays = new String[JSIntlDurationFormat.UNIT_NAMES.size()];
 
@@ -69,7 +69,7 @@ final class IntlDurationFormatBuiltins {
                 return JSUndefined.INSTANCE;
             }
             boolean subsecondUnit = i >= 7;
-            boolean prevNumeric = JSIntlDurationFormat.isNumericStyle(prevStyle);
+            boolean previousNumeric = JSIntlDurationFormat.isNumericStyle(previousStyle);
             String displayDefault = "always";
             if (unitStyle == null) {
                 if ("digital".equals(style)) {
@@ -77,7 +77,7 @@ final class IntlDurationFormatBuiltins {
                     if (i < 4 || subsecondUnit) {
                         displayDefault = "auto";
                     }
-                } else if (prevNumeric) {
+                } else if (previousNumeric) {
                     unitStyle = "numeric";
                     if (!"minutes".equals(unitName) && !"seconds".equals(unitName)) {
                         displayDefault = "auto";
@@ -99,17 +99,17 @@ final class IntlDurationFormatBuiltins {
             }
             // ValidateDurationUnitStyle
             if (fractional && "always".equals(display)
-                    || prevNumeric && !JSIntlDurationFormat.isNumericStyle(unitStyle)) {
+                    || previousNumeric && !JSIntlDurationFormat.isNumericStyle(unitStyle)) {
                 return context.throwRangeError("Invalid object : " + JSCall.describeValue(options.object()));
             }
-            if (prevNumeric && ("minutes".equals(unitName) || "seconds".equals(unitName))) {
+            if (previousNumeric && ("minutes".equals(unitName) || "seconds".equals(unitName))) {
                 unitStyle = "2-digit";
             }
 
             unitStyles[i] = unitStyle;
             unitDisplays[i] = display;
             if (i >= 4) {
-                prevStyle = unitStyle;
+                previousStyle = unitStyle;
             }
         }
 
@@ -156,11 +156,11 @@ final class IntlDurationFormatBuiltins {
         JSArray result = context.createJSArray();
         for (int i = 0; i < parts.size(); i++) {
             JSIntlDurationFormat.FormatPart part = parts.get(i);
-            JSObject partObj = createPartObject(context, part.type(), part.value());
+            JSObject partObject = createPartObject(context, part.type(), part.value());
             if (part.unit() != null) {
-                partObj.createDataProperty(JSPropertyKey.UNIT, new JSString(part.unit()));
+                partObject.createDataProperty(JSPropertyKey.UNIT, new JSString(part.unit()));
             }
-            result.set(i, partObj);
+            result.set(i, partObject);
         }
         return result;
     }

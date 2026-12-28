@@ -110,15 +110,15 @@ public final class JSArguments extends JSObject {
             if (thrower == null) {
                 // Fallback if intrinsic not yet initialized
                 thrower = new JSNativeFunction(context, "ThrowTypeError", 0,
-                        (ctx, thisArg, argsArray) -> ctx.throwTypeError(
+                        (childContext, thisArg, argsArray) -> childContext.throwTypeError(
                                 "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
             }
 
             // Define callee as accessor with thrower for both get and set
-            JSPropertyDescriptor calleeDesc = JSPropertyDescriptor.accessorDescriptor(thrower, // getter throws
+            JSPropertyDescriptor calleeDescriptor = JSPropertyDescriptor.accessorDescriptor(thrower, // getter throws
                     thrower, // setter throws
                     JSPropertyDescriptor.AccessorState.None);
-            defineProperty(JSPropertyKey.CALLEE, calleeDesc);
+            defineProperty(JSPropertyKey.CALLEE, calleeDescriptor);
 
             // Note: arguments.caller is NOT defined in strict mode (returns undefined when accessed)
             // This matches V8 behavior where arguments.caller is always undefined

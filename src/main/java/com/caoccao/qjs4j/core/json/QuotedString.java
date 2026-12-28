@@ -21,8 +21,8 @@ public final class QuotedString {
     private QuotedString() {
     }
 
-    public static void appendQuotedChar(StringBuilder out, char ch) {
-        switch (ch) {
+    public static void appendQuotedChar(StringBuilder out, char character) {
+        switch (character) {
             case '"' -> out.append("\\\"");
             case '\\' -> out.append("\\\\");
             case '\b' -> out.append("\\b");
@@ -31,19 +31,19 @@ public final class QuotedString {
             case '\r' -> out.append("\\r");
             case '\t' -> out.append("\\t");
             default -> {
-                if (ch < 0x20) {
-                    appendUnicodeEscape(out, ch);
+                if (character < 0x20) {
+                    appendUnicodeEscape(out, character);
                 } else {
-                    out.append(ch);
+                    out.append(character);
                 }
             }
         }
     }
 
-    public static void appendUnicodeEscape(StringBuilder out, char ch) {
+    public static void appendUnicodeEscape(StringBuilder out, char character) {
         out.append("\\u");
         for (int shift = 12; shift >= 0; shift -= 4) {
-            out.append(Character.forDigit(ch >>> shift & 15, 16));
+            out.append(Character.forDigit(character >>> shift & 15, 16));
         }
     }
 }

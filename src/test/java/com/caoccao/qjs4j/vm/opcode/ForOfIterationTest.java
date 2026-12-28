@@ -77,11 +77,11 @@ public class ForOfIterationTest extends BaseJavetTest {
         // IteratorClose: a throw completion keeps its exception whatever return() does; a break takes return()'s.
         // The same with a script return() is V8's "body,RangeError".
         context.getGlobalObject().set("nativeRangeErrorReturn",
-                new JSNativeFunction(context, "return", 0, (ctx, thisArg, args) -> {
+                new JSNativeFunction(context, "return", 0, (context, thisArg, args) -> {
                     throw new JSRangeErrorException("from return");
                 }));
         context.getGlobalObject().set("nativeJSExceptionReturn",
-                new JSNativeFunction(context, "return", 0, (ctx, thisArg, args) -> {
+                new JSNativeFunction(context, "return", 0, (context, thisArg, args) -> {
                     throw new JSException(new JSString("thrown value"));
                 }));
         assertThat(context

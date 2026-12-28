@@ -24,7 +24,7 @@ public final class UnicodePropertyTables {
 
     // Case conversion table from QuickJS libunicode-table.h
     // Each entry: code(17 bits) | len(7 bits) | type(4 bits) | data(4 bits)
-    static final int[] CASE_CONV_TABLE1 = {0x00209a30, 0x00309a00, 0x005a8173, 0x00601730, 0x006c0730, 0x006f81b3,
+    static final int[] CASE_CONVERSION_TABLE = {0x00209a30, 0x00309a00, 0x005a8173, 0x00601730, 0x006c0730, 0x006f81b3,
             0x00701700, 0x007c0700, 0x007f8100, 0x00803040, 0x009801c3, 0x00988190, 0x00990640, 0x009c9040, 0x00a481b4,
             0x00a52e40, 0x00bc0130, 0x00bc8640, 0x00bf8170, 0x00c00100, 0x00c08130, 0x00c10440, 0x00c30130, 0x00c38240,
             0x00c48230, 0x00c58240, 0x00c70130, 0x00c78130, 0x00c80130, 0x00c88240, 0x00c98130, 0x00ca0130, 0x00ca8100,
@@ -123,114 +123,118 @@ public final class UnicodePropertyTables {
     public static final int GC_ZL = 24;
     public static final int GC_ZP = 25;
     public static final int GC_ZS = 23;
-    public static final int PROP_ASCII_HEX_DIGIT = 21;
-    public static final int PROP_BASIC_EMOJI1 = 16;
-    public static final int PROP_BASIC_EMOJI2 = 17;
-    public static final int PROP_BIDI_CONTROL = 22;
-    public static final int PROP_BIDI_MIRRORED = 47;
-    public static final int PROP_CASE_IGNORABLE = 56;
-    public static final int PROP_CASED1 = 57;
-    public static final int PROP_CHANGES_WHEN_CASEFOLDED1 = 14;
-    public static final int PROP_CHANGES_WHEN_NFKC_CASEFOLDED1 = 15;
-    public static final int PROP_CHANGES_WHEN_TITLECASED1 = 13;
-    public static final int PROP_DASH = 23;
-    public static final int PROP_DEFAULT_IGNORABLE_CODE_POINT = 54;
-    public static final int PROP_DEPRECATED = 24;
-    public static final int PROP_DIACRITIC = 25;
-    public static final int PROP_EMOJI = 48;
-    public static final int PROP_EMOJI_COMPONENT = 49;
-    public static final int PROP_EMOJI_KEYCAP_SEQUENCE = 20;
-    public static final int PROP_EMOJI_MODIFIER = 50;
-    public static final int PROP_EMOJI_MODIFIER_BASE = 51;
-    public static final int PROP_EMOJI_PRESENTATION = 52;
-    public static final int PROP_EXTENDED_PICTOGRAPHIC = 53;
-    public static final int PROP_EXTENDER = 26;
-    public static final int PROP_HEX_DIGIT = 27;
+    public static final int PROPERTY_ASCII_HEX_DIGIT = 21;
+    public static final int PROPERTY_BASIC_EMOJI1 = 16;
+    public static final int PROPERTY_BASIC_EMOJI2 = 17;
+    public static final int PROPERTY_BIDI_CONTROL = 22;
+    public static final int PROPERTY_BIDI_MIRRORED = 47;
+    public static final int PROPERTY_CASE_IGNORABLE = 56;
+    public static final int PROPERTY_CASED1 = 57;
+    public static final int PROPERTY_CHANGES_WHEN_CASEFOLDED1 = 14;
+    public static final int PROPERTY_CHANGES_WHEN_NFKC_CASEFOLDED1 = 15;
+    public static final int PROPERTY_CHANGES_WHEN_TITLECASED1 = 13;
+    public static final int PROPERTY_DASH = 23;
+    public static final int PROPERTY_DEFAULT_IGNORABLE_CODE_POINT = 54;
+    public static final int PROPERTY_DEPRECATED = 24;
+    public static final int PROPERTY_DIACRITIC = 25;
+    public static final int PROPERTY_EMOJI = 48;
+    public static final int PROPERTY_EMOJI_COMPONENT = 49;
+    public static final int PROPERTY_EMOJI_KEYCAP_SEQUENCE = 20;
+    public static final int PROPERTY_EMOJI_MODIFIER = 50;
+    public static final int PROPERTY_EMOJI_MODIFIER_BASE = 51;
+    public static final int PROPERTY_EMOJI_PRESENTATION = 52;
+    public static final int PROPERTY_EXTENDED_PICTOGRAPHIC = 53;
+    public static final int PROPERTY_EXTENDER = 26;
+    public static final int PROPERTY_HEX_DIGIT = 27;
     // Property indices (matching QuickJS UnicodePropertyEnum)
-    public static final int PROP_HYPHEN = 0;
-    public static final int PROP_ID_CONTINUE1 = 10;
-    public static final int PROP_ID_START = 55;
-    public static final int PROP_IDEOGRAPHIC = 31;
-    public static final int PROP_IDS_BINARY_OPERATOR = 29;
-    public static final int PROP_IDS_TRINARY_OPERATOR = 30;
-    public static final int PROP_IDS_UNARY_OPERATOR = 28;
-    public static final int PROP_JOIN_CONTROL = 32;
-    public static final int PROP_LOGICAL_ORDER_EXCEPTION = 33;
-    public static final int PROP_MODIFIER_COMBINING_MARK = 34;
+    public static final int PROPERTY_HYPHEN = 0;
+    public static final int PROPERTY_ID_CONTINUE1 = 10;
+    public static final int PROPERTY_ID_START = 55;
+    public static final int PROPERTY_IDEOGRAPHIC = 31;
+    public static final int PROPERTY_IDS_BINARY_OPERATOR = 29;
+    public static final int PROPERTY_IDS_TRINARY_OPERATOR = 30;
+    public static final int PROPERTY_IDS_UNARY_OPERATOR = 28;
+    public static final int PROPERTY_JOIN_CONTROL = 32;
+    public static final int PROPERTY_LOGICAL_ORDER_EXCEPTION = 33;
+    public static final int PROPERTY_MODIFIER_COMBINING_MARK = 34;
     // Property name table entries (comma-separated aliases)
-    static final String[] PROP_NAME_TABLE = {"ASCII_Hex_Digit,AHex", "Bidi_Control,Bidi_C", "Dash", "Deprecated,Dep",
-            "Diacritic,Dia", "Extender,Ext", "Hex_Digit,Hex", "IDS_Unary_Operator,IDSU", "IDS_Binary_Operator,IDSB",
-            "IDS_Trinary_Operator,IDST", "Ideographic,Ideo", "Join_Control,Join_C", "Logical_Order_Exception,LOE",
-            "Modifier_Combining_Mark,MCM", "Noncharacter_Code_Point,NChar", "Pattern_Syntax,Pat_Syn",
-            "Pattern_White_Space,Pat_WS", "Quotation_Mark,QMark", "Radical", "Regional_Indicator,RI",
-            "Sentence_Terminal,STerm", "Soft_Dotted,SD", "Terminal_Punctuation,Term", "Unified_Ideograph,UIdeo",
-            "Variation_Selector,VS", "White_Space,space", "Bidi_Mirrored,Bidi_M", "Emoji", "Emoji_Component,EComp",
-            "Emoji_Modifier,EMod", "Emoji_Modifier_Base,EBase", "Emoji_Presentation,EPres",
+    static final String[] PROPERTY_NAME_TABLE = {"ASCII_Hex_Digit,AHex", "Bidi_Control,Bidi_C", "Dash",
+            "Deprecated,Dep", "Diacritic,Dia", "Extender,Ext", "Hex_Digit,Hex", "IDS_Unary_Operator,IDSU",
+            "IDS_Binary_Operator,IDSB", "IDS_Trinary_Operator,IDST", "Ideographic,Ideo", "Join_Control,Join_C",
+            "Logical_Order_Exception,LOE", "Modifier_Combining_Mark,MCM", "Noncharacter_Code_Point,NChar",
+            "Pattern_Syntax,Pat_Syn", "Pattern_White_Space,Pat_WS", "Quotation_Mark,QMark", "Radical",
+            "Regional_Indicator,RI", "Sentence_Terminal,STerm", "Soft_Dotted,SD", "Terminal_Punctuation,Term",
+            "Unified_Ideograph,UIdeo", "Variation_Selector,VS", "White_Space,space", "Bidi_Mirrored,Bidi_M", "Emoji",
+            "Emoji_Component,EComp", "Emoji_Modifier,EMod", "Emoji_Modifier_Base,EBase", "Emoji_Presentation,EPres",
             "Extended_Pictographic,ExtPict", "Default_Ignorable_Code_Point,DI", "ID_Start,IDS", "Case_Ignorable,CI",
             "ASCII", "Alphabetic,Alpha", "Any", "Assigned", "Cased", "Changes_When_Casefolded,CWCF",
             "Changes_When_Casemapped,CWCM", "Changes_When_Lowercased,CWL", "Changes_When_NFKC_Casefolded,CWKCF",
             "Changes_When_Titlecased,CWT", "Changes_When_Uppercased,CWU", "Grapheme_Base,Gr_Base",
             "Grapheme_Extend,Gr_Ext", "ID_Continue,IDC", "ID_Compat_Math_Start", "ID_Compat_Math_Continue", "InCB",
             "Lowercase,Lower", "Math", "Uppercase,Upper", "XID_Continue,XIDC", "XID_Start,XIDS",};
-    public static final int PROP_NONCHARACTER_CODE_POINT = 35;
-    public static final int PROP_OTHER_ALPHABETIC = 2;
-    public static final int PROP_OTHER_DEFAULT_IGNORABLE_CODE_POINT = 6;
-    public static final int PROP_OTHER_GRAPHEME_EXTEND = 5;
-    public static final int PROP_OTHER_ID_CONTINUE = 8;
-    public static final int PROP_OTHER_ID_START = 7;
-    public static final int PROP_OTHER_LOWERCASE = 3;
-    public static final int PROP_OTHER_MATH = 1;
-    public static final int PROP_OTHER_UPPERCASE = 4;
-    public static final int PROP_PATTERN_SYNTAX = 36;
-    public static final int PROP_PATTERN_WHITE_SPACE = 37;
-    public static final int PROP_PREPENDED_CONCATENATION_MARK = 9;
-    public static final int PROP_QUOTATION_MARK = 38;
-    public static final int PROP_RADICAL = 39;
-    public static final int PROP_REGIONAL_INDICATOR = 40;
-    public static final int PROP_RGI_EMOJI_FLAG_SEQUENCE = 19;
-    public static final int PROP_RGI_EMOJI_MODIFIER_SEQUENCE = 18;
-    public static final int PROP_SENTENCE_TERMINAL = 41;
-    public static final int PROP_SOFT_DOTTED = 42;
+    public static final int PROPERTY_NONCHARACTER_CODE_POINT = 35;
+    public static final int PROPERTY_OTHER_ALPHABETIC = 2;
+    public static final int PROPERTY_OTHER_DEFAULT_IGNORABLE_CODE_POINT = 6;
+    public static final int PROPERTY_OTHER_GRAPHEME_EXTEND = 5;
+    public static final int PROPERTY_OTHER_ID_CONTINUE = 8;
+    public static final int PROPERTY_OTHER_ID_START = 7;
+    public static final int PROPERTY_OTHER_LOWERCASE = 3;
+    public static final int PROPERTY_OTHER_MATH = 1;
+    public static final int PROPERTY_OTHER_UPPERCASE = 4;
+    public static final int PROPERTY_PATTERN_SYNTAX = 36;
+    public static final int PROPERTY_PATTERN_WHITE_SPACE = 37;
+    public static final int PROPERTY_PREPENDED_CONCATENATION_MARK = 9;
+    public static final int PROPERTY_QUOTATION_MARK = 38;
+    public static final int PROPERTY_RADICAL = 39;
+    public static final int PROPERTY_REGIONAL_INDICATOR = 40;
+    public static final int PROPERTY_RGI_EMOJI_FLAG_SEQUENCE = 19;
+    public static final int PROPERTY_RGI_EMOJI_MODIFIER_SEQUENCE = 18;
+    public static final int PROPERTY_SENTENCE_TERMINAL = 41;
+    public static final int PROPERTY_SOFT_DOTTED = 42;
     // Property tables (from helper classes)
-    static final byte[][] PROP_TABLES = {UnicodePropertyTablesData.PROP_Hyphen,
-            UnicodePropertyTablesData.PROP_Other_Math, UnicodePropertyTablesData.PROP_Other_Alphabetic,
-            UnicodePropertyTablesData.PROP_Other_Lowercase, UnicodePropertyTablesData.PROP_Other_Uppercase,
-            UnicodePropertyTablesData.PROP_Other_Grapheme_Extend,
-            UnicodePropertyTablesData.PROP_Other_Default_Ignorable_Code_Point,
-            UnicodePropertyTablesData.PROP_Other_ID_Start, UnicodePropertyTablesData.PROP_Other_ID_Continue,
-            UnicodePropertyTablesData.PROP_Prepended_Concatenation_Mark, UnicodePropertyTablesData.PROP_ID_Continue1,
-            UnicodePropertyTablesData.PROP_XID_Start1, UnicodePropertyTablesData.PROP_XID_Continue1,
-            UnicodePropertyTablesData.PROP_Changes_When_Titlecased1,
-            UnicodePropertyTablesData.PROP_Changes_When_Casefolded1,
-            UnicodePropertyTablesData.PROP_Changes_When_NFKC_Casefolded1, UnicodePropertyTablesData.PROP_Basic_Emoji1,
-            UnicodePropertyTablesData.PROP_Basic_Emoji2, UnicodePropertyTablesData.PROP_RGI_Emoji_Modifier_Sequence,
-            UnicodePropertyTablesData.PROP_RGI_Emoji_Flag_Sequence,
-            UnicodePropertyTablesData.PROP_Emoji_Keycap_Sequence, UnicodePropertyTablesData.PROP_ASCII_Hex_Digit,
-            UnicodePropertyTablesData.PROP_Bidi_Control, UnicodePropertyTablesData.PROP_Dash,
-            UnicodePropertyTablesData.PROP_Deprecated, UnicodePropertyTablesData.PROP_Diacritic,
-            UnicodePropertyTablesData.PROP_Extender, UnicodePropertyTablesData.PROP_Hex_Digit,
-            UnicodePropertyTablesData.PROP_IDS_Unary_Operator, UnicodePropertyTablesData.PROP_IDS_Binary_Operator,
-            UnicodePropertyTablesData.PROP_IDS_Trinary_Operator, UnicodePropertyTablesData.PROP_Ideographic,
-            UnicodePropertyTablesData.PROP_Join_Control, UnicodePropertyTablesData.PROP_Logical_Order_Exception,
-            UnicodePropertyTablesData.PROP_Modifier_Combining_Mark,
-            UnicodePropertyTablesData.PROP_Noncharacter_Code_Point, UnicodePropertyTablesData.PROP_Pattern_Syntax,
-            UnicodePropertyTablesData.PROP_Pattern_White_Space, UnicodePropertyTablesData.PROP_Quotation_Mark,
-            UnicodePropertyTablesData.PROP_Radical, UnicodePropertyTablesData.PROP_Regional_Indicator,
-            UnicodePropertyTablesData.PROP_Sentence_Terminal, UnicodePropertyTablesData.PROP_Soft_Dotted,
-            UnicodePropertyTablesData.PROP_Terminal_Punctuation, UnicodePropertyTablesData.PROP_Unified_Ideograph,
-            UnicodePropertyTablesData.PROP_Variation_Selector, UnicodePropertyTablesData.PROP_White_Space,
-            UnicodePropertyTablesData.PROP_Bidi_Mirrored, UnicodePropertyTablesData.PROP_Emoji,
-            UnicodePropertyTablesData.PROP_Emoji_Component, UnicodePropertyTablesData.PROP_Emoji_Modifier,
-            UnicodePropertyTablesData.PROP_Emoji_Modifier_Base, UnicodePropertyTablesData.PROP_Emoji_Presentation,
-            UnicodePropertyTablesData.PROP_Extended_Pictographic,
-            UnicodePropertyTablesData.PROP_Default_Ignorable_Code_Point, UnicodePropertyTablesData.PROP_ID_Start,
-            UnicodePropertyTablesData.PROP_Case_Ignorable,};
-    public static final int PROP_TERMINAL_PUNCTUATION = 43;
-    public static final int PROP_UNIFIED_IDEOGRAPH = 44;
-    public static final int PROP_VARIATION_SELECTOR = 45;
-    public static final int PROP_WHITE_SPACE = 46;
-    public static final int PROP_XID_CONTINUE1 = 12;
-    public static final int PROP_XID_START1 = 11;
+    static final byte[][] PROPERTY_TABLES = {UnicodePropertyTablesData.PROPERTY_HYPHEN,
+            UnicodePropertyTablesData.PROPERTY_OTHER_MATH, UnicodePropertyTablesData.PROPERTY_OTHER_ALPHABETIC,
+            UnicodePropertyTablesData.PROPERTY_OTHER_LOWERCASE, UnicodePropertyTablesData.PROPERTY_OTHER_UPPERCASE,
+            UnicodePropertyTablesData.PROPERTY_OTHER_GRAPHEME_EXTEND,
+            UnicodePropertyTablesData.PROPERTY_OTHER_DEFAULT_IGNORABLE_CODE_POINT,
+            UnicodePropertyTablesData.PROPERTY_OTHER_ID_START, UnicodePropertyTablesData.PROPERTY_OTHER_ID_CONTINUE,
+            UnicodePropertyTablesData.PROPERTY_PREPENDED_CONCATENATION_MARK,
+            UnicodePropertyTablesData.PROPERTY_ID_CONTINUE1, UnicodePropertyTablesData.PROPERTY_XID_START1,
+            UnicodePropertyTablesData.PROPERTY_XID_CONTINUE1,
+            UnicodePropertyTablesData.PROPERTY_CHANGES_WHEN_TITLECASED1,
+            UnicodePropertyTablesData.PROPERTY_CHANGES_WHEN_CASEFOLDED1,
+            UnicodePropertyTablesData.PROPERTY_CHANGES_WHEN_NFKC_CASEFOLDED1,
+            UnicodePropertyTablesData.PROPERTY_BASIC_EMOJI1, UnicodePropertyTablesData.PROPERTY_BASIC_EMOJI2,
+            UnicodePropertyTablesData.PROPERTY_RGI_EMOJI_MODIFIER_SEQUENCE,
+            UnicodePropertyTablesData.PROPERTY_RGI_EMOJI_FLAG_SEQUENCE,
+            UnicodePropertyTablesData.PROPERTY_EMOJI_KEYCAP_SEQUENCE,
+            UnicodePropertyTablesData.PROPERTY_ASCII_HEX_DIGIT, UnicodePropertyTablesData.PROPERTY_BIDI_CONTROL,
+            UnicodePropertyTablesData.PROPERTY_DASH, UnicodePropertyTablesData.PROPERTY_DEPRECATED,
+            UnicodePropertyTablesData.PROPERTY_DIACRITIC, UnicodePropertyTablesData.PROPERTY_EXTENDER,
+            UnicodePropertyTablesData.PROPERTY_HEX_DIGIT, UnicodePropertyTablesData.PROPERTY_IDS_UNARY_OPERATOR,
+            UnicodePropertyTablesData.PROPERTY_IDS_BINARY_OPERATOR,
+            UnicodePropertyTablesData.PROPERTY_IDS_TRINARY_OPERATOR, UnicodePropertyTablesData.PROPERTY_IDEOGRAPHIC,
+            UnicodePropertyTablesData.PROPERTY_JOIN_CONTROL, UnicodePropertyTablesData.PROPERTY_LOGICAL_ORDER_EXCEPTION,
+            UnicodePropertyTablesData.PROPERTY_MODIFIER_COMBINING_MARK,
+            UnicodePropertyTablesData.PROPERTY_NONCHARACTER_CODE_POINT,
+            UnicodePropertyTablesData.PROPERTY_PATTERN_SYNTAX, UnicodePropertyTablesData.PROPERTY_PATTERN_WHITE_SPACE,
+            UnicodePropertyTablesData.PROPERTY_QUOTATION_MARK, UnicodePropertyTablesData.PROPERTY_RADICAL,
+            UnicodePropertyTablesData.PROPERTY_REGIONAL_INDICATOR, UnicodePropertyTablesData.PROPERTY_SENTENCE_TERMINAL,
+            UnicodePropertyTablesData.PROPERTY_SOFT_DOTTED, UnicodePropertyTablesData.PROPERTY_TERMINAL_PUNCTUATION,
+            UnicodePropertyTablesData.PROPERTY_UNIFIED_IDEOGRAPH, UnicodePropertyTablesData.PROPERTY_VARIATION_SELECTOR,
+            UnicodePropertyTablesData.PROPERTY_WHITE_SPACE, UnicodePropertyTablesData.PROPERTY_BIDI_MIRRORED,
+            UnicodePropertyTablesData.PROPERTY_EMOJI, UnicodePropertyTablesData.PROPERTY_EMOJI_COMPONENT,
+            UnicodePropertyTablesData.PROPERTY_EMOJI_MODIFIER, UnicodePropertyTablesData.PROPERTY_EMOJI_MODIFIER_BASE,
+            UnicodePropertyTablesData.PROPERTY_EMOJI_PRESENTATION,
+            UnicodePropertyTablesData.PROPERTY_EXTENDED_PICTOGRAPHIC,
+            UnicodePropertyTablesData.PROPERTY_DEFAULT_IGNORABLE_CODE_POINT,
+            UnicodePropertyTablesData.PROPERTY_ID_START, UnicodePropertyTablesData.PROPERTY_CASE_IGNORABLE,};
+    public static final int PROPERTY_TERMINAL_PUNCTUATION = 43;
+    public static final int PROPERTY_UNIFIED_IDEOGRAPH = 44;
+    public static final int PROPERTY_VARIATION_SELECTOR = 45;
+    public static final int PROPERTY_WHITE_SPACE = 46;
+    public static final int PROPERTY_XID_CONTINUE1 = 12;
+    public static final int PROPERTY_XID_START1 = 11;
     public static final int RUN_TYPE_L = 1;
     public static final int RUN_TYPE_LF = 3;
     public static final int RUN_TYPE_LSU = 5;
@@ -238,7 +242,7 @@ public final class UnicodePropertyTables {
     public static final int RUN_TYPE_U = 0;
     public static final int RUN_TYPE_UF = 2;
     public static final int RUN_TYPE_UL = 4;
-    static final byte[] SCRIPT_EXT_TABLE = UnicodePropertyTablesScript.SCRIPT_EXT_TABLE;
+    static final byte[] SCRIPT_EXTENSIONS_TABLE = UnicodePropertyTablesScript.SCRIPT_EXTENSIONS_TABLE;
     // Script name table entries (comma-separated aliases)
     static final String[] SCRIPT_NAME_TABLE = {"Unknown,Zzzz", "Adlam,Adlm", "Ahom,Ahom", "Anatolian_Hieroglyphs,Hluw",
             "Arabic,Arab", "Armenian,Armn", "Avestan,Avst", "Balinese,Bali", "Bamum,Bamu", "Bassa_Vah,Bass",

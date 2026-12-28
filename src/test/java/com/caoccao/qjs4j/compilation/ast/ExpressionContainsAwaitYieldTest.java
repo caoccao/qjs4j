@@ -63,7 +63,7 @@ public class ExpressionContainsAwaitYieldTest {
         NewExpression construction = new NewExpression(new Identifier("F", LOCATION), List.of(), LOCATION);
         TaggedTemplateExpression tagged = new TaggedTemplateExpression(new Identifier("f", LOCATION),
                 new TemplateLiteral(List.of("x"), List.of("x"), List.of(), LOCATION), LOCATION);
-        ArrowFunctionExpression arrow = new ArrowFunctionExpression(new FunctionParams(List.of(), List.of(), null),
+        ArrowFunctionExpression arrow = new ArrowFunctionExpression(new FunctionParameters(List.of(), List.of(), null),
                 call, false, LOCATION);
         for (Expression expression : List.of(call, construction, tagged)) {
             ArrayExpression array = new ArrayExpression(List.of(new Identifier("x", LOCATION), expression), LOCATION);
@@ -102,7 +102,7 @@ public class ExpressionContainsAwaitYieldTest {
     public void testDirectEvalCallsAreFoundOutsideNestedFunctions() {
         CallExpression call = new CallExpression(new Identifier("eval", LOCATION), List.of(), false, LOCATION);
         CallExpression optional = new CallExpression(new Identifier("eval", LOCATION), List.of(), true, LOCATION);
-        ArrowFunctionExpression arrow = new ArrowFunctionExpression(new FunctionParams(List.of(), List.of(), null),
+        ArrowFunctionExpression arrow = new ArrowFunctionExpression(new FunctionParameters(List.of(), List.of(), null),
                 call, false, LOCATION);
 
         assertThat(new ArrayExpression(List.of(new Literal(1, LOCATION), call), LOCATION).containsDirectEvalCall())
@@ -113,7 +113,7 @@ public class ExpressionContainsAwaitYieldTest {
     @Test
     public void testFunctionAndArrowExpressionContainmentFromBody() {
         FunctionExpression functionExpression = new FunctionExpression(null,
-                new FunctionParams(List.of(), List.of(), null),
+                new FunctionParameters(List.of(), List.of(), null),
                 new BlockStatement(List.of(
                         new ExpressionStatement(new AwaitExpression(new Literal(1, LOCATION), LOCATION), LOCATION),
                         new ExpressionStatement(new YieldExpression(new Literal(1, LOCATION), false, LOCATION),
@@ -121,7 +121,7 @@ public class ExpressionContainsAwaitYieldTest {
                         LOCATION),
                 false, false, false, LOCATION);
         ArrowFunctionExpression arrowFunctionExpression = new ArrowFunctionExpression(
-                new FunctionParams(List.of(), List.of(), null),
+                new FunctionParameters(List.of(), List.of(), null),
                 new SequenceExpression(List.of(new AwaitExpression(new Literal(1, LOCATION), LOCATION),
                         new YieldExpression(new Literal(1, LOCATION), false, LOCATION)), LOCATION),
                 false, LOCATION);
@@ -132,13 +132,14 @@ public class ExpressionContainsAwaitYieldTest {
 
     @Test
     public void testFunctionAndArrowExpressionContainmentFromDefaultsAndRest() {
-        FunctionExpression functionExpression = new FunctionExpression(null, new FunctionParams(List.of(),
+        FunctionExpression functionExpression = new FunctionExpression(null, new FunctionParameters(List.of(),
                 List.of(new AwaitExpression(new Literal(1, LOCATION), LOCATION)),
                 new RestParameter(new AssignmentPattern(new Identifier("a", LOCATION),
                         new YieldExpression(new Literal(1, LOCATION), false, LOCATION), LOCATION), LOCATION)),
                 new BlockStatement(List.of(), LOCATION), false, false, false, LOCATION);
         ArrowFunctionExpression arrowFunctionExpression = new ArrowFunctionExpression(
-                new FunctionParams(List.of(), List.of(new YieldExpression(new Literal(1, LOCATION), false, LOCATION)),
+                new FunctionParameters(List.of(),
+                        List.of(new YieldExpression(new Literal(1, LOCATION), false, LOCATION)),
                         new RestParameter(new AssignmentPattern(new Identifier("a", LOCATION),
                                 new AwaitExpression(new Literal(1, LOCATION), LOCATION), LOCATION), LOCATION)),
                 new Identifier("body", LOCATION), false, LOCATION);
@@ -184,11 +185,11 @@ public class ExpressionContainsAwaitYieldTest {
     @Test
     public void testSuperCallsAreFoundInArrowFunctions() {
         CallExpression call = new CallExpression(new Identifier("super", LOCATION), List.of(), false, LOCATION);
-        FunctionParams noParameters = new FunctionParams(List.of(), List.of(), null);
+        FunctionParameters noParameters = new FunctionParameters(List.of(), List.of(), null);
         ArrowFunctionExpression arrow = new ArrowFunctionExpression(noParameters, call, false, LOCATION);
         ArrowFunctionExpression nested = new ArrowFunctionExpression(noParameters, arrow, false, LOCATION);
         ArrowFunctionExpression withDefault = new ArrowFunctionExpression(
-                new FunctionParams(List.of(new Identifier("a", LOCATION)), List.of(call), null),
+                new FunctionParameters(List.of(new Identifier("a", LOCATION)), List.of(call), null),
                 new Literal(1, LOCATION), false, LOCATION);
         ArrowFunctionExpression other = new ArrowFunctionExpression(noParameters, new Literal(1, LOCATION), false,
                 LOCATION);

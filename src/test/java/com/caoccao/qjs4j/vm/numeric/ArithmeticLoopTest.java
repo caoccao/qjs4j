@@ -89,6 +89,7 @@ public class ArithmeticLoopTest extends BaseJavetTest {
 
     @Test
     public void testInterruptAndStackGuards() {
+        disableGeneratedCode();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((x, n) => { for (let i = 0; i < n; ++i) x = x + 1n; return x; })
                 """);
@@ -96,36 +97,36 @@ public class ArithmeticLoopTest extends BaseJavetTest {
         assertThat(plan).isInstanceOf(NumericLoop.CompactBigInt.class);
         assertThat(plan.handlerCost).isEqualTo(2);
         int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             JSValue[] args = {new JSBigInt(Integer.MAX_VALUE - 37), JSNumber.of(4 * interval)};
             StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-            frame.activate(vm, null, 0, 0, false);
+            frame.activate(virtualMachine, null, 0, 0, false);
             frame.locals[2] = JSNumber.of(0);
-            vm.interruptCounter = interval * 2;
+            virtualMachine.interruptCounter = interval * 2;
             assertThat(plan.execute(frame, 0)).isZero();
-            vm.interruptCounter++;
+            virtualMachine.interruptCounter++;
             assertThat(plan.execute(frame, frame.stack().length - 1)).isZero();
             assertThat(plan.execute(frame, 0)).isEqualTo(37);
             assertThat(frame.locals[0]).isEqualTo(new JSBigInt(Integer.MAX_VALUE));
             assertNumberValue(frame.locals[2], 37);
-            assertThat(vm.interruptCounter).isEqualTo(interval * 2 + 1 - 37 * 2);
-            vm.interruptCounter = 10000;
+            assertThat(virtualMachine.interruptCounter).isEqualTo(interval * 2 + 1 - 37 * 2);
+            virtualMachine.interruptCounter = 10000;
             assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            assertThat(vm.interruptCounter).isEqualTo(10000);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
             assertNumberValue(frame.locals[2], 37);
 
             int entry = 1 + loop.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            vm.interruptCounter = entry + 3 * interval * 3 + 17;
+            virtualMachine.interruptCounter = entry + 3 * interval * 3 + 17;
             context.getRuntime().requestInterrupt();
             assertThatThrownBy(
                     () -> loop.call(context, JSUndefined.INSTANCE, new JSBigInt(1), JSNumber.of(4 * interval)))
                     .isInstanceOf(JSTerminationException.class);
-            assertThat(vm.valueStack.getStackTop()).isZero();
+            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -186,46 +187,47 @@ public class ArithmeticLoopTest extends BaseJavetTest {
 
     @Test
     public void testTypeDependentHandlerCharges() {
+        disableGeneratedCode();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((x, y, n) => { for (let i = 0; i < n; ++i) x = (x + y) - y; return x; })
                 """);
         NumericLoop plan = decode(loop);
         assertThat(plan).isInstanceOf(NumericLoop.Counted.class);
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
             JSValue[] args = {new JSBigInt(1), new JSBigInt(2), JSNumber.of(3 * interval)};
             StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-            frame.activate(vm, null, 0, 0, false);
+            frame.activate(virtualMachine, null, 0, 0, false);
             frame.locals[3] = JSNumber.of(0);
-            vm.interruptCounter = 2 * interval;
+            virtualMachine.interruptCounter = 2 * interval;
             assertThat(plan.execute(frame, 0)).isZero();
-            vm.interruptCounter++;
+            virtualMachine.interruptCounter++;
             assertThat(plan.execute(frame, 0)).isEqualTo(interval);
             assertThat(frame.locals[0]).isEqualTo(new JSBigInt(1));
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
             frame.locals[0] = JSNumber.of(-0.25);
             frame.locals[1] = JSNumber.of(2);
-            vm.interruptCounter = 1;
+            virtualMachine.interruptCounter = 1;
             assertThat(plan.execute(frame, 0)).isEqualTo(interval);
             assertNumberValue(frame.locals[0], -0.25);
-            assertThat(vm.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
             assertNumberValue(frame.locals[3], 2 * interval);
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
     private static NumericLoop decode(JSBytecodeFunction loop) {
         Bytecode code = loop.getBytecode();
         for (int pc = 0; pc < code.getLength();) {
-            Opcode op = Opcode.decode(code.getInstructions()[pc]);
-            if (op == Opcode.GOTO) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            if (opcode == Opcode.GOTO) {
                 int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
                 return NumericLoopDecoder.decode(code, header, pc, loop.getTemplate().getCaches());
             }
-            pc += op.getSize();
+            pc += opcode.getSize();
         }
         throw new AssertionError("Missing loop back edge");
     }

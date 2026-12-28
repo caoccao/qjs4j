@@ -49,7 +49,9 @@ final class JumpStatementCompiler {
                 continue;
             }
             labelExists = true;
-            if (continuing ? !loop.isRegularStmt && !loop.isSwitchStatement : label != null || !loop.isRegularStmt) {
+            if (continuing
+                    ? !loop.isRegularStatement && !loop.isSwitchStatement
+                    : label != null || !loop.isRegularStatement) {
                 return loop;
             }
         }

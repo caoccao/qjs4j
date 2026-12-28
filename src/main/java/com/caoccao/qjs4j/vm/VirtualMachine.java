@@ -221,16 +221,16 @@ public final class VirtualMachine {
      * Only the three JS error carriers are converted. A bare {@link NullPointerException} or {@link ClassCastException}
      * is an engine defect, not a script error, so it is left to propagate and be reported as an internal engine error.
      *
-     * @param e
+     * @param exception
      *            the exception that escaped the handler
      * @return true when the exception became a pending exception, false when it must propagate
      */
-    public boolean captureHandlerException(RuntimeException e) {
-        if (e instanceof JSVirtualMachineException vmException) {
-            captureVMException(vmException);
+    public boolean captureHandlerException(RuntimeException exception) {
+        if (exception instanceof JSVirtualMachineException virtualMachineException) {
+            captureVMException(virtualMachineException);
             return true;
         }
-        if (e instanceof JSException jsException) {
+        if (exception instanceof JSException jsException) {
             JSValue errorValue = jsException.getErrorValue();
             pendingException = errorValue != null
                     ? errorValue
@@ -239,7 +239,7 @@ public final class VirtualMachine {
             context.clearPendingException();
             return true;
         }
-        if (e instanceof JSErrorException errorException) {
+        if (exception instanceof JSErrorException errorException) {
             pendingException = context.throwError(errorException);
             context.clearPendingException();
             return true;
@@ -307,12 +307,13 @@ public final class VirtualMachine {
      * Convert a JSVirtualMachineException to a pendingException so the VM's JS exception handling mechanism (catch
      * handlers on the value stack) can process it.
      */
-    public void captureVMException(JSVirtualMachineException e) {
-        pendingException = e.getThrownValue();
+    public void captureVMException(JSVirtualMachineException exception) {
+        pendingException = exception.getThrownValue();
         if (pendingException == null) {
             pendingException = context.hasPendingException()
                     ? context.getPendingException()
-                    : context.throwError(e.getMessage() != null ? e.getMessage() : "Unhandled exception");
+                    : context.throwError(
+                            exception.getMessage() != null ? exception.getMessage() : "Unhandled exception");
         }
         context.clearPendingException();
     }
@@ -501,29 +502,30 @@ public final class VirtualMachine {
             case BytecodeOperands.SPECIAL_OBJECT_ARGUMENTS :
                 // An arrow function never asks: it captures the arguments binding of the function it is in, as
                 // QuickJS resolves arguments to a closure variable.
-                JSFunction currentFunc = currentFrame.getFunction();
-                return createArgumentsObject(currentFrame, currentFunc, shouldUseMappedArguments(currentFunc));
+                JSFunction currentFunction = currentFrame.getFunction();
+                return createArgumentsObject(currentFrame, currentFunction, shouldUseMappedArguments(currentFunction));
 
             case BytecodeOperands.SPECIAL_OBJECT_MAPPED_ARGUMENTS :
                 // Legacy mapped arguments (shares with function parameters)
-                JSFunction mappedFunc = currentFrame.getFunction();
-                boolean canMap = mappedFunc != null
-                        && !(mappedFunc instanceof JSBytecodeFunction bytecodeFunction && bytecodeFunction.isStrict());
-                return createArgumentsObject(currentFrame, mappedFunc, canMap);
+                JSFunction mappedFunction = currentFrame.getFunction();
+                boolean canMap = mappedFunction != null
+                        && !(mappedFunction instanceof JSBytecodeFunction bytecodeFunction
+                                && bytecodeFunction.isStrict());
+                return createArgumentsObject(currentFrame, mappedFunction, canMap);
 
-            case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNC :
+            case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNCTION :
                 // Return the currently executing function.
                 // For arrow functions and eval with super call, return the captured enclosing
                 // constructor function (e.g., for super() calls in derived constructors).
-                JSFunction thisFunc = currentFrame.getFunction();
-                if (thisFunc instanceof JSBytecodeFunction thisBf
-                        && (thisBf.isArrow() || thisBf.isEvalSuperCallAllowed())) {
-                    JSFunction activeFunc = thisBf.getCapturedActiveFunction();
-                    if (activeFunc != null) {
-                        return activeFunc;
+                JSFunction thisFunction = currentFrame.getFunction();
+                if (thisFunction instanceof JSBytecodeFunction thisBytecodeFunction
+                        && (thisBytecodeFunction.isArrow() || thisBytecodeFunction.isEvalSuperCallAllowed())) {
+                    JSFunction activeFunction = thisBytecodeFunction.getCapturedActiveFunction();
+                    if (activeFunction != null) {
+                        return activeFunction;
                     }
                 }
-                return thisFunc;
+                return thisFunction;
 
             case BytecodeOperands.SPECIAL_OBJECT_NEW_TARGET :
                 // Return new.target.
@@ -838,22 +840,22 @@ public final class VirtualMachine {
 
     /** Run each segment on its callee's VM. Even a chain that changes realms on every call has constant stack depth. */
     private JSValue executeForeignTailCalls() {
-        VirtualMachine vm = this;
+        VirtualMachine virtualMachine = this;
         JSValue result;
         do {
-            TailCallRequest request = vm.tailCallPending;
-            vm.tailCallPending = null;
+            TailCallRequest request = virtualMachine.tailCallPending;
+            virtualMachine.tailCallPending = null;
             JSBytecodeFunction function = request.function();
-            vm = function.getHomeContext().getVirtualMachine();
-            Object previous = vm.foreignTailCaller;
-            vm.foreignTailCaller = vm.tailCallBoundary();
+            virtualMachine = function.getHomeContext().getVirtualMachine();
+            Object previous = virtualMachine.foreignTailCaller;
+            virtualMachine.foreignTailCaller = virtualMachine.tailCallBoundary();
             try {
-                result = vm.execute(function, request.receiver(), request.args(), request.argCount(),
+                result = virtualMachine.execute(function, request.receiver(), request.args(), request.argCount(),
                         function.getCallNewTarget());
             } finally {
-                vm.foreignTailCaller = previous;
+                virtualMachine.foreignTailCaller = previous;
             }
-        } while (vm.tailCallPending != null);
+        } while (virtualMachine.tailCallPending != null);
         return result;
     }
 
@@ -1181,21 +1183,21 @@ public final class VirtualMachine {
         }
 
         // For primitive values, use direct conversion
-        if (!(exception instanceof JSObject exceptionObj)) {
+        if (!(exception instanceof JSObject exceptionObject)) {
             return exception.toString();
         }
 
-        String message = ownDataPropertyAsString(exceptionObj, JSPropertyKey.MESSAGE);
+        String message = ownDataPropertyAsString(exceptionObject, JSPropertyKey.MESSAGE);
         if (message != null) {
             return message;
         }
-        String name = ownDataPropertyAsString(exceptionObj, JSPropertyKey.NAME);
+        String name = ownDataPropertyAsString(exceptionObject, JSPropertyKey.NAME);
         if (name != null) {
             return name;
         }
 
         // Fall back to Java toString
-        return exceptionObj.toString();
+        return exceptionObject.toString();
     }
 
     public void saveActiveGeneratorSuspendedExecutionState(StackFrame frame, int programCounter, JSStackValue[] stack,
@@ -1223,16 +1225,16 @@ public final class VirtualMachine {
      * to the wall clock afterwards does not move it; a deadline more than {@link #MAX_EXECUTION_DEADLINE_MILLIS} away
      * is that far away.
      *
-     * @param deadlineMs
+     * @param deadlineMillis
      *            the deadline in {@link System#currentTimeMillis()} milliseconds, or 0 to clear it
      */
-    public void setExecutionDeadline(long deadlineMs) {
-        if (deadlineMs == 0) {
+    public void setExecutionDeadline(long deadlineMillis) {
+        if (deadlineMillis == 0) {
             executionDeadlineNanoTime = NO_EXECUTION_DEADLINE;
         } else {
-            long remainingMs = Math.min(MAX_EXECUTION_DEADLINE_MILLIS,
-                    Math.max(0, deadlineMs - System.currentTimeMillis()));
-            executionDeadlineNanoTime = System.nanoTime() + remainingMs * 1_000_000L;
+            long remainingMillis = Math.min(MAX_EXECUTION_DEADLINE_MILLIS,
+                    Math.max(0, deadlineMillis - System.currentTimeMillis()));
+            executionDeadlineNanoTime = System.nanoTime() + remainingMillis * 1_000_000L;
         }
         this.interruptCounter = INTERRUPT_CHECK_INTERVAL;
     }

@@ -118,15 +118,15 @@ final class CommandLineHost {
     void install() {
         JSObject global = context.getGlobalObject();
         global.set(JSPropertyKey.fromString("queueMicrotask"),
-                new JSNativeFunction(context, "queueMicrotask", 1, (ctx, thisArg, args) -> queueMicrotask(args)));
+                new JSNativeFunction(context, "queueMicrotask", 1, (context, thisArg, args) -> queueMicrotask(args)));
         global.set(JSPropertyKey.fromString("setTimeout"),
-                new JSNativeFunction(context, "setTimeout", 2, (ctx, thisArg, args) -> setTimer(args, false)));
+                new JSNativeFunction(context, "setTimeout", 2, (context, thisArg, args) -> setTimer(args, false)));
         global.set(JSPropertyKey.fromString("setInterval"),
-                new JSNativeFunction(context, "setInterval", 2, (ctx, thisArg, args) -> setTimer(args, true)));
+                new JSNativeFunction(context, "setInterval", 2, (context, thisArg, args) -> setTimer(args, true)));
         global.set(JSPropertyKey.fromString("clearTimeout"),
-                new JSNativeFunction(context, "clearTimeout", 1, (ctx, thisArg, args) -> clearTimer(args)));
+                new JSNativeFunction(context, "clearTimeout", 1, (context, thisArg, args) -> clearTimer(args)));
         global.set(JSPropertyKey.fromString("clearInterval"),
-                new JSNativeFunction(context, "clearInterval", 1, (ctx, thisArg, args) -> clearTimer(args)));
+                new JSNativeFunction(context, "clearInterval", 1, (context, thisArg, args) -> clearTimer(args)));
     }
 
     /**

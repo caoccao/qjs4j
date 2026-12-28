@@ -101,8 +101,8 @@ public interface JSNativeCallback {
         }
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return callback.call(context, receiver, arguments);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return callback.call(context, thisArg, args);
         }
 
         @Override
@@ -175,8 +175,8 @@ public interface JSNativeCallback {
     record Read(JSNativeCallback callback, Class<? extends JSValue> type, Reader get,
             boolean predicate) implements Pure {
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return callback.call(context, receiver, arguments);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return callback.call(context, thisArg, args);
         }
 
         @Override
@@ -223,8 +223,8 @@ public interface JSNativeCallback {
         }
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... args) {
-            return boxed.call(context, receiver, JSValue.NO_ARGS);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return boxed.call(context, thisArg, JSValue.NO_ARGS);
         }
 
         @Override
@@ -276,8 +276,8 @@ public interface JSNativeCallback {
     record Write(JSNativeCallback callback, Class<? extends JSValue> type, int arity, Effect effect, Store store,
             Function<JSValue, JSNativeCallback> readBack) implements Direct {
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return callback.call(context, receiver, arguments);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return callback.call(context, thisArg, args);
         }
 
         public Write {
@@ -303,6 +303,13 @@ public interface JSNativeCallback {
 
         public boolean keyed() {
             return effect == Effect.ASSIGN || effect == Effect.INSERT;
+        }
+
+        /** Make the store, or return null without any effect if it does not take place with these operands. */
+        public JSValue tryStore(JSValue receiver, JSValue first, JSValue second) {
+            return type.isInstance(receiver) && !(keyed() && first instanceof JSBigInt)
+                    ? store.put(null, receiver, first, second)
+                    : null;
         }
 
         @Override

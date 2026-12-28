@@ -14,12 +14,14 @@
 - **Changed:** `JSIntlListFormat.formatToParts(List<String>)` replaces `getPatterns()` and `JSIntlDurationFormat.formatListToParts(...)`.
 - **Moved:** Most types of `com.caoccao.qjs4j.vm` are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals.
 - **Moved:** The packages `regexp` and `unicode` are now `utils.regexp` and `utils.unicode`.
+- **Renamed:** Abbreviated names are spelled out, for example `VariableDeclarator.getInit()` is now `getInitializer()`, `JSBytecodeFunction.getClosureVars()` is `getClosureVariables()` and `IsoDateTime.toEpochNs(...)` is `toEpochNanoseconds(...)`. `FunctionParams` is now `FunctionParameters`, and the methods that return it are named `getFunctionParameters()`.
 - **Removed:** `JSContext.moduleLinker()`, `JSContext.importBindingInstaller()` and the types behind them. To import a module from Java, use `JSContext.loadDynamicImportModule(specifier, referrerFilename)`.
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.
 - **Removed:** The `JSContext` methods for the engine's evaluation of `eval` code, such as `pushEvalOverlay(...)` and `evalDirectInternal(...)`.
 - **Removed:** The getters of `JSIntlPluralRules` for numbers of digits.
 - **Removed:** `JSIntlSegmenter.createBreakIterator()`. `utils.unicode.segmentation.TextSegmenter` finds the boundaries.
 - **Removed:** `JSTypedArray.getObjectTag()`, in favor of `getTypedArrayName()`.
+- **Removed:** `JSTypedArrayKind.writeNumber(...)`, in favor of `JSTypedArray.setElement(...)`.
 - **Removed:** The static methods of `JSIntlDurationFormat` for numbers with English units, such as `formatWithUnit(...)`. `JSIntlNumberFormat` formats numbers with units in all languages.
 - **Removed:** The methods of `JSBytecodeFunction` that described the names visible in a parameter list, such as `getParameterScopeFunctionName()` and `hasArgumentsParameterBinding()`. They were engine internals.
 - **Removed:** `JSPropertyDescriptor.fromDescriptorObject(...)`, in favor of `readDefinition(...)`, `createForConstruct(...)` of `JSArrayBuffer` and `JSSharedArrayBuffer`, in favor of `create(...)`, and `JSContext.transferPrototypeFromConstructor(...)`, in favor of `getPrototypeFromConstructor(...)`.

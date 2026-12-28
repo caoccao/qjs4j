@@ -315,31 +315,31 @@ public final class JSPropertyDescriptor {
 
     @Override
     public String toString() {
-        StringBuilder sb = new StringBuilder(TO_STRING_PREFIX);
+        StringBuilder builder = new StringBuilder(TO_STRING_PREFIX);
         if (hasValue()) {
-            sb.append("value=").append(getValue()).append(", ");
+            builder.append("value=").append(getValue()).append(", ");
         }
         if (hasWritable()) {
-            sb.append("writable=").append(isWritable()).append(", ");
+            builder.append("writable=").append(isWritable()).append(", ");
         }
         if (hasEnumerable()) {
-            sb.append("enumerable=").append(isEnumerable()).append(", ");
+            builder.append("enumerable=").append(isEnumerable()).append(", ");
         }
         if (hasConfigurable()) {
-            sb.append("configurable=").append(isConfigurable()).append(", ");
+            builder.append("configurable=").append(isConfigurable()).append(", ");
         }
         if (hasGetter()) {
-            sb.append("get=").append(getter != null ? "function" : "undefined").append(", ");
+            builder.append("get=").append(getter != null ? "function" : "undefined").append(", ");
         }
         if (hasSetter()) {
-            sb.append("set=").append(setter != null ? "function" : "undefined").append(", ");
+            builder.append("set=").append(setter != null ? "function" : "undefined").append(", ");
         }
-        if (sb.length() > TO_STRING_PREFIX.length()) {
+        if (builder.length() > TO_STRING_PREFIX.length()) {
             // Remove the trailing ", ".
-            sb.setLength(sb.length() - 2);
+            builder.setLength(builder.length() - 2);
         }
-        sb.append("}");
-        return sb.toString();
+        builder.append("}");
+        return builder.toString();
     }
 
     private void writeAttributes(JSObject object, boolean partial) {
@@ -355,28 +355,28 @@ public final class JSPropertyDescriptor {
      * Create an accessor descriptor.
      */
     public static JSPropertyDescriptor accessorDescriptor(JSObject getter, JSObject setter, AccessorState state) {
-        JSPropertyDescriptor desc = new JSPropertyDescriptor();
+        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
         if (getter != null) {
-            desc.setGetter(getter);
+            descriptor.setGetter(getter);
         }
         if (setter != null) {
-            desc.setSetter(setter);
+            descriptor.setSetter(setter);
         }
-        desc.setEnumerable(state.isEnumerable());
-        desc.setConfigurable(state.isConfigurable());
-        return desc;
+        descriptor.setEnumerable(state.isEnumerable());
+        descriptor.setConfigurable(state.isConfigurable());
+        return descriptor;
     }
 
     /**
      * Create a data descriptor.
      */
     public static JSPropertyDescriptor dataDescriptor(JSValue value, DataState state) {
-        JSPropertyDescriptor desc = new JSPropertyDescriptor();
-        desc.setValue(value);
-        desc.setWritable(state.isWritable());
-        desc.setEnumerable(state.isEnumerable());
-        desc.setConfigurable(state.isConfigurable());
-        return desc;
+        JSPropertyDescriptor descriptor = new JSPropertyDescriptor();
+        descriptor.setValue(value);
+        descriptor.setWritable(state.isWritable());
+        descriptor.setEnumerable(state.isEnumerable());
+        descriptor.setConfigurable(state.isConfigurable());
+        return descriptor;
     }
 
     /**

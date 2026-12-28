@@ -350,8 +350,8 @@ abstract class DictionaryBreaker {
             return contains(letters, codePoint);
         }
 
-        private static boolean isThaiSuffix(char ch) {
-            return ch == THAI_ABBREVIATION || ch == THAI_REPETITION;
+        private static boolean isThaiSuffix(char character) {
+            return character == THAI_ABBREVIATION || character == THAI_REPETITION;
         }
 
         /** The words that a text can have at one position, the longest first. */

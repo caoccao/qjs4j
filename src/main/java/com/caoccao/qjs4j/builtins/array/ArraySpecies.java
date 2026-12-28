@@ -34,12 +34,12 @@ final class ArraySpecies {
     static JSValue concat(JSContext context, JSValue thisArg, JSValue[] args) {
         // ES2024 23.1.3.1 Array.prototype.concat
         // Step 1: Let O be ? ToObject(this value)
-        JSObject obj;
-        if (thisArg instanceof JSObject jsObj) {
-            obj = jsObj;
+        JSObject object;
+        if (thisArg instanceof JSObject jsObject) {
+            object = jsObject;
         } else {
-            obj = JSTypeConversions.toObject(context, thisArg);
-            if (obj == null || context.hasPendingException()) {
+            object = JSTypeConversions.toObject(context, thisArg);
+            if (object == null || context.hasPendingException()) {
                 return context.hasPendingException()
                         ? context.getPendingException()
                         : context.throwTypeError("Array.prototype.concat called on null or undefined");
@@ -47,18 +47,18 @@ final class ArraySpecies {
         }
 
         // Step 2: Let A be ? ArraySpeciesCreate(O, 0)
-        JSObject resultObj = createSpeciesObject(context, obj, 0);
-        if (resultObj == null) {
+        JSObject resultObject = createSpeciesObject(context, object, 0);
+        if (resultObject == null) {
             return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
         }
         // Fast path flag: if result is a plain JSArray, use internal array ops
-        JSArray resultArr = resultObj instanceof JSArray arr ? arr : null;
+        JSArray resultArray = resultObject instanceof JSArray array ? array : null;
         long resultIndex = 0;
 
         // Steps 3-4: Process O (this) and each argument
         for (int i = -1; i < args.length; i++) {
             context.checkExecutionInterrupt();
-            JSValue element = (i < 0) ? obj : args[i];
+            JSValue element = (i < 0) ? object : args[i];
 
             // Step 4a: Let spreadable be ? IsConcatSpreadable(E)
             boolean spreadable = isConcatSpreadable(context, element);
@@ -68,8 +68,8 @@ final class ArraySpecies {
 
             if (spreadable) {
                 // Step 4b: Spreadable case - iterate through elements
-                JSObject elementObj = (JSObject) element;
-                long elementLength = ArrayPrototype.lengthOfArrayLike(context, elementObj);
+                JSObject elementObject = (JSObject) element;
+                long elementLength = ArrayPrototype.lengthOfArrayLike(context, elementObject);
                 if (elementLength < 0) {
                     return context.getPendingException();
                 }
@@ -81,9 +81,9 @@ final class ArraySpecies {
                 for (long k = 0; k < elementLength; k++, resultIndex++) {
 
                     context.checkExecutionInterrupt();
-                    JSValue value = ArrayLikeElements.getPresent(context, elementObj, k);
+                    JSValue value = ArrayLikeElements.getPresent(context, elementObject, k);
                     if (context.hasPendingException()
-                            || value != null && !appendConcat(context, resultObj, resultIndex, value)) {
+                            || value != null && !appendConcat(context, resultObject, resultIndex, value)) {
                         return context.getPendingException();
                     }
                 }
@@ -92,7 +92,7 @@ final class ArraySpecies {
                 if (resultIndex >= NumberPrototype.MAX_SAFE_INTEGER) {
                     return context.throwTypeError("Array too long");
                 }
-                if (!appendConcat(context, resultObj, resultIndex, element)) {
+                if (!appendConcat(context, resultObject, resultIndex, element)) {
                     return context.getPendingException();
                 }
                 resultIndex++;
@@ -100,12 +100,13 @@ final class ArraySpecies {
         }
 
         // Step 5: Set length
-        if (resultArr != null && resultArr.isLengthWritable()) {
-            resultArr.setLength(resultIndex);
-        } else if (!PropertyOperations.setOrThrow(context, resultObj, JSPropertyKey.LENGTH, JSNumber.of(resultIndex))) {
+        if (resultArray != null && resultArray.isLengthWritable()) {
+            resultArray.setLength(resultIndex);
+        } else if (!PropertyOperations.setOrThrow(context, resultObject, JSPropertyKey.LENGTH,
+                JSNumber.of(resultIndex))) {
             return context.getPendingException();
         }
-        return resultObj;
+        return resultObject;
     }
 
     static JSObject createSpeciesObject(JSContext context, JSObject source, long length) {
@@ -165,8 +166,8 @@ final class ArraySpecies {
     }
 
     static JSValue flatten(JSContext context, JSValue thisArg, JSValue[] args, boolean map) {
-        JSObject obj = ArrayPrototype.requireArrayLike(context, thisArg, map ? "flatMap" : "flat");
-        long length = ArrayPrototype.checkedLength(context, obj);
+        JSObject object = ArrayPrototype.requireArrayLike(context, thisArg, map ? "flatMap" : "flat");
+        long length = ArrayPrototype.checkedLength(context, object);
         if (length < 0) {
             return context.getPendingException();
         }
@@ -189,23 +190,23 @@ final class ArraySpecies {
         }
 
         // Step 4: Let A be ? ArraySpeciesCreate(O, 0).
-        JSObject resultObj = createSpeciesObject(context, obj, 0);
-        if (resultObj == null) {
+        JSObject resultObject = createSpeciesObject(context, object, 0);
+        if (resultObject == null) {
             return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
         }
 
         // Step 5: Perform ? FlattenIntoArray(A, O, sourceLen, 0, depthNum).
-        internalFlattenIntoObject(context, obj, length, depth, resultObj, 0, mapper, callbackThis);
+        internalFlattenIntoObject(context, object, length, depth, resultObject, 0, mapper, callbackThis);
         if (context.hasPendingException()) {
             return context.getPendingException();
         }
 
-        return resultObj;
+        return resultObject;
     }
 
-    private static long internalFlattenIntoObject(JSContext context, JSObject source, long sourceLen, int depth,
+    private static long internalFlattenIntoObject(JSContext context, JSObject source, long sourceLength, int depth,
             JSObject target, long targetIndex, JSValue mapper, JSValue mapperThis) {
-        for (long i = 0; i < sourceLen; i++) {
+        for (long i = 0; i < sourceLength; i++) {
             context.checkExecutionInterrupt();
             JSValue element = ArrayLikeElements.getPresent(context, source, i);
             if (context.hasPendingException()) {
@@ -220,17 +221,17 @@ final class ArraySpecies {
                     return targetIndex;
                 }
             }
-            if (depth > 0 && element instanceof JSObject elementObj) {
-                int isArr = JSTypeChecking.isArray(context, elementObj);
-                if (isArr < 0) {
+            if (depth > 0 && element instanceof JSObject elementObject) {
+                int arrayStatus = JSTypeChecking.isArray(context, elementObject);
+                if (arrayStatus < 0) {
                     return targetIndex;
                 }
-                if (isArr > 0) {
-                    long elementLen = ArrayPrototype.lengthOfArrayLike(context, elementObj);
+                if (arrayStatus > 0) {
+                    long elementLength = ArrayPrototype.lengthOfArrayLike(context, elementObject);
                     if (context.hasPendingException()) {
                         return targetIndex;
                     }
-                    targetIndex = internalFlattenIntoObject(context, elementObj, elementLen, depth - 1, target,
+                    targetIndex = internalFlattenIntoObject(context, elementObject, elementLength, depth - 1, target,
                             targetIndex, null, JSUndefined.INSTANCE);
                     if (context.hasPendingException()) {
                         return targetIndex;
@@ -249,20 +250,20 @@ final class ArraySpecies {
     /**
      * IsConcatSpreadable per ES2024 23.1.3.1 step 4a. Following QuickJS JS_isConcatSpreadable.
      */
-    private static boolean isConcatSpreadable(JSContext context, JSValue val) {
-        if (!(val instanceof JSObject obj)) {
+    private static boolean isConcatSpreadable(JSContext context, JSValue value) {
+        if (!(value instanceof JSObject object)) {
             return false;
         }
-        JSValue spreadable = obj.get(JSPropertyKey.SYMBOL_IS_CONCAT_SPREADABLE);
+        JSValue spreadable = object.get(JSPropertyKey.SYMBOL_IS_CONCAT_SPREADABLE);
         if (context.hasPendingException()) {
             return false;
         }
         if (!(spreadable instanceof JSUndefined)) {
             return JSTypeConversions.toBoolean(spreadable) == JSBoolean.TRUE;
         }
-        int res = JSTypeChecking.isArray(context, obj);
-        // res < 0 means exception (revoked proxy) — caller checks hasPendingException
-        return res > 0;
+        int arrayStatus = JSTypeChecking.isArray(context, object);
+        // arrayStatus < 0 means exception (revoked proxy) — caller checks hasPendingException
+        return arrayStatus > 0;
     }
 
     private static JSValue mapNumeric(JSContext context, ArrayLikeElements elements, JSValue callback,
@@ -296,15 +297,15 @@ final class ArraySpecies {
         if (elements == null) {
             return context.getPendingException();
         }
-        JSObject obj = elements.object;
+        JSObject object = elements.object;
         long length = elements.length;
         JSValue callback = args[0];
 
         JSValue callbackThis = JSValue.argumentOrUndefined(args, 1);
 
         // Step 5: Let A be ? ArraySpeciesCreate(O, len).
-        JSObject resultObj = createSpeciesObject(context, obj, filter ? 0 : length);
-        if (resultObj == null) {
+        JSObject resultObject = createSpeciesObject(context, object, filter ? 0 : length);
+        if (resultObject == null) {
             return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
         }
 
@@ -312,12 +313,12 @@ final class ArraySpecies {
             if (filter) {
                 NumericCallback numeric = NumericCallback.prepare(context, callback, callbackThis);
                 if (numeric != null) {
-                    return filterNumeric(context, elements, callback, callbackThis, resultObj, numeric);
+                    return filterNumeric(context, elements, callback, callbackThis, resultObject, numeric);
                 }
             } else {
                 NumericCallback numeric = NumericCallback.prepareMap(context, callback, callbackThis);
                 if (numeric != null) {
-                    return mapNumeric(context, elements, callback, callbackThis, resultObj, numeric);
+                    return mapNumeric(context, elements, callback, callbackThis, resultObject, numeric);
                 }
             }
         }
@@ -331,18 +332,18 @@ final class ArraySpecies {
             if (element == null) {
                 continue;
             }
-            JSValue mapped = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, obj);
+            JSValue mapped = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, object);
             if (context.hasPendingException()) {
                 return context.getPendingException();
             }
             if (filter) {
-                if (JSTypeChecking.isTruthy(mapped) && !define(context, resultObj, resultIndex++, element)) {
+                if (JSTypeChecking.isTruthy(mapped) && !define(context, resultObject, resultIndex++, element)) {
                     return context.getPendingException();
                 }
-            } else if (!define(context, resultObj, i, mapped)) {
+            } else if (!define(context, resultObject, i, mapped)) {
                 return context.getPendingException();
             }
         }
-        return resultObj;
+        return resultObject;
     }
 }

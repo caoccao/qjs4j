@@ -22,20 +22,20 @@ import java.util.Set;
 
 /** Parameter access shared by ordinary and arrow functions. */
 public interface FunctionNode {
-    FunctionParams getFunctionParams();
+    FunctionParameters getFunctionParameters();
 
     /** Every name that the parameter list binds, those of patterns and of the rest parameter included. */
     default Set<String> getParameterNames() {
-        Set<String> paramNames = new HashSet<>();
-        getFunctionParams().forEachBoundName(paramNames::add);
-        return paramNames;
+        Set<String> parameterNames = new HashSet<>();
+        getFunctionParameters().forEachBoundName(parameterNames::add);
+        return parameterNames;
     }
 
-    default List<Pattern> getParams() {
-        return getFunctionParams().params();
+    default List<Pattern> getParameters() {
+        return getFunctionParameters().parameters();
     }
 
     default RestParameter getRestParameter() {
-        return getFunctionParams().restParameter();
+        return getFunctionParameters().restParameter();
     }
 }

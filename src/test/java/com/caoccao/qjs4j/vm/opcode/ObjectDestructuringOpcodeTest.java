@@ -147,23 +147,23 @@ public class ObjectDestructuringOpcodeTest extends BaseJavetTest {
                 """);
         JSBytecodeFunction read = (JSBytecodeFunction) fixture.get("read");
         JSValue point = fixture.get("point");
-        VirtualMachine vm = context.getVirtualMachine();
-        int base = vm.valueStack.getStackTop();
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int base = virtualMachine.valueStack.getStackTop();
         StackFrame frame = new StackFrame(read, JSUndefined.INSTANCE, new JSValue[]{point}, 1, null,
                 JSUndefined.INSTANCE, base);
-        frame.activate(vm, null, base, base, false);
+        frame.activate(virtualMachine, null, base, base, false);
         frame.sp = base;
-        Opcode op;
+        Opcode opcode;
         do {
-            op = Opcode.decode(frame.instructions[frame.pc]);
-            assertThat(op).isIn(Opcode.SET_LOC_UNINITIALIZED, Opcode.GET_LOC, Opcode.DUP, Opcode.TO_OBJECT);
-            op.getHandler().call(op, frame);
-        } while (op != Opcode.TO_OBJECT);
+            opcode = Opcode.decode(frame.instructions[frame.pc]);
+            assertThat(opcode).isIn(Opcode.SET_LOC_UNINITIALIZED, Opcode.GET_LOC, Opcode.DUP, Opcode.TO_OBJECT);
+            opcode.getHandler().call(opcode, frame);
+        } while (opcode != Opcode.TO_OBJECT);
         assertThat(Opcode.decode(frame.instructions[frame.pc])).isEqualTo(Opcode.SUB);
         assertThat(frame.sp).isEqualTo(base + 2);
         assertNumberValue(frame.peek(1), 7);
         assertNumberValue(frame.peek(0), 3);
-        assertNumberValue(vm.interpreter.run(frame), 4);
+        assertNumberValue(virtualMachine.interpreter.run(frame), 4);
     }
 
     @Test

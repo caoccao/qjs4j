@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core.iterator;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSIterator;
 import com.caoccao.qjs4j.core.JSValue;
 import java.util.Arrays;
@@ -82,6 +83,31 @@ public class IteratorLookaheadTest extends BaseJavetTest {
                 .eval("(function () { return arguments[Symbol.iterator](); })(1, 2)");
         assertThat(arguments.canPeek()).isFalse();
         assertThat(((JSIterator) context.eval("const done = [1].values(); [...done]; done")).peek(5).count()).isZero();
+    }
+
+    /** A caller that only wants numbers gets them unboxed, and a mark in place of anything else. */
+    @Test
+    public void testPeekNumbers() {
+        String[][] cases = {{"[1, 2.5, -0].values()", "1.0,2.5,-0.0"}, {"[1, 'a', null].values()", "1.0,-,-"},
+                {"[1, , 3].values()", "1.0,-,3.0"}, {"['a', , 3].values()", "-"}, {"[4, 5].keys()", "0.0,1.0"},
+                {"new Set([1, 'x', 3]).values()", "1.0,-,3.0"}, {"new Uint8Array([7, 8]).values()", "7.0,8.0"},
+                {"new Float64Array(new BigUint64Array([0x7FFC0DEADBEEF001n]).buffer).values()", "NaN"},
+                {"'12'[Symbol.iterator]()", "-,-"}, {"[].values()", ""},
+                {"Object.defineProperty([1, 2, 3], 1, { get() { return 5; } }).values()", ""}};
+        for (String[] testCase : cases) {
+            JSIterator iterator = (JSIterator) context.eval(testCase[0]);
+            for (int i = 0; i < 2; i++) {
+                assertThat(Arrays.stream(iterator.peekNumbers(10))
+                        .mapToObj(number -> JSArray.isDenseNumber(number) ? String.valueOf(number) : "-")
+                        .collect(Collectors.joining(","))).as(testCase[0]).isEqualTo(testCase[1]);
+            }
+            assertThat(iterator.peekNumbers(1)).as(testCase[0]).hasSize(testCase[1].isEmpty() ? 0 : 1);
+        }
+        JSIterator iterator = (JSIterator) context.eval("[1, 2, 3].values()");
+        iterator.skip(2);
+        assertThat(iterator.peekNumbers(10)).containsExactly(3);
+        iterator.skip(1);
+        assertThat(iterator.peekNumbers(10)).isEmpty();
     }
 
     @Test

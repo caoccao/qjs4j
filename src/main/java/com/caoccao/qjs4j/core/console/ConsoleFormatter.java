@@ -95,9 +95,9 @@ public final class ConsoleFormatter {
             nextArgument = 1;
             int length = format.length();
             for (int i = 0; i < length; i++) {
-                char ch = format.charAt(i);
-                if (ch != '%' || i + 1 >= length) {
-                    line.append(ch);
+                char character = format.charAt(i);
+                if (character != '%' || i + 1 >= length) {
+                    line.append(character);
                     continue;
                 }
                 char specifier = format.charAt(i + 1);
@@ -107,7 +107,7 @@ public final class ConsoleFormatter {
                     continue;
                 }
                 if ("sdifjoOc".indexOf(specifier) < 0 || nextArgument >= args.length) {
-                    line.append(ch);
+                    line.append(character);
                     continue;
                 }
                 line.append(formatSpecifier(specifier, args[nextArgument++]));
@@ -208,8 +208,8 @@ public final class ConsoleFormatter {
         }
         JSValue nameValue = error.get(JSPropertyKey.NAME);
         JSValue messageValue = error.get(JSPropertyKey.MESSAGE);
-        String name = nameValue instanceof JSString s ? s.value() : "Error";
-        String message = messageValue instanceof JSString s ? s.value() : "";
+        String name = nameValue instanceof JSString string ? string.value() : "Error";
+        String message = messageValue instanceof JSString string ? string.value() : "";
         return message.isEmpty() ? name : name + ": " + message;
     }
 
@@ -335,30 +335,30 @@ public final class ConsoleFormatter {
         builder.append('/');
         boolean insideCharClass = false;
         for (int i = 0; i < pattern.length(); i++) {
-            char c = pattern.charAt(i);
-            if (c == '\\') {
-                builder.append(c);
+            char character = pattern.charAt(i);
+            if (character == '\\') {
+                builder.append(character);
                 if (i + 1 < pattern.length()) {
                     builder.append(pattern.charAt(i + 1));
                     i++;
                 }
                 continue;
             }
-            if (c == '[' && !insideCharClass) {
+            if (character == '[' && !insideCharClass) {
                 insideCharClass = true;
-            } else if (c == ']' && insideCharClass) {
+            } else if (character == ']' && insideCharClass) {
                 insideCharClass = false;
-            } else if (c == '/' && !insideCharClass) {
+            } else if (character == '/' && !insideCharClass) {
                 builder.append("\\/");
                 continue;
-            } else if (c == '\n') {
+            } else if (character == '\n') {
                 builder.append("\\n");
                 continue;
-            } else if (c == '\r') {
+            } else if (character == '\r') {
                 builder.append("\\r");
                 continue;
             }
-            builder.append(c);
+            builder.append(character);
         }
         builder.append('/').append(regexp.getFlags());
         return builder.toString();
@@ -527,8 +527,9 @@ public final class ConsoleFormatter {
             return false;
         }
         for (int i = 1; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$')) {
+            char character = value.charAt(i);
+            if (!((character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
+                    || (character >= '0' && character <= '9') || character == '_' || character == '$')) {
                 return false;
             }
         }
@@ -540,11 +541,11 @@ public final class ConsoleFormatter {
         StringBuilder stringBuilder = new StringBuilder(printLength + 2);
         stringBuilder.append('"');
         for (int i = 0; i < printLength; i++) {
-            char c = value.charAt(i);
-            if (c >= 0x7F && c <= 0x9F) {
-                appendUnicodeEscape(stringBuilder, c);
+            char character = value.charAt(i);
+            if (character >= 0x7F && character <= 0x9F) {
+                appendUnicodeEscape(stringBuilder, character);
             } else {
-                appendQuotedChar(stringBuilder, c);
+                appendQuotedChar(stringBuilder, character);
             }
         }
         stringBuilder.append('"');

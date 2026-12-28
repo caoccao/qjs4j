@@ -47,18 +47,23 @@ public final class JSBigInt64Array extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        return buf.getLong(index * BYTES_PER_ELEMENT);
+    double readElement(JSByteBuffer buffer, long index) {
+        return buffer.getLong(index * BYTES_PER_ELEMENT);
     }
 
     @Override
-    JSValue readJSElement(JSByteBuffer buf, long index) {
-        return new JSBigInt(BigInteger.valueOf(buf.getLong(index * BYTES_PER_ELEMENT)));
+    JSValue readJSElement(JSByteBuffer buffer, long index) {
+        return new JSBigInt(BigInteger.valueOf(buffer.getLong(index * BYTES_PER_ELEMENT)));
     }
 
     @Override
     protected void setJSElement(long index, JSValue value) {
         setBigIntElement(index, value);
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.putLong(index * BYTES_PER_ELEMENT, (long) value);
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

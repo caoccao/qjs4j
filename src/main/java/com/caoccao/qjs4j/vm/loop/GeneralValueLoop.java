@@ -45,13 +45,16 @@ public final class GeneralValueLoop extends ValueLoop {
     public static final int COMMIT = 35;
     /** Create an object, an array or a function; see {@link Creation}. */
     public static final int CREATE = 36;
-    /** Leave an iteration in which two registers hold the same object. */
+    /**
+     * Leave an iteration in which two registers hold typed arrays with the same buffer or, unless it is expected, the
+     * same object.
+     */
     public static final int DISTINCT = 37;
     /** The next value of the iterator, or the first element of a pair. */
     public static final int NEXT = 33;
     /** The second element of a pair. */
     public static final int NEXT_SECOND = 34;
-    /** Store an element of an array. */
+    /** Store an element of an array or a typed array. */
     public static final int PUT_ELEMENT = 38;
     /** Store into a collection with a built-in method. */
     public static final int PUT_ITEM = 39;
@@ -62,6 +65,8 @@ public final class GeneralValueLoop extends ValueLoop {
     public final Step[] invariants;
     /** Whether each iteration takes a value from the iterator whose record is on top of the stack. */
     public final boolean iterates;
+    /** Whether the plan uses the values of the iterator only as numbers. */
+    public final boolean iteratesNumbers;
     /** Whether a step replaces the last match of the realm. */
     public final boolean records;
     /** The most stores that an iteration makes. */
@@ -78,12 +83,18 @@ public final class GeneralValueLoop extends ValueLoop {
         this.iterates = iterates;
         this.creations = creations;
         this.writes = writes;
+        // A step has to check each number, because a hole can stand for something else.
+        boolean numeric = false;
         boolean records = false;
         int stores = 0;
         for (Step step : steps) {
+            if (step.opcode() == NEXT || step.opcode() == NEXT_SECOND) {
+                numeric = step.opcode() == NEXT && step.toNumber() && !step.toValue();
+            }
             records |= step.records();
-            stores += step.op() >= PUT_ELEMENT ? 1 : 0;
+            stores += step.opcode() >= PUT_ELEMENT ? 1 : 0;
         }
+        iteratesNumbers = numeric;
         this.records = records;
         this.stores = stores;
     }
@@ -100,7 +111,7 @@ public final class GeneralValueLoop extends ValueLoop {
         for (int i = 0; i < count; i++) {
             Step store = stores[i];
             JSValue receiver = values[store.left()];
-            switch (store.op()) {
+            switch (store.opcode()) {
                 case PUT_ELEMENT -> {
                     double key = numbers[store.right()];
                     if (store.unboxed()) {
@@ -120,12 +131,12 @@ public final class GeneralValueLoop extends ValueLoop {
     /** Run the steps that stay the same for a batch. Return false when a guard fails. */
     private boolean computeInvariants(JSContext context, double[] numbers, JSValue[] values) {
         for (Step step : invariants) {
-            int op = step.op();
-            if (op == BOX) {
+            int opcode = step.opcode();
+            if (opcode == BOX) {
                 values[step.output()] = JSNumber.of(numbers[step.left()]);
-            } else if (op == COMPUTED || op == ELEMENT || op == FIELD || op == LENGTH) {
+            } else if (opcode == COMPUTED || opcode == ELEMENT || opcode == FIELD || opcode == LENGTH) {
                 JSValue receiver = values[step.left()];
-                JSValue result = switch (op) {
+                JSValue result = switch (opcode) {
                     case COMPUTED -> computed(receiver, values[step.right()]);
                     case ELEMENT -> element(receiver, numbers[step.right()]);
                     case FIELD -> step.field().get(context, receiver);
@@ -137,7 +148,7 @@ public final class GeneralValueLoop extends ValueLoop {
                 numbers[step.output()] = result instanceof JSNumber number ? number.value() : 0;
                 values[step.output()] = result;
             } else {
-                numbers[step.output()] = compute(op, numbers[step.left()], numbers[step.right()]);
+                numbers[step.output()] = compute(opcode, numbers[step.left()], numbers[step.right()]);
             }
         }
         return true;
@@ -152,10 +163,10 @@ public final class GeneralValueLoop extends ValueLoop {
 
     @Override
     void interpret(Batch batch) {
-        VirtualMachine vm = batch.vm;
+        VirtualMachine virtualMachine = batch.virtualMachine;
         double[] numbers = batch.numbers;
         JSValue[] values = batch.values;
-        JSContext context = vm.context;
+        JSContext context = virtualMachine.context;
         JSIterator.Ahead next = batch.items;
         JSNativeCallback.Pure[] targets = new JSNativeCallback.Pure[calls];
         JSObject global = context.getGlobalObject();
@@ -167,14 +178,14 @@ public final class GeneralValueLoop extends ValueLoop {
         int limit = batch.limit;
         int count = batch.count;
         int position = 0;
-        int budget = vm.interruptCounter;
+        int budget = virtualMachine.interruptCounter;
         try {
             iteration : while (count < limit) {
-                budget = vm.interruptCounter;
+                budget = virtualMachine.interruptCounter;
                 for (position = 0; position < steps.length; position++) {
                     Step step = steps[position];
                     JSValue result;
-                    switch (step.op()) {
+                    switch (step.opcode()) {
                         case ADD :
                             numbers[step.output()] = numbers[step.left()] + numbers[step.right()];
                             continue;
@@ -318,7 +329,7 @@ public final class GeneralValueLoop extends ValueLoop {
                             }
                             if (step.intrinsic() == null) {
                                 // Only the call of a native function checks for an interrupt in the interpreter.
-                                vm.checkExecutionInterrupt();
+                                virtualMachine.checkExecutionInterrupt();
                             }
                             break;
                         }
@@ -335,7 +346,9 @@ public final class GeneralValueLoop extends ValueLoop {
                             result = computed(values[step.left()], values[step.right()]);
                             break;
                         case NEXT :
-                            result = next.values()[count];
+                            result = iteratesNumbers
+                                    ? JSArray.fromDenseNumber(batch.itemNumbers[count])
+                                    : next.values()[count];
                             break;
                         case NEXT_SECOND :
                             result = next.seconds()[count];
@@ -348,12 +361,15 @@ public final class GeneralValueLoop extends ValueLoop {
                                     values);
                             break;
                         case DISTINCT :
-                            if (values[step.left()] == values[step.right()]) {
+                            if (step.expected()
+                                    ? JSTypedArray.overlaps(values[step.left()], values[step.right()])
+                                    : JSTypedArray.sharesElements(values[step.left()], values[step.right()])) {
                                 break iteration;
                             }
                             continue;
                         case PUT_ELEMENT :
-                            if (!acceptsElement(values[step.left()], numbers[step.right()], source)) {
+                            if (!acceptsElement(values[step.left()], numbers[step.right()],
+                                    step.unboxed() ? null : values[step.second()], source)) {
                                 break iteration;
                             }
                             stores[pending++] = step;
@@ -363,7 +379,7 @@ public final class GeneralValueLoop extends ValueLoop {
                                     values[step.right()], source)) {
                                 break iteration;
                             }
-                            vm.checkExecutionInterrupt();
+                            virtualMachine.checkExecutionInterrupt();
                             stores[pending++] = step;
                             continue;
                         case PUT_VALUE : {
@@ -383,7 +399,7 @@ public final class GeneralValueLoop extends ValueLoop {
                             }
                             continue;
                         default :
-                            throw new AssertionError(step.op());
+                            throw new AssertionError(step.opcode());
                     }
                     if (result == null) {
                         break iteration;
@@ -402,7 +418,7 @@ public final class GeneralValueLoop extends ValueLoop {
             }
             if (count < limit) {
                 // The interpreter repeats this iteration and charges all of it.
-                vm.interruptCounter = budget;
+                virtualMachine.interruptCounter = budget;
             }
         } finally {
             batch.count = count;
@@ -424,7 +440,7 @@ public final class GeneralValueLoop extends ValueLoop {
             return;
         }
         Step last = steps[batch.position];
-        if (last.op() == BranchingValueLoop.EXIT && last.expected()) {
+        if (last.opcode() == BranchingValueLoop.EXIT && last.expected()) {
             finished = true;
         } else {
             settleFailure(count);
@@ -449,7 +465,7 @@ public final class GeneralValueLoop extends ValueLoop {
                 return false;
             }
         }
-        if (!computeInvariants(batch.vm.context, batch.numbers, batch.values)) {
+        if (!computeInvariants(batch.virtualMachine.context, batch.numbers, batch.values)) {
             return false;
         }
         if (records) {
@@ -458,25 +474,45 @@ public final class GeneralValueLoop extends ValueLoop {
         if (iterates) {
             JSIterator iterator = (JSIterator) frame.stack()[sp - NumericLoop.Iteration.RECORD_SIZE];
             batch.iterator = iterator;
-            batch.items = iterator.peek(window);
-            batch.limit = batch.items.count();
+            if (iteratesNumbers) {
+                batch.itemNumbers = iterator.peekNumbers(window);
+                batch.limit = batch.itemNumbers.length;
+            } else {
+                batch.items = iterator.peek(window);
+                batch.limit = batch.items.count();
+            }
             batch.source = iterator.getSource();
         }
         return true;
     }
 
-    /** Whether an array takes an element. The collection that the loop iterates must not change. */
-    public static boolean acceptsElement(JSValue receiver, double key, JSObject source) {
+    /**
+     * Whether an array takes an element. The collection that the loop iterates must not change.
+     *
+     * @param value
+     *            the element, or null for an unboxed number
+     */
+    public static boolean acceptsElement(JSValue receiver, double key, JSValue value, JSObject source) {
         int index = (int) key;
-        return index == key && index >= 0 && receiver instanceof JSArray array && array != source
-                && array.acceptsDenseElement(index);
+        if (index != key || index < 0) {
+            return false;
+        }
+        if (receiver instanceof JSArray array) {
+            return array != source && array.acceptsDenseElement(index);
+        }
+        return receiver instanceof JSTypedArray array && (value == null || value instanceof JSNumber)
+                && array.acceptsNumber(index) && !JSTypedArray.sharesElements(array, source);
     }
 
     /** Whether a call still runs the store that the plan has for it, and the collection takes the item. */
     public static boolean acceptsItem(JSContext context, JSPropertyCache field, JSNativeCallback.Write write,
             JSValue receiver, JSValue first, JSObject source) {
-        return receiver != source && field.get(context, receiver) instanceof JSNativeFunction function
-                && function.canCallDirect(context, write) && write.accepts(receiver, first);
+        return findsStore(context, field, write, receiver) && acceptsItem(write, receiver, first, source);
+    }
+
+    /** Whether a collection takes an item. The one that the loop iterates must not change. */
+    public static boolean acceptsItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSObject source) {
+        return receiver != source && write.accepts(receiver, first);
     }
 
     /** Where an object has the property that a store replaces, or -1. A global can have a register. */
@@ -484,14 +520,27 @@ public final class GeneralValueLoop extends ValueLoop {
         return receiver instanceof JSObject object && object != global ? field.findReplaced(object) : -1;
     }
 
+    /** Whether a call of a method still runs the store that the plan has for it. */
+    public static boolean findsStore(JSContext context, JSPropertyCache field, JSNativeCallback.Write write,
+            JSValue receiver) {
+        return field.get(context, receiver) instanceof JSNativeFunction function
+                && function.canCallDirect(context, write);
+    }
+
     /** Store an element that {@link #acceptsElement} has allowed. */
     public static void putElement(JSValue receiver, double key, double number) {
-        if (!((JSArray) receiver).setDenseNumber((int) key, number)) {
+        if (receiver instanceof JSTypedArray array) {
+            array.setElement((int) key, number);
+        } else if (!((JSArray) receiver).setDenseNumber((int) key, number)) {
             putElement(receiver, key, JSNumber.of(number));
         }
     }
 
     public static void putElement(JSValue receiver, double key, JSValue value) {
+        if (receiver instanceof JSTypedArray) {
+            putElement(receiver, key, ((JSNumber) value).value());
+            return;
+        }
         JSArray array = (JSArray) receiver;
         int index = (int) key;
         if (!array.setDenseElement(index, value)) {
@@ -505,5 +554,21 @@ public final class GeneralValueLoop extends ValueLoop {
         if (write.store().put(null, receiver, first, second) == null) {
             write.call(context, receiver, first);
         }
+    }
+
+    /** Make a store unless the collection does not take the item. It must be the only one of its iteration. */
+    public static boolean tryPutItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSValue second,
+            JSObject source) {
+        return receiver != source && write.tryStore(receiver, first, second) != null;
+    }
+
+    /** Store a number in place of another one if an array keeps them unboxed. */
+    public static boolean tryPutNumber(JSValue receiver, int index, double number, JSObject source) {
+        return receiver instanceof JSArray array && array != source && array.setDenseNumber(index, number);
+    }
+
+    /** Store a value in place of another one if an array keeps references. */
+    public static boolean tryPutReference(JSValue receiver, int index, JSValue value, JSObject source) {
+        return receiver instanceof JSArray array && array != source && array.replaceReference(index, value);
     }
 }

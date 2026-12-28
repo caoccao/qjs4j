@@ -37,10 +37,10 @@ final class BinaryExpressionCompiler {
      * the spine, a short-circuit node saves the compiler state and disables tail calls for its left operand; ascending
      * it, each node restores that state, then compiles its right operand and emits its operator.
      */
-    static void compile(CompilerContext compilerContext, BinaryExpression binExpr) {
+    static void compile(CompilerContext compilerContext, BinaryExpression expression) {
         BytecodeEmitter emitter = compilerContext.emitter;
         ArrayList<BinaryExpression> spine = new ArrayList<>();
-        Expression leftmost = binExpr;
+        Expression leftmost = expression;
         while (leftmost instanceof BinaryExpression binaryExpression && !isPrivateIn(binaryExpression)) {
             spine.add(binaryExpression);
             if (!binaryExpression.getOperator().isEagerOperator()) {
@@ -79,11 +79,11 @@ final class BinaryExpressionCompiler {
         compilerContext.emitter.emitOpcode(Opcode.PRIVATE_IN);
     }
 
-    private static void compileShortCircuitTail(CompilerContext compilerContext, BinaryExpression binExpr) {
+    private static void compileShortCircuitTail(CompilerContext compilerContext, BinaryExpression binaryExpression) {
         BytecodeEmitter emitter = compilerContext.emitter;
         // Stack: left
         emitter.emitOpcode(Opcode.DUP);
-        int jumpEnd = switch (binExpr.getOperator()) {
+        int jumpEnd = switch (binaryExpression.getOperator()) {
             // left && right: if left is falsy, return left; otherwise evaluate and return right
             case LOGICAL_AND -> emitter.emitJump(Opcode.IF_FALSE);
             // left || right: if left is truthy, return left; otherwise evaluate and return right
@@ -95,11 +95,12 @@ final class BinaryExpressionCompiler {
             }
         };
         emitter.emitOpcode(Opcode.DROP);
-        compilerContext.compileExpression(binExpr.getRight());
+        compilerContext.compileExpression(binaryExpression.getRight());
         emitter.patchJumpToHere(jumpEnd);
     }
 
-    private static boolean isPrivateIn(BinaryExpression binExpr) {
-        return binExpr.getOperator() == BinaryOperator.IN && binExpr.getLeft() instanceof PrivateIdentifier;
+    private static boolean isPrivateIn(BinaryExpression binaryExpression) {
+        return binaryExpression.getOperator() == BinaryOperator.IN
+                && binaryExpression.getLeft() instanceof PrivateIdentifier;
     }
 }

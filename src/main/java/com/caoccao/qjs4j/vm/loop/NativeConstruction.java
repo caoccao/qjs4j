@@ -32,8 +32,8 @@ import com.caoccao.qjs4j.core.JSValue;
  */
 record NativeConstruction(JSNativeCallback.Pure constructor) implements JSNativeCallback.Pure {
     @Override
-    public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-        return constructor.call(context, JSUndefined.INSTANCE, arguments);
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+        return constructor.call(context, JSUndefined.INSTANCE, args);
     }
 
     @Override

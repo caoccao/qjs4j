@@ -28,11 +28,11 @@ public final class SymbolPrototype {
      * Symbol.prototype.description ES2020 19.4.3.1 Getter for the Symbol's description.
      */
     public static JSValue getDescription(JSContext context, JSValue thisArg, JSValue[] args) {
-        var symbolOpt = thisArg.asSymbolWithDownCast();
-        if (symbolOpt.isEmpty()) {
+        var thisSymbol = thisArg.asSymbolWithDownCast();
+        if (thisSymbol.isEmpty()) {
             return context.throwTypeError("Symbol.prototype.description requires that 'this' be a Symbol");
         }
-        JSSymbol symbol = symbolOpt.get();
+        JSSymbol symbol = thisSymbol.get();
         String description = symbol.getDescription();
         if (description != null) {
             return new JSString(description);

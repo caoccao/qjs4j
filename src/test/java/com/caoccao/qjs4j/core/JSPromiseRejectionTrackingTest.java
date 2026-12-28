@@ -155,7 +155,7 @@ public class JSPromiseRejectionTrackingTest extends BaseJavetTest {
         JSPromise fulfilled = context.createJSPromise();
         JSPromise rejected = context.createJSPromise();
         for (String label : List.of("first", "second", "third")) {
-            JSNativeFunction handler = new JSNativeFunction(context, label, 1, (ctx, self, args) -> {
+            JSNativeFunction handler = new JSNativeFunction(context, label, 1, (context, self, args) -> {
                 log.add(args[0] + ":" + label);
                 return JSUndefined.INSTANCE;
             });

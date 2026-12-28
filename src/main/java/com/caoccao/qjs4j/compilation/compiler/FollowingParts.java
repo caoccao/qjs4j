@@ -204,21 +204,21 @@ final class FollowingParts {
     private void visitDeclaration(VariableDeclaration declaration) {
         VariableDeclarator around = null;
         for (VariableDeclarator declarator : declaration.getDeclarations()) {
-            if (declarator.getInit() != null
-                    && declarator.getInitLocation().offset() <= target.getLocation().offset()) {
+            if (declarator.getInitializer() != null
+                    && declarator.getInitializerLocation().offset() <= target.getLocation().offset()) {
                 around = declarator;
             }
         }
         if (around != null) {
-            visit(around.getInit());
+            visit(around.getInitializer());
         }
         for (VariableDeclarator declarator : declaration.getDeclarations()) {
-            if (declarator.getInit() == null) {
+            if (declarator.getInitializer() == null) {
                 if (declaration.getKind() == VariableKind.LET
                         && declarator.getLocation().offset() > target.getLocation().offset()) {
                     appendValues(1);
                 }
-            } else if (declarator.getInitLocation().offset() > target.getLocation().offset()) {
+            } else if (declarator.getInitializerLocation().offset() > target.getLocation().offset()) {
                 appendValues(1);
             }
         }

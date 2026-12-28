@@ -84,11 +84,11 @@ public final class TemporalPlainYearMonthConstructor {
             return JSTemporalPlainYearMonth.create(context, plainYearMonth.getIsoDate(),
                     plainYearMonth.getCalendarId());
         }
-        if (item instanceof JSObject itemObj) {
-            return TemporalCalendarFields.yearMonthFromFields(context, itemObj, options);
+        if (item instanceof JSObject itemObject) {
+            return TemporalCalendarFields.yearMonthFromFields(context, itemObject, options);
         }
-        if (item instanceof JSString itemStr) {
-            return yearMonthFromString(context, itemStr.value(), options);
+        if (item instanceof JSString itemString) {
+            return yearMonthFromString(context, itemString.value(), options);
         }
         return TemporalError.YEAR_MONTH_ARGUMENT.undefined(context);
     }

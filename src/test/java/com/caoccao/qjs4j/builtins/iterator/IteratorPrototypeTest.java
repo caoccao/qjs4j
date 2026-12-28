@@ -274,12 +274,12 @@ public class IteratorPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testStringIterator() {
-        JSString str = new JSString("abc");
-        assertValues(iterator(IteratorPrototype::stringIterator, str), new JSString("a"), new JSString("b"),
+        JSString string = new JSString("abc");
+        assertValues(iterator(IteratorPrototype::stringIterator, string), new JSString("a"), new JSString("b"),
                 new JSString("c"));
         assertValues(iterator(IteratorPrototype::stringIterator, new JSString("")));
         JSObject boxedString = new JSObject(context);
-        boxedString.setPrimitiveValue(str);
+        boxedString.setPrimitiveValue(string);
         iterator(IteratorPrototype::stringIterator, boxedString);
         assertValues(iterator(IteratorPrototype::stringIterator, new JSNumber(12)), new JSString("1"),
                 new JSString("2"));

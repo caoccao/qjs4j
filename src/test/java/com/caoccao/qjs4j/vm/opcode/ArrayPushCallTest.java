@@ -90,14 +90,14 @@ public class ArrayPushCallTest extends BaseJavetTest {
         JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function (a, v) { a.push(v); })");
         JSArray array = context.createJSArray();
         JSObject value = context.createJSObject();
-        VirtualMachine vm = context.getVirtualMachine();
-        assertThat(vm.execute(caller, JSUndefined.INSTANCE, new JSValue[]{array, value}))
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        assertThat(virtualMachine.execute(caller, JSUndefined.INSTANCE, new JSValue[]{array, value}))
                 .isSameAs(JSUndefined.INSTANCE);
         assertThat(array.get(0)).isSameAs(value);
-        assertThat(vm.valueStack.getStackTop()).isZero();
-        assertThat(vm.valueStack.stack[0]).isNull();
-        assertThat(vm.valueStack.stack[1]).isNull();
-        assertThat(vm.valueStack.stack[2]).isNull();
+        assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+        assertThat(virtualMachine.valueStack.stack[0]).isNull();
+        assertThat(virtualMachine.valueStack.stack[1]).isNull();
+        assertThat(virtualMachine.valueStack.stack[2]).isNull();
     }
 
     @Test
@@ -154,20 +154,20 @@ public class ArrayPushCallTest extends BaseJavetTest {
         JSBytecodeFunction caller = (JSBytecodeFunction) context.eval("(function (a) { return a.push(7); })");
         JSArray array = context.createJSArray();
         JSValue[] args = {array};
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
-            vm.interruptCounter = 1000;
+            virtualMachine.interruptCounter = 1000;
             context.getRuntime().requestInterrupt();
-            assertThatThrownBy(() -> vm.execute(caller, JSUndefined.INSTANCE, args))
+            assertThatThrownBy(() -> virtualMachine.execute(caller, JSUndefined.INSTANCE, args))
                     .isInstanceOf(JSTerminationException.class).hasMessage("execution interrupted");
         } finally {
             context.getRuntime().clearInterrupt();
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
         assertThat(array.getLength()).isZero();
-        assertThat(vm.valueStack.getStackTop()).isZero();
-        assertNumberValue(vm.execute(caller, JSUndefined.INSTANCE, args), 1);
+        assertThat(virtualMachine.valueStack.getStackTop()).isZero();
+        assertNumberValue(virtualMachine.execute(caller, JSUndefined.INSTANCE, args), 1);
         assertNumberValue(array.get(0), 7);
     }
 
@@ -186,9 +186,9 @@ public class ArrayPushCallTest extends BaseJavetTest {
         assertNumberValue(array.get(0), 7);
 
         var calls = new ArrayList<JSValue[]>();
-        array.set("push", new JSNativeFunction(context, "push", 1, (cx, receiver, args) -> {
+        array.set("push", new JSNativeFunction(context, "push", 1, (context, receiver, args) -> {
             // A callback that re-enters script may replace the backing array before returning.
-            CallStack stack = cx.getVirtualMachine().valueStack;
+            CallStack stack = context.getVirtualMachine().valueStack;
             stack.reserve(stack.stack.length - stack.stackTop + 1);
             calls.add(args);
             return args[0];

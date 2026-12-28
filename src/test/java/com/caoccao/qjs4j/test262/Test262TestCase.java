@@ -61,14 +61,14 @@ public class Test262TestCase {
     }
 
     @Override
-    public boolean equals(Object o) {
-        if (this == o) {
+    public boolean equals(Object object) {
+        if (this == object) {
             return true;
         }
-        if (o == null || getClass() != o.getClass()) {
+        if (object == null || getClass() != object.getClass()) {
             return false;
         }
-        Test262TestCase that = (Test262TestCase) o;
+        Test262TestCase that = (Test262TestCase) object;
         return Objects.equals(path, that.path) && variant == that.variant;
     }
 

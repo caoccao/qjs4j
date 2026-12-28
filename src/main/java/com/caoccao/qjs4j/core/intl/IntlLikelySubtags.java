@@ -95,34 +95,34 @@ public final class IntlLikelySubtags {
 
     static Locale minimize(Locale locale) {
         Locale maximized = maximize(locale);
-        String maxLang = maximized.getLanguage();
+        String maxLanguage = maximized.getLanguage();
         String maxScript = maximized.getScript();
         String maxRegion = maximized.getCountry();
         String variant = locale.getVariant();
 
         // Try language only
-        Locale langOnly = languageId(maxLang, "", "", "");
-        Locale langOnlyMax = maximize(langOnly);
-        if (langOnlyMax.getScript().equals(maxScript) && langOnlyMax.getCountry().equals(maxRegion)) {
-            return languageId(maxLang, "", "", variant);
+        Locale languageOnly = languageId(maxLanguage, "", "", "");
+        Locale languageOnlyMax = maximize(languageOnly);
+        if (languageOnlyMax.getScript().equals(maxScript) && languageOnlyMax.getCountry().equals(maxRegion)) {
+            return languageId(maxLanguage, "", "", variant);
         }
 
         // Try language-region
-        Locale langRegion = languageId(maxLang, "", maxRegion, "");
-        Locale langRegionMax = maximize(langRegion);
-        if (langRegionMax.getScript().equals(maxScript)) {
-            return languageId(maxLang, "", maxRegion, variant);
+        Locale languageRegion = languageId(maxLanguage, "", maxRegion, "");
+        Locale languageRegionMax = maximize(languageRegion);
+        if (languageRegionMax.getScript().equals(maxScript)) {
+            return languageId(maxLanguage, "", maxRegion, variant);
         }
 
         // Try language-script
-        Locale langScript = languageId(maxLang, maxScript, "", "");
-        Locale langScriptMax = maximize(langScript);
-        if (langScriptMax.getCountry().equals(maxRegion)) {
-            return languageId(maxLang, maxScript, "", variant);
+        Locale languageScript = languageId(maxLanguage, maxScript, "", "");
+        Locale languageScriptMax = maximize(languageScript);
+        if (languageScriptMax.getCountry().equals(maxRegion)) {
+            return languageId(maxLanguage, maxScript, "", variant);
         }
 
         // Can't minimize further, return maximized
-        return languageId(maxLang, maxScript, maxRegion, variant);
+        return languageId(maxLanguage, maxScript, maxRegion, variant);
     }
 
     private static String part(String subtag) {

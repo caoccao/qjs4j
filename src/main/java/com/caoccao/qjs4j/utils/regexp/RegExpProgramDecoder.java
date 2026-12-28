@@ -262,16 +262,16 @@ final class RegExpProgramDecoder {
     }
 
     private void emitLiteral(int pc, RegExpOpcode opcode) {
-        int ch = readLiteral(pc);
-        if (!unicode && ch > Character.MAX_VALUE) {
-            emit(RegExpProgram.PAIR, Character.highSurrogate(ch), Character.lowSurrogate(ch));
+        int character = readLiteral(pc);
+        if (!unicode && character > Character.MAX_VALUE) {
+            emit(RegExpProgram.PAIR, Character.highSurrogate(character), Character.lowSurrogate(character));
             return;
         }
         boolean ignoreCase = opcode == RegExpOpcode.CHAR_I || opcode == RegExpOpcode.CHAR32_I;
-        int[] variants = ignoreCase ? RegExpCharacterSet.caseVariants(ch, unicode) : new int[0];
+        int[] variants = ignoreCase ? RegExpCharacterSet.caseVariants(character, unicode) : new int[0];
         switch (variants.length) {
-            case 0 -> emit(RegExpProgram.CHAR, ch);
-            case 1 -> emit(RegExpProgram.EITHER, Math.min(ch, variants[0]), Math.max(ch, variants[0]));
+            case 0 -> emit(RegExpProgram.CHAR, character);
+            case 1 -> emit(RegExpProgram.EITHER, Math.min(character, variants[0]), Math.max(character, variants[0]));
             default -> emit(RegExpProgram.SET, readSet(pc));
         }
     }

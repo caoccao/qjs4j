@@ -69,9 +69,9 @@ try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createCont
     System.out.println(result); // 4
 
     // Work with objects
-    JSValue obj = context.eval("({ name: 'qjs4j', version: '1.0' })");
-    if (obj instanceof JSObject jsObj) {
-        JSValue name = jsObj.get("name");
+    JSValue object = context.eval("({ name: 'qjs4j', version: '1.0' })");
+    if (object instanceof JSObject jsObject) {
+        JSValue name = jsObject.get("name");
         System.out.println(name); // qjs4j
     }
 

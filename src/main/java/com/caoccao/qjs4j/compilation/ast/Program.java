@@ -106,9 +106,9 @@ public final class Program extends ASTNode {
 
     public GlobalDeclarations getGlobalDeclarations() {
         if (globalDeclarations == null) {
-            Set<String> lexDecls = new HashSet<>();
-            Set<String> constDecls = new HashSet<>();
-            Set<String> functionDecls = new LinkedHashSet<>();
+            Set<String> lexicalDeclarations = new HashSet<>();
+            Set<String> constDeclarations = new HashSet<>();
+            Set<String> functionDeclarations = new LinkedHashSet<>();
             List<Statement> statements = body == null ? List.of() : body;
             // The top-level function declarations, possibly labelled, from last to first.
             List<Statement> functionStatements = new ArrayList<>();
@@ -120,20 +120,20 @@ public final class Program extends ASTNode {
                         boolean isConstDeclaration = variableDeclaration.getKind() == VariableKind.CONST;
                         for (VariableDeclarator variableDeclarator : variableDeclaration.getDeclarations()) {
                             List<String> boundNames = variableDeclarator.getId().getBoundNames();
-                            lexDecls.addAll(boundNames);
+                            lexicalDeclarations.addAll(boundNames);
                             if (isConstDeclaration) {
-                                constDecls.addAll(boundNames);
+                                constDeclarations.addAll(boundNames);
                             }
                         }
                     }
                 } else if (statement instanceof ClassDeclaration classDeclaration) {
                     if (classDeclaration.getId() != null) {
-                        lexDecls.add(classDeclaration.getId().getName());
+                        lexicalDeclarations.add(classDeclaration.getId().getName());
                     }
                 } else if (statement instanceof FunctionDeclaration || statement instanceof LabeledStatement) {
                     FunctionDeclaration functionDeclaration = statement.unwrapLabeledFunctionDeclaration();
                     if (functionDeclaration != null && functionDeclaration.getId() != null) {
-                        functionDecls.add(functionDeclaration.getId().getName());
+                        functionDeclarations.add(functionDeclaration.getId().getName());
                         functionStatements.add(statement);
                     }
                 }
@@ -141,7 +141,7 @@ public final class Program extends ASTNode {
 
             // The var-scoped names in the order their bindings are created in, V8's: the var and function
             // declarations in source order, then the Annex B functions no other declaration names.
-            Set<String> varDecls = new LinkedHashSet<>();
+            Set<String> varDeclarations = new LinkedHashSet<>();
             HoistedDeclarations declarations = getHoistedDeclarations();
             List<VariableDeclarator> varDeclarators = declarations.varDeclarators();
             int varIndex = 0;
@@ -149,24 +149,24 @@ public final class Program extends ASTNode {
                 Statement statement = functionStatements.get(functionIndex);
                 int offset = offsetOf(statement);
                 while (varIndex < varDeclarators.size() && offsetOf(varDeclarators.get(varIndex)) < offset) {
-                    varDeclarators.get(varIndex++).collectBoundNames(varDecls);
+                    varDeclarators.get(varIndex++).collectBoundNames(varDeclarations);
                 }
-                varDecls.add(statement.unwrapLabeledFunctionDeclaration().getId().getName());
+                varDeclarations.add(statement.unwrapLabeledFunctionDeclaration().getId().getName());
             }
             while (varIndex < varDeclarators.size()) {
-                varDeclarators.get(varIndex++).collectBoundNames(varDecls);
+                varDeclarators.get(varIndex++).collectBoundNames(varDeclarations);
             }
-            Set<String> annexBFunctionDecls = new LinkedHashSet<>();
+            Set<String> annexBFunctionDeclarations = new LinkedHashSet<>();
             if (!strict) {
                 for (String name : declarations.annexBFunctionNames()) {
-                    if (varDecls.add(name)) {
-                        annexBFunctionDecls.add(name);
+                    if (varDeclarations.add(name)) {
+                        annexBFunctionDeclarations.add(name);
                     }
                 }
             }
 
-            globalDeclarations = new GlobalDeclarations(readOnly(varDecls), readOnly(lexDecls), readOnly(constDecls),
-                    readOnly(functionDecls), readOnly(annexBFunctionDecls));
+            globalDeclarations = new GlobalDeclarations(readOnly(varDeclarations), readOnly(lexicalDeclarations),
+                    readOnly(constDeclarations), readOnly(functionDeclarations), readOnly(annexBFunctionDeclarations));
         }
         return globalDeclarations;
     }

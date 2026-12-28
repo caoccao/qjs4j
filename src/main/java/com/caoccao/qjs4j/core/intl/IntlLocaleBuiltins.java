@@ -106,9 +106,9 @@ final class IntlLocaleBuiltins {
             String firstDayOfWeek = localeOption(extensions, "fw", "");
             String hourCycle = localeOption(extensions, "hc", null);
             String numberingSystem = localeOption(extensions, "nu", null);
-            String finalKn = extensions.get("kn");
-            boolean numericSet = finalKn != null;
-            boolean numeric = "true".equals(finalKn) || (finalKn != null && finalKn.isEmpty());
+            String numericKeyword = extensions.get("kn");
+            boolean numericSet = numericKeyword != null;
+            boolean numeric = "true".equals(numericKeyword) || (numericKeyword != null && numericKeyword.isEmpty());
 
             JSIntlLocale intlLocale = new JSIntlLocale(context, locale, tag, calendar, caseFirst, collation,
                     firstDayOfWeek, hourCycle, numberingSystem, numeric, numericSet);

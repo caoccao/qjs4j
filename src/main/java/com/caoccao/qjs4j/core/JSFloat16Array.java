@@ -41,9 +41,14 @@ public final class JSFloat16Array extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        short halfFloat = buf.getShort(index * BYTES_PER_ELEMENT);
+    double readElement(JSByteBuffer buffer, long index) {
+        short halfFloat = buffer.getShort(index * BYTES_PER_ELEMENT);
         return Float16.toFloat(halfFloat);
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.putShort(index * BYTES_PER_ELEMENT, Float16.toHalf(value));
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

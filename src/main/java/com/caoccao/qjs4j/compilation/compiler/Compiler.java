@@ -129,14 +129,14 @@ public final class Compiler {
             Bytecode bytecode = compiler.compile(ast);
             String name = fileName != null ? fileName : (isModule ? "<module>" : "<script>");
             boolean strict = isModule || ast.isStrict();
-            JSBytecodeFunction func = new JSBytecodeFunction(context, bytecode, name, 0, JSValue.NO_ARGS, null, true,
-                    false, false, false, strict, null);
-            compiler.initializeCaptures(func);
-            func.setProgram(true);
+            JSBytecodeFunction function = new JSBytecodeFunction(context, bytecode, name, 0, JSValue.NO_ARGS, null,
+                    true, false, false, false, strict, null);
+            compiler.initializeCaptures(function);
+            function.setProgram(true);
             if (!isModule && !isEval) {
-                func.setScriptLexicalNames(ast.getGlobalDeclarations().lexicalDeclarations());
+                function.setScriptLexicalNames(ast.getGlobalDeclarations().lexicalDeclarations());
             }
-            return new CompileResult(func, ast, compiler.getModuleVariables());
+            return new CompileResult(function, ast, compiler.getModuleVariables());
         } catch (JSCompilerException | JSErrorException e) {
             throw e;
         } catch (StackOverflowError e) {

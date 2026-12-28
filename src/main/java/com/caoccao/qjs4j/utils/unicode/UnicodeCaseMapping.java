@@ -118,32 +118,32 @@ public final class UnicodeCaseMapping {
     }
 
     /**
-     * Test if sigma at position sigmaPos is in a "final" context. Final sigma: preceded by a cased letter (skipping
-     * case-ignorable) and NOT followed by a cased letter (skipping case-ignorable).
+     * Test if sigma at position sigmaPosition is in a "final" context. Final sigma: preceded by a cased letter
+     * (skipping case-ignorable) and NOT followed by a cased letter (skipping case-ignorable).
      */
-    private static boolean isFinalSigma(UnicodePropertyResolver resolver, String s, int sigmaPos) {
+    private static boolean isFinalSigma(UnicodePropertyResolver resolver, String text, int sigmaPosition) {
         // Look backward: skip case-ignorable, check for cased
-        int k = sigmaPos;
-        int prevCodePoint = -1;
-        while (k > 0) {
-            int cp = Character.codePointBefore(s, k);
-            k -= Character.charCount(cp);
-            if (!isCaseIgnorableUnicode(resolver, cp)) {
-                prevCodePoint = cp;
+        int index = sigmaPosition;
+        int previousCodePoint = -1;
+        while (index > 0) {
+            int codePoint = Character.codePointBefore(text, index);
+            index -= Character.charCount(codePoint);
+            if (!isCaseIgnorableUnicode(resolver, codePoint)) {
+                previousCodePoint = codePoint;
                 break;
             }
         }
-        if (prevCodePoint == -1 || !isCasedUnicode(resolver, prevCodePoint)) {
+        if (previousCodePoint == -1 || !isCasedUnicode(resolver, previousCodePoint)) {
             return false;
         }
 
         // Look forward: skip case-ignorable, check for NOT cased
-        k = sigmaPos + 1;
-        while (k < s.length()) {
-            int cp = s.codePointAt(k);
-            k += Character.charCount(cp);
-            if (!isCaseIgnorableUnicode(resolver, cp)) {
-                return !isCasedUnicode(resolver, cp);
+        index = sigmaPosition + 1;
+        while (index < text.length()) {
+            int codePoint = text.codePointAt(index);
+            index += Character.charCount(codePoint);
+            if (!isCaseIgnorableUnicode(resolver, codePoint)) {
+                return !isCasedUnicode(resolver, codePoint);
             }
         }
         return true; // End of string, no following cased letter
@@ -165,14 +165,14 @@ public final class UnicodeCaseMapping {
      * (preceded by a cased letter with possible case-ignorable characters in between, and NOT followed by a cased
      * letter), it maps to U+03C2 (final sigma) instead of U+03C3.
      */
-    public static String lower(UnicodePropertyResolver resolver, String s, Locale locale) {
+    public static String lower(UnicodePropertyResolver resolver, String text, Locale locale) {
         String language = locale.getLanguage();
         if ("lt".equals(language) || "tr".equals(language) || "az".equals(language)) {
-            return s.toLowerCase(locale);
+            return text.toLowerCase(locale);
         }
         boolean needsCustom = false;
-        for (int i = 0; i < s.length();) {
-            int codePoint = s.codePointAt(i);
+        for (int i = 0; i < text.length();) {
+            int codePoint = text.codePointAt(i);
             if (codePoint == 0x03A3 || codePointToLower16(codePoint) != codePoint) {
                 needsCustom = true;
                 break;
@@ -180,17 +180,17 @@ public final class UnicodeCaseMapping {
             i += Character.charCount(codePoint);
         }
         if (!needsCustom) {
-            return s.toLowerCase(Locale.ROOT);
+            return text.toLowerCase(Locale.ROOT);
         }
 
-        StringBuilder result = new StringBuilder(s.length());
+        StringBuilder result = new StringBuilder(text.length());
         int i = 0;
-        while (i < s.length()) {
-            int codePoint = s.codePointAt(i);
+        while (i < text.length()) {
+            int codePoint = text.codePointAt(i);
             int charCount = Character.charCount(codePoint);
             if (codePoint == 0x03A3) {
                 // Check final sigma condition
-                if (isFinalSigma(resolver, s, i)) {
+                if (isFinalSigma(resolver, text, i)) {
                     result.append('\u03C2'); // final sigma
                 } else {
                     result.append('\u03C3'); // regular sigma
@@ -242,11 +242,11 @@ public final class UnicodeCaseMapping {
     /**
      * toUpperCase with Unicode 16.0 case mappings that Java 17 (Unicode 14.0) lacks.
      */
-    public static String upper(UnicodePropertyResolver resolver, String s, Locale locale) {
+    public static String upper(UnicodePropertyResolver resolver, String text, Locale locale) {
         if ("lt".equals(locale.getLanguage())) {
-            s = removeLithuanianSoftDottedDots(resolver, s);
+            text = removeLithuanianSoftDottedDots(resolver, text);
         }
-        String result = s.toUpperCase(locale);
+        String result = text.toUpperCase(locale);
         // Apply Unicode 16.0 additions
         boolean needsPatch = false;
         for (int i = 0; i < result.length();) {
@@ -260,12 +260,12 @@ public final class UnicodeCaseMapping {
         if (!needsPatch) {
             return result;
         }
-        StringBuilder sb = new StringBuilder(result.length());
+        StringBuilder builder = new StringBuilder(result.length());
         for (int i = 0; i < result.length();) {
             int codePoint = result.codePointAt(i);
-            sb.appendCodePoint(codePointToUpper16(codePoint));
+            builder.appendCodePoint(codePointToUpper16(codePoint));
             i += Character.charCount(codePoint);
         }
-        return sb.toString();
+        return builder.toString();
     }
 }

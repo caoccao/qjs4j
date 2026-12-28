@@ -85,9 +85,9 @@ public final class JSWeakMap extends JSWeakCollection {
         if (context.hasPendingException()) {
             return CollectionInitializer.returnAbruptResult(context, prototype);
         }
-        JSWeakMap weakMapObj = context.createJSWeakMap();
-        weakMapObj.setPrototype(prototype);
-        return CollectionInitializer.initializeFromIterable(context, weakMapObj, args, true);
+        JSWeakMap weakMapObject = context.createJSWeakMap();
+        weakMapObject.setPrototype(prototype);
+        return CollectionInitializer.initializeFromIterable(context, weakMapObject, args, true);
     }
 
     /**

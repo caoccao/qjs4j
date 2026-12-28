@@ -107,10 +107,10 @@ public class ClosureVarRefLifetimeTest extends BaseJavetTest {
     public void testClosuresSurviveAFrameLeftByAnEngineException() {
         // A native getter that throws a carrier ends the frame outside the opcode handlers; the closure the frame
         // made keeps its variable.
-        JSNativeFunction jsException = new JSNativeFunction(context, "jsException", 0, (ctx, thisArg, args) -> {
+        JSNativeFunction jsException = new JSNativeFunction(context, "jsException", 0, (context, thisArg, args) -> {
             throw new JSException(new JSString("thrown value"));
         });
-        JSNativeFunction rangeError = new JSNativeFunction(context, "rangeError", 0, (ctx, thisArg, args) -> {
+        JSNativeFunction rangeError = new JSNativeFunction(context, "rangeError", 0, (context, thisArg, args) -> {
             throw new JSRangeErrorException("from native getter");
         });
         JSPropertyDescriptor first = new JSPropertyDescriptor();

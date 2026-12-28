@@ -337,11 +337,11 @@ public class JSErrorPathPurityTest extends BaseJavetTest {
     }
 
     /**
-     * Evaluate a function that throws the given expression, then call it from Java so the VM reports the escaping value
-     * itself.
+     * Evaluate a script whose value is a function that throws, then call it from Java so the VM reports the escaping
+     * value itself.
      *
-     * @param expression
-     *            the expression to throw
+     * @param code
+     *            the script
      */
     private void throwFrom(String code) {
         JSValue function = context.eval(code);

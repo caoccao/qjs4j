@@ -155,8 +155,8 @@ public final class GlobalObjectInitializer {
         // (iterator prototypes, generator/async-generator function prototypes).
         Set<JSObject> visited = new HashSet<>();
         initializeFunctionPrototypeChains(globalObject, visited);
-        for (JSObject iterProto : context.getIteratorPrototypes()) {
-            initializeFunctionPrototypeChains(iterProto, visited);
+        for (JSObject iteratorPrototype : context.getIteratorPrototypes()) {
+            initializeFunctionPrototypeChains(iteratorPrototype, visited);
         }
         if (context.getGeneratorFunctionPrototype() != null) {
             initializeFunctionPrototypeChains(context.getGeneratorFunctionPrototype(), visited);
@@ -249,7 +249,7 @@ public final class GlobalObjectInitializer {
         // Create AsyncIteratorPrototype (has Symbol.asyncIterator)
         JSObject asyncIteratorPrototype = context.createJSObject();
         defineInitializedMethod(asyncIteratorPrototype, JSPropertyKey.SYMBOL_ASYNC_ITERATOR, "[Symbol.asyncIterator]",
-                0, (ctx, thisArg, args) -> thisArg);
+                0, (context, thisArg, args) -> thisArg);
         defineInitializedMethod(asyncIteratorPrototype, JSPropertyKey.SYMBOL_ASYNC_DISPOSE, "[Symbol.asyncDispose]", 0,
                 AsyncIteratorPrototype::asyncDispose);
 
@@ -343,29 +343,29 @@ public final class GlobalObjectInitializer {
      * Initialize console object with all console API methods.
      */
     private void initializeConsoleObject() {
-        JSObject consoleObj = context.createJSObject();
-        installConsoleMethod(consoleObj, "debug", console::debug);
-        installConsoleMethod(consoleObj, "error", console::error);
-        installConsoleMethod(consoleObj, "info", console::info);
-        consoleObj.set("log", new JSNativeFunction(context, "log", 1, console::log));
-        installConsoleMethod(consoleObj, "warn", console::warn);
-        installConsoleMethod(consoleObj, "dir", console::dir);
-        installConsoleMethod(consoleObj, "dirxml", console::dirxml);
-        installConsoleMethod(consoleObj, "table", console::table);
-        installConsoleMethod(consoleObj, "trace", console::trace);
-        installConsoleMethod(consoleObj, "group", console::group);
-        installConsoleMethod(consoleObj, "groupCollapsed", console::groupCollapsed);
-        installConsoleMethod(consoleObj, "groupEnd", console::groupEnd);
-        installConsoleMethod(consoleObj, "clear", console::clear);
-        installConsoleMethod(consoleObj, "count", console::count);
-        installConsoleMethod(consoleObj, "countReset", console::countReset);
-        installConsoleMethod(consoleObj, "assert", console::assert_);
-        installConsoleMethod(consoleObj, "time", console::time);
-        installConsoleMethod(consoleObj, "timeLog", console::timeLog);
-        installConsoleMethod(consoleObj, "timeEnd", console::timeEnd);
-        defineToStringTag(consoleObj, "console");
+        JSObject consoleObject = context.createJSObject();
+        installConsoleMethod(consoleObject, "debug", console::debug);
+        installConsoleMethod(consoleObject, "error", console::error);
+        installConsoleMethod(consoleObject, "info", console::info);
+        consoleObject.set("log", new JSNativeFunction(context, "log", 1, console::log));
+        installConsoleMethod(consoleObject, "warn", console::warn);
+        installConsoleMethod(consoleObject, "dir", console::dir);
+        installConsoleMethod(consoleObject, "dirxml", console::dirxml);
+        installConsoleMethod(consoleObject, "table", console::table);
+        installConsoleMethod(consoleObject, "trace", console::trace);
+        installConsoleMethod(consoleObject, "group", console::group);
+        installConsoleMethod(consoleObject, "groupCollapsed", console::groupCollapsed);
+        installConsoleMethod(consoleObject, "groupEnd", console::groupEnd);
+        installConsoleMethod(consoleObject, "clear", console::clear);
+        installConsoleMethod(consoleObject, "count", console::count);
+        installConsoleMethod(consoleObject, "countReset", console::countReset);
+        installConsoleMethod(consoleObject, "assert", console::assert_);
+        installConsoleMethod(consoleObject, "time", console::time);
+        installConsoleMethod(consoleObject, "timeLog", console::timeLog);
+        installConsoleMethod(consoleObject, "timeEnd", console::timeEnd);
+        defineToStringTag(consoleObject, "console");
 
-        defineBuiltin(globalObject, "console", consoleObj);
+        defineBuiltin(globalObject, "console", consoleObject);
     }
 
     private void initializeDataViewConstructor() {
@@ -419,7 +419,7 @@ public final class GlobalObjectInitializer {
         // According to ECMAScript spec, Function.prototype is itself a function
         // Use null name so toString() shows "function () {}" not "function anonymous() {}"
         JSNativeFunction functionPrototype = new JSNativeFunction(context, null, 0,
-                (ctx, thisObj, args) -> JSUndefined.INSTANCE);
+                (context, thisObject, args) -> JSUndefined.INSTANCE);
         // Remove the auto-created properties - Function.prototype has custom property descriptors
         // From the last one, which leads back through the shapes that the object has had.
         functionPrototype.delete(JSPropertyKey.PROTOTYPE);
@@ -442,7 +442,7 @@ public final class GlobalObjectInitializer {
         String restrictedFunctionPropertyMessage = "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
         // Shared %ThrowTypeError% intrinsic for strict arguments.callee and restricted accessors.
-        JSNativeFunction throwTypeError = new JSNativeFunction(context, "", 0, (childContext, thisObj, args) -> {
+        JSNativeFunction throwTypeError = new JSNativeFunction(context, "", 0, (childContext, thisObject, args) -> {
             return childContext.throwTypeError(restrictedFunctionPropertyMessage);
         });
         // Per ES spec 10.2.4: %ThrowTypeError% is frozen with non-configurable length and name.
@@ -459,9 +459,9 @@ public final class GlobalObjectInitializer {
 
         // Function.prototype[Symbol.hasInstance] - implements OrdinaryHasInstance
         // Per ES spec 19.2.3.6: writable: false, enumerable: false, configurable: false
-        JSNativeFunction hasInstanceFunc = new JSNativeFunction(context, "[Symbol.hasInstance]", 1,
+        JSNativeFunction hasInstanceFunction = new JSNativeFunction(context, "[Symbol.hasInstance]", 1,
                 FunctionPrototype::symbolHasInstance);
-        functionPrototype.defineProperty(JSPropertyKey.SYMBOL_HAS_INSTANCE, hasInstanceFunc,
+        functionPrototype.defineProperty(JSPropertyKey.SYMBOL_HAS_INSTANCE, hasInstanceFunction,
                 JSPropertyDescriptor.DataState.None);
 
         // Per ECMAScript spec, Function.prototype's [[Prototype]] is Object.prototype
@@ -474,17 +474,17 @@ public final class GlobalObjectInitializer {
      * Recursively initialize prototype chains for all JSFunction instances in the global object. This must be called
      * after Function.prototype is set up.
      */
-    private void initializeFunctionPrototypeChains(JSObject obj, Set<JSObject> visitedObjectSet) {
+    private void initializeFunctionPrototypeChains(JSObject object, Set<JSObject> visitedObjectSet) {
         // This ensures all JSFunction instances inherit from Function.prototype
         // Avoid infinite recursion by tracking visited objects
-        if (visitedObjectSet.contains(obj)) {
+        if (visitedObjectSet.contains(object)) {
             return;
         }
-        visitedObjectSet.add(obj);
+        visitedObjectSet.add(object);
 
-        List<JSPropertyKey> keys = obj.getOwnPropertyKeys();
+        List<JSPropertyKey> keys = object.getOwnPropertyKeys();
         for (JSPropertyKey key : keys) {
-            JSPropertyDescriptor descriptor = obj.getOwnPropertyDescriptor(key);
+            JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
             if (descriptor == null) {
                 continue;
             }
@@ -493,7 +493,7 @@ public final class GlobalObjectInitializer {
             // Do not read descriptor.getValue() because data descriptors in this runtime
             // are not updated when writable properties are reassigned.
             if (descriptor.isDataDescriptor()) {
-                initializeFunctionPrototypeChainsForValue(obj.get(key), visitedObjectSet);
+                initializeFunctionPrototypeChainsForValue(object.get(key), visitedObjectSet);
             }
             // Walk accessor descriptor functions.
             if (descriptor.hasGetter()) {
@@ -506,20 +506,20 @@ public final class GlobalObjectInitializer {
 
         // Also walk the [[Prototype]] chain to reach functions on non-global intrinsics
         // (e.g., %TypedArray% which is the prototype of typed array constructors)
-        JSObject proto = obj.getPrototype();
-        if (proto != null) {
-            initializeFunctionPrototypeChains(proto, visitedObjectSet);
+        JSObject prototype = object.getPrototype();
+        if (prototype != null) {
+            initializeFunctionPrototypeChains(prototype, visitedObjectSet);
         }
     }
 
     private void initializeFunctionPrototypeChainsForValue(JSValue value, Set<JSObject> visitedObjectSet) {
-        if (value instanceof JSFunction func) {
-            if (func.getPrototype() == null) {
-                func.initializePrototypeChain(context);
+        if (value instanceof JSFunction function) {
+            if (function.getPrototype() == null) {
+                function.initializePrototypeChain(context);
             }
-            initializeFunctionPrototypeChains(func, visitedObjectSet);
-        } else if (value instanceof JSObject subObj) {
-            initializeFunctionPrototypeChains(subObj, visitedObjectSet);
+            initializeFunctionPrototypeChains(function, visitedObjectSet);
+        } else if (value instanceof JSObject subObject) {
+            initializeFunctionPrototypeChains(subObject, visitedObjectSet);
         }
     }
 
@@ -605,8 +605,8 @@ public final class GlobalObjectInitializer {
                 JSIntlObject::segmentsContaining);
         defineInitializedMethod(segmentDataPrototype, JSPropertyKey.SYMBOL_ITERATOR, "[Symbol.iterator]", 0,
                 JSIntlObject::segmentsIterator);
-        installIntlConstructor(intlObject, "Segmenter", 0, true, IntrinsicFunctions.SEGMENTER_PROTOTYPE,
-                (ctx, prototype, args) -> JSIntlObject.createSegmenter(ctx, prototype, segmentDataPrototype, args));
+        installIntlConstructor(intlObject, "Segmenter", 0, true, IntrinsicFunctions.SEGMENTER_PROTOTYPE, (context,
+                prototype, args) -> JSIntlObject.createSegmenter(context, prototype, segmentDataPrototype, args));
         installIntlConstructor(intlObject, "DurationFormat", 0, true, IntrinsicFunctions.DURATION_FORMAT_PROTOTYPE,
                 JSIntlObject::createDurationFormat);
         defineToStringTag(intlObject, "Intl");
@@ -658,13 +658,13 @@ public final class GlobalObjectInitializer {
         // Each has its own 'next' (writable, configurable) and Symbol.toStringTag per ES2024 spec
         for (String tag : new String[]{JSIterator.ARRAY_ITERATOR, "Map Iterator", "Set Iterator", "String Iterator",
                 JSIterator.SEGMENT_ITERATOR}) {
-            JSObject proto = new JSObject(context);
-            proto.setPrototype(iteratorPrototype);
-            defineMethod(proto, "next", 0, IteratorPrototype.nextOfKind(tag));
-            context.registerIteratorNextIntrinsic(tag, proto.get(JSPropertyKey.NEXT));
-            proto.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString(tag),
+            JSObject prototype = new JSObject(context);
+            prototype.setPrototype(iteratorPrototype);
+            defineMethod(prototype, "next", 0, IteratorPrototype.nextOfKind(tag));
+            context.registerIteratorNextIntrinsic(tag, prototype.get(JSPropertyKey.NEXT));
+            prototype.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString(tag),
                     JSPropertyDescriptor.DataState.Configurable);
-            context.registerIteratorPrototype(tag, proto);
+            context.registerIteratorPrototype(tag, prototype);
         }
 
         JSObject iteratorHelperPrototype = new JSObject(context);
@@ -699,10 +699,10 @@ public final class GlobalObjectInitializer {
      */
     private void initializeJSONObject() {
         JSObject json = context.createJSObject();
-        defineMethod(json, "parse", 2, (ctx, thisArg, args) -> jsonObject.parse(thisArg, args));
-        defineMethod(json, "stringify", 3, (ctx, thisArg, args) -> jsonObject.stringify(thisArg, args));
-        defineMethod(json, "rawJSON", 1, (ctx, thisArg, args) -> jsonObject.rawJSON(thisArg, args));
-        defineMethod(json, "isRawJSON", 1, (ctx, thisArg, args) -> jsonObject.isRawJSON(thisArg, args));
+        defineMethod(json, "parse", 2, (context, thisArg, args) -> jsonObject.parse(thisArg, args));
+        defineMethod(json, "stringify", 3, (context, thisArg, args) -> jsonObject.stringify(thisArg, args));
+        defineMethod(json, "rawJSON", 1, (context, thisArg, args) -> jsonObject.rawJSON(thisArg, args));
+        defineMethod(json, "isRawJSON", 1, (context, thisArg, args) -> jsonObject.isRawJSON(thisArg, args));
         markCallerTransparent(json, "parse", "stringify", "rawJSON", "isRawJSON");
         defineToStringTag(json, "JSON");
 
@@ -728,7 +728,7 @@ public final class GlobalObjectInitializer {
      */
     private void initializeNativeErrorPrototypeChains() {
         JSValue errorConstructor = globalObject.get(JSError.NAME);
-        if (!(errorConstructor instanceof JSObject errorObj)) {
+        if (!(errorConstructor instanceof JSObject errorObject)) {
             return;
         }
         for (JSErrorType type : JSErrorType.values()) {
@@ -736,8 +736,8 @@ public final class GlobalObjectInitializer {
                 continue;
             }
             JSValue constructor = globalObject.get(type.name());
-            if (constructor instanceof JSObject constructorObj) {
-                constructorObj.setPrototype(errorObj);
+            if (constructor instanceof JSObject constructorObject) {
+                constructorObject.setPrototype(errorObject);
             }
         }
     }
@@ -777,15 +777,15 @@ public final class GlobalObjectInitializer {
         IntrinsicFunctions.OBJECT_PROTOTYPE.install(objectPrototype);
 
         // Define __proto__ as an accessor property
-        JSNativeFunction protoGetter = new JSNativeFunction(context, "get __proto__", 0,
+        JSNativeFunction prototypeGetter = new JSNativeFunction(context, "get __proto__", 0,
                 ObjectPrototype::__proto__Getter);
-        JSNativeFunction protoSetter = new JSNativeFunction(context, "set __proto__", 1,
+        JSNativeFunction prototypeSetter = new JSNativeFunction(context, "set __proto__", 1,
                 ObjectPrototype::__proto__Setter);
-        protoGetter.markCallerTransparent();
-        protoSetter.markCallerTransparent();
-        JSPropertyDescriptor protoDesc = JSPropertyDescriptor.accessorDescriptor(protoGetter, protoSetter,
-                JSPropertyDescriptor.AccessorState.Configurable);
-        objectPrototype.defineProperty(JSPropertyKey.PROTO, protoDesc);
+        prototypeGetter.markCallerTransparent();
+        prototypeSetter.markCallerTransparent();
+        JSPropertyDescriptor prototypeDescriptor = JSPropertyDescriptor.accessorDescriptor(prototypeGetter,
+                prototypeSetter, JSPropertyDescriptor.AccessorState.Configurable);
+        objectPrototype.defineProperty(JSPropertyKey.PROTO, prototypeDescriptor);
         IntrinsicFunctions.OBJECT_PROTOTYPE_AFTER_PROTO.install(objectPrototype);
 
         // Object.prototype is an immutable prototype exotic object per ES2024 9.4.7
@@ -878,45 +878,45 @@ public final class GlobalObjectInitializer {
         // AnnexB legacy RegExp static accessor properties.
         // Each getter validates SameValue(C, thisValue) per GetLegacyRegExpStaticProperty.
         for (String legacyGetterSetterName : new String[]{"input", "$_"}) {
-            JSNativeFunction legacyGSGetter = new JSNativeFunction(context, "get " + legacyGetterSetterName, 0,
-                    (ctx, thisArg, args) -> {
+            JSNativeFunction legacyGetter = new JSNativeFunction(context, "get " + legacyGetterSetterName, 0,
+                    (context, thisArg, args) -> {
                         if (thisArg != regexpConstructor) {
-                            return ctx.throwTypeError("Generic static accessor property access is not supported");
+                            return context.throwTypeError("Generic static accessor property access is not supported");
                         }
-                        return new JSString(ctx.getRegExpLegacyInput());
+                        return new JSString(context.getRegExpLegacyInput());
                     }, false);
-            JSNativeFunction legacyGSSetter = new JSNativeFunction(context, "set " + legacyGetterSetterName, 1,
-                    (ctx, thisArg, args) -> {
+            JSNativeFunction legacySetter = new JSNativeFunction(context, "set " + legacyGetterSetterName, 1,
+                    (context, thisArg, args) -> {
                         if (thisArg != regexpConstructor) {
-                            return ctx.throwTypeError("Generic static accessor property access is not supported");
+                            return context.throwTypeError("Generic static accessor property access is not supported");
                         }
                         JSValue inputArgumentValue = JSValue.argumentOrUndefined(args, 0);
-                        JSString inputString = JSTypeConversions.toString(ctx, inputArgumentValue);
-                        if (ctx.hasPendingException()) {
+                        JSString inputString = JSTypeConversions.toString(context, inputArgumentValue);
+                        if (context.hasPendingException()) {
                             return JSUndefined.INSTANCE;
                         }
-                        ctx.setRegExpLegacyInput(inputString.value());
+                        context.setRegExpLegacyInput(inputString.value());
                         return JSUndefined.INSTANCE;
                     }, false);
-            regexpConstructor.defineProperty(JSPropertyKey.fromString(legacyGetterSetterName), legacyGSGetter,
-                    legacyGSSetter, JSPropertyDescriptor.AccessorState.Configurable);
+            regexpConstructor.defineProperty(JSPropertyKey.fromString(legacyGetterSetterName), legacyGetter,
+                    legacySetter, JSPropertyDescriptor.AccessorState.Configurable);
         }
         for (String legacyGetterName : new String[]{"lastMatch", "$&", "lastParen", "$+", "leftContext", "$`",
                 "rightContext", "$'"}) {
             JSNativeFunction legacyGetter = new JSNativeFunction(context, "get " + legacyGetterName, 0,
-                    (ctx, thisArg, args) -> {
+                    (context, thisArg, args) -> {
                         if (thisArg != regexpConstructor) {
-                            return ctx.throwTypeError("Generic static accessor property access is not supported");
+                            return context.throwTypeError("Generic static accessor property access is not supported");
                         }
                         String legacyValue;
                         if ("$&".equals(legacyGetterName) || "lastMatch".equals(legacyGetterName)) {
-                            legacyValue = ctx.getRegExpLegacyLastMatch();
+                            legacyValue = context.getRegExpLegacyLastMatch();
                         } else if ("$'".equals(legacyGetterName) || "rightContext".equals(legacyGetterName)) {
-                            legacyValue = ctx.getRegExpLegacyRightContext();
+                            legacyValue = context.getRegExpLegacyRightContext();
                         } else if ("$+".equals(legacyGetterName) || "lastParen".equals(legacyGetterName)) {
-                            legacyValue = ctx.getRegExpLegacyLastParen();
+                            legacyValue = context.getRegExpLegacyLastParen();
                         } else if ("$`".equals(legacyGetterName) || "leftContext".equals(legacyGetterName)) {
-                            legacyValue = ctx.getRegExpLegacyLeftContext();
+                            legacyValue = context.getRegExpLegacyLeftContext();
                         } else {
                             legacyValue = "";
                         }
@@ -930,11 +930,11 @@ public final class GlobalObjectInitializer {
             final String dollarName = "$" + i;
             final int captureIndex = i;
             JSNativeFunction dollarGetter = new JSNativeFunction(context, "get " + dollarName, 0,
-                    (ctx, thisArg, args) -> {
+                    (context, thisArg, args) -> {
                         if (thisArg != regexpConstructor) {
-                            return ctx.throwTypeError("Generic static accessor property access is not supported");
+                            return context.throwTypeError("Generic static accessor property access is not supported");
                         }
-                        return new JSString(ctx.getRegExpLegacyCapture(captureIndex));
+                        return new JSString(context.getRegExpLegacyCapture(captureIndex));
                     }, false);
             regexpConstructor.defineProperty(JSPropertyKey.fromString(dollarName), dollarGetter,
                     JSPropertyDescriptor.AccessorState.Configurable);
@@ -1057,9 +1057,8 @@ public final class GlobalObjectInitializer {
 
         // Create %TypedArray% constructor — abstract, throws if called directly
         // Per spec: %TypedArray% is not exposed as a global but is the [[Prototype]] of all typed array constructors
-        JSNativeFunction typedArrayConstructor = new JSNativeFunction(context, "TypedArray", 0,
-                (ctx, thisArg, args) -> ctx.throwTypeError("Abstract class TypedArray not directly constructable"),
-                true);
+        JSNativeFunction typedArrayConstructor = new JSNativeFunction(context, "TypedArray", 0, (context, thisArg,
+                args) -> context.throwTypeError("Abstract class TypedArray not directly constructable"), true);
         context.transferPrototype(typedArrayConstructor, JSFunction.NAME);
         linkConstructor(typedArrayConstructor, typedArrayPrototype);
 
@@ -1081,25 +1080,25 @@ public final class GlobalObjectInitializer {
         defineMethod(typedArrayConstructor, "from", 1, TypedArrayConstructor::from);
         defineSpeciesGetter(typedArrayConstructor, TypedArrayConstructor::getSpecies);
 
-        for (JSTypedArrayKind def : JSTypedArrayKind.INSTALLATION_ORDER) {
+        for (JSTypedArrayKind kind : JSTypedArrayKind.INSTALLATION_ORDER) {
             // Each concrete typed array prototype inherits from %TypedArray%.prototype
             JSObject prototype = context.createJSObject();
             prototype.setPrototype(typedArrayPrototype);
             // Each concrete constructor inherits from %TypedArray%
-            JSNativeFunction constructor = new JSNativeFunction(context, def.name, 3, def.callback, true, true);
+            JSNativeFunction constructor = new JSNativeFunction(context, kind.name, 3, kind.callback, true, true);
             constructor.setPrototype(typedArrayConstructor);
             constructor.defineProperty(JSPropertyKey.PROTOTYPE, prototype, JSPropertyDescriptor.DataState.None);
-            constructor.setConstructorType(def.type);
-            constructor.defineProperty(JSPropertyKey.fromString("BYTES_PER_ELEMENT"), JSNumber.of(def.bytesPerElement),
+            constructor.setConstructorType(kind.type);
+            constructor.defineProperty(JSPropertyKey.fromString("BYTES_PER_ELEMENT"), JSNumber.of(kind.bytesPerElement),
                     JSPropertyDescriptor.DataState.None);
 
             prototype.defineProperty(JSPropertyKey.CONSTRUCTOR, constructor,
                     JSPropertyDescriptor.DataState.ConfigurableWritable);
-            prototype.defineProperty(JSPropertyKey.fromString("BYTES_PER_ELEMENT"), JSNumber.of(def.bytesPerElement),
+            prototype.defineProperty(JSPropertyKey.fromString("BYTES_PER_ELEMENT"), JSNumber.of(kind.bytesPerElement),
                     JSPropertyDescriptor.DataState.None);
 
             // Add Uint8Array-specific base64/hex methods
-            if (JSUint8Array.NAME.equals(def.name)) {
+            if (JSUint8Array.NAME.equals(kind.name)) {
                 // Static methods on constructor
                 defineMethod(constructor, "fromBase64", 1, Uint8ArrayBase64Hex::fromBase64);
                 defineMethod(constructor, "fromHex", 1, Uint8ArrayBase64Hex::fromHex);
@@ -1109,7 +1108,7 @@ public final class GlobalObjectInitializer {
                 IntrinsicFunctions.UINT8_ARRAY_PROTOTYPE.install(prototype);
             }
 
-            defineBuiltin(globalObject, def.name, constructor);
+            defineBuiltin(globalObject, kind.name, constructor);
         }
     }
 
@@ -1120,17 +1119,17 @@ public final class GlobalObjectInitializer {
     private void installIntlConstructor(JSObject intl, String name, int length, boolean requiresNew,
             IntrinsicFunctions methods, IntlConstructor factory) {
         JSObject prototype = context.createJSObject();
-        JSNativeFunction constructor = new JSNativeFunction(context, name, length, (ctx, receiver, args) -> {
-            if (ctx.getNativeConstructorNewTarget() != null) {
-                return factory.create(ctx, prototype, args);
+        JSNativeFunction constructor = new JSNativeFunction(context, name, length, (context, receiver, args) -> {
+            if (context.getNativeConstructorNewTarget() != null) {
+                return factory.create(context, prototype, args);
             }
             if (requiresNew) {
-                return ctx.throwTypeError("Constructor Intl." + name + " requires 'new'");
+                return context.throwTypeError("Constructor Intl." + name + " requires 'new'");
             }
-            JSValue service = factory.create(ctx, prototype, args);
+            JSValue service = factory.create(context, prototype, args);
             return methods == IntrinsicFunctions.COLLATOR_PROTOTYPE
                     ? service
-                    : IntlLegacyConstructor.chain(ctx, name, receiver, service);
+                    : IntlLegacyConstructor.chain(context, name, receiver, service);
         }, true);
         constructor.markSelfConstructing();
         constructor.markCallerTransparent();
@@ -1138,8 +1137,8 @@ public final class GlobalObjectInitializer {
         methods.install(prototype);
         defineToStringTag(prototype, "Intl." + name);
         if (methods != IntrinsicFunctions.LOCALE_PROTOTYPE) {
-            defineMethod(constructor, "supportedLocalesOf", 1, (ctx, receiver, args) -> JSIntlObject
-                    .supportedLocalesOf(ctx, args, "Intl." + name + ".supportedLocalesOf"));
+            defineMethod(constructor, "supportedLocalesOf", 1, (context, receiver, args) -> JSIntlObject
+                    .supportedLocalesOf(context, args, "Intl." + name + ".supportedLocalesOf"));
             markCallerTransparent(constructor, "supportedLocalesOf");
         }
         defineBuiltin(intl, name, constructor);
@@ -1151,8 +1150,8 @@ public final class GlobalObjectInitializer {
     }
 
     static void defineGetter(JSObject prototype, String name, JSNativeCallback getter) {
-        JSNativeFunction getterFunc = new JSNativeFunction(prototype.getContext(), "get " + name, 0, getter);
-        prototype.defineProperty(JSPropertyKey.fromString(name), getterFunc,
+        JSNativeFunction getterFunction = new JSNativeFunction(prototype.getContext(), "get " + name, 0, getter);
+        prototype.defineProperty(JSPropertyKey.fromString(name), getterFunction,
                 JSPropertyDescriptor.AccessorState.Configurable);
     }
 

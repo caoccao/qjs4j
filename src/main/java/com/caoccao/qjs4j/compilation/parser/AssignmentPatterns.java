@@ -128,8 +128,8 @@ final class AssignmentPatterns {
      * @param expressions
      *            what is in the parentheses, where only the last one can be a rest element, or the only parameter
      */
-    static FunctionParams convertArrowParameters(ParserContext parserContext, List<Expression> expressions) {
-        List<Pattern> params = new ArrayList<>();
+    static FunctionParameters convertArrowParameters(ParserContext parserContext, List<Expression> expressions) {
+        List<Pattern> parameters = new ArrayList<>();
         List<Expression> defaults = new ArrayList<>();
         RestParameter restParameter = null;
         for (Expression expression : expressions) {
@@ -143,14 +143,14 @@ final class AssignmentPatterns {
             }
             Pattern pattern = convertArrowExpressionToPattern(parserContext, expression);
             if (pattern instanceof AssignmentPattern withDefault) {
-                params.add(withDefault.getLeft());
+                parameters.add(withDefault.getLeft());
                 defaults.add(withDefault.getRight());
             } else {
-                params.add(pattern);
+                parameters.add(pattern);
                 defaults.add(null);
             }
         }
-        return new FunctionParams(params, defaults, restParameter);
+        return new FunctionParameters(parameters, defaults, restParameter);
     }
 
     private static Expression extractAssignmentTarget(Expression expression) {

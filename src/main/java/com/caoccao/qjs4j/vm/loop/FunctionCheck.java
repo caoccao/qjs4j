@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm.loop;
+
+import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSNativeCallback;
+import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.vm.function.FunctionTemplate;
+
+/**
+ * Checks in an iteration, in the form of a pure callback, that a call finds a function whose code the plan contains. It
+ * returns the function, or null to leave the iteration to the interpreter. A function that has passed once does so for
+ * the rest of the batch.
+ *
+ * @param template
+ *            the code that the function must have
+ */
+public record FunctionCheck(FunctionTemplate template) implements JSNativeCallback.Pure {
+    @Override
+    public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+        return evaluate(context, thisArg, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+    }
+
+    @Override
+    public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+        return receiver instanceof JSBytecodeFunction function && function.getTemplate() == template
+                && InlinedFunction.canInline(function, false, context) ? receiver : null;
+    }
+}

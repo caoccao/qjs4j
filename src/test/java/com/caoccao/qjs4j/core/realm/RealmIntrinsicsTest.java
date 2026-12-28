@@ -136,6 +136,6 @@ class RealmIntrinsicsTest extends BaseTest {
     }
 
     private static JSNativeFunction function(JSContext realm, String name) {
-        return new JSNativeFunction(realm, name, 0, (ctx, receiver, args) -> JSUndefined.INSTANCE);
+        return new JSNativeFunction(realm, name, 0, (context, receiver, args) -> JSUndefined.INSTANCE);
     }
 }

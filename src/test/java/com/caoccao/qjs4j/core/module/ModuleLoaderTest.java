@@ -143,10 +143,11 @@ public class ModuleLoaderTest extends ModuleFileTest {
     @Test
     public void testAModuleImportedWhileItRuns() throws IOException {
         // The host runs the jobs while the statements of a module run.
-        context.getGlobalObject().set("runJobs", new JSNativeFunction(context, "runJobs", 0, (ctx, thisArg, args) -> {
-            context.processMicrotasks();
-            return JSUndefined.INSTANCE;
-        }));
+        context.getGlobalObject().set("runJobs",
+                new JSNativeFunction(context, "runJobs", 0, (childContext, thisArg, args) -> {
+                    context.processMicrotasks();
+                    return JSUndefined.INSTANCE;
+                }));
         context.eval("globalThis.log = [];");
         String source = """
                 import('./main.mjs').then(m => log.push('x ' + m.x), e => log.push(e.message));
@@ -178,7 +179,7 @@ public class ModuleLoaderTest extends ModuleFileTest {
     @Test
     public void testAModuleOfAWaitingOneIsImportedWhileThatRuns() throws IOException {
         // The host imports a module while one that it names runs. That one had waited, and so does the import.
-        context.getGlobalObject().set("importNow", new JSNativeFunction(context, "importNow", 1, (ctx, thisArg,
+        context.getGlobalObject().set("importNow", new JSNativeFunction(context, "importNow", 1, (childContext, thisArg,
                 args) -> context.loadDynamicImportModule(args[0].toString(), moduleDirectory + "/main.mjs")));
         writeModule("leaf.mjs", "await null; log.push('leaf');");
         writeModule("runs.mjs", "import './leaf.mjs'; log.push('runs'); importNow('./late.mjs'); log.push('ran');");

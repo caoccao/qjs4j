@@ -160,7 +160,7 @@ public class Test262Reporter {
         if (!failures.isEmpty()) {
             List<TestResult> sortedFailures = new ArrayList<>(failures.size());
             sortedFailures.addAll(failures);
-            sortedFailures.sort(Comparator.comparingInt(r -> r.testCase().getIndex()));
+            sortedFailures.sort(Comparator.comparingInt(result -> result.testCase().getIndex()));
             System.out.println("\nFailed Tests:");
             for (TestResult failure : sortedFailures) {
                 System.out.printf("  ❌ %s%n", failure.testCase());
@@ -195,7 +195,8 @@ public class Test262Reporter {
         if (!allResults.isEmpty()) {
             List<TestResult> sortedByTime = new ArrayList<>(allResults.size());
             sortedByTime.addAll(allResults);
-            sortedByTime.sort((a, b) -> Long.compare(b.testCase().getTimeElapsed(), a.testCase().getTimeElapsed()));
+            sortedByTime.sort(
+                    (left, right) -> Long.compare(right.testCase().getTimeElapsed(), left.testCase().getTimeElapsed()));
 
             int topCount = Math.min(TOP_SLOW_TEST_COUNT, sortedByTime.size());
             if (topCount > 0) {

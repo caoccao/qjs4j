@@ -31,17 +31,18 @@ final class ExpressionParser extends GrammarProduction {
         super(parserContext);
     }
 
-    private ArrowFunctionExpression finishArrow(FunctionParams params, ASTNode body, boolean async,
+    private ArrowFunctionExpression finishArrow(FunctionParameters parameters, ASTNode body, boolean async,
             SourceLocation location) {
-        ParameterEarlyErrors.validateArrow(parserContext, params, body);
+        ParameterEarlyErrors.validateArrow(parserContext, parameters, body);
         if (body instanceof BlockStatement block) {
-            ParameterEarlyErrors.validateFormalsBodyDuplicate(params,
+            ParameterEarlyErrors.validateFormalsBodyDuplicate(parameters,
                     DeclarationEarlyErrors.collectFunctionBodyLexicalNames(block.getBody()));
         }
-        return new ArrowFunctionExpression(params, body, async, location.withEndOffset(tokens.previousEnd()));
+        return new ArrowFunctionExpression(parameters, body, async, location.withEndOffset(tokens.previousEnd()));
     }
 
-    private ArrowFunctionExpression parseArrowBody(FunctionParams params, boolean async, SourceLocation location) {
+    private ArrowFunctionExpression parseArrowBody(FunctionParameters parameters, boolean async,
+            SourceLocation location) {
         ParserContext.ArrowContext enclosing = parserContext.enterArrowFunction(async);
         ASTNode body;
         try {
@@ -49,7 +50,7 @@ final class ExpressionParser extends GrammarProduction {
         } finally {
             parserContext.exitArrowFunction(enclosing);
         }
-        return finishArrow(params, body, async, location);
+        return finishArrow(parameters, body, async, location);
     }
 
     /** Read an expression that is no part of a pattern, whatever comes after it. */
@@ -246,14 +247,14 @@ final class ExpressionParser extends GrammarProduction {
         if (startsWithAsync && tokens.nextOnSameLine() && tokens.next().type().isIdentifierCandidate()
                 && tokens.lookAheadAfterNext().type() == TokenType.ARROW) {
             tokens.advance();
-            Identifier param = parserContext.parseIdentifier();
-            parserContext.validateBindingIdentifier(param.getName(), true);
+            Identifier parameter = parserContext.parseIdentifier();
+            parserContext.validateBindingIdentifier(parameter.getName(), true);
             if (tokens.hasNewlineBefore()) {
                 // ArrowParameters [no LineTerminator here] =>
                 throw new JSSyntaxErrorException("Unexpected token '=>'");
             }
             tokens.advance();
-            return parseArrowBody(new FunctionParams(List.of(param), null, null), true, location);
+            return parseArrowBody(new FunctionParameters(List.of(parameter), null, null), true, location);
         }
 
         // YieldExpression is at AssignmentExpression level per ES2024 spec (14.4)
@@ -288,12 +289,12 @@ final class ExpressionParser extends GrammarProduction {
 
         if (tokens.match(TokenType.ARROW) && !tokens.hasNewlineBefore()) {
             parserContext.shorthandInitializer = null;
-            FunctionParams params;
+            FunctionParameters parameters;
             boolean async = false;
             if (ParserContext.isIdentifierReference(left)) {
-                params = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
+                parameters = AssignmentPatterns.convertArrowParameters(parserContext, List.of(left));
             } else if (left instanceof SequenceExpression parenthesized) {
-                params = AssignmentPatterns.convertArrowParameters(parserContext, parenthesized.getExpressions());
+                parameters = AssignmentPatterns.convertArrowParameters(parserContext, parenthesized.getExpressions());
                 async = startsWithAsync;
             } else {
                 // [a] => 1, a + b => 1, (a)(b) => 1, and an arrow's body before a second arrow: no parameter list.
@@ -302,7 +303,7 @@ final class ExpressionParser extends GrammarProduction {
 
             tokens.advance();
 
-            return parseArrowBody(params, async, location);
+            return parseArrowBody(parameters, async, location);
         }
 
         AssignmentOperator operator = AssignmentOperator.fromToken(tokens.current().type());

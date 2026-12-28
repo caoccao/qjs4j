@@ -41,8 +41,13 @@ public final class JSUint8ClampedArray extends JSTypedArray {
     }
 
     @Override
-    double readElement(JSByteBuffer buf, long index) {
-        return buf.get(index) & 0xFF; // Convert to unsigned
+    double readElement(JSByteBuffer buffer, long index) {
+        return buffer.get(index) & 0xFF; // Convert to unsigned
+    }
+
+    @Override
+    void writeElement(JSByteBuffer buffer, long index, double value) {
+        buffer.put(index, (byte) JSTypeConversions.toUint8Clamp(value));
     }
 
     public static JSObject create(JSContext context, JSValue... args) {

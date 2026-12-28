@@ -35,7 +35,8 @@ final class RegExpEscapes {
         }
         // Per QuickJS: only combine with 4-digit \\uHHHH trailing escapes,
         // NOT braced \\u{XXXX} escapes.
-        EscapedCodePoint unicodeEscapeParseResult = tryParseUnicodeEscapeAt(context.codePoints, context.pos, false);
+        EscapedCodePoint unicodeEscapeParseResult = tryParseUnicodeEscapeAt(context.codePoints, context.position,
+                false);
         if (unicodeEscapeParseResult == null) {
             return codePoint;
         }
@@ -43,7 +44,7 @@ final class RegExpEscapes {
         if (!Character.isLowSurrogate((char) trailingCodePoint)) {
             return codePoint;
         }
-        context.pos = unicodeEscapeParseResult.nextPos();
+        context.position = unicodeEscapeParseResult.nextPosition();
         return Character.toCodePoint((char) codePoint, (char) trailingCodePoint);
     }
 
@@ -66,32 +67,33 @@ final class RegExpEscapes {
      * Returns true if the character is a RegExp syntax character per ES2024 11.8.5. These are: ^ $ \ . * + ? ( ) [ ] {
      * } | /
      */
-    static boolean isSyntaxCharacter(int ch) {
-        return ch == '^' || ch == '$' || ch == '\\' || ch == '.' || ch == '*' || ch == '+' || ch == '?' || ch == '('
-                || ch == ')' || ch == '[' || ch == ']' || ch == '{' || ch == '}' || ch == '|' || ch == '/';
+    static boolean isSyntaxCharacter(int character) {
+        return character == '^' || character == '$' || character == '\\' || character == '.' || character == '*'
+                || character == '+' || character == '?' || character == '(' || character == ')' || character == '['
+                || character == ']' || character == '{' || character == '}' || character == '|' || character == '/';
     }
 
     private static int parseBracedUnicodeEscape(RegExpCompilation context) {
-        int firstDigit = ++context.pos;
+        int firstDigit = ++context.position;
         int value = 0;
         while (context.hasMore() && context.peek() != '}') {
             int digit = AsciiHex.value(context.peek());
             if (digit < 0) {
                 throw new RegExpSyntaxException("Invalid Unicode escape");
             }
-            context.pos++;
+            context.position++;
             value = (value << 4) | digit;
             if (value > MAX_UNICODE_CODE_POINT) {
                 throw new RegExpSyntaxException("Invalid Unicode escape");
             }
         }
-        if (context.pos == firstDigit) {
+        if (context.position == firstDigit) {
             throw new RegExpSyntaxException("Invalid Unicode escape");
         }
-        if (context.pos == context.codePoints.length) {
+        if (context.position == context.codePoints.length) {
             throw new RegExpSyntaxException("Invalid Unicode escape");
         }
-        context.pos++;
+        context.position++;
         // Only four-digit escapes combine with a trailing escaped surrogate.
         return value;
     }
@@ -102,12 +104,12 @@ final class RegExpEscapes {
             int next = context.peek();
             if (next >= '0' && next <= '7') {
                 value = (value << 3) | (next - '0');
-                context.pos++;
+                context.position++;
                 if (value < 32 && context.hasMore()) {
                     int third = context.peek();
                     if (third >= '0' && third <= '7') {
                         value = (value << 3) | (third - '0');
-                        context.pos++;
+                        context.position++;
                     }
                 }
             }
@@ -150,7 +152,7 @@ final class RegExpEscapes {
             int next = context.peek();
             boolean annexB = inClass && !context.isUnicodeMode() && ((next >= '0' && next <= '9') || next == '_');
             if ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || annexB) {
-                context.pos++;
+                context.position++;
                 return next % 32;
             }
         }
@@ -162,9 +164,9 @@ final class RegExpEscapes {
 
     /** Leave the cursor on the first following character for an Annex B identity escape. */
     static int readFixedHexEscape(RegExpCompilation context, int escape, int digits) {
-        int value = fixedHexValue(context.codePoints, context.pos, digits);
+        int value = fixedHexValue(context.codePoints, context.position, digits);
         if (value >= 0) {
-            context.pos += digits;
+            context.position += digits;
             return value;
         }
         if (context.isUnicodeMode()) {
@@ -173,20 +175,21 @@ final class RegExpEscapes {
         return escape;
     }
 
-    static EscapedCodePoint tryParseUnicodeEscapeAt(int[] codePoints, int startPos, boolean allowBraced) {
-        if (startPos + 1 >= codePoints.length || codePoints[startPos] != '\\' || codePoints[startPos + 1] != 'u') {
+    static EscapedCodePoint tryParseUnicodeEscapeAt(int[] codePoints, int startPosition, boolean allowBraced) {
+        if (startPosition + 1 >= codePoints.length || codePoints[startPosition] != '\\'
+                || codePoints[startPosition + 1] != 'u') {
             return null;
         }
-        int currentPos = startPos + 2;
-        if (currentPos < codePoints.length && codePoints[currentPos] == '{') {
+        int currentPosition = startPosition + 2;
+        if (currentPosition < codePoints.length && codePoints[currentPosition] == '{') {
             if (!allowBraced) {
                 return null;
             }
-            currentPos++;
+            currentPosition++;
             int value = 0;
             int digitCount = 0;
-            while (currentPos < codePoints.length && codePoints[currentPos] != '}') {
-                int hexValue = AsciiHex.value(codePoints[currentPos]);
+            while (currentPosition < codePoints.length && codePoints[currentPosition] != '}') {
+                int hexValue = AsciiHex.value(codePoints[currentPosition]);
                 if (hexValue < 0) {
                     return null;
                 }
@@ -195,20 +198,20 @@ final class RegExpEscapes {
                 if (digitCount > 6 || value > MAX_UNICODE_CODE_POINT) {
                     return null;
                 }
-                currentPos++;
+                currentPosition++;
             }
-            if (digitCount == 0 || currentPos >= codePoints.length || codePoints[currentPos] != '}') {
+            if (digitCount == 0 || currentPosition >= codePoints.length || codePoints[currentPosition] != '}') {
                 return null;
             }
-            return new EscapedCodePoint(value, currentPos + 1);
+            return new EscapedCodePoint(value, currentPosition + 1);
         }
-        int value = fixedHexValue(codePoints, currentPos, 4);
+        int value = fixedHexValue(codePoints, currentPosition, 4);
         if (value < 0) {
             return null;
         }
-        return new EscapedCodePoint(value, currentPos + 4);
+        return new EscapedCodePoint(value, currentPosition + 4);
     }
 
-    record EscapedCodePoint(int codePoint, int nextPos) {
+    record EscapedCodePoint(int codePoint, int nextPosition) {
     }
 }

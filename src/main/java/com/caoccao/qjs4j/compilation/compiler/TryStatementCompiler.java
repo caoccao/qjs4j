@@ -28,11 +28,11 @@ final class TryStatementCompiler {
     private TryStatementCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, TryStatement tryStmt) {
-        if (tryStmt.getFinalizer() == null) {
-            compileTryCatchWithoutFinally(compilerContext, tryStmt);
+    static void compile(CompilerContext compilerContext, TryStatement tryStatement) {
+        if (tryStatement.getFinalizer() == null) {
+            compileTryCatchWithoutFinally(compilerContext, tryStatement);
         } else {
-            compileTryStatementWithFinally(compilerContext, tryStmt);
+            compileTryStatementWithFinally(compilerContext, tryStatement);
         }
         compileFinalizeTryStatementCompletion(compilerContext);
     }
@@ -102,10 +102,10 @@ final class TryStatementCompiler {
         }
     }
 
-    private static void compileTryCatchWithoutFinally(CompilerContext compilerContext, TryStatement tryStmt) {
+    private static void compileTryCatchWithoutFinally(CompilerContext compilerContext, TryStatement tryStatement) {
         BytecodeEmitter emitter = compilerContext.emitter;
         int catchJump = -1;
-        if (tryStmt.getHandler() != null) {
+        if (tryStatement.getHandler() != null) {
             catchJump = emitter.emitJump(Opcode.CATCH);
             // A return, break or continue that leaves the try block removes its handler before anything outside the
             // block runs, so the catch clause does not catch what a finally block, an iterator's return() or a
@@ -114,28 +114,28 @@ final class TryStatementCompiler {
         }
 
         try {
-            compileTryBlock(compilerContext, tryStmt.getBlock());
+            compileTryBlock(compilerContext, tryStatement.getBlock());
         } finally {
-            if (tryStmt.getHandler() != null) {
+            if (tryStatement.getHandler() != null) {
                 compilerContext.catchHandlerOrdinals.pop();
             }
         }
 
-        if (tryStmt.getHandler() != null) {
+        if (tryStatement.getHandler() != null) {
             emitter.emitOpcode(Opcode.NIP_CATCH);
         }
 
         int jumpOverCatch = emitter.emitJump(Opcode.GOTO);
 
-        if (tryStmt.getHandler() != null) {
+        if (tryStatement.getHandler() != null) {
             emitter.patchJumpToHere(catchJump);
-            TryStatement.CatchClause handler = tryStmt.getHandler();
+            TryStatement.CatchClause handler = tryStatement.getHandler();
 
-            if (handler.getParam() != null) {
-                enterCatchScope(compilerContext, handler.getParam(), tryStmt.getBlock());
+            if (handler.getParameter() != null) {
+                enterCatchScope(compilerContext, handler.getParameter(), tryStatement.getBlock());
             }
             compileTryFinallyBlock(compilerContext, handler.getBody());
-            if (handler.getParam() != null) {
+            if (handler.getParameter() != null) {
                 exitCatchScope(compilerContext);
             }
         }
@@ -230,30 +230,30 @@ final class TryStatementCompiler {
         compilerContext.isLastInProgram = savedIsLastInProgram;
     }
 
-    private static void compileTryStatementWithFinally(CompilerContext compilerContext, TryStatement tryStmt) {
+    private static void compileTryStatementWithFinally(CompilerContext compilerContext, TryStatement tryStatement) {
         BytecodeEmitter emitter = compilerContext.emitter;
-        FinallyHandler finallyHandler = new FinallyHandler(tryStmt.getHandler() == null ? 1 : 2,
+        FinallyHandler finallyHandler = new FinallyHandler(tryStatement.getHandler() == null ? 1 : 2,
                 compilerContext.unwindOrder.take());
         compilerContext.activeFinallyHandlers.push(finallyHandler);
 
-        int finallyCatchJump = tryStmt.getHandler() != null ? emitter.emitJump(Opcode.CATCH) : -1;
+        int finallyCatchJump = tryStatement.getHandler() != null ? emitter.emitJump(Opcode.CATCH) : -1;
         int catchFromTryJump = emitter.emitJump(Opcode.CATCH);
 
-        compileTryBlock(compilerContext, tryStmt.getBlock());
+        compileTryBlock(compilerContext, tryStatement.getBlock());
         emitter.emitOpcode(Opcode.NIP_CATCH);
-        if (tryStmt.getHandler() != null) {
+        if (tryStatement.getHandler() != null) {
             emitter.emitOpcode(Opcode.NIP_CATCH);
         }
         finallyHandler.emitCall(emitter);
         int tryExit = emitter.emitJump(Opcode.GOTO);
         int catchExit = -1;
 
-        if (tryStmt.getHandler() != null) {
+        if (tryStatement.getHandler() != null) {
             emitter.patchJumpToHere(catchFromTryJump);
 
-            TryStatement.CatchClause handler = tryStmt.getHandler();
-            if (handler.getParam() != null) {
-                enterCatchScope(compilerContext, handler.getParam(), tryStmt.getBlock());
+            TryStatement.CatchClause handler = tryStatement.getHandler();
+            if (handler.getParameter() != null) {
+                enterCatchScope(compilerContext, handler.getParameter(), tryStatement.getBlock());
             } else {
                 emitter.emitOpcode(Opcode.DROP);
             }
@@ -267,7 +267,7 @@ final class TryStatementCompiler {
             emitter.emitOpcode(Opcode.NIP_CATCH);
             finallyHandler.emitCall(emitter);
             emitter.emitOpcode(Opcode.THROW);
-            if (handler.getParam() != null) {
+            if (handler.getParameter() != null) {
                 exitCatchScope(compilerContext);
             }
         }
@@ -280,7 +280,7 @@ final class TryStatementCompiler {
         compilerContext.activeFinallyHandlers.pop();
 
         int finallyOffset = emitter.currentOffset();
-        compileFinallyBlockBody(compilerContext, tryStmt.getFinalizer());
+        compileFinallyBlockBody(compilerContext, tryStatement.getFinalizer());
         emitter.emitOpcode(Opcode.RET);
 
         emitter.patchJumps(finallyHandler.calls, finallyOffset);
@@ -305,9 +305,9 @@ final class TryStatementCompiler {
      * Start fresh bindings for a destructuring catch parameter: new on every entry, and in their temporal dead zone
      * until the pattern initializes them.
      */
-    private static void emitFreshCatchBindings(CompilerContext compilerContext, Pattern catchParam) {
+    private static void emitFreshCatchBindings(CompilerContext compilerContext, Pattern catchParameter) {
         Set<String> names = new LinkedHashSet<>();
-        names.addAll(catchParam.getBoundNames());
+        names.addAll(catchParameter.getBoundNames());
         // declarePatternVariables has just declared every one of these names in the catch scope.
         for (String name : names) {
             int localIndex = compilerContext.scopeManager.currentScope().getLocal(name);
@@ -325,24 +325,25 @@ final class TryStatementCompiler {
         }
     }
 
-    private static void enterCatchScope(CompilerContext compilerContext, Pattern catchParam, BlockStatement tryBlock) {
+    private static void enterCatchScope(CompilerContext compilerContext, Pattern catchParameter,
+            BlockStatement tryBlock) {
         BytecodeEmitter emitter = compilerContext.emitter;
         compilerContext.pushState();
         compilerContext.scopeManager.enterScope();
         compilerContext.inGlobalScope = false;
 
-        if (catchParam instanceof Identifier id) {
+        if (catchParameter instanceof Identifier id) {
             int localIndex = compilerContext.scopeManager.currentScope().declareLocal(id.getName());
-            compilerContext.scopeManager.currentScope().markSimpleCatchParam(id.getName());
+            compilerContext.scopeManager.currentScope().markSimpleCatchParameter(id.getName());
             compilerContext.captureResolver.shareLocal(localIndex, id.getName());
             // A new binding on every entry, so a closure from an earlier pass through this catch, in a loop,
             // keeps its own exception.
             emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, localIndex);
             emitter.emitPutLocal(localIndex);
         } else {
-            PatternCompiler.declarePatternVariables(compilerContext, catchParam);
-            emitFreshCatchBindings(compilerContext, catchParam);
-            if (catchParam instanceof ObjectPattern) {
+            PatternCompiler.declarePatternVariables(compilerContext, catchParameter);
+            emitFreshCatchBindings(compilerContext, catchParameter);
+            if (catchParameter instanceof ObjectPattern) {
                 compilerContext.objectPatternSource = new CallSiteNames.PatternSource(".catch", null, false);
             } else {
                 List<Statement> body = tryBlock.getBody();
@@ -351,7 +352,7 @@ final class TryStatementCompiler {
                                 ? last.getExpression()
                                 : null);
             }
-            compilerContext.compilePattern(catchParam);
+            compilerContext.compilePattern(catchParameter);
         }
     }
 

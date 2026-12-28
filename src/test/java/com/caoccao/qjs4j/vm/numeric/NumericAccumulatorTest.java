@@ -73,37 +73,37 @@ public class NumericAccumulatorTest extends BaseJavetTest {
         NumericAccumulator accumulator = NumericAccumulator.prepare(context, callback, JSUndefined.INSTANCE);
         assertThat(accumulator).isNotNull();
         assertThat(NumericCallback.prepare(context, callback, JSUndefined.INSTANCE)).isNull();
-        VirtualMachine vm = context.getVirtualMachine();
-        int saved = vm.interruptCounter;
+        VirtualMachine virtualMachine = context.getVirtualMachine();
+        int saved = virtualMachine.interruptCounter;
         try {
             JSNumber input = JSNumber.of(3);
-            vm.interruptCounter = 100;
+            virtualMachine.interruptCounter = 100;
             callback.call(context, JSUndefined.INSTANCE, input, JSNumber.of(2), context.createJSArray());
-            int cost = 100 - vm.interruptCounter;
-            VarRef ref = callback.getVarRefs()[0];
-            assertThat(ref.get()).isEqualTo(JSNumber.of(6));
-            vm.interruptCounter = cost + 1;
+            int cost = 100 - virtualMachine.interruptCounter;
+            VarRef varRef = callback.getVarRefs()[0];
+            assertThat(varRef.get()).isEqualTo(JSNumber.of(6));
+            virtualMachine.interruptCounter = cost + 1;
             assertThat(accumulator.tryUpdate(input, 3)).isTrue();
-            assertThat(vm.interruptCounter).isEqualTo(1);
-            assertThat(ref.get()).isEqualTo(JSNumber.of(15));
-            vm.interruptCounter = cost;
+            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            assertThat(varRef.get()).isEqualTo(JSNumber.of(15));
+            virtualMachine.interruptCounter = cost;
             assertThat(accumulator.tryUpdate(input, 1)).isFalse();
-            assertThat(vm.interruptCounter).isEqualTo(cost);
-            assertThat(ref.get()).isEqualTo(JSNumber.of(15));
+            assertThat(virtualMachine.interruptCounter).isEqualTo(cost);
+            assertThat(varRef.get()).isEqualTo(JSNumber.of(15));
 
-            vm.interruptCounter = 100;
+            virtualMachine.interruptCounter = 100;
             VarRef replacement = new VarRef(VirtualMachine.UNINITIALIZED_MARKER);
             callback.getVarRefs()[0] = replacement;
             assertThat(accumulator.tryUpdate(input, 1)).isFalse();
             assertThat(replacement.get()).isSameAs(VirtualMachine.UNINITIALIZED_MARKER);
             replacement.set(JSNumber.of(1));
             assertThat(accumulator.tryUpdate(JSUndefined.INSTANCE, 1)).isFalse();
-            assertThat(vm.interruptCounter).isEqualTo(100);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(100);
             assertThat(accumulator.tryUpdate(input, 1)).isTrue();
             assertThat(replacement.get()).isEqualTo(JSNumber.of(4));
-            assertThat(ref.get()).isEqualTo(JSNumber.of(15));
+            assertThat(varRef.get()).isEqualTo(JSNumber.of(15));
         } finally {
-            vm.interruptCounter = saved;
+            virtualMachine.interruptCounter = saved;
         }
     }
 
@@ -178,10 +178,11 @@ public class NumericAccumulatorTest extends BaseJavetTest {
         JSBytecodeFunction callback = (JSBytecodeFunction) context
                 .eval("(() => { let s = 0; return v => { s = s + v; }; })()");
         context.getGlobalObject().set("add", callback);
-        context.getGlobalObject().set("change", new JSNativeFunction(context, "change", 0, (cx, receiver, args) -> {
-            callback.setClassConstructor(true);
-            return JSNumber.of(2);
-        }));
+        context.getGlobalObject().set("change",
+                new JSNativeFunction(context, "change", 0, (context, receiver, args) -> {
+                    callback.setClassConstructor(true);
+                    return JSNumber.of(2);
+                }));
         assertEvalString("""
                 const values = Array(512).fill(1);
                 Object.defineProperty(values, 300, {get: change});

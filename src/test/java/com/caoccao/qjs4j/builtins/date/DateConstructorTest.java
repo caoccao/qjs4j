@@ -52,10 +52,10 @@ public class DateConstructorTest extends BaseJavetTest {
         assertThat(result).isInstanceOf(JSString.class);
 
         // The string should contain typical date components
-        String dateStr = ((JSString) result).value();
-        assertThat(dateStr).isNotEmpty();
+        String dateString = ((JSString) result).value();
+        assertThat(dateString).isNotEmpty();
         // RFC 1123 format typically contains day name and month
-        assertThat(dateStr).matches(".*\\d{4}.*"); // Contains year
+        assertThat(dateString).matches(".*\\d{4}.*"); // Contains year
     }
 
     @Test
@@ -166,8 +166,8 @@ public class DateConstructorTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 1750000000123L); // 123 milliseconds
 
         var getMilliseconds = nativeMethod(DatePrototype.Component.MILLISECONDS);
-        assertThat(getMilliseconds.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isBetween(0.0, 999.0);
+        assertThat(getMilliseconds.call(date)).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isBetween(0.0, 999.0);
         });
 
         // Edge case: called on non-Date
@@ -259,8 +259,8 @@ public class DateConstructorTest extends BaseJavetTest {
         JSValue result = callFunction(DateConstructor::now);
         long after = System.currentTimeMillis();
 
-        assertThat(result).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isBetween((double) before, (double) after);
+        assertThat(result).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isBetween((double) before, (double) after);
         });
     }
 
@@ -268,18 +268,18 @@ public class DateConstructorTest extends BaseJavetTest {
     public void testParse() {
         // Normal case: ISO 8601 format
         var parse = builtin(DateConstructor::parse);
-        assertThat(parse.call("2025-01-01T00:00:00.000Z")).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isGreaterThan(0.0);
+        assertThat(parse.call("2025-01-01T00:00:00.000Z")).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isGreaterThan(0.0);
         });
 
         // Edge case: no arguments
-        assertThat(parse.call()).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isNaN();
+        assertThat(parse.call()).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isNaN();
         });
 
         // Edge case: invalid date string
-        assertThat(parse.call("not a date")).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isNaN();
+        assertThat(parse.call("not a date")).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isNaN();
         });
     }
 
@@ -289,8 +289,8 @@ public class DateConstructorTest extends BaseJavetTest {
         JSDate date = new JSDate(context, 1735689600000L);
 
         var toISOString = nativeMethod(DatePrototype::toISOString);
-        assertThat(toISOString.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {
-            String isoString = jsStr.value();
+        assertThat(toISOString.call(date)).isInstanceOfSatisfying(JSString.class, jsString -> {
+            String isoString = jsString.value();
             assertThat(isoString).contains("2025-01-01");
             assertThat(isoString).endsWith("Z");
         });
@@ -305,8 +305,8 @@ public class DateConstructorTest extends BaseJavetTest {
         JSDate date = context.createJSDate(1735689600000L);
 
         var toJSON = nativeMethod(DatePrototype::toJSON);
-        assertThat(toJSON.call(date)).isInstanceOfSatisfying(JSString.class, jsStr -> {
-            assertThat(jsStr.value()).contains("2025-01-01");
+        assertThat(toJSON.call(date)).isInstanceOfSatisfying(JSString.class, jsString -> {
+            assertThat(jsString.value()).contains("2025-01-01");
         });
 
         // Edge case: called on non-Date
@@ -325,8 +325,8 @@ public class DateConstructorTest extends BaseJavetTest {
         var utc = builtin(DateConstructor::UTC);
         JSValue result = utc.call(2025, 0, // January
                 1, 0, 0, 0);
-        assertThat(result).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isGreaterThan(0.0);
+        assertThat(result).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isGreaterThan(0.0);
         });
 
         // Edge case: only year
@@ -339,8 +339,8 @@ public class DateConstructorTest extends BaseJavetTest {
 
         // Edge case: no arguments (should return NaN)
         result = utc.call();
-        assertThat(result).isInstanceOfSatisfying(JSNumber.class, jsNum -> {
-            assertThat(jsNum.value()).isNaN();
+        assertThat(result).isInstanceOfSatisfying(JSNumber.class, jsNumber -> {
+            assertThat(jsNumber.value()).isNaN();
         });
 
         // Edge case: overflow fields should normalize instead of returning NaN.

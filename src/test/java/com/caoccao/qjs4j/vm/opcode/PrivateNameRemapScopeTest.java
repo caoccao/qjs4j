@@ -35,8 +35,8 @@ public class PrivateNameRemapScopeTest extends BaseJavetTest {
     @Test
     public void testOnlyAFrameDefiningAPrivateNameClassSearchesItsStack() {
         List<Boolean> searched = new ArrayList<>();
-        context.getGlobalObject().set("probe", new JSNativeFunction(context, "probe", 0, (ctx, thisArg, args) -> {
-            searched.add(ctx.getVirtualMachine().currentFrame.isDefiningPrivateNameClass());
+        context.getGlobalObject().set("probe", new JSNativeFunction(context, "probe", 0, (context, thisArg, args) -> {
+            searched.add(context.getVirtualMachine().currentFrame.isDefiningPrivateNameClass());
             return JSBoolean.TRUE;
         }));
         context.eval("""

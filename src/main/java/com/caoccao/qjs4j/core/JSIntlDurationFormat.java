@@ -222,11 +222,11 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         // Collect formatted strings from each group
         List<String> strings = new ArrayList<>();
         for (List<FormatPart> group : result) {
-            StringBuilder sb = new StringBuilder();
+            StringBuilder builder = new StringBuilder();
             for (FormatPart part : group) {
-                sb.append(part.value());
+                builder.append(part.value());
             }
-            strings.add(sb.toString());
+            strings.add(builder.toString());
         }
 
         // Use ListFormat to join and produce final flattened parts
@@ -297,20 +297,22 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
 
         // Use BigInteger for precision (matching the harness BigInt approach)
         // Use BigDecimal for exact conversion to handle values outside long range
-        BigInteger ns = new BigDecimal(nanoseconds).toBigInteger();
+        BigInteger integerNanoseconds = new BigDecimal(nanoseconds).toBigInteger();
         switch (exponent) {
             case 9 :
-                ns = ns.add(new BigDecimal(seconds).toBigInteger().multiply(BigInteger.valueOf(1_000_000_000L)));
+                integerNanoseconds = integerNanoseconds
+                        .add(new BigDecimal(seconds).toBigInteger().multiply(BigInteger.valueOf(1_000_000_000L)));
                 // fallthrough
             case 6 :
-                ns = ns.add(new BigDecimal(milliseconds).toBigInteger()
+                integerNanoseconds = integerNanoseconds.add(new BigDecimal(milliseconds).toBigInteger()
                         .multiply(TemporalConstants.BI_MILLISECOND_NANOSECONDS));
                 // fallthrough
             case 3 :
-                ns = ns.add(new BigDecimal(microseconds).toBigInteger().multiply(BigInteger.valueOf(1_000L)));
+                integerNanoseconds = integerNanoseconds
+                        .add(new BigDecimal(microseconds).toBigInteger().multiply(BigInteger.valueOf(1_000L)));
         }
 
-        BigDecimal fraction = new BigDecimal(ns, exponent);
+        BigDecimal fraction = new BigDecimal(integerNanoseconds, exponent);
         // The duration formatter takes its sign from the whole-unit quotient. When that
         // quotient is zero, the fractional digits represent the unsigned remainder.
         return fraction.signum() < 0 && fraction.precision() <= exponent ? fraction.abs() : fraction;

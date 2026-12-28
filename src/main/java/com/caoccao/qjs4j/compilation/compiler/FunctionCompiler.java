@@ -39,7 +39,7 @@ final class FunctionCompiler {
 
         // Enter function scope and add parameters as locals
         functionContext.enterFunctionScope(node.isAsync(), node.isGenerator());
-        inheritFunctionCaptures(compilerContext, functionContext, node.getFunctionParams());
+        inheritFunctionCaptures(compilerContext, functionContext, node.getFunctionParameters());
         // Check for "use strict" directive early and update strict mode
         // This ensures nested functions inherit the correct strict mode
         if (node.getBody().hasUseStrictDirective()) {
@@ -47,7 +47,7 @@ final class FunctionCompiler {
         }
 
         FunctionParametersCompiler parameters = new FunctionParametersCompiler(functionContext,
-                node.getFunctionParams());
+                node.getFunctionParameters());
         boolean bindsOwnName = !declaration && node.getId() != null
                 && isOwnNameVisible(node, functionContext.strictMode);
         functionContext.declareEvalVariables(node, node.getBody(), bindsOwnName);
@@ -93,10 +93,10 @@ final class FunctionCompiler {
         }
         boolean constructable = !forceNonConstructor && !node.isAsync() && !node.isGenerator();
         JSBytecodeFunction function = new JSBytecodeFunction(compilerContext.requireRealm("A function", node),
-                functionBytecode, functionName, node.getFunctionParams().computeDefinedArgCount(), JSValue.NO_ARGS,
+                functionBytecode, functionName, node.getFunctionParameters().computeDefinedArgCount(), JSValue.NO_ARGS,
                 null, constructable, node.isAsync(), node.isGenerator(), false, functionContext.strictMode,
                 functionSource, selfCaptureIndex);
-        function.setHasParameterExpressions(node.getFunctionParams().hasNonSimpleParameters());
+        function.setHasParameterExpressions(node.getFunctionParameters().hasNonSimpleParameters());
         if (selfNameLocalIndex != null) {
             function.setSelfLocalIndex(selfNameLocalIndex);
         }
@@ -113,29 +113,29 @@ final class FunctionCompiler {
 
         // If extraction failed, build a simplified representation
         if (functionSource == null || functionSource.isEmpty()) {
-            StringBuilder funcSource = new StringBuilder();
+            StringBuilder simplified = new StringBuilder();
             if (node.isAsync()) {
-                funcSource.append("async ");
+                simplified.append("async ");
             }
-            funcSource.append(JSKeyword.FUNCTION);
+            simplified.append(JSKeyword.FUNCTION);
             if (node.isGenerator()) {
-                funcSource.append("*");
+                simplified.append("*");
             }
-            funcSource.append(" ").append(functionName).append("(");
-            for (int i = 0; i < node.getParams().size(); i++) {
+            simplified.append(" ").append(functionName).append("(");
+            for (int i = 0; i < node.getParameters().size(); i++) {
                 if (i > 0) {
-                    funcSource.append(", ");
+                    simplified.append(", ");
                 }
-                funcSource.append(node.getParams().get(i).toPatternString());
+                simplified.append(node.getParameters().get(i).toPatternString());
             }
             if (node.getRestParameter() != null) {
-                if (!node.getParams().isEmpty()) {
-                    funcSource.append(", ");
+                if (!node.getParameters().isEmpty()) {
+                    simplified.append(", ");
                 }
-                funcSource.append("...").append(node.getRestParameter().getArgument().toPatternString());
+                simplified.append("...").append(node.getRestParameter().getArgument().toPatternString());
             }
-            funcSource.append(") { [function body] }");
-            functionSource = funcSource.toString();
+            simplified.append(") { [function body] }");
+            functionSource = simplified.toString();
         }
         return functionSource;
     }
@@ -148,9 +148,9 @@ final class FunctionCompiler {
         }
     }
 
-    static void inheritFunctionCaptures(CompilerContext parent, CompilerContext child, FunctionParams params) {
+    static void inheritFunctionCaptures(CompilerContext parent, CompilerContext child, FunctionParameters parameters) {
         inheritClassInnerNameCapture(parent, child);
-        inheritVisibleLexicalCapturesForDirectEvalInBody(parent, child, child.mayContainDirectEval, params);
+        inheritVisibleLexicalCapturesForDirectEvalInBody(parent, child, child.mayContainDirectEval, parameters);
     }
 
     static void inheritScopeObjects(CompilerContext compilerContext, CompilerContext functionContext) {
@@ -169,7 +169,7 @@ final class FunctionCompiler {
      * {@link CompilerContext#newFunctionContext} decides it: a body's own location has no end.
      */
     static void inheritVisibleLexicalCapturesForDirectEvalInBody(CompilerContext compilerContext,
-            CompilerContext targetContext, boolean mayContainDirectEval, FunctionParams parameters) {
+            CompilerContext targetContext, boolean mayContainDirectEval, FunctionParameters parameters) {
         if (!mayContainDirectEval) {
             return;
         }
@@ -206,7 +206,7 @@ final class FunctionCompiler {
      */
     private static boolean isOwnNameVisible(OrdinaryFunctionNode node, boolean strict) {
         String name = node.getId().getName();
-        FunctionParams parameters = node.getFunctionParams();
+        FunctionParameters parameters = node.getFunctionParameters();
         return !parameters.bindsName(name) && !(node.needsArguments() && name.equals(JSArguments.NAME))
                 && (parameters.hasNonSimpleParameters()
                         || !CompilerAnalysis.bodyDeclaresBinding(node.getBody(), name, strict));

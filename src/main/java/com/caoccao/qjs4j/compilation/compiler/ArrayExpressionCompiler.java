@@ -41,8 +41,8 @@ final class ArrayExpressionCompiler {
     private ArrayExpressionCompiler() {
     }
 
-    static void compile(CompilerContext context, ArrayExpression expression) {
-        emitArray(context, expression.getElements(), null);
+    static void compile(CompilerContext compilerContext, ArrayExpression expression) {
+        emitArray(compilerContext, expression.getElements(), null);
     }
 
     /**
@@ -54,12 +54,12 @@ final class ArrayExpressionCompiler {
      * @param call
      *            the call that the elements are the arguments of, or null
      */
-    static void emitArray(CompilerContext context, List<Expression> elements, InvocationExpression call) {
-        BytecodeEmitter emitter = context.emitter;
+    static void emitArray(CompilerContext compilerContext, List<Expression> elements, InvocationExpression call) {
+        BytecodeEmitter emitter = compilerContext.emitter;
         int size = elements.size();
         int created = 0;
         while (created < size && staysOnStack(elements.get(created), created, call != null)) {
-            context.compileExpression(elements.get(created));
+            compilerContext.compileExpression(elements.get(created));
             created++;
         }
         emitter.emitIntOperand(Opcode.ARRAY_FROM, created);
@@ -88,18 +88,19 @@ final class ArrayExpressionCompiler {
                     Expression iterable = spread.getArgument();
                     if (call != null) {
                         boolean passed = !InvocationCompiler.passesArray(call);
-                        context.compileExpression(iterable);
+                        compilerContext.compileExpression(iterable);
                         emitter.emitSourcePosition((passed ? call : iterable).getLocation());
-                        context.callSiteNames.nameSpreadArgument(iterable, passed);
+                        compilerContext.callSiteNames.nameSpreadArgument(iterable, passed);
                     } else {
-                        context.callSiteNames.compileIterable(context, iterable, CallSiteNames.Role.ITERATION);
+                        compilerContext.callSiteNames.compileIterable(compilerContext, iterable,
+                                CallSiteNames.Role.ITERATION);
                         emitter.emitSourcePosition(iterable.getLocation());
                         emitter.emitCallSite(
                                 CallPrinter.printIterable(iterable, ExpressionPositions.of(iterable), false));
                     }
                     emitter.emitOpcode(Opcode.APPEND);
                 } else {
-                    context.compileExpression(element);
+                    compilerContext.compileExpression(element);
                     emitter.emitArrayElement();
                     endsInHole = false;
                 }

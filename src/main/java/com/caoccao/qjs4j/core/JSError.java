@@ -84,11 +84,11 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      * Get the error message.
      */
     public JSString getMessage() {
-        JSValue msgValue = get(JSPropertyKey.MESSAGE);
-        if (msgValue.isUndefined()) {
+        JSValue messageValue = get(JSPropertyKey.MESSAGE);
+        if (messageValue.isUndefined()) {
             return JSString.EMPTY;
         }
-        return JSTypeConversions.toString(context, msgValue);
+        return JSTypeConversions.toString(context, messageValue);
     }
 
     /**
@@ -240,7 +240,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
     public static JSObject createPrototype(JSContext context, JSValue... args) {
         // Standard Error(message, options) — length = 1
         JSNativeFunction errorConstructor = new JSNativeFunction(context, NAME, 1,
-                (childContext, thisObj, childArgs) -> create(childContext, childArgs), true);
+                (childContext, thisObject, childArgs) -> create(childContext, childArgs), true);
         JSObject errorPrototype = new JSObject(context);
         context.transferPrototype(errorPrototype, JSObject.NAME);
         linkConstructor(errorConstructor, errorPrototype, NAME);
@@ -328,18 +328,18 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
      * non-enumerable, writable, configurable own property on the error object. Returns true on normal completion, false
      * on abrupt completion (exception pending in context).
      */
-    public static boolean installErrorCause(JSContext context, JSObject obj, JSValue options) {
-        if (options instanceof JSObject optionsObj) {
-            boolean hasCause = optionsObj.has("cause");
+    public static boolean installErrorCause(JSContext context, JSObject object, JSValue options) {
+        if (options instanceof JSObject optionsObject) {
+            boolean hasCause = optionsObject.has("cause");
             if (context.hasPendingException()) {
                 return false;
             }
             if (hasCause) {
-                JSValue cause = optionsObj.get(JSPropertyKey.CAUSE);
+                JSValue cause = optionsObject.get(JSPropertyKey.CAUSE);
                 if (context.hasPendingException()) {
                     return false;
                 }
-                obj.defineProperty(JSPropertyKey.CAUSE, cause, JSPropertyDescriptor.DataState.ConfigurableWritable);
+                object.defineProperty(JSPropertyKey.CAUSE, cause, JSPropertyDescriptor.DataState.ConfigurableWritable);
             }
         }
         return true;

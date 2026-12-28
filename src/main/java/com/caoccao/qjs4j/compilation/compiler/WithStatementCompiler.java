@@ -28,10 +28,10 @@ final class WithStatementCompiler {
     private WithStatementCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, WithStatement withStmt) {
+    static void compile(CompilerContext compilerContext, WithStatement withStatement) {
         if (compilerContext.strictMode) {
             throw new JSSyntaxErrorException("Strict mode code may not include a with statement",
-                    withStmt.getLocation());
+                    withStatement.getLocation());
         }
 
         if (compilerContext.evalReturnLocalIndex >= 0) {
@@ -40,14 +40,14 @@ final class WithStatementCompiler {
         }
 
         compilerContext.scopeManager.enterScope();
-        compilerContext.compileExpression(withStmt.getObject());
+        compilerContext.compileExpression(withStatement.getObject());
         compilerContext.emitter.emitOpcode(Opcode.TO_OBJECT);
-        compilerContext.enterScopeObject(ScopeObject.Kind.WITH, withStmt.containsClosure());
+        compilerContext.enterScopeObject(ScopeObject.Kind.WITH, withStatement.containsClosure());
         boolean savedIsLastInProgram = compilerContext.isLastInProgram;
         compilerContext.isLastInProgram = false;
         try {
-            if (withStmt.getBody() != null) {
-                compilerContext.compileStatement(withStmt.getBody());
+            if (withStatement.getBody() != null) {
+                compilerContext.compileStatement(withStatement.getBody());
             }
         } finally {
             compilerContext.isLastInProgram = savedIsLastInProgram;

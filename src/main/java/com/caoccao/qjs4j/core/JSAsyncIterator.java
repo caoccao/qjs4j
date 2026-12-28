@@ -68,13 +68,13 @@ public class JSAsyncIterator extends JSObject {
      * @return the promise to await before rejecting with the original error, or null when there is nothing to await
      */
     public JSPromise close() {
-        JSObject iter = underlyingIterator;
-        if (iter == null) {
+        JSObject iterator = underlyingIterator;
+        if (iterator == null) {
             return null;
         }
         JSValue result;
         try {
-            JSValue returnMethod = iter.get(JSPropertyKey.RETURN);
+            JSValue returnMethod = iterator.get(JSPropertyKey.RETURN);
             if (context.hasPendingException()) {
                 context.clearAllPendingExceptions();
                 return null;
@@ -82,7 +82,7 @@ public class JSAsyncIterator extends JSObject {
             if (!JSTypeChecking.isCallable(returnMethod)) {
                 return null;
             }
-            result = JSCall.call(context, returnMethod, iter);
+            result = JSCall.call(context, returnMethod, iterator);
         } catch (RuntimeException e) {
             // A script error raised as a Java exception is discarded like a pending one; an engine failure is not.
             context.takeRejectionReason(e);
@@ -419,15 +419,15 @@ public class JSAsyncIterator extends JSObject {
      * Wrap any JSObject that has a next() method as an async iterator. The next() method is expected to return a
      * Promise that resolves to {value, done}.
      */
-    public static JSAsyncIterator wrapAsAsyncIterator(JSObject iterObj, JSContext context) {
-        JSValue nextMethod = iterObj.get(JSPropertyKey.NEXT);
+    public static JSAsyncIterator wrapAsAsyncIterator(JSObject iteratorObject, JSContext context) {
+        JSValue nextMethod = iteratorObject.get(JSPropertyKey.NEXT);
         if (!JSTypeChecking.isCallable(nextMethod)) {
             return null;
         }
-        return wrap(context, iterObj, () -> {
+        return wrap(context, iteratorObject, () -> {
             JSValue result;
             try {
-                result = JSCall.call(context, nextMethod, iterObj);
+                result = JSCall.call(context, nextMethod, iteratorObject);
             } catch (RuntimeException e) {
                 return createRejectedPromise(context, context.takeRejectionReason(e));
             }
@@ -454,12 +454,13 @@ public class JSAsyncIterator extends JSObject {
     /**
      * Wrap a sync iterator JSObject (has next() returning {value, done}) as an async iterator.
      */
-    public static JSAsyncIterator wrapSyncAsAsyncIterator(JSObject iterObj, JSContext context) {
-        JSValue nextMethod = iterObj.get(JSPropertyKey.NEXT);
+    public static JSAsyncIterator wrapSyncAsAsyncIterator(JSObject iteratorObject, JSContext context) {
+        JSValue nextMethod = iteratorObject.get(JSPropertyKey.NEXT);
         if (!JSTypeChecking.isCallable(nextMethod)) {
             return null;
         }
-        return wrap(context, iterObj, () -> AsyncFromSyncIterator.next(context, iterObj, nextMethod, JSValue.NO_ARGS));
+        return wrap(context, iteratorObject,
+                () -> AsyncFromSyncIterator.next(context, iteratorObject, nextMethod, JSValue.NO_ARGS));
     }
 
     /**

@@ -46,10 +46,10 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
                 const obj = {};
                 Object.defineProperty(obj, 'then', { get() { throw new RangeError('guest'); } });
                 (async () => obj)().then(() => 'fulfilled', e => e.name + ': ' + e.message)""");
-        defineNative("invariant", (ctx, thisArg, args) -> {
+        defineNative("invariant", (context, thisArg, args) -> {
             throw new JSEngineInvariantException("bad engine state");
         });
-        defineNative("deliberateRange", (ctx, thisArg, args) -> {
+        defineNative("deliberateRange", (context, thisArg, args) -> {
             throw new JSRangeErrorException("deliberate");
         });
         context.eval("""
@@ -71,7 +71,7 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
 
     @Test
     public void testAnEngineDefectIsNotARejection() {
-        defineNative("defect", (ctx, thisArg, args) -> {
+        defineNative("defect", (context, thisArg, args) -> {
             throw new NullPointerException("engine defect");
         });
         // In a reaction job the defect escapes the job and is recorded as an engine failure.
@@ -97,10 +97,10 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
         // An internal consistency failure has its own exception type, which no promise boundary turns into a
         // rejection: the host gets it, with its message. A deliberate RangeError and a script's own error still reject.
         assertThat(JSContext.isJavaScriptCompletion(new JSEngineInvariantException("invariant"))).isFalse();
-        defineNative("invariant", (ctx, thisArg, args) -> {
+        defineNative("invariant", (context, thisArg, args) -> {
             throw new JSEngineInvariantException("Stack underflow in pop: stackTop=0");
         });
-        defineNative("deliberateRange", (ctx, thisArg, args) -> {
+        defineNative("deliberateRange", (context, thisArg, args) -> {
             throw new JSRangeErrorException("deliberate");
         });
         context.eval(
@@ -145,7 +145,7 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
     public void testNativeCarriersBecomeRejectionsEverywhere() {
         // A native function that throws JSRangeErrorException, in every async and iteration path that calls back
         // into the engine. The expected lines are V8's for a script function that throws the same RangeError.
-        defineNative("rangeFailure", (ctx, thisArg, args) -> {
+        defineNative("rangeFailure", (context, thisArg, args) -> {
             throw new JSRangeErrorException("from native code");
         });
         context.eval(
@@ -203,15 +203,15 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
     public void testNativeCarriersInLaterSteps() {
         // The same, where the native function fails on a later step: an array-like's definition, a delegate's second
         // next() or its second result's then(). The expected lines are V8's.
-        defineNative("rangeFailure", (ctx, thisArg, args) -> {
+        defineNative("rangeFailure", (context, thisArg, args) -> {
             throw new JSRangeErrorException("from native code");
         });
         int[] calls = {0};
-        defineNative("secondCallFails", (ctx, thisArg, args) -> {
+        defineNative("secondCallFails", (context, thisArg, args) -> {
             if (calls[0]++ > 0) {
                 throw new JSRangeErrorException("second");
             }
-            JSObject result = ctx.createJSObject();
+            JSObject result = context.createJSObject();
             result.set("done", JSBoolean.FALSE);
             result.set("value", JSNumber.of(1));
             return result;
@@ -268,7 +268,7 @@ public class PromiseEngineFailureTest extends BaseJavetTest {
 
     @Test
     public void testSpecErrorExceptionsFromNativeCodeReject() {
-        defineNative("rangeFailure", (ctx, thisArg, args) -> {
+        defineNative("rangeFailure", (context, thisArg, args) -> {
             throw new JSRangeErrorException("from native code");
         });
         context.eval(

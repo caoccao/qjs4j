@@ -533,15 +533,15 @@ public enum Opcode {
 
     private final int code;
     private final Handler handler;
-    private final int nPop;
-    private final int nPush;
+    private final int popCount;
+    private final int pushCount;
     private final int size;
 
-    Opcode(int code, int size, int nPop, int nPush, Handler handler) {
+    Opcode(int code, int size, int popCount, int pushCount, Handler handler) {
         this.code = code;
         this.size = size;
-        this.nPop = nPop;
-        this.nPush = nPush;
+        this.popCount = popCount;
+        this.pushCount = pushCount;
         this.handler = handler;
     }
 
@@ -553,12 +553,12 @@ public enum Opcode {
         return handler;
     }
 
-    public int getNPop() {
-        return nPop;
+    public int getPopCount() {
+        return popCount;
     }
 
-    public int getNPush() {
-        return nPush;
+    public int getPushCount() {
+        return pushCount;
     }
 
     public int getSize() {
@@ -585,6 +585,6 @@ public enum Opcode {
 
     @FunctionalInterface
     public interface Handler {
-        void call(Opcode op, StackFrame frame);
+        void call(Opcode opcode, StackFrame frame);
     }
 }

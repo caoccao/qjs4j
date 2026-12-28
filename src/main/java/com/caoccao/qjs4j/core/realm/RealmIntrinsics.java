@@ -177,10 +177,10 @@ public final class RealmIntrinsics {
         cachedPromisePrototype = prototypeOrDefault(cachedPromiseConstructor, cachedPromisePrototype);
         // Installed by the engine itself before this runs.
         cachedErrorConstructor = (JSObject) globalObject.get(JSError.NAME);
-        JSValue regExpCtor = globalObject.get(JSRegExp.NAME);
-        if (regExpCtor instanceof JSObject regExpCtorObject) {
-            cachedRegExpConstructor = regExpCtorObject;
-            cachedRegExpPrototype = prototypeOrDefault(regExpCtorObject, cachedRegExpPrototype);
+        JSValue regExpConstructor = globalObject.get(JSRegExp.NAME);
+        if (regExpConstructor instanceof JSObject regExpConstructorObject) {
+            cachedRegExpConstructor = regExpConstructorObject;
+            cachedRegExpPrototype = prototypeOrDefault(regExpConstructorObject, cachedRegExpPrototype);
         }
         cacheIntrinsics(globalObject, "");
         // The members of the namespaces whose constructors and functions the engine itself uses, as

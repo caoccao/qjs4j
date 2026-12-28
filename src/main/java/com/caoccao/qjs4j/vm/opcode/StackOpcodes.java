@@ -24,12 +24,12 @@ final class StackOpcodes {
     private StackOpcodes() {
     }
 
-    static void drop(Opcode op, StackFrame frame) {
+    static void drop(Opcode opcode, StackFrame frame) {
         frame.sp--;
         frame.pc++;
     }
 
-    static void handleDup(Opcode op, StackFrame frame) {
+    static void handleDup(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(1);
         int sp = frame.sp;
         stack[sp] = stack[sp - 1];
@@ -37,7 +37,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleDup1(Opcode op, StackFrame frame) {
+    static void handleDup1(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(1);
         int sp = frame.sp;
         stack[sp] = stack[sp - 2];
@@ -45,7 +45,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleDup2(Opcode op, StackFrame frame) {
+    static void handleDup2(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(2);
         int sp = frame.sp;
         stack[sp] = stack[sp - 2];
@@ -54,7 +54,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleDup3(Opcode op, StackFrame frame) {
+    static void handleDup3(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(3);
         int sp = frame.sp;
         stack[sp] = stack[sp - 3];
@@ -64,7 +64,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleInsert2(Opcode op, StackFrame frame) {
+    static void handleInsert2(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(1);
         int first = frame.sp - 2;
         JSStackValue top = stack[frame.sp - 1];
@@ -74,7 +74,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleInsert3(Opcode op, StackFrame frame) {
+    static void handleInsert3(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(1);
         int first = frame.sp - 3;
         JSStackValue top = stack[frame.sp - 1];
@@ -84,7 +84,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleInsert4(Opcode op, StackFrame frame) {
+    static void handleInsert4(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stackWithRoom(1);
         int first = frame.sp - 4;
         JSStackValue top = stack[frame.sp - 1];
@@ -94,7 +94,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handlePerm3(Opcode op, StackFrame frame) {
+    static void handlePerm3(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSStackValue top = stack[sp - 2];
@@ -103,7 +103,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handlePerm4(Opcode op, StackFrame frame) {
+    static void handlePerm4(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSStackValue top = stack[sp - 2];
@@ -113,7 +113,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handlePerm5(Opcode op, StackFrame frame) {
+    static void handlePerm5(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSStackValue top = stack[sp - 2];
@@ -124,7 +124,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleRot3L(Opcode op, StackFrame frame) {
+    static void handleRot3L(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int first = frame.sp - 3;
         JSStackValue bottom = stack[first];
@@ -133,7 +133,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleRot3R(Opcode op, StackFrame frame) {
+    static void handleRot3R(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSStackValue top = stack[sp - 1];
@@ -143,7 +143,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleRot4L(Opcode op, StackFrame frame) {
+    static void handleRot4L(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int first = frame.sp - 4;
         JSStackValue bottom = stack[first];
@@ -152,7 +152,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void handleRot5L(Opcode op, StackFrame frame) {
+    static void handleRot5L(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int first = frame.sp - 5;
         JSStackValue bottom = stack[first];
@@ -161,7 +161,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void nip(Opcode op, StackFrame frame) {
+    static void nip(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         stack[sp - 2] = stack[sp - 1];
@@ -169,7 +169,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void swap(Opcode op, StackFrame frame) {
+    static void swap(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSStackValue temporaryValue = stack[sp - 1];
@@ -178,7 +178,7 @@ final class StackOpcodes {
         frame.pc++;
     }
 
-    static void swapPair(Opcode op, StackFrame frame) {
+    static void swapPair(Opcode opcode, StackFrame frame) {
         JSStackValue[] stack = frame.stack();
         int sp = frame.sp;
         JSStackValue firstPairLeft = stack[sp - 4];

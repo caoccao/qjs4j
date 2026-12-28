@@ -23,6 +23,39 @@ public class JSTypedArrayTest extends BaseJavetTest {
         assertThat(source.getElement(1)).isEqualTo(7);
     }
 
+    /** Accesses for a class that a compiler expects do nothing for any other receiver or index. */
+    @Test
+    public void testAccessByClass() {
+        for (String name : new String[]{"Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+                "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array"}) {
+            JSValue array = context.eval("new " + name + "([1, 2, 3])");
+            assertThat(JSTypedArray.getNumber(array, array.getClass(), 2)).as(name).isEqualTo(3);
+            assertThat(JSArray.isDenseNumber(JSTypedArray.getNumber(array, array.getClass(), 3))).as(name).isFalse();
+            assertThat(JSArray.isDenseNumber(JSTypedArray.getNumber(array, array.getClass(), -1))).as(name).isFalse();
+            assertThat(JSArray.isDenseNumber(JSTypedArray.getNumber(array, JSArray.class, 0))).as(name).isFalse();
+            assertThat(JSTypedArray.tryPutNumber(array, array.getClass(), 1, 300.7)).as(name).isTrue();
+            context.getGlobalObject().set("stored", array);
+            assertThat(context.eval("stored[1] === new " + name + "([300.7])[0]")).as(name).isSameAs(JSBoolean.TRUE);
+            assertThat(JSTypedArray.tryPutNumber(array, array.getClass(), 3, 1)).as(name).isFalse();
+            assertThat(JSTypedArray.tryPutNumber(array, array.getClass(), -1, 1)).as(name).isFalse();
+            assertThat(JSTypedArray.tryPutNumber(array, JSArray.class, 0, 1)).as(name).isFalse();
+            assertThat(((JSTypedArray) array).acceptsNumber(2)).as(name).isTrue();
+            assertThat(((JSTypedArray) array).acceptsNumber(3)).as(name).isFalse();
+        }
+        JSTypedArray shared = (JSTypedArray) context.eval("new Uint8Array(new SharedArrayBuffer(8))");
+        assertThat(shared.acceptsNumber(1)).isFalse();
+        assertThat(JSTypedArray.tryPutNumber(shared, shared.getClass(), 1, 1)).isFalse();
+        assertThat(((JSTypedArray) context.eval("new BigInt64Array(8)")).acceptsNumber(1)).isFalse();
+        assertThat(((JSTypedArray) context.eval("const gone = new Uint8Array(8); gone.buffer.transfer(); gone"))
+                .acceptsNumber(1)).isFalse();
+        JSValue first = context.eval("const buffer = new ArrayBuffer(64); new Uint8Array(buffer, 8, 8)");
+        assertThat(JSTypedArray.sharesElements(first, first)).isTrue();
+        assertThat(JSTypedArray.sharesElements(first, context.eval("new Float64Array(buffer)"))).isTrue();
+        assertThat(JSTypedArray.sharesElements(first, context.eval("new Uint8Array(64)"))).isFalse();
+        assertThat(JSTypedArray.sharesElements(first, context.eval("[1]"))).isFalse();
+        assertThat(JSTypedArray.sharesElements(first, null)).isFalse();
+    }
+
     @Test
     public void testConstructorBufferConversionOrder() {
         assertStringWithJavet("""

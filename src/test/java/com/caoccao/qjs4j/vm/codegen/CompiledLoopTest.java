@@ -18,12 +18,12 @@ package com.caoccao.qjs4j.vm.codegen;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.utils.jvm.JvmMembers;
-import com.caoccao.qjs4j.vm.bytecode.Bytecode;
-import com.caoccao.qjs4j.vm.loop.CallLoop;
+import com.caoccao.qjs4j.vm.loop.CallLoopTest;
 import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
 import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
 import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
+import com.caoccao.qjs4j.vm.loop.LoopPlans;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
 import com.caoccao.qjs4j.vm.loop.ObjectLoopTest;
 import com.caoccao.qjs4j.vm.loop.OuterVariableLoopTest;
@@ -31,8 +31,10 @@ import com.caoccao.qjs4j.vm.loop.RegExpLoopTest;
 import com.caoccao.qjs4j.vm.loop.StringLoopTest;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.loop.ValueLoopTest;
-import com.caoccao.qjs4j.vm.opcode.Opcode;
-import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
+import com.caoccao.qjs4j.vm.numeric.ArithmeticLoopTest;
+import com.caoccao.qjs4j.vm.numeric.IndexedLoopTest;
+import com.caoccao.qjs4j.vm.numeric.IndexedPredicateTest;
+import com.caoccao.qjs4j.vm.numeric.NumericLoopTest;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -161,10 +163,10 @@ public class CompiledLoopTest extends BaseJavetTest {
                     JSArray loops = (JSArray) context.eval("loops");
                     int compiled = 0;
                     for (int i = 0; i < 2000; i++) {
-                        CallLoop loop = callLoop((JSBytecodeFunction) loops.get(i));
-                        if (loop != null && loop.values != null) {
-                            compiled += loop.values.compiled != null ? 1 : 0;
-                            withoutCode[0] += loop.values.compiled == null ? 1 : 0;
+                        ValueLoop plan = LoopPlans.find((JSBytecodeFunction) loops.get(i));
+                        if (plan != null) {
+                            compiled += plan.compiled != null ? 1 : 0;
+                            withoutCode[0] += plan.compiled == null ? 1 : 0;
                         }
                     }
                     assertThat(compiled).isPositive();
@@ -323,6 +325,7 @@ public class CompiledLoopTest extends BaseJavetTest {
     public void testMembers() throws Exception {
         List<String> checked = JvmMembers.assertMembers(LoopCompiler.class);
         assertThat(checked).contains("ELEMENT", "INTERRUPT_COUNTER", "CONTEXT").hasSizeGreaterThan(50);
+        assertThat(JvmMembers.assertMembers(PropertySites.class)).contains("INHERITS", "READ").hasSize(5);
     }
 
     /** Code that expects integers gives way to another one if a variable keeps holding something else. */
@@ -419,18 +422,6 @@ public class CompiledLoopTest extends BaseJavetTest {
                         """);
     }
 
-    /** The first counted loop in a function, or null if it has not run often enough. */
-    private static CallLoop callLoop(JSBytecodeFunction function) {
-        Bytecode code = function.getBytecode();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
-            if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                return function.getTemplate().getCaches().getCallLoop(pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1),
-                        pc);
-            }
-        }
-        throw new AssertionError("No loop");
-    }
-
     /**
      * @param threshold
      *            0 to run all iterations in generated code after the first batch of a plan. With 1, that code runs the
@@ -450,11 +441,25 @@ public class CompiledLoopTest extends BaseJavetTest {
         for (int i = 0; i < calls; i++) {
             function.call(function.getHomeContext(), JSUndefined.INSTANCE, values);
         }
-        return callLoop(function).values;
+        return LoopPlans.find(function);
     }
 
     private static ValueLoop plan(JSContext context, String source, int calls, int iterations, JSValue... arguments) {
         return plan((JSBytecodeFunction) context.eval("(" + source + ")"), calls, iterations, arguments);
+    }
+
+    static final class Arithmetic extends ArithmeticLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Calls extends CallLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
     }
 
     /** The loop tests of the plans, with all of their plans in generated code. */
@@ -466,6 +471,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class Constructors extends ConstructorLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Indexed extends IndexedLoopTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(0);
@@ -493,6 +505,13 @@ public class CompiledLoopTest extends BaseJavetTest {
         }
     }
 
+    static final class Numbers extends NumericLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
     static final class Objects extends ObjectLoopTest {
         @Override
         protected JSRuntime createRuntime() {
@@ -501,6 +520,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class OuterVariables extends OuterVariableLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Predicates extends IndexedPredicateTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(0);
@@ -528,6 +554,13 @@ public class CompiledLoopTest extends BaseJavetTest {
         }
     }
 
+    static final class WarmUpOfIndexed extends IndexedLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
     /** The same with generated code for a part of each batch. */
     static final class WarmUpOfIterations extends IterationLoopTest {
         @Override
@@ -537,6 +570,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class WarmUpOfLoopForms extends LoopFormTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
+    static final class WarmUpOfNumbers extends NumericLoopTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(1);

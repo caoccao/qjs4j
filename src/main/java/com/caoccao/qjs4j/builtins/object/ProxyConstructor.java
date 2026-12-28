@@ -57,13 +57,14 @@ public final class ProxyConstructor {
         result.createDataProperty(JSPropertyKey.fromString("proxy"), proxy);
 
         // Create revoke function that invalidates the proxy
-        JSNativeFunction revokeFunc = new JSNativeFunction(context, "", 0, (childContext, thisValue, funcArgs) -> {
-            // Revoke the proxy - all subsequent operations will throw TypeError
-            proxy.revoke();
-            return JSUndefined.INSTANCE;
-        });
-        revokeFunc.initializePrototypeChain(context);
-        result.createDataProperty(JSPropertyKey.fromString("revoke"), revokeFunc);
+        JSNativeFunction revokeFunction = new JSNativeFunction(context, "", 0,
+                (childContext, thisValue, functionArgs) -> {
+                    // Revoke the proxy - all subsequent operations will throw TypeError
+                    proxy.revoke();
+                    return JSUndefined.INSTANCE;
+                });
+        revokeFunction.initializePrototypeChain(context);
+        result.createDataProperty(JSPropertyKey.fromString("revoke"), revokeFunction);
 
         return result;
     }

@@ -43,6 +43,7 @@ public final class JSONStringifier {
     private static final int SEARCHED_LEVELS = 16;
     private static final int SHORT_STRING = 16;
     private static final JSPropertyKey TO_JSON = JSPropertyKey.fromString("toJSON");
+    private StringBuilder builder;
     private final JSContext context;
     private String gap;
     /** The gap once for each level; null without a gap. */
@@ -53,8 +54,7 @@ public final class JSONStringifier {
     /** The levels by the identity of their objects, or null while there have been few. */
     private Map<JSObject, Level> levelsByObject;
     private List<JSPropertyKey> propertyList;
-    private JSValue replacerFunc;
-    private StringBuilder sb;
+    private JSValue replacerFunction;
 
     public JSONStringifier(JSContext context, JSONObject json) {
         this.context = context;
@@ -63,7 +63,7 @@ public final class JSONStringifier {
 
     private void appendIndent() {
         if (indent != null) {
-            sb.append('\n').append(indent);
+            builder.append('\n').append(indent);
         }
     }
 
@@ -71,14 +71,14 @@ public final class JSONStringifier {
      * Escape a string for JSON output. Based on QuickJS JS_ToQuotedString. Escapes lone surrogates (0xD800-0xDFFF) as
      * unicode escape sequences.
      */
-    private void appendQuotedString(String str) {
-        int length = str.length();
+    private void appendQuotedString(String string) {
+        int length = string.length();
         if (length >= LONG_STRING) {
             checkLength(length);
             // Without room for what comes after a long string, the buffer would become twice as large as necessary.
-            sb.ensureCapacity(sb.length() + length + LONG_STRING);
+            builder.ensureCapacity(builder.length() + length + LONG_STRING);
         }
-        sb.append('"');
+        builder.append('"');
         // Characters that stand for themselves are copied together, unless they are few.
         boolean single = length < SHORT_STRING;
         int start = 0;
@@ -86,37 +86,38 @@ public final class JSONStringifier {
             if ((i & INTERRUPT_CHECK_MASK) == INTERRUPT_CHECK_MASK) {
                 context.checkExecutionInterrupt();
             }
-            char ch = str.charAt(i);
-            if (ch >= ' ' && ch != '"' && ch != '\\' && !Character.isSurrogate(ch)) {
+            char character = string.charAt(i);
+            if (character >= ' ' && character != '"' && character != '\\' && !Character.isSurrogate(character)) {
                 if (single) {
-                    sb.append(ch);
+                    builder.append(character);
                     start = i + 1;
                 }
                 continue;
             }
-            if (Character.isHighSurrogate(ch) && i + 1 < length && Character.isLowSurrogate(str.charAt(i + 1))) {
+            if (Character.isHighSurrogate(character) && i + 1 < length
+                    && Character.isLowSurrogate(string.charAt(i + 1))) {
                 i++;
                 if (single) {
-                    sb.append(ch).append(str.charAt(i));
+                    builder.append(character).append(string.charAt(i));
                     start = i + 1;
                 }
                 continue;
             }
-            sb.append(str, start, i);
+            builder.append(string, start, i);
             start = i + 1;
-            if (Character.isSurrogate(ch)) {
-                QuotedString.appendUnicodeEscape(sb, ch);
+            if (Character.isSurrogate(character)) {
+                QuotedString.appendUnicodeEscape(builder, character);
             } else {
-                QuotedString.appendQuotedChar(sb, ch);
+                QuotedString.appendQuotedChar(builder, character);
             }
             checkLength(0);
         }
         if (start == 0) {
-            sb.append(str);
+            builder.append(string);
         } else if (start < length) {
-            sb.append(str, start, length);
+            builder.append(string, start, length);
         }
-        sb.append('"');
+        builder.append('"');
     }
 
     /**
@@ -126,7 +127,7 @@ public final class JSONStringifier {
      *            the number of characters that are certain to be added
      */
     private void checkLength(int addition) {
-        if ((long) sb.length() + addition > JSString.MAX_LENGTH) {
+        if ((long) builder.length() + addition > JSString.MAX_LENGTH) {
             throw new JSException(context.throwRangeError("Invalid string length"));
         }
     }
@@ -176,11 +177,11 @@ public final class JSONStringifier {
 
     private String indentation(JSValue space) {
         JSValue value = unboxStringOrNumber(space);
-        if (value instanceof JSNumber num) {
-            return " ".repeat(Math.min(10, Math.max(0, (int) num.value())));
+        if (value instanceof JSNumber number) {
+            return " ".repeat(Math.min(10, Math.max(0, (int) number.value())));
         }
-        if (value instanceof JSString str) {
-            return str.value().substring(0, Math.min(10, str.value().length()));
+        if (value instanceof JSString string) {
+            return string.value().substring(0, Math.min(10, string.value().length()));
         }
         return "";
     }
@@ -190,7 +191,7 @@ public final class JSONStringifier {
      * without a function of the script that could have made it.
      */
     private boolean isPlainData(JSObject object) {
-        return indent == null && replacerFunc == null && innermost.isStored(object);
+        return indent == null && replacerFunction == null && innermost.isStored(object);
     }
 
     /**
@@ -219,8 +220,8 @@ public final class JSONStringifier {
         }
 
         // Apply replacer function
-        if (replacerFunc != null) {
-            value = JSCall.call(context, replacerFunc, holder, new JSString(key.toPropertyString()), value);
+        if (replacerFunction != null) {
+            value = JSCall.call(context, replacerFunction, holder, new JSString(key.toPropertyString()), value);
             if (value == null) {
                 return null;
             }
@@ -262,7 +263,7 @@ public final class JSONStringifier {
         if (isArray < 0) {
             return;
         }
-        sb.append(isArray == 1 ? '[' : '{');
+        builder.append(isArray == 1 ? '[' : '{');
         List<JSPropertyKey> keys = null;
         long length;
         if (isArray == 1) {
@@ -315,8 +316,8 @@ public final class JSONStringifier {
             if (context.hasPendingException()) {
                 break;
             }
-            if (item instanceof JSString str) {
-                keys.add(str.value());
+            if (item instanceof JSString string) {
+                keys.add(string.value());
             } else if (item instanceof JSNumber || item instanceof JSStringObject || item instanceof JSNumberObject) {
                 JSString key = JSTypeConversions.toString(context, item);
                 if (!context.hasPendingException()) {
@@ -337,10 +338,10 @@ public final class JSONStringifier {
         if (args.length > 1) {
             JSValue replacer = args[1];
             // V8 looks for an array first, which only makes a difference for a revoked proxy of a function.
-            if (replacer instanceof JSObject obj && JSTypeChecking.isArray(context, obj) == 1) {
-                propertyList = replacerProperties(obj);
+            if (replacer instanceof JSObject object && JSTypeChecking.isArray(context, object) == 1) {
+                propertyList = replacerProperties(object);
             } else if (JSTypeChecking.isCallable(replacer)) {
-                replacerFunc = replacer;
+                replacerFunction = replacer;
             }
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
@@ -357,7 +358,7 @@ public final class JSONStringifier {
 
         // Only a callable replacer can observe the root holder as its receiver.
         JSValue holder = JSUndefined.INSTANCE;
-        if (replacerFunc != null) {
+        if (replacerFunction != null) {
             JSObject root = context.createJSObject();
             root.createDataProperty(ROOT, value);
             holder = root;
@@ -371,7 +372,7 @@ public final class JSONStringifier {
             return JSUndefined.INSTANCE;
         }
 
-        sb = new StringBuilder();
+        builder = new StringBuilder();
         if (!writeValue(processedValue)) {
             writeLevels();
         }
@@ -379,7 +380,7 @@ public final class JSONStringifier {
             return JSUndefined.INSTANCE;
         }
         checkLength(0);
-        return new JSString(sb.toString());
+        return new JSString(builder.toString());
     }
 
     private JSValue unboxStringOrNumber(JSValue value) {
@@ -403,7 +404,7 @@ public final class JSONStringifier {
             checkLength(0);
             long index = level.position++;
             if (index > 0) {
-                sb.append(',');
+                builder.append(',');
             }
             appendIndent();
             JSValue value = readProperty(level.object, JSPropertyKey.fromIndex(index));
@@ -411,7 +412,7 @@ public final class JSONStringifier {
                 return false;
             }
             if (value instanceof JSUndefined) {
-                sb.append("null");
+                builder.append("null");
             } else if (!writeValue(value)) {
                 return false;
             }
@@ -435,7 +436,7 @@ public final class JSONStringifier {
                 if (array ? level.length > 0 : level.hasContent) {
                     appendIndent();
                 }
-                sb.append(array ? ']' : '}');
+                builder.append(array ? ']' : '}');
             }
         }
     }
@@ -458,12 +459,12 @@ public final class JSONStringifier {
                 continue;
             }
             if (level.hasContent) {
-                sb.append(',');
+                builder.append(',');
             }
             level.hasContent = true;
             appendIndent();
             appendQuotedString(key.toPropertyString());
-            sb.append(indent == null ? ":" : ": ");
+            builder.append(indent == null ? ":" : ": ");
             if (!writeValue(value)) {
                 return false;
             }
@@ -491,7 +492,7 @@ public final class JSONStringifier {
         }
         if (value instanceof JSObject object) {
             if (json.isRawJSONObject(object) && object.get("rawJSON") instanceof JSString raw) {
-                sb.append(raw.value());
+                builder.append(raw.value());
                 return true;
             }
             openLevel(object);
@@ -504,11 +505,11 @@ public final class JSONStringifier {
         if (value instanceof JSNumber number) {
             double doubleValue = number.value();
             if (Double.isNaN(doubleValue) || Double.isInfinite(doubleValue)) {
-                sb.append("null");
+                builder.append("null");
             } else if (doubleValue == Math.floor(doubleValue) && Math.abs(doubleValue) < (1L << 53)) {
-                sb.append((long) doubleValue);
+                builder.append((long) doubleValue);
             } else {
-                sb.append(number);
+                builder.append(number);
             }
             return true;
         }
@@ -516,7 +517,7 @@ public final class JSONStringifier {
             context.throwTypeError("Do not know how to serialize a BigInt");
             return false;
         }
-        sb.append(value instanceof JSBoolean jsBoolean ? String.valueOf(jsBoolean.value()) : "null");
+        builder.append(value instanceof JSBoolean jsBoolean ? String.valueOf(jsBoolean.value()) : "null");
         return true;
     }
 

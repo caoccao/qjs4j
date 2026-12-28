@@ -214,7 +214,7 @@ public class JSPrototypeCycleTest extends BaseJavetTest {
     public void testTheOtherSetPrototypeRejectionsStillApply() {
         // The circularity check is one of four outcomes; the rest must be unchanged by replacing it.
         JSObject target = context.createJSObject();
-        JSObject proto = context.createJSObject();
+        JSObject prototype = context.createJSObject();
 
         // Same prototype: a no-op success, checked before anything else.
         assertThat(target.setPrototypeChecked(target.getPrototype())).isEqualTo(JSObject.SetPrototypeResult.SUCCESS);
@@ -222,7 +222,7 @@ public class JSPrototypeCycleTest extends BaseJavetTest {
         // Non-extensible.
         JSObject sealed = context.createJSObject();
         sealed.preventExtensions();
-        assertThat(sealed.setPrototypeChecked(proto)).isEqualTo(JSObject.SetPrototypeResult.NOT_EXTENSIBLE);
+        assertThat(sealed.setPrototypeChecked(prototype)).isEqualTo(JSObject.SetPrototypeResult.NOT_EXTENSIBLE);
 
         // Immutable prototype exotic object: Object.prototype.
         assertStringWithJavet("""

@@ -138,23 +138,23 @@ public final class JSDataView extends JSObject {
 
     public short getInt16(long byteOffset, boolean littleEndian) {
         checkOffset(byteOffset, 2);
-        JSByteBuffer buf = buffer.getBuffer();
-        short bits = buf.getShort(this.byteOffset + byteOffset);
-        return littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Short.reverseBytes(bits);
+        JSByteBuffer byteBuffer = buffer.getBuffer();
+        short bits = byteBuffer.getShort(this.byteOffset + byteOffset);
+        return littleEndian == (byteBuffer.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Short.reverseBytes(bits);
     }
 
     public int getInt32(long byteOffset, boolean littleEndian) {
         checkOffset(byteOffset, 4);
-        JSByteBuffer buf = buffer.getBuffer();
-        int bits = buf.getInt(this.byteOffset + byteOffset);
-        return littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Integer.reverseBytes(bits);
+        JSByteBuffer byteBuffer = buffer.getBuffer();
+        int bits = byteBuffer.getInt(this.byteOffset + byteOffset);
+        return littleEndian == (byteBuffer.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Integer.reverseBytes(bits);
     }
 
     private long getInt64(long byteOffset, boolean littleEndian) {
         checkOffset(byteOffset, 8);
-        JSByteBuffer buf = buffer.getBuffer();
-        long bits = buf.getLong(this.byteOffset + byteOffset);
-        return littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Long.reverseBytes(bits);
+        JSByteBuffer byteBuffer = buffer.getBuffer();
+        long bits = byteBuffer.getLong(this.byteOffset + byteOffset);
+        return littleEndian == (byteBuffer.order() == ByteOrder.LITTLE_ENDIAN) ? bits : Long.reverseBytes(bits);
     }
 
     public byte getInt8(long byteOffset) {
@@ -204,23 +204,23 @@ public final class JSDataView extends JSObject {
 
     public void setInt16(long byteOffset, short value, boolean littleEndian) {
         checkOffset(byteOffset, 2);
-        JSByteBuffer buf = buffer.getBuffer();
-        buf.putShort(this.byteOffset + byteOffset,
-                littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? value : Short.reverseBytes(value));
+        JSByteBuffer byteBuffer = buffer.getBuffer();
+        byteBuffer.putShort(this.byteOffset + byteOffset,
+                littleEndian == (byteBuffer.order() == ByteOrder.LITTLE_ENDIAN) ? value : Short.reverseBytes(value));
     }
 
     public void setInt32(long byteOffset, int value, boolean littleEndian) {
         checkOffset(byteOffset, 4);
-        JSByteBuffer buf = buffer.getBuffer();
-        buf.putInt(this.byteOffset + byteOffset,
-                littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? value : Integer.reverseBytes(value));
+        JSByteBuffer byteBuffer = buffer.getBuffer();
+        byteBuffer.putInt(this.byteOffset + byteOffset,
+                littleEndian == (byteBuffer.order() == ByteOrder.LITTLE_ENDIAN) ? value : Integer.reverseBytes(value));
     }
 
     private void setInt64(long byteOffset, long value, boolean littleEndian) {
         checkOffset(byteOffset, 8);
-        JSByteBuffer buf = buffer.getBuffer();
-        buf.putLong(this.byteOffset + byteOffset,
-                littleEndian == (buf.order() == ByteOrder.LITTLE_ENDIAN) ? value : Long.reverseBytes(value));
+        JSByteBuffer byteBuffer = buffer.getBuffer();
+        byteBuffer.putLong(this.byteOffset + byteOffset,
+                littleEndian == (byteBuffer.order() == ByteOrder.LITTLE_ENDIAN) ? value : Long.reverseBytes(value));
     }
 
     public void setInt8(long byteOffset, byte value) {

@@ -23,8 +23,9 @@ public final class ForStatement extends ForLoop {
     private final Expression test;
     private final Expression update;
 
-    public ForStatement(ASTNode init, Expression test, Expression update, Statement body, SourceLocation location) {
-        super(init, body, location);
+    public ForStatement(ASTNode initializer, Expression test, Expression update, Statement body,
+            SourceLocation location) {
+        super(initializer, body, location);
         this.test = test;
         this.update = update;
     }
@@ -34,7 +35,7 @@ public final class ForStatement extends ForLoop {
         return kind.in(head) || kind.in(test) || kind.in(update) || kind.in(body);
     }
 
-    public ASTNode getInit() {
+    public ASTNode getInitializer() {
         return head;
     }
 

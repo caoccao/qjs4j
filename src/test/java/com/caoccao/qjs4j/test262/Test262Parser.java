@@ -137,11 +137,11 @@ public class Test262Parser {
         }
     }
 
-    private String removeQuotes(String str) {
-        str = str.trim();
-        if ((str.startsWith("\"") && str.endsWith("\"")) || (str.startsWith("'") && str.endsWith("'"))) {
-            return str.substring(1, str.length() - 1);
+    private String removeQuotes(String string) {
+        string = string.trim();
+        if ((string.startsWith("\"") && string.endsWith("\"")) || (string.startsWith("'") && string.endsWith("'"))) {
+            return string.substring(1, string.length() - 1);
         }
-        return str;
+        return string;
     }
 }

@@ -30,25 +30,25 @@ public final class GlobalNumberParser {
     private GlobalNumberParser() {
     }
 
-    private static int asciiDigitValue(char c) {
-        if (c >= '0' && c <= '9') {
-            return c - '0';
+    private static int asciiDigitValue(char character) {
+        if (character >= '0' && character <= '9') {
+            return character - '0';
         }
-        if (c >= 'A' && c <= 'Z') {
-            return c - 'A' + 10;
+        if (character >= 'A' && character <= 'Z') {
+            return character - 'A' + 10;
         }
-        if (c >= 'a' && c <= 'z') {
-            return c - 'a' + 10;
+        if (character >= 'a' && character <= 'z') {
+            return character - 'a' + 10;
         }
         return -1;
     }
 
-    private static boolean isAsciiDigit(char c) {
-        return c >= '0' && c <= '9';
+    private static boolean isAsciiDigit(char character) {
+        return character >= '0' && character <= '9';
     }
 
-    private static boolean isInfinityPrefix(String str, int start) {
-        return start + 8 <= str.length() && str.startsWith("Infinity", start);
+    private static boolean isInfinityPrefix(String string, int start) {
+        return start + 8 <= string.length() && string.startsWith("Infinity", start);
     }
 
     public static JSValue numberConversionError(JSContext context, JSValue value) {

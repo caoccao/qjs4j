@@ -24,13 +24,13 @@ final class YieldExpressionCompiler {
     private YieldExpressionCompiler() {
     }
 
-    static void compile(CompilerContext compilerContext, YieldExpression yieldExpr) {
-        if (yieldExpr.isDelegate()) {
+    static void compile(CompilerContext compilerContext, YieldExpression yieldExpression) {
+        if (yieldExpression.isDelegate()) {
             CallSiteNames names = compilerContext.callSiteNames;
             CallSiteNames.Role role = compilerContext.isInAsyncFunction
                     ? CallSiteNames.Role.ASYNC_DELEGATION
                     : CallSiteNames.Role.DELEGATION;
-            CallSite site = names.compileDelegation(compilerContext, yieldExpr, role);
+            CallSite site = names.compileDelegation(compilerContext, yieldExpression, role);
             if (compilerContext.isInAsyncFunction) {
                 compileAsyncDelegation(compilerContext, site);
             } else {
@@ -39,8 +39,8 @@ final class YieldExpressionCompiler {
             }
             return;
         }
-        if (yieldExpr.getArgument() != null) {
-            compilerContext.compileExpression(yieldExpr.getArgument());
+        if (yieldExpression.getArgument() != null) {
+            compilerContext.compileExpression(yieldExpression.getArgument());
         } else {
             compilerContext.emitter.emitOpcode(Opcode.UNDEFINED);
         }

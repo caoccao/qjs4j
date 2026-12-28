@@ -46,7 +46,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
         assertThat(array.getBuffer().getBuffer().getInt(index * Integer.BYTES)).isEqualTo(expectedStored);
     }
 
-    private void assertWaitArgumentErrors(JSNativeCallback waitOperation, JSInt32Array arr) {
+    private void assertWaitArgumentErrors(JSNativeCallback waitOperation, JSInt32Array array) {
         // Non-TypedArray argument, or none
         assertTypeError(callBuiltin(waitOperation, null));
         context.clearPendingException();
@@ -54,7 +54,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
         context.clearPendingException();
 
         // Out of bounds index
-        assertRangeError(callBuiltin(waitOperation, null, arr, 10, 0));
+        assertRangeError(callBuiltin(waitOperation, null, array, 10, 0));
         context.clearPendingException();
     }
 
@@ -92,13 +92,13 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testAdd() {
-        JSInt32Array arr = sharedInts(4, 10, 20);
+        JSInt32Array array = sharedInts(4, 10, 20);
 
         // Test normal case: add to index 0
-        assertAtomicUpdate(atomics()::add, arr, 0, 10, 15, 5);
+        assertAtomicUpdate(atomics()::add, array, 0, 10, 15, 5);
 
         // Test add to index 1
-        assertAtomicUpdate(atomics()::add, arr, 1, 20, 17, -3);
+        assertAtomicUpdate(atomics()::add, array, 1, 20, 17, -3);
 
         // Test edge cases
         JSValue error = atomics().add(context, null, nativeArguments(1, 0, 5)); // not
@@ -107,20 +107,20 @@ public class AtomicsObjectTest extends BaseJavetTest {
         assertTypeError(error);
         context.clearPendingException();
 
-        error = atomics().add(context, null, nativeArguments(arr, 10, 5)); // out of bounds
+        error = atomics().add(context, null, nativeArguments(array, 10, 5)); // out of bounds
         assertRangeError(error);
         context.clearPendingException();
     }
 
     @Test
     public void testAnd() {
-        JSInt32Array arr = sharedInts(2, 15, 10);
+        JSInt32Array array = sharedInts(2, 15, 10);
 
         // Test AND operation: 15 & 10 = 10
-        assertAtomicUpdate(atomics()::and, arr, 0, 15, 10, 10);
+        assertAtomicUpdate(atomics()::and, array, 0, 15, 10, 10);
 
         // Test AND with 0: 10 & 0 = 0
-        assertAtomicUpdate(atomics()::and, arr, 1, 10, 0, 0);
+        assertAtomicUpdate(atomics()::and, array, 1, 10, 0, 0);
     }
 
     @Test
@@ -158,23 +158,23 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testCompareExchange() {
-        JSInt32Array arr = sharedInts(2, 42, 100);
+        JSInt32Array array = sharedInts(2, 42, 100);
 
         // Test successful exchange: expected == current
-        assertAtomicUpdate(atomics()::compareExchange, arr, 0, 42, 99, 42, 99);
+        assertAtomicUpdate(atomics()::compareExchange, array, 0, 42, 99, 42, 99);
 
         // Test failed exchange: expected != current
-        assertAtomicUpdate(atomics()::compareExchange, arr, 1, 100, 100, 50, 200);
+        assertAtomicUpdate(atomics()::compareExchange, array, 1, 100, 100, 50, 200);
     }
 
     @Test
     public void testExchange() {
-        JSInt32Array arr = sharedInts(2, 123, 456);
+        JSInt32Array array = sharedInts(2, 123, 456);
 
         // Test exchange
-        assertAtomicUpdate(atomics()::exchange, arr, 0, 123, 789, 789);
+        assertAtomicUpdate(atomics()::exchange, array, 0, 123, 789, 789);
 
-        assertAtomicUpdate(atomics()::exchange, arr, 1, 456, 0, 0);
+        assertAtomicUpdate(atomics()::exchange, array, 1, 456, 0, 0);
     }
 
     @Test
@@ -247,12 +247,12 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testLoad() {
-        JSInt32Array arr = sharedInts(2, 111, 222);
+        JSInt32Array array = sharedInts(2, 111, 222);
 
         // Test load
-        assertNumberValue(atomics().load(context, null, nativeArguments(arr, 0)), 111.0);
+        assertNumberValue(atomics().load(context, null, nativeArguments(array, 0)), 111.0);
 
-        assertNumberValue(atomics().load(context, null, nativeArguments(arr, 1)), 222.0);
+        assertNumberValue(atomics().load(context, null, nativeArguments(array, 1)), 222.0);
     }
 
     @Test
@@ -291,10 +291,10 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testNotify() {
-        JSInt32Array arr = sharedInts(1, 0);
+        JSInt32Array array = sharedInts(1, 0);
 
         // Test 1: Notify with non-shared buffer - should still return 0
-        JSValue result = atomics().notify(context, null, nativeArguments(arr, 0));
+        JSValue result = atomics().notify(context, null, nativeArguments(array, 0));
         assertThat(result.isNumber()).isTrue();
         assertNumberValue(result, 0.0);
 
@@ -307,18 +307,18 @@ public class AtomicsObjectTest extends BaseJavetTest {
         context.clearPendingException();
 
         // Test 4: Out of bounds index
-        assertRangeError(atomics().notify(context, null, nativeArguments(arr, 10)));
+        assertRangeError(atomics().notify(context, null, nativeArguments(array, 10)));
         context.clearPendingException();
 
         // Test 5: Negative count is clamped to 0; non-shared buffers still return 0
-        JSValue negativeCountResult = atomics().notify(context, null, nativeArguments(arr, 0, -1));
+        JSValue negativeCountResult = atomics().notify(context, null, nativeArguments(array, 0, -1));
         assertThat(negativeCountResult.isNumber()).isTrue();
         assertNumberValue(negativeCountResult, 0.0);
     }
 
     @Test
     public void testNotifyMultipleWaiters() throws InterruptedException {
-        JSInt32Array arr = sharedInts(1, 200);
+        JSInt32Array array = sharedInts(1, 200);
 
         int waiterCount = 3;
         CountDownLatch allWaitersStarted = new CountDownLatch(waiterCount);
@@ -329,26 +329,26 @@ public class AtomicsObjectTest extends BaseJavetTest {
         // Create multiple waiters sharing the same runtime (agent cluster)
         for (int i = 0; i < waiterCount; i++) {
             Thread waiter = new Thread(() -> {
-                JSContext waiterCtx = sharedRuntime.createContext();
+                JSContext waiterContext = sharedRuntime.createContext();
                 allWaitersStarted.countDown();
-                JSValue result = sharedRuntime.getAtomicsObject().wait(waiterCtx, null,
-                        nativeArguments(arr, 0, 200, 5000));
+                JSValue result = sharedRuntime.getAtomicsObject().wait(waiterContext, null,
+                        nativeArguments(array, 0, 200, 5000));
 
                 if (result instanceof JSString && "ok".equals(((JSString) result).value())) {
                     successCount.incrementAndGet();
                 }
                 allWaitersFinished.countDown();
-                waiterCtx.close();
+                waiterContext.close();
             });
             waiter.start();
         }
 
         // Wait for all waiters to start
         assertThat(allWaitersStarted.await(2, TimeUnit.SECONDS)).isTrue();
-        awaitWaiters(atomics(), arr, 0, waiterCount);
+        awaitWaiters(atomics(), array, 0, waiterCount);
 
         // Notify all waiters
-        JSValue notifyResult = atomics().notify(context, null, nativeArguments(arr, 0, new JSNumber(waiterCount)));
+        JSValue notifyResult = atomics().notify(context, null, nativeArguments(array, 0, new JSNumber(waiterCount)));
 
         assertThat(notifyResult.isNumber()).isTrue();
         assertThat(notifyResult.asNumber().map(JSNumber::value).orElseThrow().intValue()).isEqualTo(waiterCount);
@@ -360,27 +360,28 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testNotifyWithInfinity() throws InterruptedException {
-        JSInt32Array arr = sharedInts(1, 300);
+        JSInt32Array array = sharedInts(1, 300);
 
         CountDownLatch waiterStarted = new CountDownLatch(1);
         CountDownLatch waiterFinished = new CountDownLatch(1);
         JSRuntime sharedRuntime = context.getRuntime();
 
         Thread waiter = new Thread(() -> {
-            JSContext waiterCtx = sharedRuntime.createContext();
+            JSContext waiterContext = sharedRuntime.createContext();
             waiterStarted.countDown();
-            sharedRuntime.getAtomicsObject().wait(waiterCtx, null, nativeArguments(arr, 0, 300, 5000));
+            sharedRuntime.getAtomicsObject().wait(waiterContext, null, nativeArguments(array, 0, 300, 5000));
             waiterFinished.countDown();
-            waiterCtx.close();
+            waiterContext.close();
         });
 
         waiter.start();
         assertThat(waiterStarted.await(1, TimeUnit.SECONDS)).isTrue();
-        awaitWaiters(atomics(), arr, 0, 1);
+        awaitWaiters(atomics(), array, 0, 1);
 
         // Notify with Integer.MAX_VALUE (equivalent to +Infinity in the spec)
-        JSValue notifyResult = atomics().notify(context, null, new JSValue[]{arr, new JSNumber(0) // No count parameter
-                                                                                                  // means notify all
+        JSValue notifyResult = atomics().notify(context, null, new JSValue[]{array, new JSNumber(0) // No count
+                                                                                                    // parameter
+                                                                                                    // means notify all
         });
 
         assertThat(notifyResult.isNumber()).isTrue();
@@ -399,13 +400,13 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testOr() {
-        JSInt32Array arr = sharedInts(2, 10, 12);
+        JSInt32Array array = sharedInts(2, 10, 12);
 
         // Test OR operation: 10 | 5 = 15 (0b1010 | 0b0101 = 0b1111)
-        assertAtomicUpdate(atomics()::or, arr, 0, 10, 15, 5);
+        assertAtomicUpdate(atomics()::or, array, 0, 10, 15, 5);
 
         // Test OR with all bits set: 12 | 3 = 15
-        assertAtomicUpdate(atomics()::or, arr, 1, 12, 15, 3);
+        assertAtomicUpdate(atomics()::or, array, 1, 12, 15, 3);
     }
 
     @Test
@@ -416,45 +417,45 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testStore() {
-        JSInt32Array arr = sharedInts(2, 0, 0);
+        JSInt32Array array = sharedInts(2, 0, 0);
 
         // Test store
-        assertAtomicUpdate(atomics()::store, arr, 0, 999, 999, 999);
+        assertAtomicUpdate(atomics()::store, array, 0, 999, 999, 999);
 
-        assertAtomicUpdate(atomics()::store, arr, 1, -123, -123, -123);
+        assertAtomicUpdate(atomics()::store, array, 1, -123, -123, -123);
     }
 
     @Test
     public void testSub() {
-        JSInt32Array arr = sharedInts(4, 50, 25);
+        JSInt32Array array = sharedInts(4, 50, 25);
 
         // Test normal case: subtract from index 0
-        assertAtomicUpdate(atomics()::sub, arr, 0, 50, 35, 15);
+        assertAtomicUpdate(atomics()::sub, array, 0, 50, 35, 15);
 
         // Test subtract to index 1
-        assertAtomicUpdate(atomics()::sub, arr, 1, 25, 15, 10);
+        assertAtomicUpdate(atomics()::sub, array, 1, 25, 15, 10);
     }
 
     @Test
     public void testWait() {
-        JSInt32Array arr = sharedInts(1, 42);
+        JSInt32Array array = sharedInts(1, 42);
 
         // Test 1: Wait with non-matching value - should return "not-equal"
-        JSValue result = atomics().wait(context, null, nativeArguments(arr, 0, 0, 0));
+        JSValue result = atomics().wait(context, null, nativeArguments(array, 0, 0, 0));
         assertThat(result.isString()).isTrue();
         assertStringValue(result, "not-equal");
 
         // Test 2: Wait with matching value and immediate timeout - should return "timed-out"
-        result = atomics().wait(context, null, nativeArguments(arr, 0, 42, 0));
+        result = atomics().wait(context, null, nativeArguments(array, 0, 42, 0));
         assertThat(result.isString()).isTrue();
         assertStringValue(result, "timed-out");
 
-        assertWaitArgumentErrors(atomics()::wait, arr);
+        assertWaitArgumentErrors(atomics()::wait, array);
     }
 
     @Test
     public void testWaitAndNotifyMultithreaded() throws InterruptedException {
-        JSInt32Array arr = sharedInts(1, 100);
+        JSInt32Array array = sharedInts(1, 100);
 
         CountDownLatch waitStarted = new CountDownLatch(1);
         CountDownLatch waitFinished = new CountDownLatch(1);
@@ -463,27 +464,27 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
         // Thread 1: Wait
         Thread waiter = new Thread(() -> {
-            JSContext waiterCtx = sharedRuntime.createContext();
+            JSContext waiterContext = sharedRuntime.createContext();
             waitStarted.countDown();
-            JSValue result = sharedRuntime.getAtomicsObject().wait(waiterCtx, null,
-                    new JSValue[]{arr, new JSNumber(0), new JSNumber(100), new JSNumber(5000) // 5 second timeout
+            JSValue result = sharedRuntime.getAtomicsObject().wait(waiterContext, null,
+                    new JSValue[]{array, new JSNumber(0), new JSNumber(100), new JSNumber(5000) // 5 second timeout
             });
 
             if (result instanceof JSString && "ok".equals(((JSString) result).value())) {
                 waitSuccess.set(true);
             }
             waitFinished.countDown();
-            waiterCtx.close();
+            waiterContext.close();
         });
 
         waiter.start();
 
         // Wait for waiter to start
         assertThat(waitStarted.await(1, TimeUnit.SECONDS)).isTrue();
-        awaitWaiters(atomics(), arr, 0, 1);
+        awaitWaiters(atomics(), array, 0, 1);
 
         // Thread 2: Notify
-        JSValue notifyResult = atomics().notify(context, null, nativeArguments(arr, 0, 1));
+        JSValue notifyResult = atomics().notify(context, null, nativeArguments(array, 0, 1));
 
         // Should notify 1 waiter
         assertThat(notifyResult.isNumber()).isTrue();
@@ -496,21 +497,21 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testWaitAsync() {
-        JSInt32Array arr = sharedInts(1, 42);
+        JSInt32Array array = sharedInts(1, 42);
 
         // Test 1: waitAsync with non-matching value - should return {async: false, value: "not-equal"}
-        JSValue result = atomics().waitAsync(context, null, nativeArguments(arr, 0, 0));
-        JSObject resultObj = result.asObject().orElseThrow();
-        assertThat(resultObj.get("async").isBoolean()).isTrue();
-        assertThat(resultObj.get("async").asBoolean().map(JSBoolean::value).orElseThrow()).isFalse();
-        assertThat(((JSString) resultObj.get("value")).value()).isEqualTo("not-equal");
+        JSValue result = atomics().waitAsync(context, null, nativeArguments(array, 0, 0));
+        JSObject resultObject = result.asObject().orElseThrow();
+        assertThat(resultObject.get("async").isBoolean()).isTrue();
+        assertThat(resultObject.get("async").asBoolean().map(JSBoolean::value).orElseThrow()).isFalse();
+        assertThat(((JSString) resultObject.get("value")).value()).isEqualTo("not-equal");
 
         // Test 2: waitAsync with matching value and positive timeout - should return {async: true, value: Promise}
-        resultObj = atomics().waitAsync(context, null, nativeArguments(arr, 0, 42, 1)).asObject().orElseThrow();
-        assertThat(resultObj.get("async").isBoolean()).isTrue();
-        assertThat(resultObj.get("async").asBoolean().map(JSBoolean::value).orElseThrow()).isTrue();
-        assertThat(resultObj.get("value")).isInstanceOf(JSPromise.class);
-        JSPromise waitPromise = (JSPromise) resultObj.get("value");
+        resultObject = atomics().waitAsync(context, null, nativeArguments(array, 0, 42, 1)).asObject().orElseThrow();
+        assertThat(resultObject.get("async").isBoolean()).isTrue();
+        assertThat(resultObject.get("async").asBoolean().map(JSBoolean::value).orElseThrow()).isTrue();
+        assertThat(resultObject.get("value")).isInstanceOf(JSPromise.class);
+        JSPromise waitPromise = (JSPromise) resultObject.get("value");
         long deadline = System.currentTimeMillis() + 500;
         // The helper thread only enqueues the settling job; the context's own thread runs it.
         while (waitPromise.getState() == JSPromise.PromiseState.PENDING && System.currentTimeMillis() < deadline) {
@@ -520,7 +521,7 @@ public class AtomicsObjectTest extends BaseJavetTest {
         assertThat(waitPromise.getState()).isEqualTo(JSPromise.PromiseState.FULFILLED);
         assertStringValue(waitPromise.getResult(), "timed-out");
 
-        assertWaitArgumentErrors(atomics()::waitAsync, arr);
+        assertWaitArgumentErrors(atomics()::waitAsync, array);
     }
 
     @Test
@@ -564,13 +565,13 @@ public class AtomicsObjectTest extends BaseJavetTest {
 
     @Test
     public void testXor() {
-        JSInt32Array arr = sharedInts(2, 15, 10);
+        JSInt32Array array = sharedInts(2, 15, 10);
 
         // Test XOR operation: 15 ^ 10 = 5 (0b1111 ^ 0b1010 = 0b0101)
-        assertAtomicUpdate(atomics()::xor, arr, 0, 15, 5, 10);
+        assertAtomicUpdate(atomics()::xor, array, 0, 15, 5, 10);
 
         // Test XOR with same value: 10 ^ 10 = 0
-        assertAtomicUpdate(atomics()::xor, arr, 1, 10, 0, 10);
+        assertAtomicUpdate(atomics()::xor, array, 1, 10, 0, 10);
     }
 
     /**

@@ -34,10 +34,11 @@ public class AsciiTest {
     @Test
     public void testLettersAndDigitsOfOtherScripts() {
         StringBuilder accepted = new StringBuilder();
-        for (int ch = 0; ch <= Character.MAX_VALUE; ch++) {
-            assertThat(Ascii.isLetterOrDigit(ch)).isEqualTo(Ascii.isLetter(ch) || Ascii.isDigit(ch));
-            if (Ascii.isLetterOrDigit(ch)) {
-                accepted.append((char) ch);
+        for (int character = 0; character <= Character.MAX_VALUE; character++) {
+            assertThat(Ascii.isLetterOrDigit(character))
+                    .isEqualTo(Ascii.isLetter(character) || Ascii.isDigit(character));
+            if (Ascii.isLetterOrDigit(character)) {
+                accepted.append((char) character);
             }
         }
         assertThat(accepted.toString()).isEqualTo("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");

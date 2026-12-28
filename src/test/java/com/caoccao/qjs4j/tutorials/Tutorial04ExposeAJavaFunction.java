@@ -28,16 +28,17 @@ public class Tutorial04ExposeAJavaFunction {
     public static void main(String[] args) {
         try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
             Map<String, Integer> prices = Map.of("tea", 225, "coffee", 300);
-            JSNativeFunction priceOf = new JSNativeFunction(context, "priceOf", 1, (ctx, receiver, arguments) -> {
-                if (arguments.length == 0 || !(arguments[0] instanceof JSString drink)) {
-                    return ctx.throwTypeError("Expected a drink name");
-                }
-                Integer price = prices.get(drink.value());
-                if (price == null) {
-                    return ctx.throwRangeError("Unknown drink: " + drink.value());
-                }
-                return JSNumber.of(price);
-            });
+            JSNativeFunction priceOf = new JSNativeFunction(context, "priceOf", 1,
+                    (childContext, receiver, arguments) -> {
+                        if (arguments.length == 0 || !(arguments[0] instanceof JSString drink)) {
+                            return childContext.throwTypeError("Expected a drink name");
+                        }
+                        Integer price = prices.get(drink.value());
+                        if (price == null) {
+                            return childContext.throwRangeError("Unknown drink: " + drink.value());
+                        }
+                        return JSNumber.of(price);
+                    });
             context.getGlobalObject().set("priceOf", priceOf);
             System.out.println("Tea and coffee = " + context.eval("priceOf('tea') + priceOf('coffee')"));
 

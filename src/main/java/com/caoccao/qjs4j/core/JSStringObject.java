@@ -108,10 +108,10 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      */
     @Override
     public JSPropertyKey[] enumerableKeys() {
-        int len = value.value().length();
+        int length = value.value().length();
         JSPropertyKey[] superKeys = super.enumerableKeys();
-        List<JSPropertyKey> keys = new ArrayList<>(len + superKeys.length);
-        for (int i = 0; i < len; i++) {
+        List<JSPropertyKey> keys = new ArrayList<>(length + superKeys.length);
+        for (int i = 0; i < length; i++) {
             keys.add(JSPropertyKey.fromString(String.valueOf(i)));
         }
         Collections.addAll(keys, superKeys);
@@ -181,10 +181,10 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
      */
     @Override
     public List<JSPropertyKey> getOwnPropertyKeys() {
-        int len = value.value().length();
+        int length = value.value().length();
         List<JSPropertyKey> superKeys = super.getOwnPropertyKeys();
-        List<JSPropertyKey> keys = new ArrayList<>(len + superKeys.size());
-        for (int i = 0; i < len; i++) {
+        List<JSPropertyKey> keys = new ArrayList<>(length + superKeys.size());
+        for (int i = 0; i < length; i++) {
             keys.add(JSPropertyKey.fromString(String.valueOf(i)));
         }
         keys.addAll(superKeys);
@@ -229,13 +229,13 @@ public final class JSStringObject extends JSPrimitiveObject<JSString> {
     }
 
     public static JSObject create(JSContext context, JSValue... args) {
-        JSString strValue;
+        JSString stringValue;
         if (args.length == 0) {
-            strValue = JSString.EMPTY;
+            stringValue = JSString.EMPTY;
         } else {
-            strValue = JSTypeConversions.toString(context, args[0]);
+            stringValue = JSTypeConversions.toString(context, args[0]);
         }
-        JSObject jsObject = new JSStringObject(context, strValue);
+        JSObject jsObject = new JSStringObject(context, stringValue);
         context.transferPrototype(jsObject, NAME);
         return jsObject;
     }

@@ -252,21 +252,6 @@ public enum JSTypedArrayKind {
         return bufferViews.create(context, buffer, byteOffset, length);
     }
 
-    /** Store the low bits for integer elements, or the rounded value for floating-point elements. */
-    public void writeNumber(JSByteBuffer buffer, long index, double value) {
-        long offset = index * bytesPerElement;
-        switch (this) {
-            case INT8, UINT8 -> buffer.put(offset, (byte) JSTypeConversions.toInt32(value));
-            case INT16, UINT16 -> buffer.putShort(offset, (short) JSTypeConversions.toInt32(value));
-            case INT32, UINT32 -> buffer.putInt(offset, JSTypeConversions.toInt32(value));
-            case UINT8_CLAMPED -> buffer.put(offset, (byte) JSTypeConversions.toUint8Clamp(value));
-            case FLOAT16 -> buffer.putShort(offset, Float16.toHalf(value));
-            case FLOAT32 -> buffer.putFloat(offset, (float) value);
-            case FLOAT64 -> buffer.putDouble(offset, value);
-            case BIGINT64, BIGUINT64 -> buffer.putLong(offset, (long) value);
-        }
-    }
-
     /**
      * TypedArray constructor source normalization for object arguments.
      *

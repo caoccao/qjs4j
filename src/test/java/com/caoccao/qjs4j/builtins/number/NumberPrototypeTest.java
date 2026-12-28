@@ -346,10 +346,10 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToExponential() {
-        JSNumber num = new JSNumber(123.456);
+        JSNumber number = new JSNumber(123.456);
 
         // Normal case: default precision (no argument - uses minimal precision)
-        var toExponential = builtin(NumberPrototype::toExponential, num);
+        var toExponential = builtin(NumberPrototype::toExponential, number);
         assertStringValue(toExponential.call(), "1.23456e+2");
         var toExponentialMethod = nativeMethod(NumberPrototype::toExponential);
         assertStringValue(toExponentialMethod.call(123123123123123.456D), "1.2312312312312345e+14");
@@ -405,10 +405,10 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToFixed() {
-        JSNumber num = new JSNumber(123.456);
+        JSNumber number = new JSNumber(123.456);
 
         // Normal case: default precision (0)
-        BuiltinAssertions toFixed = builtin(NumberPrototype::toFixed, num);
+        BuiltinAssertions toFixed = builtin(NumberPrototype::toFixed, number);
         toFixed.expectString("123");
         toFixed.expectString("123.46", 2);
         toFixed.expectString("123.456", 3);
@@ -432,10 +432,10 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
         // Special case: large number
         assertThat(callBuiltin(NumberPrototype::toFixed, 1e22).asString().map(JSString::value).orElseThrow())
-                .satisfies(s -> assertThat(s.contains("e")).isTrue());
+                .satisfies(text -> assertThat(text.contains("e")).isTrue());
 
         // Edge case: precision too low - skip error check due to JSObject implementation
-        var toFixedMethod = builtin(NumberPrototype::toFixed, num);
+        var toFixedMethod = builtin(NumberPrototype::toFixed, number);
         assertPendingRangeError(toFixedMethod.call(-1));
 
         // Edge case: precision too high - skip error check due to JSObject implementation
@@ -471,11 +471,11 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToLocaleString() {
-        JSNumber num = new JSNumber(1234.56);
+        JSNumber number = new JSNumber(1234.56);
 
         // Normal case: basic functionality
         var toLocaleString = nativeMethod(NumberPrototype::toLocaleString);
-        JSValue result = toLocaleString.call(num);
+        JSValue result = toLocaleString.call(number);
         // Without arguments the default Intl.NumberFormat applies, grouping included, as in V8
         assertStringValue(result, "1,234.56");
 
@@ -488,10 +488,10 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToPrecision() {
-        JSNumber num = new JSNumber(123.456);
+        JSNumber number = new JSNumber(123.456);
 
         // Normal case: default precision
-        var toPrecision = builtin(NumberPrototype::toPrecision, num);
+        var toPrecision = builtin(NumberPrototype::toPrecision, number);
         assertStringValue(toPrecision.call(), "123.456");
 
         // Normal case: specific precision
@@ -532,10 +532,10 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testToString() {
-        JSNumber num = new JSNumber(42);
+        JSNumber number = new JSNumber(42);
 
         // Normal case: default radix (10)
-        BuiltinAssertions toString = builtin(NumberPrototype::toString, num);
+        BuiltinAssertions toString = builtin(NumberPrototype::toString, number);
         toString.expectString("42");
 
         // Normal case: decimal number
@@ -560,7 +560,7 @@ public class NumberPrototypeTest extends BaseJavetTest {
         assertStringValue(callBuiltin(NumberPrototype::toString, 0), "0");
 
         // Edge case: radix too low - skip error check due to JSObject implementation
-        var toStringMethod = builtin(NumberPrototype::toString, num);
+        var toStringMethod = builtin(NumberPrototype::toString, number);
         assertPendingRangeError(toStringMethod.call(1));
 
         // Edge case: radix too high - skip error check due to JSObject implementation
@@ -625,12 +625,12 @@ public class NumberPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testValueOf() {
-        JSNumber num = new JSNumber(42.5);
+        JSNumber number = new JSNumber(42.5);
 
         // Normal case: number object
         var valueOf = nativeMethod(NumberPrototype::valueOf);
-        JSValue result = valueOf.call(num);
-        assertThat(result).isEqualTo(num);
+        JSValue result = valueOf.call(number);
+        assertThat(result).isEqualTo(number);
         assertNumberValue(result, 42.5);
 
         // Edge case: called on non-number

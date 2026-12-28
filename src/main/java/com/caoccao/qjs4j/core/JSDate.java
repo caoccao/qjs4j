@@ -180,8 +180,8 @@ public final class JSDate extends JSObject {
             JSValue arg = args[0];
             if (arg instanceof JSDate date) {
                 timeValue = timeClip(date.timeValue);
-            } else if (arg instanceof JSNumber num) {
-                timeValue = timeClip(num.value());
+            } else if (arg instanceof JSNumber number) {
+                timeValue = timeClip(number.value());
             } else {
                 JSValue primitive = JSTypeConversions.toPrimitive(context, arg,
                         JSTypeConversions.PreferredType.DEFAULT);
@@ -189,16 +189,16 @@ public final class JSDate extends JSObject {
                     // The thrown value may be a primitive: casting it to JSObject failed inside the engine.
                     return context.getPendingException();
                 }
-                if (primitive instanceof JSString str) {
-                    timeValue = parseDateString(str.value());
+                if (primitive instanceof JSString string) {
+                    timeValue = parseDateString(string.value());
                 } else {
                     timeValue = timeClip(JSTypeConversions.toDouble(context, primitive));
                 }
             }
         } else {
             double[] fields = {0, 0, 1, 0, 0, 0, 0};
-            int n = Math.min(args.length, 7);
-            for (int i = 0; i < n; i++) {
+            int count = Math.min(args.length, 7);
+            for (int i = 0; i < count; i++) {
                 fields[i] = JSTypeConversions.toDouble(context, args[i]);
                 if (context.hasPendingException()) {
                     return context.getPendingException();
@@ -213,41 +213,41 @@ public final class JSDate extends JSObject {
         return System.currentTimeMillis();
     }
 
-    private static long daysFromYear(long y) {
-        return 365L * (y - 1970) + Math.floorDiv(y - 1969, 4) - Math.floorDiv(y - 1901, 100)
-                + Math.floorDiv(y - 1601, 400);
+    private static long daysFromYear(long year) {
+        return 365L * (year - 1970) + Math.floorDiv(year - 1969, 4) - Math.floorDiv(year - 1901, 100)
+                + Math.floorDiv(year - 1601, 400);
     }
 
-    private static int daysInYear(long y) {
-        return 365 + (y % 4 == 0 ? 1 : 0) - (y % 100 == 0 ? 1 : 0) + (y % 400 == 0 ? 1 : 0);
+    private static int daysInYear(long year) {
+        return 365 + (year % 4 == 0 ? 1 : 0) - (year % 100 == 0 ? 1 : 0) + (year % 400 == 0 ? 1 : 0);
     }
 
     public static int getDateFields(double timeValue, double[] fields, boolean isLocal, boolean force) {
-        long d;
+        long localTime;
         int timezone = 0;
 
         if (Double.isNaN(timeValue)) {
             if (!force) {
                 return 0;
             }
-            d = 0;
+            localTime = 0;
         } else {
-            d = (long) timeValue;
+            localTime = (long) timeValue;
             if (isLocal) {
-                int offsetSeconds = offsetSecondsAt(d);
+                int offsetSeconds = offsetSecondsAt(localTime);
                 timezone = offsetSeconds / 60;
-                d += offsetSeconds * 1000L;
+                localTime += offsetSeconds * 1000L;
             }
         }
 
-        long days = Math.floorDiv(d, MILLIS_PER_DAY);
-        long h = mathMod(d, MILLIS_PER_DAY);
-        int milliseconds = (int) (h % 1000);
-        h = (h - milliseconds) / 1000;
-        int seconds = (int) (h % 60);
-        h = (h - seconds) / 60;
-        int minutes = (int) (h % 60);
-        int hour = (int) ((h - minutes) / 60);
+        long days = Math.floorDiv(localTime, MILLIS_PER_DAY);
+        long timeInDay = mathMod(localTime, MILLIS_PER_DAY);
+        int milliseconds = (int) (timeInDay % 1000);
+        timeInDay = (timeInDay - milliseconds) / 1000;
+        int seconds = (int) (timeInDay % 60);
+        timeInDay = (timeInDay - seconds) / 60;
+        int minutes = (int) (timeInDay % 60);
+        int hour = (int) ((timeInDay - minutes) / 60);
         CalendarDate date = calendarDate(days);
         fields[FIELD_YEAR] = date.year;
         fields[FIELD_MONTH] = date.month;
@@ -336,14 +336,14 @@ public final class JSDate extends JSObject {
             return Double.NaN;
         }
 
-        int y = (int) yearMonth;
-        int m = (int) monthNormalized;
+        int yearNumber = (int) yearMonth;
+        int monthIndex = (int) monthNormalized;
 
-        long days = daysFromYear(y);
-        for (int i = 0; i < m; i++) {
+        long days = daysFromYear(yearNumber);
+        for (int i = 0; i < monthIndex; i++) {
             days += MONTH_DAYS[i];
             if (i == 1) {
-                days += daysInYear(y) - 365;
+                days += daysInYear(yearNumber) - 365;
             }
         }
 
@@ -359,16 +359,16 @@ public final class JSDate extends JSObject {
         time += seconds * 1_000;
         time += millis;
 
-        double tv = day * MILLIS_PER_DAY + time;
-        if (!Double.isFinite(tv)) {
+        double timeValue = day * MILLIS_PER_DAY + time;
+        if (!Double.isFinite(timeValue)) {
             return Double.NaN;
         }
-        return tv;
+        return timeValue;
     }
 
-    private static long mathMod(long a, long b) {
-        long m = a % b;
-        return m + (m < 0 ? b : 0);
+    private static long mathMod(long dividend, long divisor) {
+        long remainder = dividend % divisor;
+        return remainder + (remainder < 0 ? divisor : 0);
     }
 
     /** Local mean time can include seconds. Round down to the epoch second containing the instant. */
@@ -392,25 +392,25 @@ public final class JSDate extends JSObject {
     }
 
     public static double setDateFields(double[] fields, boolean isLocal) {
-        double tv = makeDate(fields);
-        if (Double.isNaN(tv)) {
+        double timeValue = makeDate(fields);
+        if (Double.isNaN(timeValue)) {
             return Double.NaN;
         }
 
         if (isLocal) {
-            tv -= getLocalOffsetSeconds(SYSTEM_ZONE_RULES, clampToLong(tv)) * 1000D;
+            timeValue -= getLocalOffsetSeconds(SYSTEM_ZONE_RULES, clampToLong(timeValue)) * 1000D;
         }
 
-        return timeClip(tv);
+        return timeClip(timeValue);
     }
 
     public static double setDateFieldsChecked(double[] fields, boolean isLocal) {
         for (int i = 0; i < 7; i++) {
-            double a = fields[i];
-            if (!Double.isFinite(a)) {
+            double field = fields[i];
+            if (!Double.isFinite(field)) {
                 return Double.NaN;
             }
-            fields[i] = trunc(a);
+            fields[i] = trunc(field);
             if (i == 0 && fields[0] >= 0 && fields[0] < 100) {
                 fields[0] += 1900;
             }
@@ -418,9 +418,9 @@ public final class JSDate extends JSObject {
         return setDateFields(fields, isLocal);
     }
 
-    public static double timeClip(double t) {
-        if (t >= -MAX_TIME_VALUE && t <= MAX_TIME_VALUE) {
-            return trunc(t) + 0.0;
+    public static double timeClip(double timeValue) {
+        if (timeValue >= -MAX_TIME_VALUE && timeValue <= MAX_TIME_VALUE) {
+            return trunc(timeValue) + 0.0;
         }
         return Double.NaN;
     }
@@ -442,8 +442,8 @@ public final class JSDate extends JSObject {
         DATE;
 
         @Override
-        public JSValue call(JSContext context, JSValue receiver, JSValue... arguments) {
-            return create(context, arguments);
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return create(context, args);
         }
 
         @Override

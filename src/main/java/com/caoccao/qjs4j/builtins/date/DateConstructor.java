@@ -47,8 +47,8 @@ public final class DateConstructor {
             return JSNumber.of(Double.NaN);
         }
         double[] fields = {0, 0, 1, 0, 0, 0, 0};
-        int n = Math.min(args.length, 7);
-        for (int i = 0; i < n; i++) {
+        int count = Math.min(args.length, 7);
+        for (int i = 0; i < count; i++) {
             fields[i] = JSTypeConversions.toDouble(context, args[i]);
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;

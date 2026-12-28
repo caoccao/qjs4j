@@ -106,16 +106,16 @@ public abstract class IntlBuiltins {
             return null;
         }
         // ASCII-only lowercase
-        StringBuilder sb = new StringBuilder(calendar.length());
+        StringBuilder builder = new StringBuilder(calendar.length());
         for (int i = 0; i < calendar.length(); i++) {
-            char c = calendar.charAt(i);
-            if (c >= 'A' && c <= 'Z') {
-                sb.append((char) (c + 32));
+            char character = calendar.charAt(i);
+            if (character >= 'A' && character <= 'Z') {
+                builder.append((char) (character + 32));
             } else {
-                sb.append(c);
+                builder.append(character);
             }
         }
-        String lowered = sb.toString();
+        String lowered = builder.toString();
         // Deprecated calendars: implementation-defined fallback
         if ("islamic".equals(lowered) || "islamic-rgsa".equals(lowered)) {
             return "islamic-civil";

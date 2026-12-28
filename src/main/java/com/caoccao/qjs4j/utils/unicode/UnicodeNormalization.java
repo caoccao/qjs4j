@@ -50,10 +50,10 @@ public final class UnicodeNormalization {
         }
 
         // Convert code points to String
-        String str = new String(codePoints, 0, codePoints.length);
+        String string = new String(codePoints, 0, codePoints.length);
 
         // Normalize
-        String normalized = normalize(str, form);
+        String normalized = normalize(string, form);
 
         // Convert back to code points
         return normalized.codePoints().toArray();
