@@ -77,7 +77,7 @@ public final class ExponentialFunctions {
         STEP_POWERS_LOW = new double[STEPS];
         BigDecimal root = BigDecimal.valueOf(2);
         for (int i = 0; i < STEP_BITS; i++) {
-            root = root.sqrt(DIGITS);
+            root = decimalSqrt(root);
         }
         BigDecimal power = BigDecimal.ONE;
         for (int step = 0; step < STEPS; step++) {
@@ -142,6 +142,15 @@ public final class ExponentialFunctions {
         // No other power is as close: the hardest ones are apart by some 2**-120 of the value.
         boolean tie = value.subtract(middle).abs().compareTo(value.movePointLeft(50)) < 0;
         return tie && (Double.doubleToRawLongBits(nearest) & 1) != 0 ? other : nearest;
+    }
+
+    /** Square root by Newton iteration, without {@code BigDecimal.sqrt}, which Android added after API 29. */
+    static BigDecimal decimalSqrt(BigDecimal value) {
+        BigDecimal root = new BigDecimal(Math.sqrt(value.doubleValue()), DIGITS);
+        for (int i = 0; i < 4; i++) {
+            root = root.add(value.divide(root, DIGITS), DIGITS).divide(BigDecimal.valueOf(2), DIGITS);
+        }
+        return root;
     }
 
     /**

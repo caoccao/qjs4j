@@ -246,6 +246,11 @@ public final class AndroidSmoke {
                     (2.675).toFixed(2) === '2.67' && (0.125).toFixed(2) === '0.13'
                       && (1e-22).toFixed(22) === '0.0000000000000000000001';
                     """);
+            check(context, "correctly rounded exponential functions", """
+                    Math.pow(2, 1.5) === 2.8284271247461903
+                      && Math.log2(2 ** 29) === 29
+                      && Math.abs(Math.exp(1) - Math.E) < Number.EPSILON;
+                    """);
             check(context, "JSON parsing and stringify round trip", """
                     (() => {
                       const input = '{"items":[1,2,3],"ok":true}';
