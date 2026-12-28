@@ -296,20 +296,20 @@ public final class ExponentialFunctions {
             int factor = (int) (0x1p8 / x + 0.5);
             index = factor - (1 << LOG_FACTOR_BITS - 1);
             // Exact: the product has 61 bits at most, and the difference has lost the first eight.
-            x = Math.fma(x, factor * 0x1p-8, -1);
+            x = FusedMath.fma(x, factor * 0x1p-8, -1);
         }
         double higherTerms = 1.0 / 5 - x * (1.0 / 6 - x * (1.0 / 7
                 - x * (1.0 / 8 - x * (1.0 / 9 - x * (1.0 / 10 - x * (1.0 / 11 - x * (1.0 / 12 - x * (1.0 / 13))))))));
         double square = x * x;
         DoubleDouble term = DoubleDouble.sum(-0.25, x * higherTerms).multiply(x, 0);
         term = DoubleDouble.sum(THIRD.high(), term.high()).plus(THIRD.low() + term.low()).multiply(x, 0);
-        term = DoubleDouble.sum(-0.5, term.high()).plus(term.low()).multiply(square, Math.fma(x, x, -square));
+        term = DoubleDouble.sum(-0.5, term.high()).plus(term.low()).multiply(square, FusedMath.fma(x, x, -square));
         DoubleDouble log = DoubleDouble.sum(x, term.high()).plus(term.low());
         if (exponent == 0 && index == LOG_FACTORS_HIGH.length - 1) {
             return log;
         }
         double exponentHigh = exponent * LN_2_PARTS.high();
-        double exponentLow = Math.fma(exponent, LN_2_PARTS.high(), -exponentHigh) + exponent * LN_2_PARTS.low();
+        double exponentLow = FusedMath.fma(exponent, LN_2_PARTS.high(), -exponentHigh) + exponent * LN_2_PARTS.low();
         DoubleDouble sum = DoubleDouble.exactSum(exponentHigh, LOG_FACTORS_HIGH[index]);
         DoubleDouble total = DoubleDouble.exactSum(sum.high(), log.high());
         return DoubleDouble.sum(total.high(),
@@ -368,7 +368,7 @@ public final class ExponentialFunctions {
     private static DoubleDouble powerLessOne(double high, double low) {
         double square = high * high;
         double half = square / 2;
-        double halfLow = Math.fma(high, high, -square) / 2;
+        double halfLow = FusedMath.fma(high, high, -square) / 2;
         double higherTerms = square * high
                 * (1.0 / 6 + high * (1.0 / 24 + high * (1.0 / 120 + high * (1.0 / 720 + high * (1.0 / 5040)))));
         DoubleDouble sum = DoubleDouble.sum(high, half);
@@ -403,7 +403,7 @@ public final class ExponentialFunctions {
         double exponent = y;
         while (exponent != Math.rint(exponent)) {
             double root = Math.sqrt(base);
-            if (Math.fma(root, root, -base) != 0) {
+            if (FusedMath.fma(root, root, -base) != 0) {
                 return decimalPow(x, y);
             }
             base = root;

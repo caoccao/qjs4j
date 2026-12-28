@@ -249,7 +249,8 @@ public final class AndroidSmoke {
             check(context, "correctly rounded exponential functions", """
                     Math.pow(2, 1.5) === 2.8284271247461903
                       && Math.log2(2 ** 29) === 29
-                      && Math.abs(Math.exp(1) - Math.E) < Number.EPSILON;
+                      && Math.abs(Math.exp(1) - Math.E) < Number.EPSILON
+                      && Math.cosh(1) === 1.5430806348152437;
                     """);
             check(context, "JSON parsing and stringify round trip", """
                     (() => {

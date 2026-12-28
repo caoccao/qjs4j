@@ -31,7 +31,7 @@ record DoubleDouble(double high, double low) {
     /** The product with another number of two parts. */
     DoubleDouble multiply(double otherHigh, double otherLow) {
         double product = high * otherHigh;
-        return sum(product, Math.fma(high, otherHigh, -product) + (high * otherLow + low * otherHigh));
+        return sum(product, FusedMath.fma(high, otherHigh, -product) + (high * otherLow + low * otherHigh));
     }
 
     /** The sum with a number that is small enough to belong to the rest. */
