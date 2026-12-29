@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -81,6 +82,16 @@ final class BuiltinFunctionList {
 
         void method(String name, int length, JSNativeCallback callback) {
             entries.add(new Entry(JSPropertyKey.fromString(name), name, length, callback, false, false, null));
+        }
+
+        /** A callback that is pure on primitive arguments and computes a function if they are numbers. */
+        void numeric(Method method, JSNativeCallback callback, NumberFunction function) {
+            numeric(method.key.asString(), method.length, callback, function);
+        }
+
+        /** A callback that is pure on primitive arguments and computes a function if they are numbers. */
+        void numeric(String name, int length, JSNativeCallback callback, NumberFunction function) {
+            method(name, length, new JSNativeCallback.Primitive(callback, JSValue.class, function));
         }
 
         /** Bring the properties into an order. One that is not named comes last. */

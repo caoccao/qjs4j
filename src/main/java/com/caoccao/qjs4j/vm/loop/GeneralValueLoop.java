@@ -43,26 +43,26 @@ import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
  */
 public final class GeneralValueLoop extends ValueLoop {
     /** Make the stores of the iteration, whose guards have all passed, and keep its matches. */
-    public static final int COMMIT = 35;
+    public static final int COMMIT = 37;
     /** Create an object, an array or a function; see {@link Creation}. */
-    public static final int CREATE = 36;
+    public static final int CREATE = 38;
     /**
      * Leave an iteration in which two registers hold typed arrays with the same buffer or, unless it is expected, the
      * same object.
      */
-    public static final int DISTINCT = 37;
+    public static final int DISTINCT = 39;
     /** Register an object that a call has created with the receiver of the call. */
-    public static final int LINK = 41;
+    public static final int LINK = 43;
     /** The next value of the iterator, or the first element of a pair. */
-    public static final int NEXT = 33;
+    public static final int NEXT = 35;
     /** The second element of a pair. */
-    public static final int NEXT_SECOND = 34;
+    public static final int NEXT_SECOND = 36;
     /** Store an element of an array or a typed array. */
-    public static final int PUT_ELEMENT = 38;
+    public static final int PUT_ELEMENT = 40;
     /** Store into a collection with a built-in method. */
-    public static final int PUT_ITEM = 39;
+    public static final int PUT_ITEM = 41;
     /** Store the value of a property that an object has. */
-    public static final int PUT_VALUE = 40;
+    public static final int PUT_VALUE = 42;
     public final Creation[] creations;
     /** Steps with the same result in every iteration, which a batch runs once before the first one. */
     public final Step[] invariants;
@@ -152,6 +152,8 @@ public final class GeneralValueLoop extends ValueLoop {
                 }
                 numbers[step.output()] = result instanceof JSNumber number ? number.value() : 0;
                 values[step.output()] = result;
+            } else if (opcode == EVALUATE) {
+                numbers[step.output()] = step.evaluate(numbers);
             } else {
                 numbers[step.output()] = compute(opcode, numbers[step.left()], numbers[step.right()]);
             }
@@ -231,6 +233,12 @@ public final class GeneralValueLoop extends ValueLoop {
                         case SAR :
                             numbers[step.output()] = Interpreter.int32(numbers[step.left()]) >> Interpreter
                                     .int32(numbers[step.right()]);
+                            continue;
+                        case SHR :
+                            numbers[step.output()] = shiftUnsigned(numbers[step.left()], numbers[step.right()]);
+                            continue;
+                        case EVALUATE :
+                            numbers[step.output()] = step.evaluate(numbers);
                             continue;
                         case INT32 :
                             numbers[step.output()] = Interpreter.int32(numbers[step.left()]);
@@ -492,10 +500,13 @@ public final class GeneralValueLoop extends ValueLoop {
     @Override
     boolean start(StackFrame frame, int sp, Batch batch) {
         for (Input input : inputs) {
-            // A path that needs a value the plan could not load finds no reference in its register.
-            if (!input.load(frame, batch.numbers, batch.values) && input.required()) {
-                mismatch = isHeader(input) ? null : input.explain(frame);
-                return false;
+            if (!input.load(frame, batch.numbers, batch.values)) {
+                if (input.required()) {
+                    mismatch = isHeader(input) ? null : input.explain(frame);
+                    return false;
+                }
+                // A path that needs the value finds no reference in its register.
+                noteOtherFunction(input, frame);
             }
         }
         if (!computeInvariants(batch.virtualMachine.context, batch.numbers, batch.values)) {

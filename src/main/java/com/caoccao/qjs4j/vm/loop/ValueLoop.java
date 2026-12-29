@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.regexp.RegExpLegacyStatics;
@@ -64,29 +65,34 @@ public class ValueLoop {
     public static final int COMPUTED = 4;
     public static final int DIV = 5;
     public static final int ELEMENT = 6;
-    public static final int FIELD = 7;
-    public static final int INT32 = 8;
-    public static final int LENGTH = 9;
+    /** Compute the {@link NumberFunction} of a built-in function that the loop calls, or of an operator. */
+    public static final int EVALUATE = 7;
+    public static final int FIELD = 8;
+    public static final int INT32 = 9;
+    public static final int LENGTH = 10;
     /** The most iterations of a batch. The generated code relies on it to tell how far a sum can grow. */
     public static final int MAX_BATCH = 1024;
     /** Completed iterations that pay for loading the registers and for the one that failed. */
     public static final int MIN_PROGRESS = 32;
-    public static final int MOD = 10;
-    public static final int MUL = 11;
-    public static final int OR = 12;
+    public static final int MOD = 11;
+    public static final int MUL = 12;
+    public static final int OR = 13;
     /** Intervals to leave to ordinary dispatch, which can teach a property cache the receivers, before trying again. */
     static final int RETRY_INTERVALS = 8;
-    public static final int SAR = 13;
-    public static final int SHL = 14;
-    public static final int SUB = 15;
+    public static final int SAR = 14;
+    public static final int SHL = 15;
+    public static final int SHR = 16;
+    public static final int SUB = 17;
 
-    public static final int XOR = 16;
+    public static final int XOR = 18;
 
     /** Calls, whose resolved targets one batch can keep. */
     final int calls;
     /** The generated code of the steps, or null as long as the plan has not run enough. */
     public CompiledLoop compiled;
     public final boolean counterValue;
+    /** Whether the plan assumes that some value is a number, although the function that takes it does not need one. */
+    boolean expectsNumbers;
     /** Whether the last run ended because the loop did. The steps of a counted loop do not tell. */
     boolean finished;
     /**
@@ -98,7 +104,10 @@ public class ValueLoop {
     final JSValue[] literals;
     /** The test and the step of a counted loop, or null when the steps include both. */
     public final NumericLoopDecoder.Header loop;
-    /** The variable that kept the plan from starting, or null. A body without conditions does not report any. */
+    /**
+     * The variable that kept the plan from starting, or null. A body without conditions only reports a function that it
+     * computes itself.
+     */
     Mismatch mismatch;
     public final Move[] moves;
     public final double[] numbers;
@@ -275,6 +284,12 @@ public class ValueLoop {
                             numbers[step.output] = Interpreter.int32(numbers[step.left]) >> Interpreter
                                     .int32(numbers[step.right]);
                             continue;
+                        case SHR :
+                            numbers[step.output] = shiftUnsigned(numbers[step.left], numbers[step.right]);
+                            continue;
+                        case EVALUATE :
+                            numbers[step.output] = step.evaluate(numbers);
+                            continue;
                         case INT32 :
                             numbers[step.output] = Interpreter.int32(numbers[step.left]);
                             continue;
@@ -436,6 +451,16 @@ public class ValueLoop {
     }
 
     /**
+     * Note that a call finds another function than the one that the plan computes. The plan can start nevertheless if
+     * some paths do without the call.
+     */
+    final void noteOtherFunction(Input input, StackFrame frame) {
+        if (input.variable.source == Source.BUILTIN) {
+            mismatch = input.explain(frame);
+        }
+    }
+
+    /**
      * Poll for an interrupt ahead of time if the counter does not cover another batch. Ordinary dispatch would have to
      * run the loop up to the next poll otherwise.
      */
@@ -477,6 +502,7 @@ public class ValueLoop {
     boolean start(StackFrame frame, int sp, Batch batch) {
         for (Input input : inputs) {
             if (!input.load(frame, batch.numbers, batch.values)) {
+                noteOtherFunction(input, frame);
                 return false;
             }
         }
@@ -509,6 +535,7 @@ public class ValueLoop {
             case OR -> Interpreter.int32(left) | Interpreter.int32(right);
             case SAR -> Interpreter.int32(left) >> Interpreter.int32(right);
             case SHL -> Interpreter.int32(left) << Interpreter.int32(right);
+            case SHR -> shiftUnsigned(left, right);
             case SUB -> left - right;
             case XOR -> Interpreter.int32(left) ^ Interpreter.int32(right);
             default -> throw new AssertionError(opcode);
@@ -576,6 +603,11 @@ public class ValueLoop {
         return receiver instanceof JSArray array ? array.getLength() : -1;
     }
 
+    /** The operator {@code >>>}. */
+    static double shiftUnsigned(double left, double right) {
+        return Integer.toUnsignedLong(Interpreter.int32(left) >>> Interpreter.int32(right));
+    }
+
     /** The registers of the iterations up to one poll, and how far they have come. */
     public static final class Batch {
         /** The completed iterations. */
@@ -633,6 +665,8 @@ public class ValueLoop {
         private static final int MIN_PATIENCE = 16;
         /** Intervals since the last one in which the plan made no progress. */
         private int busy;
+        /** Whether the loop has given up a plan that {@linkplain #expectsNumbers assumed} something about a value. */
+        private boolean cautious;
         /** The additions of the functions that had concatenated strings when a plan was last decoded. */
         private int concatenations;
         /** Variables that a path has to test before it uses them. */
@@ -669,6 +703,9 @@ public class ValueLoop {
          * makes no assumption about it and loads it where a path reads it.
          */
         public boolean addFrom(ValueLoop plan) {
+            if (stale && plan != null) {
+                cautious = plan.expectsNumbers;
+            }
             if (stale || concatenations != countConcatenations()) {
                 stale = false;
                 observe(functions);
@@ -704,6 +741,14 @@ public class ValueLoop {
                 count += caches.countConcatenations();
             }
             return count;
+        }
+
+        /**
+         * Whether the last plan of this loop did not run for a while. It expected a number where the values can be of
+         * several types. The next one has the function test or convert a value that need not be a number.
+         */
+        boolean isCautious() {
+            return cautious;
         }
 
         boolean isDoubtful(Variable variable) {
@@ -947,6 +992,8 @@ public class ValueLoop {
     enum Source {
         /** No value, but the condition that an array pattern on an array runs no script. */
         ARRAY_ITERATION,
+        /** No value, but the condition that a call finds the built-in function that the plan computes. */
+        BUILTIN,
         CAPTURE,
         /** What the closures that the plan creates in one place have in common. */
         CLOSURE,
@@ -1013,7 +1060,7 @@ public class ValueLoop {
      * @param field
      *            the read cache of a property or method name
      * @param intrinsic
-     *            what a call without a function object runs, or null
+     *            what a call without a function object runs, the function that an {@code EVALUATE} computes, or null
      * @param cost
      *            the most handler dispatches of an iteration up to this step
      * @param contract
@@ -1032,6 +1079,11 @@ public class ValueLoop {
         /** Whether this is a call of something else than a method, such as a concatenation. */
         boolean callsFunction() {
             return opcode == CALL && field == null;
+        }
+
+        /** The result of an {@link #EVALUATE}. */
+        double evaluate(double[] numbers) {
+            return intrinsic.numberFunction().compute(numbers[left], numbers[right]);
         }
 
         /** Look the target up as the instruction would. The read cache knows data properties only. */

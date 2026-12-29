@@ -103,6 +103,36 @@ final class InlinedFunction implements ValueLoop.Origin {
                 && function.getCapturedDerivedThisRef() == null && function.resolvesFreeNamesGlobally();
     }
 
+    /**
+     * The condition that a call still finds a built-in function whose {@link NumberFunction} the plan computes itself.
+     *
+     * @param register
+     *            the register that holds the function
+     */
+    record Builtin(int register, JSNativeCallback.Pure callback) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return values[register] instanceof JSNativeFunction function
+                    && function.getPureCallback(frame.virtualMachine.context) == callback ? JSUndefined.INSTANCE : null;
+        }
+
+        @Override
+        public int source() {
+            return register;
+        }
+
+        /**
+         * What a call finds the function by.
+         *
+         * @param variable
+         *            the variable with the function, or with the object that has the method
+         * @param method
+         *            the name of the method, or null
+         */
+        record Name(ValueLoop.Variable variable, String method) {
+        }
+    }
+
     /** A variable that an inlined function has captured. */
     record Capture(InlinedFunction function, int index) implements ValueLoop.Origin {
         /** The variable, or null when there is no such function or variable. */

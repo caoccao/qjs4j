@@ -28,6 +28,7 @@ import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopPlans;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
+import com.caoccao.qjs4j.vm.loop.NumberFunctionLoopTest;
 import com.caoccao.qjs4j.vm.loop.ObjectLoopTest;
 import com.caoccao.qjs4j.vm.loop.OuterVariableLoopTest;
 import com.caoccao.qjs4j.vm.loop.RegExpLoopTest;
@@ -590,6 +591,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class LoopForms extends LoopFormTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class NumberFunctions extends NumberFunctionLoopTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(0);

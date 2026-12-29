@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import java.util.function.DoubleSupplier;
@@ -133,8 +134,16 @@ public interface JSNativeCallback {
      * An ordinary callback that is pure on a receiver of one type and at most two primitive arguments: converting them
      * runs no script. It can still raise an exception, such as a RangeError for a count. An ordinary call leaves that
      * pending. A caller that runs ahead drops it, because the call it stands for may never happen.
+     *
+     * @param numberFunction
+     *            what the callback computes from numbers, or null
      */
-    record Primitive(JSNativeCallback callback, Class<? extends JSValue> type) implements Pure {
+    record Primitive(JSNativeCallback callback, Class<? extends JSValue> type,
+            NumberFunction numberFunction) implements Pure {
+        public Primitive(JSNativeCallback callback, Class<? extends JSValue> type) {
+            this(callback, type, null);
+        }
+
         /** An object can run script as it converts, and neither a symbol nor a BigInt converts to a number. */
         public static boolean accepts(JSValue argument) {
             return !(argument instanceof JSObject || argument instanceof JSSymbol || argument instanceof JSBigInt);
@@ -158,12 +167,30 @@ public interface JSNativeCallback {
             return callback.call(context, thisArg, args);
         }
 
+        /** The result for arguments that all are numbers, or null. */
+        private JSValue compute(int arity, JSValue first, JSValue second) {
+            // A third argument matters to a function that folds.
+            if (!numberFunction.accepts(arity) || arity > 2 && numberFunction.folds()
+                    || !(first instanceof JSNumber number)) {
+                return null;
+            }
+            if (numberFunction.form().arity == 1) {
+                return numberFunction.box(numberFunction.compute(number.value(), 0));
+            }
+            return second instanceof JSNumber other
+                    ? numberFunction.box(numberFunction.compute(number.value(), other.value()))
+                    : null;
+        }
+
         @Override
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            JSValue result = numberFunction == null ? null : compute(arity, first, second);
+            if (result != null) {
+                return result;
+            }
             if (!accepts(receiver, arity, first, second)) {
                 return null;
             }
-            JSValue result;
             try {
                 result = callback.call(context, receiver, arguments(arity, first, second));
             } catch (JSException | JSErrorException | StackOverflowError e) {
@@ -178,11 +205,12 @@ public interface JSNativeCallback {
 
         @Override
         public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-            if (!accepts(receiver, arity, first, second)) {
+            JSValue result = numberFunction == null ? null : compute(arity, first, second);
+            if (result == null && !accepts(receiver, arity, first, second)) {
                 return null;
             }
             context.getVirtualMachine().checkExecutionInterrupt();
-            return callback.call(context, receiver, arguments(arity, first, second));
+            return result != null ? result : callback.call(context, receiver, arguments(arity, first, second));
         }
     }
 
@@ -214,6 +242,16 @@ public interface JSNativeCallback {
          * @return null to request the ordinary call with the same operands
          */
         JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second);
+
+        /**
+         * What the callback computes if all of its arguments are numbers, whatever the receiver is. A caller that has
+         * them unboxed can compute it without a call.
+         *
+         * @return null when there is no such function
+         */
+        default NumberFunction numberFunction() {
+            return null;
+        }
 
         /**
          * A value like the ones that calls with such operands return, from which a plan learns about what it does with

@@ -41,8 +41,8 @@ interface StepOperands {
         int opcode = step.opcode();
         switch (opcode == BranchingValueLoop.TEST ? step.site() : opcode) {
             case ValueLoop.ADD, ValueLoop.AND, ValueLoop.DIV, ValueLoop.MOD, ValueLoop.MUL, ValueLoop.OR, ValueLoop.SAR,
-                    ValueLoop.SHL, ValueLoop.SUB, ValueLoop.XOR, BranchingValueLoop.EQUAL, BranchingValueLoop.LESS,
-                    BranchingValueLoop.LESS_EQUAL -> {
+                    ValueLoop.SHL, ValueLoop.SHR, ValueLoop.SUB, ValueLoop.XOR, BranchingValueLoop.EQUAL,
+                    BranchingValueLoop.LESS, BranchingValueLoop.LESS_EQUAL -> {
                 operands.readNumber(step.left());
                 operands.readNumber(step.right());
             }
@@ -63,6 +63,12 @@ interface StepOperands {
             case ValueLoop.ELEMENT -> {
                 operands.readValue(step.left());
                 operands.readNumber(step.right());
+            }
+            case ValueLoop.EVALUATE -> {
+                operands.readNumber(step.left());
+                if (step.intrinsic().numberFunction().form().arity > 1) {
+                    operands.readNumber(step.right());
+                }
             }
             case ValueLoop.FIELD, ValueLoop.LENGTH, BranchingValueLoop.COPY, BranchingValueLoop.NULLISH,
                     BranchingValueLoop.REQUIRE, BranchingValueLoop.TRUTHY, BranchingValueLoop.TYPEOF,

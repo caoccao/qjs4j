@@ -479,6 +479,11 @@ final class ValueLoopGraph {
         return target;
     }
 
+    /** Whether not to count on the types that values have now. */
+    boolean isCautious() {
+        return doubts.isCautious();
+    }
+
     boolean isDoubtful(ValueLoop.Variable variable) {
         return doubts.isDoubtful(variable);
     }
@@ -817,6 +822,16 @@ final class ValueLoopGraph {
         return !number || doubts.isDoubtful(variable)
                 ? new Register(Kind.ANY, null, UNASSIGNED)
                 : new Register(Kind.EXPECTED, null, 0);
+    }
+
+    /** The variable that an input loads into a register. */
+    ValueLoop.Variable variableOf(int register) {
+        for (ValueLoop.Input input : inputs) {
+            if (input.register() == register) {
+                return input.variable();
+            }
+        }
+        return null;
     }
 
     private static void emitCopy(int number, int value, int target, boolean asNumber, boolean asValue, int cost,

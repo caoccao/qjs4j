@@ -89,10 +89,12 @@ public final class JvmCode {
     public static final int ISHR = 0x7A;
     private static final int ISTORE = 0x36;
     public static final int ISUB = 0x64;
+    public static final int IUSHR = 0x7C;
     public static final int IXOR = 0x82;
     public static final int L2D = 0x8A;
     public static final int L2I = 0x88;
     public static final int LADD = 0x61;
+    public static final int LAND = 0x7F;
     public static final int LCMP = 0x94;
     private static final int LCONST_0 = 0x09;
     private static final int LDC_W = 0x13;

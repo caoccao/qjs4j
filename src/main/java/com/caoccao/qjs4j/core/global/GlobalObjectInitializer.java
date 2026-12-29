@@ -38,6 +38,7 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSGlobalObject.GlobalFunction;
 import com.caoccao.qjs4j.core.buffer.JSTypedArrayKind;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.intl.IntlLegacyConstructor;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.exceptions.JSErrorType;
@@ -751,7 +752,8 @@ public final class GlobalObjectInitializer {
         context.transferPrototype(numberPrototype, JSObject.NAME);
         // Create Number constructor
         JSNativeFunction numberConstructor = new JSNativeFunction(context, JSNumberObject.NAME, 1,
-                new JSNativeCallback.Primitive(NumberConstructor::call, JSValue.class), true);
+                new JSNativeCallback.Primitive(NumberConstructor::call, JSValue.class, NumberFunction.CONVERSION),
+                true);
         linkConstructor(numberConstructor, numberPrototype, JSConstructorType.NUMBER_OBJECT);
         IntrinsicFunctions.NUMBER_PROTOTYPE.install(numberPrototype);
         defineBuiltin(globalObject, JSNumberObject.NAME, numberConstructor);

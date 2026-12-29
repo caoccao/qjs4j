@@ -49,6 +49,7 @@ import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.global.BuiltinFunctionList.Method;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
@@ -245,8 +246,8 @@ enum IntrinsicFunctions {
         properties.method("throw", 1, GeneratorPrototype::throwMethod);
     }),
     GLOBAL_NUMBER_FUNCTIONS(properties -> {
-        properties.method(Method.IS_FINITE, GlobalFunction::isFinite);
-        properties.method(Method.IS_NA_N, GlobalFunction::isNaN);
+        properties.numeric(Method.IS_FINITE, GlobalFunction::isFinite, NumberFunction.test(Double::isFinite));
+        properties.numeric(Method.IS_NA_N, GlobalFunction::isNaN, NumberFunction.test(Double::isNaN));
     }),
     GLOBAL_PARSE_FUNCTIONS(properties -> {
         properties.pure(JSValue.class, "parseFloat", 1, GlobalFunction::parseFloat);
@@ -330,33 +331,33 @@ enum IntrinsicFunctions {
     MATH(properties -> {
         properties.method("abs", 1, MathObject.Unary.ABS);
         properties.method("acos", 1, MathObject.Unary.ACOS);
-        properties.method("acosh", 1, MathObject::acosh);
+        properties.method("acosh", 1, MathObject.Unary.ACOSH);
         properties.method("asin", 1, MathObject.Unary.ASIN);
-        properties.method("asinh", 1, MathObject::asinh);
+        properties.method("asinh", 1, MathObject.Unary.ASINH);
         properties.method("atan", 1, MathObject.Unary.ATAN);
-        properties.method("atanh", 1, MathObject::atanh);
-        properties.method("atan2", 2, MathObject::atan2);
+        properties.method("atanh", 1, MathObject.Unary.ATANH);
+        properties.method("atan2", 2, MathObject.ATAN2);
         properties.method("ceil", 1, MathObject.Unary.CEIL);
         properties.method("cbrt", 1, MathObject.Unary.CBRT);
         properties.method("expm1", 1, MathObject.Unary.EXPM1);
-        properties.method("clz32", 1, MathObject::clz32);
+        properties.method("clz32", 1, MathObject.CLZ32);
         properties.method("cos", 1, MathObject.Unary.COS);
         properties.method("cosh", 1, MathObject.Unary.COSH);
-        properties.method("exp", 1, MathObject::exp);
+        properties.method("exp", 1, MathObject.Unary.EXP);
         properties.method("floor", 1, MathObject.Unary.FLOOR);
-        properties.method("f16round", 1, MathObject::f16round);
-        properties.method("fround", 1, MathObject::fround);
-        properties.method("hypot", 2, MathObject::hypot);
-        properties.method("imul", 2, MathObject::imul);
+        properties.method("f16round", 1, MathObject.Unary.F16ROUND);
+        properties.method("fround", 1, MathObject.Unary.FROUND);
+        properties.method("hypot", 2, MathObject.HYPOT);
+        properties.method("imul", 2, MathObject.IMUL);
         properties.method("log", 1, MathObject.Unary.LOG);
         properties.method("log1p", 1, MathObject.Unary.LOG1P);
-        properties.method("log2", 1, MathObject::log2);
+        properties.method("log2", 1, MathObject.Unary.LOG2);
         properties.method("log10", 1, MathObject.Unary.LOG10);
-        properties.method("max", 2, MathObject::max);
-        properties.method("min", 2, MathObject::min);
-        properties.method("pow", 2, MathObject::pow);
+        properties.method("max", 2, MathObject.MAX);
+        properties.method("min", 2, MathObject.MIN);
+        properties.method("pow", 2, MathObject.POW);
         properties.method("random", 0, MathObject.RANDOM);
-        properties.method(Method.ROUND, MathObject::round);
+        properties.method(Method.ROUND, MathObject.Unary.ROUND);
         properties.method("sign", 1, MathObject.Unary.SIGN);
         properties.method("sin", 1, MathObject.Unary.SIN);
         properties.method("sinh", 1, MathObject.Unary.SINH);
@@ -364,14 +365,15 @@ enum IntrinsicFunctions {
         properties.method("sumPrecise", 1, MathObject::sumPrecise);
         properties.method("tan", 1, MathObject.Unary.TAN);
         properties.method("tanh", 1, MathObject.Unary.TANH);
-        properties.method("trunc", 1, MathObject::trunc);
+        properties.method("trunc", 1, MathObject.Unary.TRUNC);
         properties.transparent("sumPrecise");
     }),
     NUMBER_CONSTRUCTOR(properties -> {
-        properties.method(Method.IS_FINITE, NumberPrototype::isFinite);
-        properties.method("isInteger", 1, NumberPrototype::isInteger);
-        properties.method(Method.IS_NA_N, NumberPrototype::isNaN);
-        properties.method("isSafeInteger", 1, NumberPrototype::isSafeInteger);
+        properties.numeric(Method.IS_FINITE, NumberPrototype::isFinite, NumberFunction.test(Double::isFinite));
+        properties.numeric("isInteger", 1, NumberPrototype::isInteger, NumberFunction.test(NumberPrototype::isInteger));
+        properties.numeric(Method.IS_NA_N, NumberPrototype::isNaN, NumberFunction.test(Double::isNaN));
+        properties.numeric("isSafeInteger", 1, NumberPrototype::isSafeInteger,
+                NumberFunction.test(NumberPrototype::isSafeInteger));
     }),
     NUMBER_FORMAT_PROTOTYPE(properties -> {
         properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::numberFormatResolvedOptions);
