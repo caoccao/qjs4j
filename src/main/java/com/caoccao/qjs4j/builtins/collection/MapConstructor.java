@@ -26,6 +26,15 @@ import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
  */
 public final class MapConstructor {
 
+    private static void addToGroup(JSContext context, JSMap groups, JSValue key, JSValue value) {
+        JSValue existingGroup = groups.mapGet(key);
+        JSArray group = existingGroup instanceof JSArray existingArray ? existingArray : context.createJSArray();
+        if (!(existingGroup instanceof JSArray)) {
+            groups.mapSet(key, group);
+        }
+        group.push(value);
+    }
+
     /**
      * Map constructor call handler. Creates a new Map object.
      *
@@ -74,6 +83,15 @@ public final class MapConstructor {
                 return JSUndefined.INSTANCE;
             }
 
+            int ahead = callback.callAhead(iterator, index);
+            if (ahead > 0) {
+                for (int i = 0; i < ahead; i++) {
+                    addToGroup(context, groups, callback.getResult(i), callback.getElement(i));
+                }
+                index += ahead;
+                continue;
+            }
+
             // A step that fails leaves the iterator open.
             if (!iterator.advance(context)) {
                 if (context.hasPendingException()) {
@@ -96,12 +114,7 @@ public final class MapConstructor {
                 return JSUndefined.INSTANCE;
             }
 
-            JSValue existingGroup = groups.mapGet(key);
-            JSArray group = existingGroup instanceof JSArray existingArray ? existingArray : context.createJSArray();
-            if (!(existingGroup instanceof JSArray)) {
-                groups.mapSet(key, group);
-            }
-            group.push(value);
+            addToGroup(context, groups, key, value);
             index++;
         }
 

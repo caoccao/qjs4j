@@ -116,13 +116,16 @@ com.caoccao.qjs4j/
 │   ├── global/            Built-in installation and global lexical bindings
 │   ├── realm/             Realm intrinsics
 │   ├── eval/              Evaluation, and the variables around a direct eval
-│   └── module/            Module records, loading, linking, evaluation and namespaces
+│   ├── module/            Module records, loading, linking, evaluation and namespaces
+│   └── promise/           Reactions of promises, each of which is also the job that it leads to
 ├── vm/                    ← VirtualMachine, Interpreter, StackFrame, CallStack, VarRef
 │   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
 │   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
 │   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers. LoopPromotion takes a hot loop to loop/
-│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects
+│   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects.
+│   │                      CallbackLoop: the loops of built-ins that take a callback, such as `reduce`, and runs of
+│   │                      promise jobs with the same handler
 │   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,

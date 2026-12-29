@@ -56,7 +56,7 @@ interface StepOperands {
                 argument(step, operands, step.right());
                 argument(step, operands, step.second());
             }
-            case ValueLoop.COMPUTED, BranchingValueLoop.SAME, GeneralValueLoop.DISTINCT -> {
+            case ValueLoop.COMPUTED, BranchingValueLoop.SAME, GeneralValueLoop.DISTINCT, GeneralValueLoop.LINK -> {
                 operands.readValue(step.left());
                 operands.readValue(step.right());
             }

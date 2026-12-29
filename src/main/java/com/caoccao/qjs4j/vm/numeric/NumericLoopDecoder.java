@@ -311,8 +311,9 @@ public final class NumericLoopDecoder {
         }
         int destination = code.readU16(end + 1);
         if (code.readOpcode(end) == OpcodeCodes.PUT_VAR_REF || code.readOpcode(end) == OpcodeCodes.PUT_VAR_REF_CHECK) {
-            // Reserve a register for the same live binding used by numeric accumulator callbacks. Only pure
-            // arithmetic may delay publishing the write. A call needs the cell updated on every iteration.
+            // Reserve a register for the live binding. Only pure arithmetic may delay publishing the write. A call
+            // needs
+            // the cell updated on every iteration.
             accumulatorCapture = destination;
             int accumulator = next++;
             if (!decodeBody(false) || read != null) {
@@ -604,47 +605,19 @@ public final class NumericLoopDecoder {
         return plan;
     }
 
-    /** Decode one numeric expression followed by a capture store and RETURN_UNDEF. */
-    public static NumericAccumulator.Plan decodeAccumulator(Bytecode code) {
-        int length = code.getLength();
-        NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, OpcodeCodes.SIZE_U16 + 1);
-        decoder.accumulatorCapture = code.readU16(decoder.end + 1);
-        // Reserve the first temporary for the live capture. Other captures cannot be numeric inputs.
-        int accumulator = decoder.next++;
-        if (!decoder.decodeBody(false) || decoder.read != null || decoder.inputs.isEmpty()
-                || decoder.inputs.length() > 2) {
-            return null;
-        }
-        NumericLoop.Result result = decoder.decodeResult();
-        int charge = 1 + length / Interpreter.CODE_BYTES_PER_COUNT + decoder.handlerCost;
-        return new NumericAccumulator.Plan(decoder.inputs.length(), decoder.space, charge,
-                Arrays.copyOf(decoder.initial, decoder.next), decoder.operations.toArray(NumericLoop.Binary[]::new),
-                decoder.accumulatorCapture, accumulator, result);
-    }
-
-    /**
-     * Stack: empty -> number [number] before the optional comparison and RETURN. Only element and index are numeric.
-     */
+    /** Stack: empty -> number, before RETURN. Only the first two arguments are numeric. */
     public static NumericCallback.Plan decodeCallback(Bytecode code) {
         int length = code.getLength();
-        int last = code.readOpcode(length - 2);
-        int comparison = switch (last) {
-            case OpcodeCodes.LT, OpcodeCodes.LTE, OpcodeCodes.GT, OpcodeCodes.GTE, OpcodeCodes.STRICT_EQ,
-                    OpcodeCodes.STRICT_NEQ ->
-                last;
-            default -> -1;
-        };
-        NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, comparison < 0 ? 1 : 2);
-        if (!decoder.decodeArithmetic(false, false) || decoder.read != null || decoder.sp != (comparison < 0 ? 1 : 2)
-                || !decoder.requireNumber(decoder.stack[0])
-                || comparison >= 0 && !decoder.requireNumber(decoder.stack[1]) || decoder.inputs.isEmpty()
+        NumericLoopDecoder decoder = new NumericLoopDecoder(code, 0, length, 1);
+        if (!decoder.decodeArithmetic(false, false) || decoder.read != null || decoder.sp != 1
+                || !decoder.requireNumber(decoder.stack[0]) || decoder.inputs.isEmpty()
                 || decoder.inputs.length() > 2) {
             return null;
         }
         int charge = 1 + length / Interpreter.CODE_BYTES_PER_COUNT + decoder.handlerCost;
         return new NumericCallback.Plan(decoder.inputs.length(), decoder.space, charge,
                 Arrays.copyOf(decoder.initial, decoder.next), decoder.operations.toArray(NumericLoop.Binary[]::new),
-                decoder.stack[0], comparison, decoder.stack[1]);
+                decoder.stack[0]);
     }
 
     /** Stack: this -> field -> field argument -> number -> number this -> number -> empty. */
@@ -741,16 +714,6 @@ public final class NumericLoopDecoder {
             pc = next;
         }
         return last;
-    }
-
-    public static boolean isAccumulatorCandidate(Bytecode code) {
-        int length = code.getLength();
-        if (length < 2 * OpcodeCodes.SIZE_U16 + 1 || length > MAX_BYTES || code.getLocalCount() > MAX_LOCALS
-                || code.readOpcode(length - 1) != OpcodeCodes.RETURN_UNDEF) {
-            return false;
-        }
-        int store = code.readOpcode(length - 1 - OpcodeCodes.SIZE_U16);
-        return store == OpcodeCodes.PUT_VAR_REF || store == OpcodeCodes.PUT_VAR_REF_CHECK;
     }
 
     public static boolean isCallbackCandidate(Bytecode code) {

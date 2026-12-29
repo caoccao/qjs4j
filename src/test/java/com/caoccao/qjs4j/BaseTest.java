@@ -19,6 +19,8 @@ package com.caoccao.qjs4j;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
+import com.caoccao.qjs4j.vm.Interpreter;
+import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import org.apache.commons.io.IOUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -294,6 +296,15 @@ public abstract class BaseTest {
             arguments[i] = new JSNumber(values[i]);
         }
         return arguments;
+    }
+
+    /** Have the activations of a function poll after a whole interval, as if plans had not helped its loops. */
+    protected static void pollLate(JSBytecodeFunction function) {
+        FunctionCaches caches = function.getTemplate().caches;
+        for (int i = 0; i < 16; i++) {
+            caches.observeLoop(-1, false);
+        }
+        assertThat(caches.getFirstPoll()).isEqualTo(Interpreter.BACKWARD_JUMPS_PER_POLL);
     }
 
     protected static Object runOnSmallStack(Callable<Object> callable) throws Exception {

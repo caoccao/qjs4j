@@ -229,11 +229,9 @@ enum PromiseCombinator {
             }
             settled = true;
             if (mode == ANY) {
-                callCallable(context, capability.reject(), JSUndefined.INSTANCE,
-                        new JSValue[]{JSAggregateError.createForRejections(context, values)});
+                capability.reject(context, JSAggregateError.createForRejections(context, values));
             } else {
-                callCallable(context, capability.resolve(), JSUndefined.INSTANCE,
-                        new JSValue[]{keys == null ? values : keyedResult(context)});
+                capability.resolve(context, keys == null ? values : keyedResult(context));
             }
             if (context.hasPendingException()) {
                 if (fromAnyRejectHandler) {

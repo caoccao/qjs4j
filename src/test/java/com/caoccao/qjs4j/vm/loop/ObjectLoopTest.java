@@ -486,15 +486,17 @@ public class ObjectLoopTest extends BaseJavetTest {
         // A property that is deleted again never exists, and the object has its final layout from the start.
         assertThat(operations(
                 "(n, h) => { for (let i = 0; i < n; i++) { const o = { a: i, b: i }; delete o.a; h[i & 7] = o; } }",
-                "[1, 2, 3, 4, 5, 6, 7, 8]")).containsExactly(BranchingValueLoop.LESS, BranchingValueLoop.EXIT,
-                        ValueLoop.AND, GeneralValueLoop.CREATE, GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.COMMIT,
-                        ValueLoop.ADD, ValueLoop.BOX);
-        // The stores come right after the last guard, and the counter can change in place then. It is never boxed.
+                "[1, 2, 3, 4, 5, 6, 7, 8]")).containsExactly(ValueLoop.AND, GeneralValueLoop.CREATE,
+                        GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.COMMIT);
+        // The stores come right after the last guard. The loop test and the counter need no steps.
         assertThat(
                 operations("(n, o) => { for (let i = 0; i < n; i++) { o.x = i; o.y += i & 1; } }", "({ x: 0, y: 0 })"))
-                .containsExactly(BranchingValueLoop.LESS, BranchingValueLoop.EXIT, GeneralValueLoop.PUT_VALUE,
-                        ValueLoop.FIELD, ValueLoop.AND, ValueLoop.ADD, GeneralValueLoop.PUT_VALUE,
-                        GeneralValueLoop.COMMIT, ValueLoop.ADD);
+                .containsExactly(GeneralValueLoop.PUT_VALUE, ValueLoop.FIELD, ValueLoop.AND, ValueLoop.ADD,
+                        GeneralValueLoop.PUT_VALUE, GeneralValueLoop.COMMIT);
+        // A body that changes the counter or the limit has the loop test among its steps.
+        assertThat(operations("(n, h) => { for (let i = 0; i < n; i++) { h[i & 7] = i; if (i === 900) i++; } }",
+                "[1, 2, 3, 4, 5, 6, 7, 8]")).startsWith(BranchingValueLoop.LESS, BranchingValueLoop.EXIT)
+                .contains(GeneralValueLoop.PUT_ELEMENT);
         // An object that stays in its iteration does not exist at all.
         assertThat(operations(
                 "(n) => { let s = 0; for (let i = 0; i < n; i++) { const o = { a: i }; o.b = 2; s += o.a + o.b; } return s; }"))

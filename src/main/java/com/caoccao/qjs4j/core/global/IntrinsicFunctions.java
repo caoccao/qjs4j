@@ -451,8 +451,8 @@ enum IntrinsicFunctions {
         properties.method("try", 1, PromiseConstructor::tryMethod);
     }),
     PROMISE_PROTOTYPE(properties -> {
-        properties.method("then", 2, PromisePrototype::then);
-        properties.method("catch", 1, PromisePrototype::catchMethod);
+        properties.method("then", 2, PromisePrototype.Chaining.THEN);
+        properties.method("catch", 1, PromisePrototype.Chaining.CATCH);
         properties.method("finally", 1, PromisePrototype::finallyMethod);
     }),
     REFLECT(properties -> {

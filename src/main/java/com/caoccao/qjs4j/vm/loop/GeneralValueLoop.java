@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
+import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
 import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
 
 /**
@@ -50,6 +51,8 @@ public final class GeneralValueLoop extends ValueLoop {
      * same object.
      */
     public static final int DISTINCT = 37;
+    /** Register an object that a call has created with the receiver of the call. */
+    public static final int LINK = 41;
     /** The next value of the iterator, or the first element of a pair. */
     public static final int NEXT = 33;
     /** The second element of a pair. */
@@ -75,10 +78,11 @@ public final class GeneralValueLoop extends ValueLoop {
     private int window = Interpreter.BACKWARD_JUMPS_PER_POLL;
     public final JSNativeCallback.Write[] writes;
 
-    GeneralValueLoop(int stackSpace, int handlerCost, int calls, double[] numbers, JSValue[] literals, Input[] inputs,
-            Step[] invariants, Step[] steps, Output[] outputs, boolean iterates, Creation[] creations,
-            JSNativeCallback.Write[] writes) {
-        super(null, stackSpace, handlerCost, calls, false, numbers, literals, inputs, steps, new Move[0], outputs);
+    GeneralValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
+            double[] numbers, JSValue[] literals, Input[] inputs, Step[] invariants, Step[] steps, Output[] outputs,
+            boolean iterates, Creation[] creations, JSNativeCallback.Write[] writes) {
+        super(loop, stackSpace, handlerCost, calls, counterValue, numbers, literals, inputs, steps, new Move[0],
+                outputs);
         this.invariants = invariants;
         this.iterates = iterates;
         this.creations = creations;
@@ -91,7 +95,7 @@ public final class GeneralValueLoop extends ValueLoop {
             if (step.opcode() == NEXT || step.opcode() == NEXT_SECOND) {
                 numeric = step.opcode() == NEXT && step.toNumber() && !step.toValue();
             }
-            records |= step.records();
+            records |= step.contract() == JSNativeCallback.Contract.RECORDING;
             stores += step.opcode() >= PUT_ELEMENT ? 1 : 0;
         }
         iteratesNumbers = numeric;
@@ -120,6 +124,7 @@ public final class GeneralValueLoop extends ValueLoop {
                         putElement(receiver, key, values[store.second()]);
                     }
                 }
+                case LINK -> link(receiver, values[store.right()]);
                 case PUT_VALUE -> store.field().replace((JSObject) receiver, slots[i],
                         store.unboxed() ? JSNumber.of(numbers[store.right()]) : values[store.right()]);
                 default ->
@@ -159,6 +164,9 @@ public final class GeneralValueLoop extends ValueLoop {
         if (batch.iterator != null) {
             batch.iterator.skip(batch.count);
         }
+        if (loop != null) {
+            super.finish(frame, batch);
+        }
     }
 
     @Override
@@ -180,8 +188,11 @@ public final class GeneralValueLoop extends ValueLoop {
         int position = 0;
         int budget = virtualMachine.interruptCounter;
         try {
-            iteration : while (count < limit) {
+            iteration : while (count < limit && (loop == null || isInRange(numbers))) {
                 budget = virtualMachine.interruptCounter;
+                if (counterValue) {
+                    values[loop.counter()] = JSNumber.of(numbers[loop.counter()]);
+                }
                 for (position = 0; position < steps.length; position++) {
                     Step step = steps[position];
                     JSValue result;
@@ -367,6 +378,9 @@ public final class GeneralValueLoop extends ValueLoop {
                                 break iteration;
                             }
                             continue;
+                        case LINK :
+                            stores[pending++] = step;
+                            continue;
                         case PUT_ELEMENT :
                             if (!acceptsElement(values[step.left()], numbers[step.right()],
                                     step.unboxed() ? null : values[step.second()], source)) {
@@ -414,9 +428,12 @@ public final class GeneralValueLoop extends ValueLoop {
                         values[step.output()] = result;
                     }
                 }
+                if (loop != null) {
+                    numbers[loop.counter()] += loop.increment();
+                }
                 count++;
             }
-            if (count < limit) {
+            if (count < limit && (loop == null || isInRange(numbers))) {
                 // The interpreter repeats this iteration and charges all of it.
                 virtualMachine.interruptCounter = budget;
             }
@@ -426,9 +443,23 @@ public final class GeneralValueLoop extends ValueLoop {
         }
     }
 
+    /** Whether a variable belongs to the test of a counted loop, which needs it as a number in any case. */
+    private boolean isHeader(Input input) {
+        return loop != null && (input.register() == loop.counter() || input.register() == loop.limit());
+    }
+
+    /** Whether the test of a counted loop holds. */
+    private boolean isInRange(double[] numbers) {
+        return Interpreter.compare(loop.comparison(), numbers[loop.counter()], numbers[loop.limit()]);
+    }
+
     @Override
     void settle(Batch batch) {
         int count = batch.count;
+        if (loop != null && !isInRange(batch.numbers)) {
+            finished = true;
+            return;
+        }
         if (count == batch.limit) {
             if (iterates && count < window) {
                 // Without another value the loop is over, unless the next one takes script to read.
@@ -461,7 +492,7 @@ public final class GeneralValueLoop extends ValueLoop {
         for (Input input : inputs) {
             // A path that needs a value the plan could not load finds no reference in its register.
             if (!input.load(frame, batch.numbers, batch.values) && input.required()) {
-                mismatch = input.explain(frame);
+                mismatch = isHeader(input) ? null : input.explain(frame);
                 return false;
             }
         }
@@ -525,6 +556,11 @@ public final class GeneralValueLoop extends ValueLoop {
             JSValue receiver) {
         return field.get(context, receiver) instanceof JSNativeFunction function
                 && function.canCallDirect(context, write);
+    }
+
+    /** Register an object that a call of a {@link JSNativeCallback.Linking} method has created. */
+    public static void link(JSValue receiver, JSValue created) {
+        ((JSNativeCallback.Linked) created).link(receiver);
     }
 
     /** Store an element that {@link #acceptsElement} has allowed. */

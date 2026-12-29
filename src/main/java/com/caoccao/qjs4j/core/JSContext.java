@@ -464,7 +464,19 @@ public final class JSContext implements AutoCloseable {
      * @return the new array-like object, or null if an exception was set on context
      */
     public JSValue createJSArraySpecies(JSObject originalArray, long length) {
-        return valueFactory.createJSArraySpecies(originalArray, length);
+        JSValue constructor = findArraySpecies(originalArray);
+        return constructor == null ? null : createJSArraySpecies(constructor, length);
+    }
+
+    /**
+     * The second half of ArraySpeciesCreate.
+     *
+     * @param constructor
+     *            what {@link #findArraySpecies} has found
+     * @return the new array-like object, or null if an exception was set on context
+     */
+    public JSValue createJSArraySpecies(JSValue constructor, long length) {
+        return valueFactory.createJSArraySpecies(constructor, length);
     }
 
     public JSBigInt64Array createJSBigInt64Array(IJSArrayBuffer buffer, long byteOffset, long length) {
@@ -958,6 +970,16 @@ public final class JSContext implements AutoCloseable {
     }
 
     /**
+     * The first half of ArraySpeciesCreate, which can run script.
+     *
+     * @return the constructor, undefined for an ordinary array that no script has seen yet, or null if an exception was
+     *         set on context
+     */
+    public JSValue findArraySpecies(JSObject originalArray) {
+        return valueFactory.findArraySpecies(originalArray);
+    }
+
+    /**
      * The name of the script or module that the running code is in, which a specifier in the code is relative to
      * (ES2024 9.4.1 GetActiveScriptOrModule). A function keeps the name of the one that it was created in.
      *
@@ -1211,6 +1233,11 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.getIntrinsicPrototypeByName(constructorName);
     }
 
+    /** The realm's intrinsic {@code %Promise.prototype.then%}, or null outside of the lifetime of the realm. */
+    public JSValue getIntrinsicThen() {
+        return realmIntrinsics.getIntrinsicThen();
+    }
+
     public JSObject getIteratorPrototype(String tag) {
         return realmIntrinsics.getIteratorPrototype(tag);
     }
@@ -1440,9 +1467,32 @@ public final class JSContext implements AutoCloseable {
         return globalLexicalScope.hasLexicalBinding(name);
     }
 
+    /**
+     * Whether a promise finds the {@code %Promise%} of this realm under the name {@code constructor}, without running
+     * script.
+     */
+    public boolean hasIntrinsicConstructor(JSPromise promise) {
+        return realmIntrinsics.hasIntrinsicConstructor(promise);
+    }
+
     /** Whether a match of the regular expression would run this realm's original RegExp.prototype.exec. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
         return realmIntrinsics.hasIntrinsicRegExpExec(regexp);
+    }
+
+    /** Whether the species of an array is the {@code %Array%} of this realm, and no script runs to find out. */
+    public boolean hasIntrinsicSpecies(JSArray array) {
+        return realmIntrinsics.hasIntrinsicSpecies(array);
+    }
+
+    /** Whether the species of a promise is the {@code %Promise%} of this realm, and no script runs to find out. */
+    public boolean hasIntrinsicSpecies(JSPromise promise) {
+        return realmIntrinsics.hasIntrinsicSpecies(promise);
+    }
+
+    /** Whether a promise has the {@code then} of this realm, and no script runs to find out. */
+    public boolean hasIntrinsicThen(JSPromise promise) {
+        return realmIntrinsics.hasIntrinsicThen(promise);
     }
 
     /**

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.array;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 
 /** Callback iteration shared by Array and TypedArray. */
 enum ArrayIteration {
@@ -49,8 +50,15 @@ enum ArrayIteration {
         long length = elements.length;
         long end = reverse ? -1 : length;
         boolean visitsHoles = visitsHoles();
+        CallbackLoop.Traversal traversal = CallbackLoop.start(context,
+                this == EVERY ? CallbackLoop.Form.FIND_FAILURE : CallbackLoop.Form.FIND, elements.object, length,
+                reverse, callback, callbackThis);
         for (long i = reverse ? length - 1 : 0; i != end; i += step) {
             context.checkExecutionInterrupt();
+            i = ArrayLikeElements.traverse(traversal, i);
+            if (i == end) {
+                break;
+            }
             JSValue element = visitsHoles ? elements.get(i) : elements.getPresent(i);
             if (context.hasPendingException()) {
                 return context.getPendingException();

@@ -34,7 +34,6 @@ import java.util.Set;
  * host reuses the same bytecode in another realm.
  */
 public final class FunctionTemplate {
-    public static final int MAP_WARMUP_COUNT = 256;
     private BytecodeAnalysis analysis;
     public final boolean arrow;
     public final boolean async;
@@ -55,7 +54,6 @@ public final class FunctionTemplate {
     public final int length;
     /** The value that the {@code length} property of each closure starts with. */
     public final JSNumber lengthValue;
-    private short mapCalls;
     public final String name;
     /** The value that the {@code name} property of each closure starts with. */
     public final JSString nameValue;
@@ -150,18 +148,6 @@ public final class FunctionTemplate {
 
     public void markStaticInitializer() {
         staticInitializer = true;
-    }
-
-    /**
-     * Count long map invocations across closures of this template. Return true after the initial profiling period. A
-     * getter may re-enter map, so this counts entries, not completed traversals.
-     */
-    public boolean recordMapCall() {
-        if (mapCalls < MAP_WARMUP_COUNT) {
-            mapCalls++;
-            return false;
-        }
-        return true;
     }
 
     public void setCreationScope(DirectEvalScope scope) {

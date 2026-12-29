@@ -16,12 +16,11 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.promise.HandlerReaction;
+import com.caoccao.qjs4j.core.promise.PromiseReaction;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Represents a JavaScript Promise object. Based on ES2020 Promise specification (simplified). Promises represent the
@@ -32,62 +31,82 @@ import java.util.List;
  * enqueues a job that settles it on the context's thread (EnqueueResolveInAgentJob), and enqueueing a microtask is the
  * one cross-thread operation the engine supports.
  */
-public final class JSPromise extends JSObject {
+public final class JSPromise extends JSObject implements JSNativeCallback.Linked {
     public static final String NAME = "Promise";
-    // A pending promise usually has at most one observer. Grow the lists only for additional reactions.
-    private ReactionRecord firstFulfill;
-    private ReactionRecord firstReject;
     /**
      * {@code [[PromiseIsHandled]]}: whether a handler has ever been attached, which decides whether a rejection is
      * reported to the host as unhandled.
      */
     private boolean handled;
-    private List<ReactionRecord> moreFulfill;
-    private List<ReactionRecord> moreReject;
+    /** The last reaction that a pending promise has got, which knows the ones before it, or null. */
+    private PromiseReaction reactions;
+    private boolean rejected;
     private JSValue result;
-    private PromiseState state;
+    private boolean settled;
 
     /**
      * Create a new Promise in pending state.
      */
     public JSPromise(JSContext context) {
         super(context);
-        this.state = PromiseState.PENDING;
-        this.result = JSUndefined.INSTANCE;
-        this.handled = false;
+        result = JSUndefined.INSTANCE;
     }
 
     /**
-     * Add reactions to be called when promise is fulfilled or rejected.
+     * PerformPromiseThen: react to the settlement of this promise in a later job. A promise that has settled gets the
+     * job at once.
+     *
+     * @param reaction
+     *            the reaction, which waits for no other promise
      */
-    public void addReactions(ReactionRecord onFulfill, ReactionRecord onReject) {
-        // PerformPromiseThen: attaching reactions is what handles a rejection.
+    public void addReaction(PromiseReaction reaction) {
+        // Attaching a reaction is what handles a rejection.
         markHandled();
-        if (state == PromiseState.PENDING) {
-            if (firstFulfill == null) {
-                firstFulfill = onFulfill;
-            } else if (onFulfill != null) {
-                moreFulfill = appendReaction(moreFulfill, onFulfill);
-            }
-            if (firstReject == null) {
-                firstReject = onReject;
-            } else if (onReject != null) {
-                moreReject = appendReaction(moreReject, onReject);
-            }
-        } else if (state == PromiseState.FULFILLED && onFulfill != null) {
-            // Already fulfilled, trigger immediately
-            triggerReaction(onFulfill, result);
-        } else if (state == PromiseState.REJECTED && onReject != null) {
-            // Already rejected, trigger immediately
-            triggerReaction(onReject, result);
+        if (settled) {
+            reaction.enqueue(rejected, result);
+        } else {
+            reaction.append(reactions);
+            reactions = reaction;
         }
+    }
+
+    /**
+     * CreateResolvingFunctions: the functions that resolve and reject this promise, of which only the first call has an
+     * effect.
+     *
+     * @param context
+     *            the realm of the functions
+     * @param state
+     *            what the functions share. It belongs to this promise alone.
+     * @return the function that resolves the promise and the one that rejects it
+     */
+    public JSValue[] createResolvingFunctions(JSContext context, ResolveState state) {
+        JSNativeFunction resolve = new JSNativeFunction(context, "", 1, (caller, receiver, args) -> {
+            if (!state.alreadyResolved) {
+                state.alreadyResolved = true;
+                resolve(caller, JSValue.argumentOrUndefined(args, 0));
+            }
+            return JSUndefined.INSTANCE;
+        });
+        JSNativeFunction reject = new JSNativeFunction(context, "", 1, (caller, receiver, args) -> {
+            if (!state.alreadyResolved) {
+                state.alreadyResolved = true;
+                reject(JSValue.argumentOrUndefined(args, 0));
+            }
+            return JSUndefined.INSTANCE;
+        });
+        resolve.setPrototype(context.getFunctionPrototype());
+        reject.setPrototype(context.getFunctionPrototype());
+        resolve.belongToRunningEvaluation();
+        reject.belongToRunningEvaluation();
+        return new JSValue[]{resolve, reject};
     }
 
     /**
      * Fulfill the promise with a value. ES2020 25.6.1.4
      */
     public void fulfill(JSValue value) {
-        settle(PromiseState.FULFILLED, value);
+        settle(false, value);
     }
 
     /**
@@ -101,7 +120,12 @@ public final class JSPromise extends JSObject {
      * Get the current state of the promise.
      */
     public PromiseState getState() {
-        return state;
+        return settled ? rejected ? PromiseState.REJECTED : PromiseState.FULFILLED : PromiseState.PENDING;
+    }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
     }
 
     /**
@@ -115,6 +139,21 @@ public final class JSPromise extends JSObject {
     }
 
     /**
+     * Whether the host learns of it when this promise gets a reaction, because it has been told of the rejection.
+     */
+    public boolean isHandledLate() {
+        return rejected && !handled && context.getPromiseRejectCallback() != null;
+    }
+
+    /** Add the reaction that this promise, which {@link #createChained} has created, waits for. */
+    @Override
+    public void link(JSValue receiver) {
+        PromiseReaction reaction = reactions;
+        reactions = null;
+        ((JSPromise) receiver).addReaction(reaction);
+    }
+
+    /**
      * Record that this promise's rejection is handled: the {@code [[PromiseIsHandled]]} step of PerformPromiseThen,
      * also taken by any engine path that consumes a settled promise's result without attaching a reaction, such as an
      * {@code await} that finds the promise already settled.
@@ -124,23 +163,32 @@ public final class JSPromise extends JSObject {
      * {@link JSPromiseRejectEvent#PromiseHandlerAddedAfterReject} (HostPromiseRejectionTracker with {@code "handle"}).
      */
     public void markHandled() {
-        boolean handlerAddedAfterReject = state == PromiseState.REJECTED && !handled;
+        boolean handlerAddedAfterReject = rejected && !handled;
         handled = true;
         if (handlerAddedAfterReject) {
             trackRejection(JSPromiseRejectEvent.PromiseHandlerAddedAfterReject);
         }
     }
 
-    /** Attach handlers without creating a chained promise. */
-    public void observe(JSContext context, JSFunction fulfilled, JSFunction rejected) {
-        addReactions(new ReactionRecord(fulfilled, null, context), new ReactionRecord(rejected, null, context));
+    /**
+     * Attach handlers without creating a chained promise.
+     *
+     * @param context
+     *            the context that runs the handlers
+     * @param onFulfilled
+     *            the function to call with the value, or null
+     * @param onRejected
+     *            the function to call with the reason, or null
+     */
+    public void observe(JSContext context, JSFunction onFulfilled, JSFunction onRejected) {
+        addReaction(new HandlerReaction(context, onFulfilled, onRejected, null));
     }
 
     /**
      * Reject the promise with a reason. ES2020 25.6.1.7
      */
     public void reject(JSValue reason) {
-        settle(PromiseState.REJECTED, reason);
+        settle(true, reason);
     }
 
     public JSNativeFunction rejectHandler(JSContext context, String name) {
@@ -184,7 +232,7 @@ public final class JSPromise extends JSObject {
      * Resolve the promise using the Promise Resolution Procedure.
      */
     public void resolve(JSContext context, JSValue resolution) {
-        if (state != PromiseState.PENDING) {
+        if (settled) {
             return;
         }
 
@@ -195,14 +243,17 @@ public final class JSPromise extends JSObject {
             return;
         }
 
-        if (!(resolution instanceof JSObject resolutionObject)) {
+        if (!(resolution instanceof JSObject resolutionObject)
+                || PROPERTY_LAYOUT.lacks(resolutionObject, JSPropertyKey.THEN)) {
             fulfill(resolution);
             return;
         }
 
         JSValue thenValue;
         try {
-            thenValue = resolutionObject.get(JSPropertyKey.THEN);
+            thenValue = resolution instanceof JSPromise promise && context.hasIntrinsicThen(promise)
+                    ? context.getIntrinsicThen()
+                    : resolutionObject.get(JSPropertyKey.THEN);
         } catch (RuntimeException exception) {
             // A proxy's get trap can throw as a Java exception rather than leave its error pending.
             reject(context.takeRejectionReason(exception));
@@ -235,7 +286,13 @@ public final class JSPromise extends JSObject {
     public void resolveThenable(JSContext context, JSObject resolutionObject, JSValue thenValue) {
         ResolveState resolveState = new ResolveState();
         context.enqueueMicrotask(context.getRuntime().getPendingEvaluation(), () -> {
-            JSValue[] resolvingFunctions = resolvingFunctions(context, resolveState, false);
+            if (thenValue == context.getIntrinsicThen() && resolutionObject instanceof JSPromise promise
+                    && context.hasIntrinsicSpecies(promise)) {
+                // The method would call the resolving functions, and nobody can see the promise that it returns.
+                promise.addReaction(new HandlerReaction(context, null, null, this));
+                return;
+            }
+            JSValue[] resolvingFunctions = createResolvingFunctions(context, resolveState);
             try {
                 JSCall.call(context, thenValue, resolutionObject, resolvingFunctions);
                 if (context.hasPendingException() && !resolveState.alreadyResolved) {
@@ -263,52 +320,20 @@ public final class JSPromise extends JSObject {
         });
     }
 
-    private JSValue[] resolvingFunctions(JSContext context, ResolveState state, boolean useCallerContext) {
-        JSNativeFunction resolve = new JSNativeFunction(context, "", 1, (caller, receiver, args) -> {
-            if (!state.alreadyResolved) {
-                state.alreadyResolved = true;
-                resolve(useCallerContext ? caller : context, JSValue.argumentOrUndefined(args, 0));
-            }
-            return JSUndefined.INSTANCE;
-        });
-        JSNativeFunction reject = new JSNativeFunction(context, "", 1, (caller, receiver, args) -> {
-            if (!state.alreadyResolved) {
-                state.alreadyResolved = true;
-                reject(JSValue.argumentOrUndefined(args, 0));
-            }
-            return JSUndefined.INSTANCE;
-        });
-        context.transferPrototype(resolve, JSFunction.NAME);
-        context.transferPrototype(reject, JSFunction.NAME);
-        resolve.belongToRunningEvaluation();
-        reject.belongToRunningEvaluation();
-        return new JSValue[]{resolve, reject};
-    }
-
-    private void settle(PromiseState outcome, JSValue value) {
-        if (state != PromiseState.PENDING) {
+    private void settle(boolean rejected, JSValue value) {
+        if (settled) {
             return;
         }
-        state = outcome;
+        settled = true;
+        this.rejected = rejected;
         result = value;
-        // Subsequent observers use the settled result directly, including a reentrant host rejection tracker.
-        ReactionRecord first = outcome == PromiseState.FULFILLED ? firstFulfill : firstReject;
-        List<ReactionRecord> remaining = outcome == PromiseState.FULFILLED ? moreFulfill : moreReject;
-        firstFulfill = null;
-        firstReject = null;
-        moreFulfill = null;
-        moreReject = null;
-        if (outcome == PromiseState.REJECTED && !handled) {
+        // Later observers use the result directly, including a host rejection tracker that adds one.
+        PromiseReaction last = reactions;
+        reactions = null;
+        if (rejected && !handled) {
             trackRejection(JSPromiseRejectEvent.PromiseRejectWithNoHandler);
         }
-        if (first != null) {
-            triggerReaction(first, value);
-        }
-        if (remaining != null) {
-            for (ReactionRecord reaction : remaining) {
-                triggerReaction(reaction, value);
-            }
-        }
+        PromiseReaction.enqueueAll(last, rejected, value);
     }
 
     @Override
@@ -329,53 +354,6 @@ public final class JSPromise extends JSObject {
         }
     }
 
-    /**
-     * Trigger a reaction by queueing a microtask. ES2020 requires promise reactions to run as microtasks.
-     */
-    private void triggerReaction(ReactionRecord reaction, JSValue value) {
-        // Enqueue a microtask to execute the reaction
-        reaction.context.enqueueMicrotask(reaction.evaluation, () -> {
-            if (reaction.handler != null) {
-                try {
-                    JSValue handlerResult = JSCall.call(reaction.context, reaction.handler, JSUndefined.INSTANCE,
-                            value);
-                    if (reaction.context.hasPendingException()) {
-                        JSValue error = reaction.context.takePendingException();
-                        rejectReactionTarget(reaction, error);
-                        return;
-                    }
-
-                    // If the handler returned a value, resolve the chained promise.
-                    resolveReactionTarget(reaction, handlerResult);
-                } catch (JSException e) {
-                    rejectReactionTarget(reaction, e.getErrorValue());
-                    if (reaction.context.hasPendingException()) {
-                        reaction.context.clearPendingException();
-                    }
-                } catch (RuntimeException e) {
-                    // A handler that throws rejects the chained promise with the thrown value; an engine defect
-                    // propagates instead (JSContext.takeRejectionReason).
-                    rejectReactionTarget(reaction, reaction.context.takeRejectionReason(e));
-                }
-            } else {
-                // No handler, just pass the value through
-                if (state == PromiseState.FULFILLED) {
-                    resolveReactionTarget(reaction, value);
-                } else {
-                    rejectReactionTarget(reaction, value);
-                }
-            }
-        });
-    }
-
-    private static List<ReactionRecord> appendReaction(List<ReactionRecord> list, ReactionRecord reaction) {
-        if (list == null) {
-            list = new ArrayList<>();
-        }
-        list.add(reaction);
-        return list;
-    }
-
     public static JSObject create(JSContext context, JSValue... args) {
         // Promise requires an executor function, which V8 calls the resolver.
         if (args.length == 0 || !JSTypeChecking.isCallable(args[0])) {
@@ -390,7 +368,7 @@ public final class JSPromise extends JSObject {
         JSPromise jsPromise = context.createJSPromise();
         jsPromise.setPrototype(prototype);
         final ResolveState resolveState = new ResolveState();
-        JSValue[] executorArgs = jsPromise.resolvingFunctions(context, resolveState, true);
+        JSValue[] executorArgs = jsPromise.createResolvingFunctions(context, resolveState);
         try {
             JSCall.call(context, executor, JSUndefined.INSTANCE, executorArgs);
             if (context.hasPendingException()) {
@@ -422,6 +400,35 @@ public final class JSPromise extends JSObject {
     }
 
     /**
+     * Create the promise that {@code then} returns. The promise whose method it is does not know of it yet: the new one
+     * keeps the reaction until {@link #link}.
+     *
+     * @param context
+     *            the realm of the method
+     * @param onFulfilled
+     *            the handler to call, a function or a proxy of one, or null
+     * @param onRejected
+     *            the handler to call, a function or a proxy of one, or null
+     * @return the new promise
+     */
+    public static JSPromise createChained(JSContext context, JSObject onFulfilled, JSObject onRejected) {
+        JSPromise chained = context.createJSPromise();
+        chained.reactions = new HandlerReaction(context, onFulfilled, onRejected, chained);
+        return chained;
+    }
+
+    /**
+     * Whether a promise that is resolved with a value is fulfilled with it, and no script runs to find out.
+     *
+     * @param value
+     *            the value
+     * @return false for an object that has, or can have, a {@code then}
+     */
+    static boolean isPlainResult(JSValue value) {
+        return !(value instanceof JSObject object) || PROPERTY_LAYOUT.lacks(object, JSPropertyKey.THEN);
+    }
+
+    /**
      * PromiseResolve(%Promise%, value), the step {@code await} and the async iteration operations take: the value
      * itself when it is a promise whose {@code constructor} is the realm's intrinsic {@code %Promise%}, and otherwise a
      * new promise resolved with it. A promise subclass, or a promise from another realm, is therefore adopted through
@@ -436,6 +443,9 @@ public final class JSPromise extends JSObject {
      */
     public static JSPromise promiseResolve(JSContext context, JSValue value) {
         if (value instanceof JSPromise promise) {
+            if (context.hasIntrinsicConstructor(promise)) {
+                return promise;
+            }
             JSValue constructor;
             try {
                 constructor = promise.get(JSPropertyKey.CONSTRUCTOR);
@@ -456,26 +466,6 @@ public final class JSPromise extends JSObject {
         return resolved;
     }
 
-    private static void rejectReactionTarget(ReactionRecord reaction, JSValue reason) {
-        if (reaction.promise != null) {
-            reaction.promise.reject(reason);
-            return;
-        }
-        if (reaction.capabilityReject != null) {
-            JSCall.call(reaction.context, reaction.capabilityReject, JSUndefined.INSTANCE, reason);
-        }
-    }
-
-    private static void resolveReactionTarget(ReactionRecord reaction, JSValue value) {
-        if (reaction.promise != null) {
-            reaction.promise.resolve(reaction.context, value);
-            return;
-        }
-        if (reaction.capabilityResolve != null) {
-            JSCall.call(reaction.context, reaction.capabilityResolve, JSUndefined.INSTANCE, value);
-        }
-    }
-
     /**
      * Promise states as defined in ES2020.
      */
@@ -483,23 +473,6 @@ public final class JSPromise extends JSObject {
         FULFILLED,
         PENDING,
         REJECTED
-    }
-
-    /**
-     * A reaction record stores a callback, a function or a proxy of one, and the promise it will affect. Its job
-     * belongs to the evaluation that the code which creates the record belongs to, or to none if that is null.
-     */
-    public record ReactionRecord(JSObject handler, JSPromise promise, JSContext context, JSValue capabilityResolve,
-            JSValue capabilityReject, PendingEvaluation evaluation) {
-        public ReactionRecord(JSObject handler, JSPromise promise, JSContext context) {
-            this(handler, promise, context, null, null, context.getRuntime().getPendingEvaluation());
-        }
-
-        public ReactionRecord(JSObject handler, JSContext context, JSValue capabilityResolve,
-                JSValue capabilityReject) {
-            this(handler, null, context, capabilityResolve, capabilityReject,
-                    context.getRuntime().getPendingEvaluation());
-        }
     }
 
     public static final class ResolveState {

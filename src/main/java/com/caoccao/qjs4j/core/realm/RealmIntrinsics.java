@@ -43,6 +43,8 @@ import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
+import com.caoccao.qjs4j.core.property.PropertyGuard;
+import com.caoccao.qjs4j.core.property.SpeciesGuard;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 
 import java.util.ArrayList;
@@ -78,6 +80,8 @@ public final class RealmIntrinsics {
      * {@code @@iterator}, whatever {@code Array.prototype[Symbol.iterator]} holds by then.
      */
     private JSObject arrayPrototypeValues;
+    /** What tells whether arrays create other arrays with {@code %Array%}. */
+    private SpeciesGuard arraySpecies;
     // Internal constructor references (not exposed in global scope)
     private JSObject asyncFunctionConstructor;
     private JSObject asyncGeneratorFunctionPrototype;
@@ -145,6 +149,10 @@ public final class RealmIntrinsics {
     private JSObject numberPrototype;
     /** {@code %Object.prototype.toString%}, or null before the realm has finished initializing. */
     private JSValue objectPrototypeToString;
+    /** What tells whether promises create other promises with {@code %Promise%}. */
+    private SpeciesGuard promiseSpecies;
+    /** What tells whether promises have the {@code then} of the realm. */
+    private PropertyGuard promiseThen;
     /** Where the regular expressions of this realm find {@code exec}, which every operation on one depends on. */
     private final JSPropertyCache regExpExecCache = new JSPropertyCache(JSPropertyKey.EXEC,
             JSPropertyCache.Operation.GET);
@@ -206,6 +214,9 @@ public final class RealmIntrinsics {
         regExpPrototypeExec = cachedRegExpPrototype == null
                 ? null
                 : cachedRegExpPrototype.getOwnDataPropertyForDiagnostics(JSPropertyKey.EXEC);
+        arraySpecies = new SpeciesGuard(intrinsicGlobals.get(JSArray.NAME), cachedArrayPrototype);
+        promiseSpecies = new SpeciesGuard(cachedPromiseConstructor, cachedPromisePrototype);
+        promiseThen = PropertyGuard.ofData(cachedPromisePrototype, JSPropertyKey.THEN);
     }
 
     private void cacheIntrinsics(JSObject holder, String prefix) {
@@ -435,6 +446,11 @@ public final class RealmIntrinsics {
         return prototypeOrDefault(context.getGlobalObject().get(constructorName), null);
     }
 
+    /** {@code %Promise.prototype.then%}, or null outside of the lifetime of the realm. */
+    public JSValue getIntrinsicThen() {
+        return promiseThen == null ? null : promiseThen.getExpected();
+    }
+
     /** The intrinsic {@code next} for iterators of the given kind, or null when there is none. */
     private JSValue getIteratorNextIntrinsic(String toStringTag) {
         int index = iteratorNextIntrinsicTags.indexOf(toStringTag);
@@ -500,6 +516,11 @@ public final class RealmIntrinsics {
         return throwTypeErrorIntrinsic;
     }
 
+    /** Whether a promise finds {@code %Promise%} under the name {@code constructor}, without running script. */
+    public boolean hasIntrinsicConstructor(JSPromise promise) {
+        return promiseSpecies != null && promiseSpecies.inheritsConstructor(promise);
+    }
+
     /** Whether RegExpExec would call this realm's original exec. Finding out runs no getter and no proxy trap. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
         JSValue exec = regExpExecCache.get(context, regexp);
@@ -507,6 +528,21 @@ public final class RealmIntrinsics {
             exec = regExpExecCache.recordGet(context, regexp);
         }
         return exec != null && exec == regExpPrototypeExec;
+    }
+
+    /** Whether the species of an array is {@code %Array%}, and no script runs to find out. */
+    public boolean hasIntrinsicSpecies(JSArray array) {
+        return arraySpecies != null && arraySpecies.covers(array);
+    }
+
+    /** Whether the species of a promise is {@code %Promise%}, and no script runs to find out. */
+    public boolean hasIntrinsicSpecies(JSPromise promise) {
+        return promiseSpecies != null && promiseSpecies.covers(promise);
+    }
+
+    /** Whether a promise has the {@code then} of the realm, and no script runs to find out. */
+    public boolean hasIntrinsicThen(JSPromise promise) {
+        return promiseThen != null && promiseThen.isInheritedBy(promise);
     }
 
     public boolean isErrorToStringIntrinsic(JSValue function) {
@@ -562,6 +598,7 @@ public final class RealmIntrinsics {
     public void release() {
         arrayIterationGuard = null;
         arrayPrototypeValues = null;
+        arraySpecies = null;
         bigIntPrototype = null;
         defaultLocaleCompareCollator = null;
         defaultLocaleCompareCollatorLocale = null;
@@ -591,6 +628,8 @@ public final class RealmIntrinsics {
         cachedObjectPrototype = null;
         cachedPromiseConstructor = null;
         cachedPromisePrototype = null;
+        promiseSpecies = null;
+        promiseThen = null;
         cachedRegExpConstructor = null;
         cachedRegExpPrototype = null;
         generatorFunctionPrototype = null;

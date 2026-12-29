@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.compilation.lexer.JSKeyword;
 import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.promise.AwaitReaction;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
@@ -538,6 +539,11 @@ public final class JSBytecodeFunction extends JSFunction {
         return varRefs;
     }
 
+    /** Whether the function has captured variables from the code around it. */
+    boolean hasCaptures() {
+        return varRefs != null && varRefs.length > 0 || closureVariables.length > 0;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;
@@ -963,14 +969,10 @@ public final class JSBytecodeFunction extends JSFunction {
     }
 
     /**
-     * One call of an async function, or the body of a module: its suspended state, the promise or the callbacks that
-     * take its outcome, and the reactions that resume it after an await. The reactions capture only the call, so every
-     * await of the call shares the same two.
+     * One call of an async function, or the body of a module: its suspended state and the promise or the callbacks that
+     * take its outcome. It is also the reaction that resumes the code after an await, of which there is one at a time.
      */
-    private static final class AsyncFunctionActivation {
-        private final JSContext context;
-        private JSPromise.ReactionRecord onAwaitFulfilled;
-        private JSPromise.ReactionRecord onAwaitRejected;
+    private static final class AsyncFunctionActivation extends AwaitReaction {
         /** Take the outcome of a module's body; null for a function. */
         private final Consumer<JSValue> onCompleted;
         private final Consumer<JSValue> onFailed;
@@ -989,26 +991,11 @@ public final class JSBytecodeFunction extends JSFunction {
 
         private AsyncFunctionActivation(JSContext context, JSGeneratorState state, JSPromise outerPromise,
                 Consumer<JSValue> onCompleted, Consumer<JSValue> onFailed) {
-            this.context = context;
+            super(context, findEvaluation(context, state));
             this.onCompleted = onCompleted;
             this.onFailed = onFailed;
             this.state = state;
             this.outerPromise = outerPromise;
-        }
-
-        private JSPromise.ReactionRecord continuation(JSGeneratorState.ResumeKind kind) {
-            String name = kind == JSGeneratorState.ResumeKind.NEXT ? "onAwaitResolve" : "onAwaitReject";
-            JSNativeFunction callback = new JSNativeFunction(context, name, 1, (childContext, receiver, arguments) -> {
-                state.setPendingResumeRecord(kind, JSValue.argumentOrUndefined(arguments, 0));
-                resume();
-                return JSUndefined.INSTANCE;
-            });
-            PendingEvaluation evaluation = context.getRuntime().getPendingEvaluation();
-            if (evaluation == null) {
-                // The host, or a script, has called the function.
-                evaluation = state.getFunction().getPendingEvaluation();
-            }
-            return new JSPromise.ReactionRecord(callback, null, context, null, null, evaluation);
         }
 
         private void fail(JSValue error) {
@@ -1024,11 +1011,7 @@ public final class JSBytecodeFunction extends JSFunction {
                 JSValue result = context.getVirtualMachine().executeAsyncFunction(state);
                 JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
                 if (awaitedPromise != null) {
-                    if (onAwaitFulfilled == null) {
-                        onAwaitFulfilled = continuation(JSGeneratorState.ResumeKind.NEXT);
-                        onAwaitRejected = continuation(JSGeneratorState.ResumeKind.THROW);
-                    }
-                    awaitedPromise.addReactions(onAwaitFulfilled, onAwaitRejected);
+                    awaitedPromise.addReaction(this);
                     return;
                 }
                 state.clearSuspendedExecutionState();
@@ -1044,6 +1027,19 @@ public final class JSBytecodeFunction extends JSFunction {
                 // JavaScript completion rejects it; an engine invariant failure or a host termination propagates.
                 fail(context.takeRejectionReason(e));
             }
+        }
+
+        @Override
+        protected void resume(boolean rejected, JSValue argument) {
+            state.setPendingResumeRecord(
+                    rejected ? JSGeneratorState.ResumeKind.THROW : JSGeneratorState.ResumeKind.NEXT, argument);
+            resume();
+        }
+
+        private static PendingEvaluation findEvaluation(JSContext context, JSGeneratorState state) {
+            PendingEvaluation evaluation = context.getRuntime().getPendingEvaluation();
+            // Without one, the host or a script has called the function.
+            return evaluation != null ? evaluation : state.getFunction().getPendingEvaluation();
         }
     }
 }

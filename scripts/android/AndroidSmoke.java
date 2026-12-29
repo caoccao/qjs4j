@@ -23,7 +23,8 @@ public final class AndroidSmoke {
                 && new JSRuntimeOptions().getLoopCompilationThreshold() >= 0) {
             throw new AssertionError("JVM hidden-class loop compilation must be disabled on Android ART");
         }
-        try (JSRuntime runtime = new JSRuntime(); JSContext context = runtime.createContext()) {
+        JSRuntimeOptions options = new JSRuntimeOptions().setLoopCompilationThreshold(-1);
+        try (JSRuntime runtime = new JSRuntime(options); JSContext context = runtime.createContext()) {
             phase("Android 10 runtime APIs", () -> checkAndroid10RuntimeApis(context));
             StringBuilder output = new StringBuilder();
             context.setJavaGlobal("output", output);
@@ -424,6 +425,26 @@ public final class AndroidSmoke {
                     """);
             context.processMicrotasks();
             check(context, "async generator result isolation", "androidSmokeAsyncGeneratorOK === true");
+            check(context, "interpreted array and typed array callbacks", """
+                    (() => {
+                      const values = Array.from({length: 1024}, (_, i) => i);
+                      const increment = x => x + 1;
+                      const sum = (a, b) => a + b;
+                      return values.map(increment).reduce(sum, 0) === 524800
+                        && new Uint16Array(values).map(increment).reduce(sum, 0) === 524800;
+                    })();
+                    """);
+            context.eval("""
+                    var androidSmokeChainResult;
+                    (() => {
+                      const increment = x => x + 1;
+                      let chain = Promise.resolve(0);
+                      for (let i = 0; i < 1024; i++) chain = chain.then(increment);
+                      chain.then(value => { androidSmokeChainResult = value; });
+                    })();
+                    """);
+            context.processMicrotasks();
+            check(context, "interpreted Promise chain", "androidSmokeChainResult === 1024");
             check(context, "BigInt compact arithmetic and overflow promotion", """
                     (() => {
                       let value = 2147483647n;

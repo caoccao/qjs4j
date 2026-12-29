@@ -129,44 +129,42 @@ public class ModuleInterruptionTest extends ModuleFileTest {
         assertImported("done", "main:2");
     }
 
+    /** A run of jobs with the same handler, and a built-in that the host calls, know whose function it is. */
     @Test
-    public void testAnInterruptedCallbackOfTheHost() throws IOException {
-        writeModule("main.mjs", """
-                ran('main');
-                await new Promise(resolve => setTimeout(() => { pause(); resolve(); }));
-                export const x = 'done';""");
-        importModule("./main.mjs");
-        assertThatThrownBy(this::runTimer).isInstanceOf(JSTerminationException.class);
-        context.getRuntime().clearInterrupt();
-        importModule("./main.mjs");
-        runTimer();
-        assertImported("done", "main:2");
-
-        setUpHost();
-        writeModule("main.mjs", """
-                ran('main');
-                await new Promise(resolve => setTimeout(async () => { await null; pause(); resolve(); }));
-                export const x = 'done';""");
-        importModule("./main.mjs");
-        assertThatThrownBy(this::runTimer).isInstanceOf(JSTerminationException.class);
-        context.getRuntime().clearInterrupt();
-        importModule("./main.mjs");
-        runTimer();
-        assertImported("done", "main:2");
-
-        // The interrupt comes between the callback and the job that goes on with it.
-        setUpHost();
-        writeModule("main.mjs", """
-                ran('main');
-                await new Promise(resolve => setTimeout(async () => { interrupt(); await null; resolve(); }));
-                export const x = 'done';""");
-        importModule("./main.mjs");
-        assertThatThrownBy(this::runTimer).isInstanceOf(JSTerminationException.class);
-        context.getRuntime().clearInterrupt();
-        context.eval("interrupt = () => {}");
-        importModule("./main.mjs");
-        runTimer();
-        assertImported("done", "main:2");
+    public void testAnInterruptedCallbackOfALoop() throws IOException {
+        for (String start : new String[]{"""
+                let chain = Promise.resolve(0);
+                for (let i = 0; i < 4000; i++) chain = chain.then(step);""", """
+                visit = [].forEach.bind(Array.from({ length: 4000 }, (_, i) => i), step);"""}) {
+            setUpHost();
+            writeModule("main.mjs", """
+                    ran('main');
+                    const ready = Promise.resolve();
+                    let release;
+                    const gate = new Promise(resolve => { release = resolve; });
+                    globalThis.step = v => { if (v === 3500) ready.then(pauseAndRelease); return v + 1; };
+                    globalThis.release = () => release();
+                    await gate;
+                    export const x = 'done';""");
+            context.eval("var visit = () => {}; function pauseAndRelease() { pause(); release(); }");
+            importModule("./main.mjs");
+            context.eval("""
+                    {
+                      let warm = Promise.resolve(4000);
+                      for (let i = 0; i < 200000; i++) warm = warm.then(step);
+                      const numbers = Array.from({ length: 1000 }, (_, i) => i);
+                      for (let i = 0; i < 100; i++) numbers.forEach(step);
+                    }""");
+            assertThatThrownBy(() -> {
+                context.eval(start);
+                ((JSFunction) context.eval("visit")).call(context, JSUndefined.INSTANCE);
+                context.processMicrotasks();
+            }).as(start).isInstanceOf(JSTerminationException.class);
+            context.getRuntime().clearInterrupt();
+            importModule("./main.mjs");
+            context.eval("release()");
+            assertImported("done", "main:2");
+        }
     }
 
     @Test

@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.builtins.array;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.PropertyOperations;
-import com.caoccao.qjs4j.vm.numeric.NumericCallback;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 
 /** Array-producing operations that honor the receiver’s Symbol.species constructor. */
 final class ArraySpecies {
@@ -109,8 +109,8 @@ final class ArraySpecies {
         return resultObject;
     }
 
-    static JSObject createSpeciesObject(JSContext context, JSObject source, long length) {
-        JSValue result = context.createJSArraySpecies(source, length);
+    private static JSObject createObject(JSContext context, JSValue species, long length) {
+        JSValue result = context.createJSArraySpecies(species, length);
         if (result == null || context.hasPendingException()) {
             return null;
         }
@@ -118,6 +118,24 @@ final class ArraySpecies {
             return object;
         }
         return context.rejectTypeError("ArraySpeciesCreate did not return an object");
+    }
+
+    static JSObject createSpeciesObject(JSContext context, JSObject source, long length) {
+        JSValue species = context.findArraySpecies(source);
+        return species == null ? null : createObject(context, species, length);
+    }
+
+    /** Define consecutive elements, which another array begins with. */
+    static boolean define(JSContext context, JSObject target, long index, JSArray values, int count) {
+        if (target instanceof JSArray array && array.defineDenseElements(index, values, count)) {
+            return true;
+        }
+        for (int i = 0; i < count; i++) {
+            if (!define(context, target, index + i, values.getDenseElement(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static boolean define(JSContext context, JSObject target, long index, JSValue value) {
@@ -129,40 +147,6 @@ final class ArraySpecies {
             target.throwDefinePropertyFailure(context, key);
         }
         return false;
-    }
-
-    private static JSValue filterNumeric(JSContext context, ArrayLikeElements elements, JSValue callback,
-            JSValue callbackThis, JSObject result, NumericCallback numeric) {
-        int samples = NumericCallback.warmupCount(callback);
-        long to = 0;
-        for (long i = 0; i < elements.length; i++) {
-            context.checkExecutionInterrupt();
-            JSValue element = elements.getPresent(i);
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            if (element == null) {
-                continue;
-            }
-            JSValue selected = samples == 0 ? numeric.tryCall(element, i) : null;
-            if (selected == null) {
-                selected = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, elements.object);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-                if (samples > 0 && element instanceof JSNumber && --samples == 0) {
-                    NumericCallback.recordWarmup(callback);
-                }
-            }
-            if (JSTypeChecking.isTruthy(selected)) {
-                boolean appended = result instanceof JSArray array && array.tryAppendDataProperty(to, element);
-                if (!appended && !define(context, result, to, element)) {
-                    return context.getPendingException();
-                }
-                to++;
-            }
-        }
-        return result;
     }
 
     static JSValue flatten(JSContext context, JSValue thisArg, JSValue[] args, boolean map) {
@@ -266,32 +250,6 @@ final class ArraySpecies {
         return arrayStatus > 0;
     }
 
-    private static JSValue mapNumeric(JSContext context, ArrayLikeElements elements, JSValue callback,
-            JSValue callbackThis, JSObject result, NumericCallback numeric) {
-        for (long i = 0; i < elements.length; i++) {
-            context.checkExecutionInterrupt();
-            JSValue element = elements.getPresent(i);
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            if (element == null) {
-                continue;
-            }
-            JSValue mapped = numeric.tryCall(element, i);
-            if (mapped == null) {
-                mapped = ArrayLikeElements.callElement(context, callback, callbackThis, element, i, elements.object);
-                if (context.hasPendingException()) {
-                    return context.getPendingException();
-                }
-            }
-            boolean stored = result instanceof JSArray array && array.tryDefineDenseDataProperty(i, mapped);
-            if (!stored && !define(context, result, i, mapped)) {
-                return context.getPendingException();
-            }
-        }
-        return result;
-    }
-
     static JSValue mapOrFilter(JSContext context, JSValue thisArg, JSValue[] args, boolean filter) {
         ArrayLikeElements elements = ArrayLikeElements.arrayCallback(context, thisArg, args, filter ? "filter" : "map");
         if (elements == null) {
@@ -304,27 +262,32 @@ final class ArraySpecies {
         JSValue callbackThis = JSValue.argumentOrUndefined(args, 1);
 
         // Step 5: Let A be ? ArraySpeciesCreate(O, len).
-        JSObject resultObject = createSpeciesObject(context, object, filter ? 0 : length);
+        JSValue species = context.findArraySpecies(object);
+        JSObject resultObject = species == null ? null : createObject(context, species, filter ? 0 : length);
         if (resultObject == null) {
             return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
         }
+        // The results of an interval go into the new object together. A callback must not be able to see it.
+        CallbackLoop.Traversal traversal = species instanceof JSUndefined
+                ? CallbackLoop.start(context, filter ? CallbackLoop.Form.SELECT : CallbackLoop.Form.COLLECT, object,
+                        length, false, callback, callbackThis)
+                : null;
 
-        if (length > NumericCallback.WARMUP_COUNT) {
-            if (filter) {
-                NumericCallback numeric = NumericCallback.prepare(context, callback, callbackThis);
-                if (numeric != null) {
-                    return filterNumeric(context, elements, callback, callbackThis, resultObject, numeric);
-                }
-            } else {
-                NumericCallback numeric = NumericCallback.prepareMap(context, callback, callbackThis);
-                if (numeric != null) {
-                    return mapNumeric(context, elements, callback, callbackThis, resultObject, numeric);
-                }
-            }
-        }
         long resultIndex = 0;
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
+            if (traversal != null) {
+                for (long next; (next = traversal.run(i)) != i; i = next) {
+                    int count = traversal.getCount();
+                    if (!define(context, resultObject, filter ? resultIndex : i, traversal.getResults(), count)) {
+                        return context.getPendingException();
+                    }
+                    resultIndex += count;
+                }
+                if (i == length) {
+                    break;
+                }
+            }
             JSValue element = elements.getPresent(i);
             if (context.hasPendingException()) {
                 return context.getPendingException();

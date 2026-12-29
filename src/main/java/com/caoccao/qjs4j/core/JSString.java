@@ -49,6 +49,13 @@ public final class JSString extends JSValue {
      */
     static final int ROPE_MIN_LENGTH = 256;
 
+    /**
+     * The characters of a string that was not a rope at first, or null. It is the same as {@link #value}, but a
+     * comparison in a hot loop can read it without the cost of a volatile field: the processor need not finish the read
+     * before the next one, and the JIT compiler can move it out of the loop. With compressed references, a string is
+     * not larger for it, because the JVM rounds the size of an object up to a multiple of eight bytes.
+     */
+    private final String flatText;
     private JSString left;
     private final int length;
     private JSString right;
@@ -59,21 +66,22 @@ public final class JSString extends JSValue {
     private volatile String value;
     private JSString(JSString left, JSString right, int length) {
         this.value = null;
+        this.flatText = null;
         this.length = length;
         this.left = left;
         this.right = right;
     }
 
     public JSString(String value) {
-        this.value = Objects.requireNonNull(value, "A JavaScript string cannot be null");
+        this.flatText = Objects.requireNonNull(value, "A JavaScript string cannot be null");
         this.length = value.length();
-        this.left = null;
-        this.right = null;
+        // Creating a string is cheaper with the volatile field at the end.
+        this.value = value;
     }
 
     @Override
     public boolean equals(Object object) {
-        return object == this || object instanceof JSString other && value().equals(other.value());
+        return object == this || object instanceof JSString other && hasSameText(other);
     }
 
     /**
@@ -103,6 +111,15 @@ public final class JSString extends JSValue {
     @Override
     public int hashCode() {
         return value().hashCode();
+    }
+
+    /** Whether both strings have the same characters. A rope of another length need not be flattened. */
+    boolean hasSameText(JSString other) {
+        String text = flatText;
+        String otherText = other.flatText;
+        return text != null && otherText != null
+                ? text.equals(otherText)
+                : length == other.length && value().equals(other.value());
     }
 
     /**

@@ -20,6 +20,9 @@ import com.caoccao.qjs4j.core.*;
 
 /** Layout operations used by the bytecode caches after validating a property lookup. */
 public abstract class ObjectLayout {
+    /** The longest prototype chain that {@link #lacks} follows. */
+    private static final int MAX_LACKING_LINKS = 8;
+
     /**
      * Read (value is null) or write an own private data field. The private symbol is already the shape's lookup key. No
      * prototype can supply a missing field, and freezing the receiver does not freeze its private fields. Return null
@@ -58,6 +61,30 @@ public abstract class ObjectLayout {
     protected abstract boolean extensible(JSObject object);
 
     protected abstract boolean frozen(JSObject object);
+
+    /** The getter of the accessor property at an offset, or null if it has none. */
+    protected abstract JSObject getter(JSObject object, int offset);
+
+    /**
+     * Whether neither an object nor what it inherits from has a property.
+     *
+     * @param key
+     *            the name of the property, which is no array index
+     * @return false when it has one, or when the ordinary lookup has to find out
+     */
+    public final boolean lacks(JSObject object, JSPropertyKey key) {
+        JSObject link = object;
+        for (int i = 0; i < MAX_LACKING_LINKS; i++) {
+            if (!ordinary(link) || offset(link, key) >= 0) {
+                return false;
+            }
+            link = prototype(link);
+            if (link == null) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     protected abstract int offset(JSObject object, JSPropertyKey key);
 

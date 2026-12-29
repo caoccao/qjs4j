@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core.iterator;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSAsyncGenerator.AsyncGeneratorRequestKind;
+import com.caoccao.qjs4j.core.promise.AwaitReaction;
 
 /**
  * Drives one bytecode async generator through its suspended awaits and yields. A {@code yield*} is compiled into the
@@ -28,45 +29,13 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
     private final JSContext context;
     private final JSGenerator driver;
     private final JSAsyncGenerator generator;
-    /**
-     * The await reactions, by resume kind and request kind; immutable, so every await of a kind shares one while the
-     * generator runs for the same evaluation.
-     */
-    private final JSPromise.ReactionRecord[] reactions;
     private final JSGeneratorState state;
 
     private AsyncGeneratorExecution(JSContext context, JSGeneratorState state, JSGenerator driver) {
         this.context = context;
         this.state = state;
         this.driver = driver;
-        reactions = new JSPromise.ReactionRecord[JSGeneratorState.ResumeKind.values().length
-                * AsyncGeneratorRequestKind.values().length];
         generator = new JSAsyncGenerator(this, context);
-    }
-
-    /**
-     * The reaction that resumes the body after an await. The step it runs finishes the request in this same job, or
-     * suspends at another await whose reaction finishes it; the step's own promise then stays pending.
-     */
-    private JSPromise.ReactionRecord awaitReaction(JSGeneratorState.ResumeKind resumeKind,
-            AsyncGeneratorRequestKind requestKind) {
-        int index = resumeKind.ordinal() * AsyncGeneratorRequestKind.values().length + requestKind.ordinal();
-        JSPromise.ReactionRecord reaction = reactions[index];
-        if (reaction == null || reaction.evaluation() != context.getRuntime().getPendingEvaluation()) {
-            JSNativeFunction callback = new JSNativeFunction(context, "onAwait", 1, (childContext, thisArg, args) -> {
-                state.setPendingResumeRecord(resumeKind, JSValue.argumentOrUndefined(args, 0));
-                JSPromise resumed = executeNext(JSUndefined.INSTANCE, requestKind);
-                if (resumed.getState() == JSPromise.PromiseState.FULFILLED) {
-                    generator.completeCurrentRequest(resumed.getResult());
-                } else if (resumed.getState() == JSPromise.PromiseState.REJECTED) {
-                    generator.rejectCurrentRequest(resumed.getResult());
-                }
-                return JSUndefined.INSTANCE;
-            });
-            reaction = new JSPromise.ReactionRecord(callback, null, context);
-            reactions[index] = reaction;
-        }
-        return reaction;
     }
 
     @Override
@@ -95,8 +64,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
                     inputValue = context.takeExecutionException();
                     resumeKind = AsyncGeneratorRequestKind.THROW;
                 } else {
-                    awaited.addReactions(awaitReaction(JSGeneratorState.ResumeKind.RETURN, requestKind),
-                            awaitReaction(JSGeneratorState.ResumeKind.THROW, requestKind));
+                    awaited.addReaction(new RequestReaction(JSGeneratorState.ResumeKind.RETURN, requestKind));
                     return request;
                 }
             }
@@ -110,8 +78,7 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
                 if (awaited == null) {
                     request.reject(new JSString("Async generator await suspension promise is missing"));
                 } else {
-                    awaited.addReactions(awaitReaction(JSGeneratorState.ResumeKind.NEXT, requestKind),
-                            awaitReaction(JSGeneratorState.ResumeKind.THROW, requestKind));
+                    awaited.addReaction(new RequestReaction(JSGeneratorState.ResumeKind.NEXT, requestKind));
                 }
             } else if (!request.rejectPendingException(context)) {
                 // AsyncGeneratorCompleteStep: the bytecode has already awaited what the specification awaits (a
@@ -132,5 +99,32 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
 
     public static JSAsyncGenerator create(JSContext context, JSGeneratorState state, JSGenerator driver) {
         return new AsyncGeneratorExecution(context, state, driver).generator;
+    }
+
+    /**
+     * Resumes the body after an await. The step that it runs finishes the request in the same job, or suspends at
+     * another await whose reaction finishes it. The step's own promise then stays pending.
+     */
+    private final class RequestReaction extends AwaitReaction {
+        private final AsyncGeneratorRequestKind requestKind;
+        /** How the body goes on when the promise is fulfilled. */
+        private final JSGeneratorState.ResumeKind resumeKind;
+
+        private RequestReaction(JSGeneratorState.ResumeKind resumeKind, AsyncGeneratorRequestKind requestKind) {
+            super(AsyncGeneratorExecution.this.context);
+            this.resumeKind = resumeKind;
+            this.requestKind = requestKind;
+        }
+
+        @Override
+        protected void resume(boolean rejected, JSValue argument) {
+            state.setPendingResumeRecord(rejected ? JSGeneratorState.ResumeKind.THROW : resumeKind, argument);
+            JSPromise resumed = executeNext(JSUndefined.INSTANCE, requestKind);
+            if (resumed.getState() == JSPromise.PromiseState.FULFILLED) {
+                generator.completeCurrentRequest(resumed.getResult());
+            } else if (resumed.getState() == JSPromise.PromiseState.REJECTED) {
+                generator.rejectCurrentRequest(resumed.getResult());
+            }
+        }
     }
 }

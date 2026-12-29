@@ -23,54 +23,14 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 
 /**
- * A numeric callback with no observable effects. Closures share the decoded expression and profiling feedback. Working
- * registers belong to one traversal, including when a getter or coercion re-enters the same callback.
+ * A function that only computes a number from its arguments, without observable effects. A loop that calls it contains
+ * its operations, and a sort compares with them. Closures share the decoded expression and the profiling feedback.
  */
 public final class NumericCallback {
     /** Give C2 one interpreter loop interval of ordinary calls for an unfamiliar callback. */
     public static final int WARMUP_COUNT = Interpreter.BACKWARD_JUMPS_PER_POLL;
-    private final JSBytecodeFunction function;
-    private final Plan plan;
-    private final double[] registers;
-    private final JSValue thisArg;
-    private final VirtualMachine virtualMachine;
 
-    private NumericCallback(VirtualMachine virtualMachine, JSBytecodeFunction function, JSValue thisArg, Plan plan) {
-        this.virtualMachine = virtualMachine;
-        this.function = function;
-        this.thisArg = thisArg;
-        this.plan = plan;
-        registers = plan.initial.clone();
-    }
-
-    /** Return null before touching the call state if the callback needs its own activation. */
-    public JSValue tryCall(JSValue element, long index) {
-        if (!(element instanceof JSNumber number)
-                || !canInvoke(virtualMachine, function, plan.parameters, plan.charge, plan.stackSpace)) {
-            return null;
-        }
-        registers[0] = number.value();
-        if (plan.parameters == 2) {
-            registers[1] = index;
-        }
-        virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, thisArg);
-        virtualMachine.interruptCounter -= plan.charge;
-        return plan.evaluate(registers);
-    }
-
-    /** Reduction supplies an accumulator and a value. The decoder rejects reads of the index and source array. */
-    public JSValue tryReduce(JSValue accumulator, JSValue element) {
-        if (!(accumulator instanceof JSNumber accumulatedNumber) || !(element instanceof JSNumber elementNumber)
-                || !canInvoke(virtualMachine, function, plan.parameters, plan.charge, plan.stackSpace)) {
-            return null;
-        }
-        registers[0] = accumulatedNumber.value();
-        if (plan.parameters == 2) {
-            registers[1] = elementNumber.value();
-        }
-        virtualMachine.lastConstructorThisArg = function.getCallReceiver(virtualMachine.context, thisArg);
-        virtualMachine.interruptCounter -= plan.charge;
-        return plan.evaluate(registers);
+    private NumericCallback() {
     }
 
     // A getter or coercion can re-enter host code and change the function before the next element.
@@ -90,18 +50,6 @@ public final class NumericCallback {
                 && canCall(virtualMachine.context, function, parameters);
     }
 
-    /** Resolve the callback once, after species construction, without invoking it or binding its receiver. */
-    public static NumericCallback prepare(JSContext context, JSValue callback, JSValue thisArg) {
-        if (!(callback instanceof JSBytecodeFunction function) || !function.isDirectlyCallable(context)) {
-            return null;
-        }
-        Plan plan = function.getTemplate().caches.getNumericCallback();
-        if (plan == null || !canCall(context, function, plan.parameters)) {
-            return null;
-        }
-        return new NumericCallback(context.getVirtualMachine(), function, thisArg, plan);
-    }
-
     /** A sort only needs the sign of a numeric difference. Leave the final subtraction out of the arithmetic loop. */
     public static Difference prepareComparator(JSContext context, JSValue callback, int length) {
         // At most three comparisons for three elements do not warrant per-sort registers.
@@ -113,15 +61,6 @@ public final class NumericCallback {
             return null;
         }
         return new Difference(context.getVirtualMachine(), function, plan, length);
-    }
-
-    /** Keep ordinary calls and result definitions together until C2 has profiled the shared VM paths. */
-    public static NumericCallback prepareMap(JSContext context, JSValue callback, JSValue thisArg) {
-        if (!(callback instanceof JSBytecodeFunction function) || !function.isDirectlyCallable(context)
-                || !function.getTemplate().recordMapCall()) {
-            return null;
-        }
-        return prepare(context, function, thisArg);
     }
 
     /** Publish only after ordinary calls have supplied the samples. A getter can throw or re-enter the traversal. */
@@ -188,35 +127,22 @@ public final class NumericCallback {
         }
     }
 
+    /**
+     * @param output
+     *            the register of the result
+     * @param result
+     *            the last operation if it computes the result, or null
+     */
     public record Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations,
-            int left, int comparison, int right, NumericLoop.Binary result) {
-        // Keep all operations for inlining into a caller. A standalone evaluation can forward the final
-        // arithmetic result to the return or the sort comparison without storing and reloading a temporary.
-        Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations, int left,
-                int comparison, int right) {
-            this(parameters, stackSpace, charge, initial, operations, left, comparison, right,
-                    comparison < 0 && operations.length > 0 && operations[operations.length - 1].output() == left
+            int output, NumericLoop.Binary result) {
+        // Keep all operations for inlining into a caller. A sort can forward the operands of the final subtraction to
+        // the comparison without storing and reloading a temporary.
+        Plan(int parameters, int stackSpace, int charge, double[] initial, NumericLoop.Binary[] operations,
+                int output) {
+            this(parameters, stackSpace, charge, initial, operations, output,
+                    operations.length > 0 && operations[operations.length - 1].output() == output
                             ? operations[operations.length - 1]
                             : null);
-        }
-
-        JSValue evaluate(double[] registers) {
-            if (result != null) {
-                evaluatePrefix(registers);
-                return JSNumber.of(result.apply(registers[result.left()], registers[result.right()]));
-            }
-            NumericLoop.Binary.execute(operations, registers);
-            double x = registers[left];
-            if (comparison < 0) {
-                return JSNumber.of(x);
-            }
-            double y = registers[right];
-            boolean matches = switch (comparison) {
-                case OpcodeCodes.STRICT_EQ -> x == y;
-                case OpcodeCodes.STRICT_NEQ -> x != y;
-                default -> Interpreter.compare(comparison, x, y);
-            };
-            return matches ? JSBoolean.TRUE : JSBoolean.FALSE;
         }
 
         private void evaluatePrefix(double[] registers) {

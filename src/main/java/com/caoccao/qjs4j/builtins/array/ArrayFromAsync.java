@@ -16,9 +16,9 @@
 
 package com.caoccao.qjs4j.builtins.array;
 
-import com.caoccao.qjs4j.core.property.PropertyOperations;
-
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.promise.AwaitReaction;
+import com.caoccao.qjs4j.core.property.PropertyOperations;
 
 /**
  * Array.fromAsync: the specification's asynchronous closure, run as a state machine whose every {@code Await} is a
@@ -30,12 +30,11 @@ import com.caoccao.qjs4j.core.*;
  * mapper and the definition, and Test262 accepts either. A failure getting or calling {@code return()} leaves the
  * original error to reject with at once: V8 never settles the promise then, which no caller can rely on.
  */
-final class ArrayFromAsync {
+final class ArrayFromAsync extends AwaitReaction {
     private JSObject arrayLike;
 
     /** The error the promise rejects with once the iterator is closed. */
     private JSValue closeError;
-    private final JSContext context;
     private long index;
     /** The async iterator, or the sync iterator that {@link #syncIterator} says to wrap. */
     private JSObject iterator;
@@ -43,15 +42,13 @@ final class ArrayFromAsync {
     private final JSValue mapper;
     private final JSValue mapThis;
     private JSValue nextMethod;
-    private JSPromise.ReactionRecord onFulfilled;
-    private JSPromise.ReactionRecord onRejected;
     private final JSPromise promise;
     private Step step;
     /** Whether {@link #iterator} is a sync iterator, read through CreateAsyncFromSyncIterator's methods. */
     private boolean syncIterator;
     private JSObject target;
     private ArrayFromAsync(JSContext context, JSValue mapper, JSValue mapThis) {
-        this.context = context;
+        super(context);
         this.mapper = mapper;
         this.mapThis = mapThis;
         promise = context.createJSPromise();
@@ -80,17 +77,7 @@ final class ArrayFromAsync {
             return;
         }
         step = next;
-        if (onFulfilled == null) {
-            onFulfilled = new JSPromise.ReactionRecord(
-                    new JSNativeFunction(context, "onFulfilled", 1,
-                            (context, receiver, args) -> resume(true, JSValue.argumentOrUndefined(args, 0))),
-                    null, context);
-            onRejected = new JSPromise.ReactionRecord(
-                    new JSNativeFunction(context, "onRejected", 1,
-                            (context, receiver, args) -> resume(false, JSValue.argumentOrUndefined(args, 0))),
-                    null, context);
-        }
-        awaited.addReactions(onFulfilled, onRejected);
+        awaited.addReaction(this);
     }
 
     /**
@@ -235,19 +222,19 @@ final class ArrayFromAsync {
     }
 
     /** A reaction job: continue the closure where it was suspended, with what the await settled to. */
-    private JSValue resume(boolean fulfilled, JSValue value) {
+    @Override
+    protected void resume(boolean rejected, JSValue argument) {
         Step resumed = step;
         try {
-            if (fulfilled) {
-                resumeFulfilled(resumed, value);
+            if (rejected) {
+                resumeRejected(resumed, argument);
             } else {
-                resumeRejected(resumed, value);
+                resumeFulfilled(resumed, argument);
             }
         } catch (RuntimeException e) {
             // A mapper or a definition raised a script error as a Java exception; nothing in the close step throws.
             fail(context.takeRejectionReason(e));
         }
-        return JSUndefined.INSTANCE;
     }
 
     private void resumeFulfilled(Step resumed, JSValue value) {

@@ -16,7 +16,6 @@
 
 package com.caoccao.qjs4j.vm.codegen;
 
-import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
@@ -34,17 +33,30 @@ public abstract class CompiledLoop {
     /** The calls after which C2 has. */
     private static final int C2_CALLS = 1024;
     private static final int C2_ITERATIONS = 32;
+    /** The calls after which the code has run enough batches of full length to be worth longer ones. */
+    private static final int LONG_CALLS = C2_CALLS + 256;
 
-    /** The batches in a row that find other numbers than integers before the code has to do without them. */
-    private static final int MAX_MISMATCHES = 16;
+    /** The balance of {@link #mismatches} at which the code has to do without integers. */
+    private static final int MAX_MISMATCHES = 128;
+    /** The batches that make up for one with other numbers than integers. It loses more than each of them gains. */
+    private static final int MISMATCH_COST = 8;
 
     private int calls;
+    /** Grows with each batch that finds other numbers than the code expects. The others reduce it. */
     private int mismatches;
 
-    /** Note whether a batch could start here. Return whether the plan needs code that does not expect integers. */
-    public final boolean isUnsuitable(boolean started) {
-        mismatches = started ? 0 : mismatches + 1;
-        return mismatches == MAX_MISMATCHES;
+    /** Whether a batch may be longer than a poll interval. */
+    public final boolean isSettled() {
+        return calls == LONG_CALLS;
+    }
+
+    /**
+     * Note whether a batch has found the integers that the code expects. Return whether the plan needs code that does
+     * not expect any.
+     */
+    public final boolean isUnsuitable(boolean suitable) {
+        mismatches = suitable ? Math.max(mismatches - 1, 0) : mismatches + MISMATCH_COST;
+        return mismatches >= MAX_MISMATCHES;
     }
 
     /**
@@ -59,6 +71,7 @@ public abstract class CompiledLoop {
     /** The iterations up to the limit of a batch that the next call runs. */
     public final int share(int limit) {
         if (calls >= C2_CALLS) {
+            calls = Math.min(calls + 1, LONG_CALLS);
             return limit;
         }
         return Math.min(limit, calls++ < C1_CALLS ? C1_ITERATIONS : C2_ITERATIONS);
@@ -68,19 +81,19 @@ public abstract class CompiledLoop {
      * Generate the code of a plan. It is never worth an error: a host may not be able to define classes or may have no
      * room for them, and a script can be near the end of its stack. The steps of the plan do the same.
      *
-     * @param virtualMachine
-     *            the VM that runs the plan. It generates no more code if the host has turned out not to support it.
-     * @param samples
-     *            what the registers of the plan hold now, as far as it is known
+     * @param batch
+     *            the registers of the plan as they are now. Its VM generates no more code if the host has turned out
+     *            not to support it.
      * @param integers
      *            whether to expect an integer in a variable that the loop only assigns integers to
      * @return null when the plan has to do without generated code
      */
-    public static CompiledLoop of(ValueLoop plan, VirtualMachine virtualMachine, JSValue[] samples, boolean integers) {
+    public static CompiledLoop of(ValueLoop plan, ValueLoop.Batch batch, boolean integers) {
+        VirtualMachine virtualMachine = batch.virtualMachine;
         CompiledLoop loop;
         try {
             JavaStack.reserve();
-            loop = LoopCompiler.compile(plan, samples, integers);
+            loop = LoopCompiler.compile(plan, batch, integers);
         } catch (IllegalAccessException | Error e) {
             // Tests have to notice a mistake in the compiler and code that the JVM rejects.
             assert !(e instanceof AssertionError || e instanceof ClassFormatError || e instanceof VerifyError) : e;

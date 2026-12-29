@@ -67,6 +67,8 @@ public class ValueLoop {
     public static final int FIELD = 7;
     public static final int INT32 = 8;
     public static final int LENGTH = 9;
+    /** The most iterations of a batch. The generated code relies on it to tell how far a sum can grow. */
+    public static final int MAX_BATCH = 1024;
     /** Completed iterations that pay for loading the registers and for the one that failed. */
     public static final int MIN_PROGRESS = 32;
     public static final int MOD = 10;
@@ -105,6 +107,8 @@ public class ValueLoop {
     public int skip;
     final int stackSpace;
     public final Step[] steps;
+    /** Whether the last run stopped in between because HotSpot has not compiled the generated code yet. */
+    private boolean warmsUp;
     /** The steps that the plan has run without generated code, or a negative number once it has asked for that. */
     private long work;
 
@@ -124,32 +128,40 @@ public class ValueLoop {
     }
 
     /**
-     * Execute at most one poll interval.
+     * Execute a batch. It can be longer than a poll interval once the generated code has run for a while. The jumps
+     * that the interpreter does not know about are charged here then.
      *
-     * @return the number of completed iterations, zero when the plan does not apply. The next one starts at the loop
-     *         header.
+     * @return the number of completed iterations, but not more than one interval, zero when the plan does not apply.
+     *         The next one starts at the loop header.
      */
     public final int execute(StackFrame frame, int sp) {
-        return execute(frame, sp, true);
+        int count = execute(frame, sp, getBatchLimit(), true);
+        if (count > Interpreter.BACKWARD_JUMPS_PER_POLL) {
+            frame.virtualMachine.interruptCounter -= count - Interpreter.BACKWARD_JUMPS_PER_POLL;
+            return Interpreter.BACKWARD_JUMPS_PER_POLL;
+        }
+        return count;
     }
 
     /**
+     * @param limit
+     *            the most iterations to complete. The interrupt counter has to cover them.
      * @param complete
      *            whether to run the steps where the generated code does not
      */
-    private int execute(StackFrame frame, int sp, boolean complete) {
+    final int execute(StackFrame frame, int sp, int limit, boolean complete) {
         VirtualMachine virtualMachine = frame.virtualMachine;
         finished = false;
         returnsSoon = false;
+        warmsUp = false;
         if (skip > 0) {
             skip--;
             return 0;
         }
-        if (frame.stack().length - sp < stackSpace
-                || virtualMachine.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+        if (frame.stack().length - sp < stackSpace || virtualMachine.interruptCounter <= handlerCost * limit) {
             return 0;
         }
-        Batch batch = new Batch(virtualMachine, numbers.clone(), literals.clone());
+        Batch batch = new Batch(virtualMachine, numbers.clone(), literals.clone(), limit);
         if (!start(frame, sp, batch)) {
             skip = RETRY_INTERVALS;
             return 0;
@@ -179,18 +191,25 @@ public class ValueLoop {
     }
 
     /**
-     * Execute the iterations of a poll interval that the generated code covers. The plan gets the code here if it has
-     * none. The caller has another way to run what is left of the interval, unless the loop {@link #isFinished()}.
+     * Execute the iterations that the generated code covers. The plan gets the code here if it has none. The caller has
+     * another way to run what is left of an interval, unless the loop {@link #isFinished()}.
      *
+     * @param limit
+     *            the most iterations to complete, as {@link #limitBatch} allows them
      * @return the number of completed iterations
      */
-    public final int executeCompiled(StackFrame frame, int sp) {
-        return execute(frame, sp, false);
+    public final int executeCompiled(StackFrame frame, int sp, int limit) {
+        return execute(frame, sp, limit, false);
     }
 
     /** Publish the position of the loop after the completed iterations of a batch. */
     void finish(StackFrame frame, Batch batch) {
         frame.locals[loop.counter()] = JSNumber.of(batch.numbers[loop.counter()]);
+    }
+
+    /** The most iterations of a batch that {@link #execute(StackFrame, int)} runs. */
+    private int getBatchLimit() {
+        return compiled != null && compiled.isSettled() ? limitBatch(MAX_BATCH) : Interpreter.BACKWARD_JUMPS_PER_POLL;
     }
 
     /**
@@ -353,7 +372,7 @@ public class ValueLoop {
             if (work >= batch.virtualMachine.loopCompilationThreshold) {
                 // Do not try again if the plan is not suitable.
                 work = Long.MIN_VALUE;
-                this.compiled = CompiledLoop.of(this, batch.virtualMachine, batch.values, true);
+                this.compiled = CompiledLoop.of(this, batch, true);
             }
             return;
         }
@@ -367,10 +386,11 @@ public class ValueLoop {
         batch.limit = share;
         boolean started = compiled.run(batch);
         batch.limit = limit;
-        if (compiled.isUnsuitable(started)) {
-            this.compiled = CompiledLoop.of(this, batch.virtualMachine, batch.values, false);
+        if (compiled.isUnsuitable(started && !batch.inexact)) {
+            this.compiled = CompiledLoop.of(this, batch, false);
         }
-        if (batch.count == share ? share < end : !started) {
+        if (batch.count == share ? share < end : !started || batch.inexact) {
+            // The steps do not depend on integers.
             interpret(batch);
         }
     }
@@ -379,7 +399,7 @@ public class ValueLoop {
     private void iterateCompiled(Batch batch) {
         if (compiled == null && work >= 0) {
             work = Long.MIN_VALUE;
-            compiled = CompiledLoop.of(this, batch.virtualMachine, batch.values, true);
+            compiled = CompiledLoop.of(this, batch, true);
         }
         int limit = batch.limit;
         int end = loop == null ? limit : loop.countIterations(batch.numbers, limit);
@@ -390,17 +410,28 @@ public class ValueLoop {
         int share = compiled.share(end);
         batch.limit = share;
         boolean started = compiled.run(batch);
-        if (compiled.isUnsuitable(started)) {
-            compiled = CompiledLoop.of(this, batch.virtualMachine, batch.values, false);
+        if (compiled.isUnsuitable(started && !batch.inexact)) {
+            compiled = CompiledLoop.of(this, batch, false);
         }
         if (batch.count == share && share < end) {
+            warmsUp = true;
             return;
         }
-        if (started) {
+        if (started && !batch.inexact) {
             batch.limit = batch.count == share ? limit : share;
             settle(batch);
             finished |= loop != null && batch.count == end && end < limit;
         }
+    }
+
+    /** Whether there has been an attempt to generate code for the plan without a result. */
+    final boolean lacksCode() {
+        return compiled == null && work < 0;
+    }
+
+    /** The most iterations of a batch, unless they would owe the interrupt counter more than it can hold. */
+    public final int limitBatch(int limit) {
+        return Math.min(limit, (VirtualMachine.INTERRUPT_CHECK_INTERVAL - 1) / Math.max(handlerCost, 1));
     }
 
     /**
@@ -408,7 +439,15 @@ public class ValueLoop {
      * run the loop up to the next poll otherwise.
      */
     public final void pollEarly(VirtualMachine virtualMachine) {
-        if (skip == 0 && virtualMachine.interruptCounter <= handlerCost * Interpreter.BACKWARD_JUMPS_PER_POLL) {
+        pollEarly(virtualMachine, getBatchLimit());
+    }
+
+    /**
+     * @param limit
+     *            the most iterations of the next batch
+     */
+    public final void pollEarly(VirtualMachine virtualMachine, int limit) {
+        if (skip == 0 && virtualMachine.interruptCounter <= handlerCost * limit) {
             virtualMachine.chargeExecutionInterrupt(virtualMachine.interruptCounter);
         }
     }
@@ -448,6 +487,13 @@ public class ValueLoop {
         Mismatch reported = mismatch;
         mismatch = null;
         return reported;
+    }
+
+    /**
+     * Whether the last run of {@link #executeCompiled} stopped in between only to let HotSpot compile the code first.
+     */
+    final boolean warmsUp() {
+        return warmsUp;
     }
 
     /** The result of an arithmetic operation outside of the loops, whose steps have it inline. */
@@ -511,6 +557,11 @@ public class ValueLoop {
         return (int) value == value && Double.doubleToRawLongBits(value) != Long.MIN_VALUE;
     }
 
+    /** Whether a number is an integer up to a magnitude. A negative zero is not. */
+    public static boolean isInteger(double value, double limit) {
+        return Math.abs(value) <= limit && (long) value == value && Double.doubleToRawLongBits(value) != Long.MIN_VALUE;
+    }
+
     public static JSValue length(JSValue receiver) {
         long length = lengthOf(receiver);
         return length >= 0 ? JSNumber.of(length) : null;
@@ -528,13 +579,15 @@ public class ValueLoop {
     public static final class Batch {
         /** The completed iterations. */
         public int count;
+        /** Whether a number that had to be an integer has been another one. */
+        public boolean inexact;
         /** The values that an iterator gives if the plan only uses them as numbers, or null. */
         public double[] itemNumbers;
         /** The values that an iterator gives, or null. */
         public JSIterator.Ahead items;
         JSIterator iterator;
         /** The most iterations to complete. */
-        public int limit = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        public int limit;
         /** The last match of an iteration that is certain to complete, or null after {@link JSContext#close()}. */
         private RegExpLegacyStatics.Match match;
         /** Where the realm keeps its last match, or null if no step replaces it. */
@@ -547,10 +600,11 @@ public class ValueLoop {
         public final JSValue[] values;
         public final VirtualMachine virtualMachine;
 
-        Batch(VirtualMachine virtualMachine, double[] numbers, JSValue[] values) {
+        Batch(VirtualMachine virtualMachine, double[] numbers, JSValue[] values, int limit) {
             this.virtualMachine = virtualMachine;
             this.numbers = numbers;
             this.values = values;
+            this.limit = limit;
         }
 
         /** Take back the matches of an iteration that has not completed. The interpreter repeats it. */
@@ -953,17 +1007,17 @@ public class ValueLoop {
      *            what a call without a function object runs, or null
      * @param cost
      *            the most handler dispatches of an iteration up to this step
-     * @param records
-     *            whether a call replaces the last match of the realm
+     * @param contract
+     *            what the plan does for a call of a method
      */
     public record Step(int opcode, int left, int right, int second, int output, int callee, int arity, int site,
             boolean stable, boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
-            JSNativeCallback.Pure intrinsic, int cost, boolean records) {
+            JSNativeCallback.Pure intrinsic, int cost, JSNativeCallback.Contract contract) {
         Step(int opcode, int left, int right, int second, int output, int callee, int arity, int site, boolean stable,
                 boolean unboxed, boolean expected, boolean toNumber, boolean toValue, JSPropertyCache field,
                 JSNativeCallback.Pure intrinsic, int cost) {
             this(opcode, left, right, second, output, callee, arity, site, stable, unboxed, expected, toNumber, toValue,
-                    field, intrinsic, cost, false);
+                    field, intrinsic, cost, JSNativeCallback.Contract.PURE);
         }
 
         /** Whether this is a call of something else than a method, such as a concatenation. */
@@ -980,13 +1034,13 @@ public class ValueLoop {
             if (!(target instanceof JSNativeFunction function)) {
                 return null;
             }
-            return records ? function.getRecordingCallback(context) : function.getPureCallback(context);
+            return function.getPureCallback(context, contract);
         }
 
         /** The same jump or branch with its target known. The loop steps past the position it finds here. */
         Step to(int target) {
             return new Step(opcode, left, right, second, target - 1, callee, arity, site, stable, unboxed, expected,
-                    toNumber, toValue, field, intrinsic, cost, records);
+                    toNumber, toValue, field, intrinsic, cost, contract);
         }
 
         static Step jump(int opcode, int left, int right, boolean expected, int target, int cost) {

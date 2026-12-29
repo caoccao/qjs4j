@@ -491,6 +491,11 @@ public final class JSTypeConversions {
             return y instanceof JSNumber yNumber && xNumber.value() == yNumber.value();
         }
 
+        // Strings
+        if (x instanceof JSString xString) {
+            return y instanceof JSString yString && xString.hasSameText(yString);
+        }
+
         // Different types
         if (x.getClass() != y.getClass()) {
             return false;
@@ -499,11 +504,6 @@ public final class JSTypeConversions {
         // Undefined and null
         if (JSTypeChecking.isNullish(x)) {
             return true;
-        }
-
-        // Strings
-        if (x instanceof JSString xString && y instanceof JSString yString) {
-            return xString.value().equals(yString.value());
         }
 
         // Booleans

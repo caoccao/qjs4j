@@ -16,22 +16,29 @@
 
 package com.caoccao.qjs4j.builtins.iterator;
 
+import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSCall;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSIterator;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
-import com.caoccao.qjs4j.vm.numeric.NumericCallback;
+import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
+import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 
 /**
  * The callback of a built-in that steps an iterator and passes each element with its index. The number of elements is
- * unknown. Wait for the first sample window only for callbacks that have not already supplied one.
+ * unknown.
  */
 public final class ElementCallback {
     private final JSValue callback;
     private final JSContext context;
-    private NumericCallback numeric;
-    private final int warmup;
+    private final JSValue receiver;
+    /** The iterator if its elements can be read ahead, or null. */
+    private JSIterator source;
+    private CallbackLoop.Traversal traversal;
+    /** The elements of the last {@link #callAhead}. */
+    private JSValue[] values;
 
     /**
      * @param context
@@ -40,9 +47,17 @@ public final class ElementCallback {
      *            the callable; its {@code this} is undefined
      */
     public ElementCallback(JSContext context, JSValue callback) {
+        this(context, callback, JSUndefined.INSTANCE);
+    }
+
+    /**
+     * @param receiver
+     *            what the callback has as {@code this}
+     */
+    public ElementCallback(JSContext context, JSValue callback, JSValue receiver) {
         this.context = context;
         this.callback = callback;
-        warmup = NumericCallback.warmupCount(callback);
+        this.receiver = receiver;
     }
 
     /**
@@ -56,15 +71,48 @@ public final class ElementCallback {
      * @return the result
      */
     public JSValue call(JSValue element, long index) {
-        if (index == warmup) {
-            numeric = NumericCallback.prepare(context, callback, JSUndefined.INSTANCE);
-            if (numeric != null && warmup > 0) {
-                NumericCallback.recordWarmup(callback);
-            }
+        return JSCall.call(context, callback, receiver, element, JSNumber.of(index));
+    }
+
+    /**
+     * Take the next elements from an iterator and call the callback for all of them, before the built-in does anything
+     * with the first result. The callback has no effect that the built-in could notice, and none on what the iterator
+     * gives. What the built-in does with a result must not run script.
+     *
+     * @param iterator
+     *            the iterator, the same one for each call
+     * @param index
+     *            the index of the next element
+     * @return the number of elements, which {@link #getElement} and {@link #getResult} give. If it is zero, the next
+     *         element needs an ordinary step.
+     */
+    public int callAhead(JSIteratorHelper.IteratorRecord iterator, long index) {
+        if (index == 0) {
+            source = iterator.getPeekable();
+            traversal = source == null ? null : CallbackLoop.startSteps(context, source, callback, receiver);
         }
-        JSValue result = numeric == null ? null : numeric.tryCall(element, index);
-        return result != null
-                ? result
-                : JSCall.call(context, callback, JSUndefined.INSTANCE, element, JSNumber.of(index));
+        if (traversal == null) {
+            return 0;
+        }
+        if (!traversal.isReady()) {
+            traversal.step(index, CallbackLoop.Traversal.MAX_STEPS);
+            return 0;
+        }
+        JSIterator.Ahead ahead = source.peek(CallbackLoop.Traversal.MAX_STEPS);
+        values = ahead.values();
+        return ahead.count() == 0 ? 0 : traversal.step(index, ahead.count());
+    }
+
+    public JSValue getElement(int position) {
+        return values[position];
+    }
+
+    public JSValue getResult(int position) {
+        return getResults().getDenseElement(position);
+    }
+
+    /** An array that begins with the results of the last {@link #callAhead}. */
+    public JSArray getResults() {
+        return traversal.getResults();
     }
 }

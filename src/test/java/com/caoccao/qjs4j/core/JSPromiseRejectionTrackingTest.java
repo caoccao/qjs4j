@@ -159,9 +159,8 @@ public class JSPromiseRejectionTrackingTest extends BaseJavetTest {
                 log.add(args[0] + ":" + label);
                 return JSUndefined.INSTANCE;
             });
-            JSPromise.ReactionRecord reaction = new JSPromise.ReactionRecord(handler, null, context);
-            fulfilled.addReactions(reaction, null);
-            rejected.addReactions(null, reaction);
+            fulfilled.observe(context, handler, null);
+            rejected.observe(context, null, handler);
         }
         fulfilled.fulfill(new JSString("ok"));
         rejected.reject(new JSString("error"));
@@ -180,20 +179,20 @@ public class JSPromiseRejectionTrackingTest extends BaseJavetTest {
         });
         // A pending promise keeps only the reactions it is given.
         JSPromise pending = context.createJSPromise();
-        pending.addReactions(new JSPromise.ReactionRecord(record, null, context), null);
-        pending.addReactions(null, new JSPromise.ReactionRecord(record, null, context));
+        pending.observe(context, record, null);
+        pending.observe(context, null, record);
         pending.fulfill(JSNumber.of(1));
         // Settling again changes nothing.
         pending.fulfill(JSNumber.of(2));
         pending.reject(new JSString("late"));
         // A settled promise runs a matching reaction at once and ignores a missing one.
-        pending.addReactions(null, null);
-        pending.addReactions(new JSPromise.ReactionRecord(record, null, context), null);
+        pending.observe(context, null, null);
+        pending.observe(context, record, null);
         JSPromise rejected = context.createJSPromise();
         rejected.reject(new JSString("no"));
         rejected.reject(new JSString("again"));
-        rejected.addReactions(new JSPromise.ReactionRecord(record, null, context), null);
-        rejected.addReactions(null, new JSPromise.ReactionRecord(record, null, context));
+        rejected.observe(context, record, null);
+        rejected.observe(context, null, record);
         context.processMicrotasks();
         assertThat(seen).containsExactly("1", "1", "no");
         assertThat(pending.getResult().toString()).isEqualTo("1");
