@@ -60,8 +60,6 @@ public final class JSMemoryAccounting {
     private static final int COLLECTION_PAUSE = 10;
     /** The part of the limit that has to be reserved anew before another collection is worth its cost. */
     private static final int COLLECTION_SHARE = 4;
-    /** How long to wait for the JVM to hand over the next collected buffer. It does so after the collection. */
-    private static final long ENQUEUE_TIMEOUT_MILLIS = 200;
     /**
      * Sentinel for "no limit".
      */
@@ -169,19 +167,14 @@ public final class JSMemoryAccounting {
         collectionEnd = System.nanoTime();
         long duration = collectionEnd - start;
         collectionPause = duration > COLLECTION_NANOS ? COLLECTION_PAUSE * duration : 0;
-        try {
-            while (bytes > headroomFrom(reservedBytes.get())) {
-                Reference<?> collected = collectedOwners.remove(ENQUEUE_TIMEOUT_MILLIS);
-                if (collected == null) {
-                    return false;
-                }
-                ((Reservation) collected).release();
+        // The collection has cleared the references to the buffers that it took, but another thread puts them into the
+        // queue one by one. Until that is done, the queue does not say how much of the limit is free.
+        for (Reservation reservation : outstandingReservations) {
+            if (reservation.refersTo(null)) {
+                reservation.release();
             }
-            return true;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
         }
+        return bytes <= headroomFrom(reservedBytes.get());
     }
 
     /**

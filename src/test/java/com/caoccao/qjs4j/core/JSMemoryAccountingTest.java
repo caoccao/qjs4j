@@ -20,8 +20,10 @@ import com.caoccao.qjs4j.BaseTest;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
 
+import java.lang.ref.Reference;
 import java.lang.ref.WeakReference;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -177,6 +179,24 @@ public class JSMemoryAccountingTest extends BaseTest {
         assertThat(reservation.grow(16)).isFalse();
         assertThat(accounting.getReservedBytes()).isZero();
         assertThat(owner).as("the owner stays reachable so nothing reclaims it mid-test").isNotNull();
+    }
+
+    /**
+     * One collection gives back all buffers that it takes, although the JVM hands them over one after the other. With
+     * only a part of them, the next reservations would be refused, because it is too early for a second collection.
+     */
+    @Test
+    public void testReservationAfterCollectionOfManyBuffers() {
+        int limit = 10_000;
+        Set<JSMemoryAccounting.Reservation> outstanding = ConcurrentHashMap.newKeySet();
+        JSMemoryAccounting accounting = new JSMemoryAccounting(limit, outstanding);
+        while (outstanding.size() < limit) {
+            accounting.reserve(new Object(), 1);
+        }
+        Object owner = new Object();
+        assertThat(accounting.reserve(owner, 1)).isNotNull();
+        assertThat(outstanding.size()).isLessThan(100);
+        Reference.reachabilityFence(owner);
     }
 
     /**
