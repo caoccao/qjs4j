@@ -230,6 +230,18 @@ public final class JSArray extends JSObject {
         return index < length ? hasDenseValue(index) : index == length && canAppendDense();
     }
 
+    /** Append one value or more to an array with fast elements. The caller updates the length property. */
+    private void appendDenseValues(JSValue[] values, int count) {
+        int start = (int) length;
+        if (start == 0 && doubleArray != null && !(values[0] instanceof JSNumber)) {
+            // The elements need storage for references from the first one on.
+            boxDenseStorage(doubleArray.length);
+        }
+        ensureDenseCapacity(start + count);
+        setDenseValues(start, values, count);
+        length = start + count;
+    }
+
     /**
      * Turn dense storage into references for good, the first time a value other than a number is stored.
      */
@@ -409,6 +421,10 @@ public final class JSArray extends JSObject {
         for (int chunkStart = 0, chunkEnd; chunkStart < elementCount; chunkStart = chunkEnd) {
             context.getVirtualMachine().checkExecutionInterrupt();
             chunkEnd = pollChunkEnd(chunkStart, elementCount);
+            if (doubleArray != null && source.doubleArray != null) {
+                copyNumbers(source.doubleArray, sourceStart + chunkStart, doubleArray, chunkStart, chunkEnd);
+                continue;
+            }
             for (int i = chunkStart; i < chunkEnd; i++) {
                 JSValue value = source.denseValue(sourceStart + i);
                 if (value != null) {
@@ -1251,16 +1267,19 @@ public final class JSArray extends JSObject {
             // The elements need storage for references from the first one on.
             boxDenseStorage(count);
         }
-        ensureDenseCapacity((int) newLength);
         int copied = 0;
         if (doubleArray != null && source.doubleArray != null) {
-            double[] from = source.doubleArray;
-            double[] to = doubleArray;
-            while (copied < count && Double.doubleToRawLongBits(from[copied]) != HOLE_BITS) {
-                to[start + copied] = from[copied];
-                copied++;
+            if (doubleArray.length == 0) {
+                // The copy becomes the storage, which then needs no holes in advance.
+                doubleArray = Arrays.copyOf(source.doubleArray, count);
+            } else {
+                ensureDenseCapacity((int) newLength);
+                System.arraycopy(source.doubleArray, 0, doubleArray, start, count);
             }
+            copied = findHole(doubleArray, start, start + count) - start;
+            clearDense(start + copied, start + count);
         } else {
+            ensureDenseCapacity((int) newLength);
             for (JSValue element; copied < count && (element = source.denseValue(copied)) != null; copied++) {
                 setDenseValue(start + copied, element);
             }
@@ -1295,9 +1314,7 @@ public final class JSArray extends JSObject {
         if (newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
             return false;
         }
-        ensureDenseCapacity((int) newLength);
-        setDenseValues((int) length, values, count);
-        length = newLength;
+        appendDenseValues(values, count);
         updateLengthProperty();
         return true;
     }
@@ -1311,9 +1328,7 @@ public final class JSArray extends JSObject {
         if (values.length == 0) {
             return JSNumber.of(length);
         }
-        ensureDenseCapacity((int) newLength);
-        setDenseValues((int) length, values, values.length);
-        length = newLength;
+        appendDenseValues(values, values.length);
         return updateLengthProperty();
     }
 
@@ -1585,18 +1600,20 @@ public final class JSArray extends JSObject {
         denseArray[index] = value;
     }
 
-    /** Store consecutive dense elements. Numbers go into unboxed storage without a look at the storage for each one. */
+    /** Store consecutive dense elements. Neither numbers nor references need a look at the storage for each one. */
     private void setDenseValues(int start, JSValue[] values, int count) {
-        double[] numbers = doubleArray;
         int stored = 0;
-        if (numbers != null) {
+        if (doubleArray != null) {
+            double[] numbers = doubleArray;
             while (stored < count && values[stored] instanceof JSNumber number) {
                 numbers[start + stored++] = toStoredDouble(number.value());
             }
+            if (stored == count) {
+                return;
+            }
+            boxDenseStorage(numbers.length);
         }
-        for (; stored < count; stored++) {
-            setDenseValue(start + stored, values[stored]);
-        }
+        System.arraycopy(values, stored, denseArray, start + stored, count - stored);
     }
 
     /**
@@ -2048,6 +2065,16 @@ public final class JSArray extends JSObject {
         return true;
     }
 
+    /** Copy numbers from one storage to a part of another one. A hole leaves what is there. */
+    private static void copyNumbers(double[] source, int sourceStart, double[] target, int start, int end) {
+        for (int i = start; i < end; i++) {
+            double number = source[sourceStart + i - start];
+            if (Double.doubleToRawLongBits(number) != HOLE_BITS) {
+                target[i] = number;
+            }
+        }
+    }
+
     /**
      * Array constructor implementation. new Array() - creates an empty array new Array(len) - creates an array with
      * specified length (if len is a number) new Array(element0, element1, ..., elementN) - creates an array with the
@@ -2091,6 +2118,16 @@ public final class JSArray extends JSObject {
         JSValue[] values = new JSValue[length];
         Arrays.fill(values, JSUndefined.INSTANCE);
         return new JSArray(context, values, true);
+    }
+
+    /** The index of the first hole in a part of the storage, or the end of the part. */
+    private static int findHole(double[] numbers, int start, int end) {
+        for (int i = start; i < end; i++) {
+            if (Double.doubleToRawLongBits(numbers[i]) == HOLE_BITS) {
+                return i;
+            }
+        }
+        return end;
     }
 
     /** The value of a number that {@link #getDenseNumber} has found, or null if it has not found any. */

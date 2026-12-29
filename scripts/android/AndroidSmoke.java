@@ -8,6 +8,7 @@ public final class AndroidSmoke {
         try {
             phase("byte-array access", AndroidSmoke::checkByteArrayAccess);
             phase("desugared Java library", AndroidSmoke::checkDesugaredLibrary);
+            phase("buffer reservation recovery", AndroidSmoke::checkBufferReservations);
             runEngineSmoke();
             System.out.println("Android ART smoke OK");
         } catch (Throwable failure) {
@@ -302,6 +303,17 @@ public final class AndroidSmoke {
                           args[0] === a && args[1] === b && a !== undefined && b !== undefined);
                     })();
                     """);
+            check(context, "object copying and field updates", """
+                    (() => {
+                      const source = {x: 0, y: 2};
+                      for (let i = 0; i < 1024; i++) {
+                        const copy = {...source};
+                        copy.x += copy.y;
+                        Object.assign(source, copy);
+                      }
+                      return source.x === 2048 && Object.keys(source).join() === 'x,y';
+                    })();
+                    """);
             check(context, "Object.fromEntries dense and inherited values", """
                     (() => {
                       const entry = ['old', 1];
@@ -569,6 +581,20 @@ public final class AndroidSmoke {
         }
         context.clearMicrotaskFailures();
         System.out.println("PASS: Android 10 runtime APIs");
+    }
+
+    private static void checkBufferReservations() {
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxDataBlockBytes(1024))) {
+            var accounting = runtime.getMemoryAccounting();
+            // Clear without enqueueing, so recovery must scan the outstanding reservations.
+            var cleared = accounting.reserve(runtime, 512);
+            var live = accounting.reserve(runtime, 512);
+            cleared.clear();
+            if (accounting.reserve(runtime, 512) == null || live.bytes() != 512
+                    || accounting.getReservedBytes() != 1024 || accounting.reserve(runtime, 1) != null) {
+                throw new AssertionError("Incorrect buffer accounting after collection");
+            }
+        }
     }
 
     private static void checkByteArrayAccess() {

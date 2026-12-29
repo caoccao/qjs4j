@@ -17,9 +17,11 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.CopyLayout;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
@@ -64,6 +66,10 @@ import java.util.stream.IntStream;
  * with the properties that it has by then. An object that never leaves the iteration is not created at all. V8 gets
  * there by escape analysis.
  * <p>
+ * An object literal can also copy the properties of other objects. These objects are parts of the list then, next to
+ * the properties. What the literal has under a name that a copy can bring along is only known once the object exists. A
+ * rest pattern makes such a literal, too, together with a list of the names that it leaves out.
+ * <p>
  * The instance of a class begins as a list without properties, which the inlined code of the constructors fills. It
  * remains one in the methods that the loop calls on it. A batch checks once that the class still has the prototype and
  * the parent for which the plan was made.
@@ -71,6 +77,11 @@ import java.util.stream.IntStream;
  * A closure that the loop creates is a list, too, of the variables that it captures. Those that the iteration declares
  * become {@link Cell cells}, which the closures and the code around them share. A call of such a closure reads and
  * assigns its cells. A path that changes a variable of a closure that exists as an object is left to the interpreter.
+ * <p>
+ * A property that the loop assigns on an object that stays the same is a variable like the others. The plan loads it
+ * once for a batch, keeps it in a register and stores it at the end. That needs an object with one name only. If
+ * another name in the plan could mean the same object, a batch or an iteration checks that it does not. If it does, the
+ * property has no register.
  * <p>
  * A store into any other object waits for the end of the iteration, after its last guard. The steps in between still
  * find what was there before. So a read that a waiting store can change either takes the stored value from its register
@@ -86,6 +97,8 @@ import java.util.stream.IntStream;
  * runs the iterations that get there.
  */
 public final class ValueLoopDecoder {
+    /** Stands for the condition that the objects in {@link #fieldNames} are other ones. */
+    private static final ValueLoop.Variable APART = new ValueLoop.Variable(ValueLoop.Source.PROPERTIES, 0);
     private static final int MAX_ARGUMENTS = 2;
     /** Captures and globals that only inlined functions assign. Each of them takes another attempt to decode. */
     private static final int MAX_ASSIGNED_BY_CALLS = 8;
@@ -96,6 +109,8 @@ public final class ValueLoopDecoder {
     private static final int MAX_CREATED = 32;
     /** Inlined calls that are inside of one another. */
     private static final int MAX_DEPTH = 6;
+    /** Properties that have a register. Each of them takes another attempt to decode. */
+    private static final int MAX_FIELDS = 8;
     /** Jumps to follow from one instruction. An empty endless loop leads back to itself. */
     private static final int MAX_HOPS = 16;
     /**
@@ -107,7 +122,7 @@ public final class ValueLoopDecoder {
     private static final int MAX_REPEATS = 32;
     private static final int UNASSIGNED = ValueLoopGraph.UNASSIGNED;
 
-    /** The registers of the captures and globals that a path of the plan assigns. */
+    /** The registers of the captures, globals and properties that a path of the plan assigns. */
     private final BitSet assigned = new BitSet();
     /** The names of the globals that the plan assigns, each of which can be a property of an object it reads. */
     private final Set<String> assignedGlobals = new HashSet<>();
@@ -148,6 +163,12 @@ public final class ValueLoopDecoder {
     /** What the operand stack holds besides registers. A negative stack slot names one. */
     private final ArrayList<Object> deferred = new ArrayList<>();
     private int end;
+    /** The properties that get no register, because the plan needs them where they are. */
+    private final Set<ValueLoop.Variable> excludedFields;
+    /** The names that the plan has, besides the first one, for objects whose property has a register. */
+    private final ArrayList<FieldName> fieldNames = new ArrayList<>();
+    /** Whether another property can still get a register. */
+    private final boolean findsFields;
     /** Where the code that is being decoded begins: the loop body, a finally block or an inlined function. */
     private int first;
     /** The binding of the first local of the code that is being decoded. */
@@ -162,7 +183,10 @@ public final class ValueLoopDecoder {
     private final HashMap<String, Integer> globals = new HashMap<>();
     private final ValueLoopGraph graph;
     private final ArrayList<Guard> guards = new ArrayList<>();
-    /** The locals, then the captures and globals that the body assigns. The first registers belong to them. */
+    /**
+     * The locals, then the captures, the globals and the properties that the body assigns. The first registers belong
+     * to them.
+     */
     private final ArrayList<ValueLoop.Variable> homes = new ArrayList<>();
     /** The literals that stand for those of the paths to the current merge. */
     private final HashMap<List<Integer>, Integer> joined = new HashMap<>();
@@ -180,6 +204,7 @@ public final class ValueLoopDecoder {
     /** The locals of the function with the loop. */
     private final int ownLocals;
     private int pc;
+    private final HashMap<JSPropertyKey, PrivateField> privateFields = new HashMap<>();
     /** Whether a path leads to this point. The code after a jump waits for the next merge. */
     private boolean reachable = true;
     private int repeats;
@@ -195,14 +220,14 @@ public final class ValueLoopDecoder {
     private int sp;
     private int space = 2;
     private int[] stack;
-    /** The property names that the plan assigns on objects that exist. */
+    /** The property names that the plan assigns on objects that exist, except for private ones. */
     private final Set<String> stored = new HashSet<>();
     /** The stores of this path that wait for the end of the iteration. */
     private ValueLoopGraph.Stores stores = ValueLoopGraph.Stores.NONE;
     private final boolean storesValues;
     /**
-     * The first variable that an inlined function assigns, although the plan has no register of its own for it or takes
-     * it for one that stays the same, or null.
+     * The first property that the body assigns, or variable that an inlined function does, although the plan has no
+     * register of its own for it or takes it for one that stays the same, or null.
      */
     private Assignment unassigned;
     /** What the loop iterates, or null when it is not a {@code for...of} loop. */
@@ -218,16 +243,21 @@ public final class ValueLoopDecoder {
      * @param next
      *            the next value of the iterator, or null
      * @param assignments
-     *            the variables that inlined functions assign, as far as earlier attempts have found any
+     *            the properties and the variables of inlined functions that the plan assigns, as far as earlier
+     *            attempts have found any
+     * @param excludedFields
+     *            the properties that cannot have a register, as far as earlier attempts have found any
      * @param storesValues
      *            whether the plan may assign properties, or leaves the paths that do to the interpreter
      * @param general
      *            whether the plan may create objects and store into them
      */
     private ValueLoopDecoder(StackFrame frame, NumericLoopDecoder.Header loop, Values values, JSIterator.Ahead next,
-            int body, int end, ValueLoop.Doubts doubts, List<Assignment> assignments, boolean storesValues,
-            boolean general) {
+            int body, int end, ValueLoop.Doubts doubts, List<Assignment> assignments,
+            Set<ValueLoop.Variable> excludedFields, boolean storesValues, boolean general) {
         this.frame = frame;
+        this.excludedFields = excludedFields;
+        findsFields = assignments.stream().filter(Assignment::isField).count() < MAX_FIELDS;
         this.values = values;
         this.next = next;
         this.storesValues = storesValues;
@@ -531,6 +561,87 @@ public final class ValueLoopDecoder {
                 : UNASSIGNED;
     }
 
+    /** Give an object literal the properties of another one. */
+    private boolean copyLiteral(int target, ObjectLiteral source, JSShape excluded) {
+        for (int i = 0; i < source.keys.length; i++) {
+            if (isPrivate(source.keys[i]) || excluded != null && excluded.hasProperty(source.keys[i])) {
+                continue;
+            }
+            push(source.values[i]);
+            boolean defined = define(target, source.keys[i], sp - 1);
+            sp--;
+            if (!defined) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Stack: what the mask says. Let an object that does not exist yet have the properties of another one.
+     *
+     * @param mask
+     *            where the operands are; see {@link BytecodeOperands#copyDataPropertiesMask}
+     */
+    private boolean copyProperties(int mask) {
+        int target = sp - 1 - (mask & BytecodeOperands.COPY_DATA_PROPERTIES_TARGET_MASK);
+        int source = sp - 1 - ((mask >> BytecodeOperands.COPY_DATA_PROPERTIES_SOURCE_SHIFT)
+                & BytecodeOperands.COPY_DATA_PROPERTIES_OFFSET_MASK);
+        int names = sp - 1 - ((mask >> BytecodeOperands.COPY_DATA_PROPERTIES_EXCLUDED_SHIFT)
+                & BytecodeOperands.COPY_DATA_PROPERTIES_OFFSET_MASK);
+        if (Math.min(target, Math.min(source, names)) < 0 || !isObjectLiteral(stack[target])) {
+            return false;
+        }
+        JSShape excluded = null;
+        if (isObjectLiteral(stack[names])) {
+            excluded = shapeOf((ObjectLiteral) deferred.get(~stack[names]));
+            if (excluded == null) {
+                return false;
+            }
+        } else if (stack[names] < 0 || graph.get(stack[names]).literal != JSNull.INSTANCE) {
+            return false;
+        }
+        materialize(source);
+        if (isObjectLiteral(stack[source])) {
+            ObjectLiteral copied = (ObjectLiteral) deferred.get(~stack[source]);
+            if (!copied.hasCopies()) {
+                return copyLiteral(target, copied, excluded);
+            }
+            if (!create(source)) {
+                return false;
+            }
+        }
+        int register = stack[source];
+        if (register < 0) {
+            return false;
+        }
+        if (graph.get(register).unboxed || CopyLayout.isEmpty(graph.get(register).literal)) {
+            return true;
+        }
+        JSValue sample = sample(register);
+        ObjectLiteral literal = (ObjectLiteral) deferred.get(~stack[target]);
+        int count = literal.keys.length;
+        if (sample == null || !CopyLayout.isCopyable(sample) || count == MAX_CREATED || excluded != null && count > 0) {
+            // With another kind of value, the path would hardly ever get further than this.
+            return false;
+        }
+        if (!general) {
+            return needGeneralPlan();
+        }
+        if (!settleValues(register)) {
+            return false;
+        }
+        // The object comes later, if at all. Only the interpreter can run a getter at this point.
+        emitCall(register, ValueLoopGraph.Kind.OTHER).intrinsic = CopyCreation.SourceCheck.INSTANCE;
+        sp--;
+        int[] values = Arrays.copyOf(literal.values, count + 1);
+        values[count] = register;
+        deferred.add(new ObjectLiteral(Arrays.copyOf(literal.keys, count + 1), values, literal.prototype,
+                count == 0 ? excluded : literal.excluded));
+        replaceAll(stack[target], ~(deferred.size() - 1));
+        return true;
+    }
+
     /** Replace a literal by the array or the object, because something needs it. */
     private boolean create(int slot) {
         if (isClosure(stack[slot])) {
@@ -678,9 +789,25 @@ public final class ValueLoopDecoder {
         }
     }
 
+    /**
+     * Create the object on top of the stack if a copy can have given it a property that the plan does not know.
+     *
+     * @return false when the plan cannot create it
+     */
+    private boolean createIfHidden(JSPropertyKey key) {
+        return sp == 0 || !isObjectLiteral(stack[sp - 1])
+                || ((ObjectLiteral) deferred.get(~stack[sp - 1])).find(key) != ObjectLiteral.HIDDEN || create(sp - 1);
+    }
+
     /** How to create the object of a literal, or null when no layout can be shared for it. */
     private Creation createLayout(ObjectLiteral literal) {
         JSContext context = frame.virtualMachine.context;
+        if (literal.prototype == ObjectLiteral.NO_PROTOTYPE) {
+            return null;
+        }
+        if (literal.hasCopies()) {
+            return new CopyCreation(context.getRootShape(), literal.keys, literal.excluded, literal.values);
+        }
         InstanceLayout.Builder builder = new InstanceLayout.Builder(context, prototypeOf(literal));
         for (JSPropertyKey key : literal.keys) {
             // An assignment has made sure that it adds a property.
@@ -746,6 +873,16 @@ public final class ValueLoopDecoder {
                 unassigned = new Assignment(homes.get(source), true);
             }
         }
+        if (!separateHolders()) {
+            return null;
+        }
+        if (!fieldNames.isEmpty()) {
+            graph.input(APART, UNASSIGNED, true,
+                    new ObjectField.Apart(fieldNames.stream().mapToInt(FieldName::holder).toArray(),
+                            fieldNames.stream().mapToInt(FieldName::other).toArray(),
+                            fieldNames.stream().map(FieldName::cache).toArray(JSPropertyCache[]::new)),
+                    true);
+        }
         if (!shared.isEmpty()) {
             int[] own = graph.inputs.stream().map(ValueLoop.Input::variable)
                     .filter(variable -> variable.source() == ValueLoop.Source.CAPTURE && variable.owner() == null)
@@ -785,7 +922,7 @@ public final class ValueLoopDecoder {
         if (method != null) {
             if (method.receiver != stack[base + 1]
                     // The store can come after the look-up, as in o.f(o.f = g).
-                    || stores.values().containsKey(code.getAtom(method.atom))) {
+                    || stores.values().containsKey(caches.getPropertyKey(method.atom))) {
                 return false;
             }
             method = findMethod(method, base);
@@ -837,7 +974,11 @@ public final class ValueLoopDecoder {
             if (direct instanceof JSNativeCallback.Pure pure) {
                 contract = pure.contract();
             }
-            if (contract != JSNativeCallback.Contract.PURE) {
+            if (contract == JSNativeCallback.Contract.READING) {
+                if (arguments.length == 0 || !settleValues(arguments[0])) {
+                    return false;
+                }
+            } else if (contract != JSNativeCallback.Contract.PURE) {
                 if (!general) {
                     return needGeneralPlan();
                 }
@@ -971,7 +1112,7 @@ public final class ValueLoopDecoder {
         }
         int instance = UNASSIGNED;
         if (!function.isDerivedConstructor()) {
-            deferred.add(new ObjectLiteral(new JSPropertyKey[0], new int[0], construction.prototype));
+            deferred.add(new ObjectLiteral(new JSPropertyKey[0], new int[0], construction.prototype, null));
             instance = ~(deferred.size() - 1);
         }
         push(UNASSIGNED);
@@ -1197,6 +1338,9 @@ public final class ValueLoopDecoder {
             }
             case SPECIAL_OBJECT -> {
                 cost++;
+                if (code.readU8(operand) == BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE) {
+                    return defer(new ObjectLiteral(new JSPropertyKey[0], new int[0], ObjectLiteral.NO_PROTOTYPE, null));
+                }
                 return call != null && decodeSpecialObject(code.readU8(operand));
             }
             case PUSH_THIS -> {
@@ -1486,6 +1630,9 @@ public final class ValueLoopDecoder {
                     cost++;
                     return push(graph.literal(JSNumber.of(((Literal) deferred.get(~stack[--sp])).elements.length)));
                 }
+                if (!createIfHidden(caches.getPropertyKey(atom))) {
+                    return false;
+                }
                 int property = findProperty(caches.getPropertyKey(atom));
                 if (property != UNASSIGNED) {
                     stack[sp - 1] = property;
@@ -1510,6 +1657,9 @@ public final class ValueLoopDecoder {
             }
             case GET_FIELD2 -> {
                 int atom = code.readI32(operand);
+                if (!createIfHidden(caches.getPropertyKey(atom))) {
+                    return false;
+                }
                 if (pc >= end || code.readOpcode(pc) != OpcodeCodes.SWAP) {
                     // Stack: object -> object value. An assignment reads the property first, and an optional call tests
                     // it.
@@ -1564,11 +1714,16 @@ public final class ValueLoopDecoder {
                 return readPrivate(stack[--sp], name.key);
             }
             case PUT_PRIVATE_FIELD -> {
-                // Stack: object value name -> value. An object that exists needs the interpreter.
+                // Stack: object value name -> value.
                 cost++;
-                if (sp < 3 || stack[--sp] >= 0 || !(deferred.get(~stack[sp]) instanceof PrivateName name)
-                        || !isObjectLiteral(stack[sp - 2])
-                        || ((ObjectLiteral) deferred.get(~stack[sp - 2])).find(name.key) < 0
+                if (sp < 3 || stack[--sp] >= 0 || !(deferred.get(~stack[sp]) instanceof PrivateName name)) {
+                    return false;
+                }
+                if (!isObjectLiteral(stack[sp - 2])) {
+                    return hasValues(2) && storeField(stack[sp - 2], name.key, UNASSIGNED, stack[sp - 1])
+                            && (stack[sp - 2] = stack[sp - 1]) >= 0 && --sp >= 0;
+                }
+                if (((ObjectLiteral) deferred.get(~stack[sp - 2])).find(name.key) < 0
                         || !define(sp - 2, name.key, sp - 1)) {
                     return false;
                 }
@@ -1578,7 +1733,11 @@ public final class ValueLoopDecoder {
             }
             case OBJECT -> {
                 cost++;
-                return defer(new ObjectLiteral(new JSPropertyKey[0], new int[0], UNASSIGNED));
+                return defer(new ObjectLiteral(new JSPropertyKey[0], new int[0], UNASSIGNED, null));
+            }
+            case COPY_DATA_PROPERTIES -> {
+                cost++;
+                return copyProperties(code.readI32(operand));
             }
             case DELETE -> {
                 cost++;
@@ -1807,6 +1966,9 @@ public final class ValueLoopDecoder {
         if (slot < 0 && !isVirtual(slot) || names(slot, stack[object]) || key.toArrayIndex() >= 0) {
             return false;
         }
+        if (literal.hasCopies() && isPrivate(key)) {
+            return false;
+        }
         int index = literal.find(key);
         JSPropertyKey[] keys = literal.keys;
         int[] values;
@@ -1822,7 +1984,7 @@ public final class ValueLoopDecoder {
             values = Arrays.copyOf(literal.values, index + 1);
         }
         values[index] = slot;
-        deferred.add(new ObjectLiteral(keys, values, literal.prototype));
+        deferred.add(new ObjectLiteral(keys, values, literal.prototype, literal.excluded));
         replaceAll(stack[object], ~(deferred.size() - 1));
         return true;
     }
@@ -1835,6 +1997,9 @@ public final class ValueLoopDecoder {
         }
         int object = stack[sp - 2];
         ObjectLiteral literal = (ObjectLiteral) deferred.get(~object);
+        if (literal.hasCopies()) {
+            return false;
+        }
         int index = literal.find(JSPropertyKey.fromString(name.value()));
         if (index >= 0) {
             JSPropertyKey[] keys = new JSPropertyKey[literal.keys.length - 1];
@@ -1843,7 +2008,7 @@ public final class ValueLoopDecoder {
                 keys[i] = literal.keys[i < index ? i : i + 1];
                 values[i] = literal.values[i < index ? i : i + 1];
             }
-            deferred.add(new ObjectLiteral(keys, values, literal.prototype));
+            deferred.add(new ObjectLiteral(keys, values, literal.prototype, null));
             replaceAll(object, ~(deferred.size() - 1));
         }
         sp -= 2;
@@ -2027,8 +2192,7 @@ public final class ValueLoopDecoder {
         if (graph.isDoubtful(variable)) {
             return false;
         }
-        read.excluded = graph.input(variable, UNASSIGNED, true,
-                call == null ? null : new InlinedFunction.GlobalObject(caches), true);
+        read.excluded = inputGlobalObject(variable);
         return true;
     }
 
@@ -2110,6 +2274,30 @@ public final class ValueLoopDecoder {
                 && number.value() < literal.elements.length && number.value() == (int) number.value()
                         ? literal.elements[(int) number.value()]
                         : UNASSIGNED;
+    }
+
+    /** The property of an object as a variable, if the object stays the same for a batch, or null. */
+    private Outer findField(int object, JSPropertyKey key) {
+        if (object < 0 || !isStable(object)) {
+            return null;
+        }
+        for (ValueLoop.Input input : graph.inputs) {
+            if (input.register() == object) {
+                return new Outer(new ValueLoop.Variable(ValueLoop.Source.PROPERTY, 0,
+                        new ObjectField.Name(input.variable(), key)), new ObjectField(object, key));
+            }
+        }
+        return null;
+    }
+
+    /** The register with the object of a property that has a register, or -1 if the plan has not loaded it so far. */
+    private int findHolder(ObjectField.Name field) {
+        for (ValueLoop.Input input : graph.inputs) {
+            if (input.variable().equals(field.object())) {
+                return input.register();
+            }
+        }
+        return UNASSIGNED;
     }
 
     /**
@@ -2196,6 +2384,11 @@ public final class ValueLoopDecoder {
             }
         }
         return true;
+    }
+
+    /** Whether a property has a register. */
+    private boolean hasFields() {
+        return homes.stream().anyMatch(variable -> variable.owner() instanceof ObjectField.Name);
     }
 
     /** Whether the stack holds the record of an array pattern. */
@@ -2294,6 +2487,11 @@ public final class ValueLoopDecoder {
         ValueLoop.Origin origin = new InlinedFunction.FirstMethod(method.receiver, method.atom, caches);
         int first = input(new ValueLoop.Variable(ValueLoop.Source.METHOD, 0, origin), UNASSIGNED, origin);
         return sample(first) == function ? first : UNASSIGNED;
+    }
+
+    private int inputGlobalObject(ValueLoop.Variable variable) {
+        return graph.input(variable, UNASSIGNED, true, call == null ? null : new InlinedFunction.GlobalObject(caches),
+                true);
     }
 
     /** The register of what a call finds as a method of an object that stays the same. */
@@ -2594,7 +2792,7 @@ public final class ValueLoopDecoder {
                     : join(merge, UNASSIGNED, registers);
         }
         deferred.add(deferred.get(~sources[0]) instanceof ObjectLiteral object
-                ? new ObjectLiteral(object.keys, values, object.prototype)
+                ? new ObjectLiteral(object.keys, values, object.prototype, object.excluded)
                 : new Literal(values, false));
         int literal = ~(deferred.size() - 1);
         joined.put(key, literal);
@@ -2764,6 +2962,11 @@ public final class ValueLoopDecoder {
                 && call.closure.cells[capture] != UNASSIGNED;
     }
 
+    /** What reads and stores a private field for all steps that name it. */
+    private PrivateField privateField(JSPropertyKey name) {
+        return privateFields.computeIfAbsent(name, key -> new PrivateField(key.asSymbol()));
+    }
+
     /** What a new object inherits from now. */
     private JSObject prototypeOf(ObjectLiteral literal) {
         return literal.prototype == UNASSIGNED
@@ -2842,7 +3045,11 @@ public final class ValueLoopDecoder {
     /** Stack: empty -> value. A key that is not a number can be the name of a property. */
     private boolean readElement(int receiver, int key) {
         boolean indexed = graph.get(key).unboxed;
-        if (!indexed && !stores.values().isEmpty()) {
+        if (!indexed && stores.values().isEmpty() && !(sample(key) instanceof JSNumber)) {
+            if (!separateFields(receiver, null, null)) {
+                return false;
+            }
+        } else if (!indexed && (!stores.values().isEmpty() || hasFields())) {
             // Make sure that the key does not name a property that waits for its value.
             key = sample(key) instanceof JSNumber ? number(key) : UNASSIGNED;
             if (key == UNASSIGNED) {
@@ -2883,15 +3090,24 @@ public final class ValueLoopDecoder {
      * @return the register of the value, or -1 when the plan cannot read the field
      */
     private int readField(int receiver, int atom) {
-        ValueLoopGraph.Stores.Store store = stores.values().get(code.getAtom(atom));
+        JSPropertyKey key = caches.getPropertyKey(atom);
+        int field = readFieldVariable(receiver, key);
+        if (field != UNASSIGNED) {
+            push(field);
+            return field;
+        }
+        ValueLoopGraph.Stores.Store store = stores.values().get(key);
         if (store != null) {
             // The property of another object can be the same one by inheritance.
             return store.receiver() == receiver && push(store.value()) ? store.value() : UNASSIGNED;
         }
-        int known = readCreated(receiver, caches.getPropertyKey(atom));
+        int known = readCreated(receiver, key);
         if (known != UNASSIGNED) {
             push(known);
             return known;
+        }
+        if (!separateFields(receiver, key, caches.getFieldReadCache(atom))) {
+            return UNASSIGNED;
         }
         ValueLoopGraph.Operation read = emit(ValueLoop.FIELD, receiver, UNASSIGNED, ValueLoopGraph.Kind.ANY);
         read.atom = atom;
@@ -2899,6 +3115,20 @@ public final class ValueLoopDecoder {
         setSample(register, sampleField(receiver, atom));
         // The property can be a global that the plan assigns, as in globalThis.x.
         return !assignedGlobals.contains(code.getAtom(atom)) || excludeGlobalObject(read, atom) ? register : UNASSIGNED;
+    }
+
+    /**
+     * The register that has a property of an object now, because the plan assigns it and the object stays the same, or
+     * -1.
+     */
+    private int readFieldVariable(int object, JSPropertyKey key) {
+        Outer field = findField(object, key);
+        int home = field == null ? UNASSIGNED : home(field.variable);
+        if (home == UNASSIGNED) {
+            return UNASSIGNED;
+        }
+        input(field.variable, home, field.origin);
+        return bindings[home];
     }
 
     /** Stack: empty -> value. What an instance has from its class under a name. A getter needs the interpreter. */
@@ -2916,7 +3146,7 @@ public final class ValueLoopDecoder {
         return call == null && slot == local ? input(local) : slot;
     }
 
-    /** Stack: empty -> value. A plan does not assign the private fields of an object that exists. */
+    /** Stack: empty -> value. */
     private boolean readPrivate(int object, JSPropertyKey key) {
         if (isObjectLiteral(object)) {
             ObjectLiteral literal = (ObjectLiteral) deferred.get(~object);
@@ -2926,11 +3156,27 @@ public final class ValueLoopDecoder {
         if (object < 0) {
             return false;
         }
+        int field = readFieldVariable(object, key);
+        if (field != UNASSIGNED) {
+            return push(field);
+        }
+        ValueLoopGraph.Stores.Store store = stores.values().get(key);
+        if (store != null) {
+            return store.receiver() == object && push(store.value());
+        }
         int known = readCreated(object, key);
         if (known != UNASSIGNED) {
             return push(known);
         }
-        emitCall(object, ValueLoopGraph.Kind.ANY).intrinsic = new PrivateRead(key.asSymbol());
+        if (!separateFields(object, key, null)) {
+            return false;
+        }
+        PrivateField read = privateField(key);
+        emitCall(object, ValueLoopGraph.Kind.ANY).intrinsic = read;
+        JSValue holder = sample(object);
+        setSample(stack[sp - 1], holder == null
+                ? null
+                : read.evaluate(frame.virtualMachine.context, holder, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE));
         return true;
     }
 
@@ -2994,7 +3240,7 @@ public final class ValueLoopDecoder {
         int[] elements = Arrays.stream(own).map(element -> replace(element, replaced)).toArray();
         if (!Arrays.equals(elements, own)) {
             deferred.add(item instanceof ObjectLiteral object
-                    ? new ObjectLiteral(object.keys, elements, object.prototype)
+                    ? new ObjectLiteral(object.keys, elements, object.prototype, object.excluded)
                     : item instanceof Pattern pattern
                             ? new Pattern(elements[0], pattern.index)
                             : item instanceof Closure closure
@@ -3208,6 +3454,68 @@ public final class ValueLoopDecoder {
         return true;
     }
 
+    /**
+     * Make sure that a step does not use an object in place of one whose property has a register. Its name in the plan
+     * is another one. An object that stays the same takes one check for a batch, and any other one a check for each
+     * iteration.
+     *
+     * @param key
+     *            the name of the property that the step uses, or null for all of them
+     * @param cache
+     *            the cache with which the step reads the property, and which can find it in a prototype, or null
+     * @return false when the property has to go without a register, or when the path ends here
+     */
+    private boolean separateFields(int object, JSPropertyKey key, JSPropertyCache cache) {
+        for (int home = ownLocals; home < homes.size(); home++) {
+            if (!(homes.get(home).owner() instanceof ObjectField.Name field)
+                    || key != null && !key.equals(field.key())) {
+                continue;
+            }
+            int holder = findHolder(field);
+            if (holder == UNASSIGNED || holder == object || sample(holder) == sample(object)
+                    || graph.isDoubtful(APART)) {
+                excludedFields.add(homes.get(home));
+                return false;
+            }
+            boolean stable = made.get(object) || isStable(object);
+            if (!stable && !general) {
+                return needGeneralPlan();
+            }
+            if (!stable) {
+                emitDistinct(object, holder, false);
+            }
+            fieldNames.add(new FieldName(holder, made.get(object) || !stable ? UNASSIGNED : object, cache));
+        }
+        return true;
+    }
+
+    /**
+     * Make sure that no two registers have the same property of one object, which can have two names in the loop.
+     *
+     * @return false when they do now
+     */
+    private boolean separateHolders() {
+        for (int i = ownLocals; i < homes.size(); i++) {
+            for (int j = ownLocals; j < i; j++) {
+                if (homes.get(i).owner() instanceof ObjectField.Name first
+                        && homes.get(j).owner() instanceof ObjectField.Name second
+                        && first.key().equals(second.key())) {
+                    int holder = findHolder(first);
+                    int other = findHolder(second);
+                    if (holder == UNASSIGNED || other == UNASSIGNED) {
+                        continue;
+                    }
+                    if (sample(holder) == sample(other) || graph.isDoubtful(APART)) {
+                        excludedFields.add(homes.get(i));
+                        return false;
+                    }
+                    fieldNames.add(new FieldName(holder, other, null));
+                }
+            }
+        }
+        return true;
+    }
+
     private void setSample(int register, JSValue value) {
         if (register >= samples.length) {
             samples = Arrays.copyOf(samples, 2 * register);
@@ -3240,6 +3548,47 @@ public final class ValueLoopDecoder {
             case BranchingValueLoop.TRUTHY -> Interpreter.truthy(firstLiteral);
             default -> null;
         };
+    }
+
+    /**
+     * Make sure that a read of all values of an object does not depend on a store that waits for the end of the
+     * iteration, or on a global that the plan holds in a register. Iterations in which it does need the interpreter.
+     */
+    private boolean settleValues(int object) {
+        if (!separateFields(object, null, null)) {
+            return false;
+        }
+        if (stores.objects().isEmpty() && assignedGlobals.isEmpty()) {
+            return true;
+        }
+        if (!general) {
+            return needGeneralPlan();
+        }
+        if (stores.objects().contains(object)) {
+            return false;
+        }
+        for (int other : stores.objects()) {
+            emitDistinct(object, other, false);
+        }
+        if (assignedGlobals.isEmpty()) {
+            return true;
+        }
+        ValueLoop.Variable variable = new ValueLoop.Variable(ValueLoop.Source.GLOBAL_OBJECT, UNASSIGNED,
+                call == null ? null : call.function.key);
+        if (graph.isDoubtful(variable)) {
+            return false;
+        }
+        emitDistinct(object, inputGlobalObject(variable), false);
+        return true;
+    }
+
+    /** A shape with the names of an object literal, or null when shapes cannot be shared for it. */
+    private JSShape shapeOf(ObjectLiteral literal) {
+        JSShape shape = frame.virtualMachine.context.getRootShape();
+        for (JSPropertyKey key : literal.keys) {
+            shape = shape.addProperty(key, JSShape.DEFAULT_DATA);
+        }
+        return shape.isShared() ? shape : null;
     }
 
     /**
@@ -3296,6 +3645,47 @@ public final class ValueLoopDecoder {
         return push(value);
     }
 
+    /**
+     * Assign a property that an object has already.
+     *
+     * @param atom
+     *            the name in the code that is being decoded, or -1 for a private one
+     */
+    private boolean storeField(int object, JSPropertyKey key, int atom, int value) {
+        Outer field = findField(object, key);
+        if (field != null) {
+            int home = home(field.variable);
+            if (home != UNASSIGNED) {
+                input(field.variable, home, field.origin);
+                assigned.set(home);
+                bindings[home] = value;
+                return true;
+            }
+            if (findsFields && !excludedFields.contains(field.variable) && !graph.isRejecting(field.variable)
+                    && ObjectField.isReplaceable(frame.virtualMachine.context, sample(object), key)) {
+                if (unassigned == null) {
+                    unassigned = new Assignment(field.variable, mayBeNumber(sample(value)));
+                }
+                return false;
+            }
+        }
+        if (!separateFields(object, key, null)) {
+            return false;
+        }
+        if (!general) {
+            return needGeneralPlan();
+        }
+        if (made.get(object) && !((JSObject) sample(object)).hasOwnPrivatePropertyDirect(key)) {
+            // The end of the iteration only replaces what a property holds.
+            return false;
+        }
+        ValueLoopGraph.Operation store = store(GeneralValueLoop.PUT_VALUE, object, UNASSIGNED, value);
+        store.atom = atom;
+        store.intrinsic = atom == UNASSIGNED ? privateField(key) : null;
+        stores = stores.withValue(key, object, value);
+        return true;
+    }
+
     /** Stack: value object -> value. */
     private boolean storeValue(int atom) {
         String name = code.getAtom(atom);
@@ -3309,20 +3699,11 @@ public final class ValueLoopDecoder {
             sp--;
             return true;
         }
-        if (!storesValues || !hasValues(2)) {
+        if (!storesValues || !hasValues(2)
+                || !storeField(stack[sp - 1], caches.getPropertyKey(atom), atom, stack[sp - 2])) {
             return false;
         }
-        if (!general) {
-            return needGeneralPlan();
-        }
-        int object = stack[--sp];
-        int value = stack[sp - 1];
-        if (made.get(object) && !((JSObject) sample(object)).hasOwnProperty(caches.getPropertyKey(atom))) {
-            // The end of the iteration only replaces what a property holds.
-            return false;
-        }
-        store(GeneralValueLoop.PUT_VALUE, object, UNASSIGNED, value).atom = atom;
-        stores = stores.withValue(name, object, value);
+        sp--;
         stored.add(name);
         return true;
     }
@@ -3475,12 +3856,20 @@ public final class ValueLoopDecoder {
     private static ValueLoop decode(StackFrame frame, NumericLoopDecoder.Header loop, Values values,
             JSIterator.Ahead next, int body, int end, ValueLoop.Doubts doubts, boolean general) {
         ArrayList<Assignment> assignments = new ArrayList<>();
+        HashSet<ValueLoop.Variable> excludedFields = new HashSet<>();
         boolean complete = general;
         boolean storesValues = true;
         while (true) {
             ValueLoopDecoder decoder = new ValueLoopDecoder(frame, loop, values, next, body, end, doubts, assignments,
-                    storesValues, general);
+                    excludedFields, storesValues, general);
             ValueLoop plan = decoder.decode(doubts);
+            if (assignments.removeIf(assignment -> excludedFields.contains(assignment.variable))) {
+                continue;
+            }
+            if (decoder.unassigned != null && decoder.unassigned.isField()) {
+                assignments.add(decoder.unassigned);
+                continue;
+            }
             if (decoder.conflicts) {
                 storesValues = false;
                 continue;
@@ -3497,7 +3886,8 @@ public final class ValueLoopDecoder {
                     return other;
                 }
             }
-            if (decoder.unassigned == null || assignments.size() == MAX_ASSIGNED_BY_CALLS) {
+            if (decoder.unassigned == null || assignments.stream().filter(assignment -> !assignment.isField())
+                    .count() == MAX_ASSIGNED_BY_CALLS) {
                 return plan;
             }
             assignments.add(decoder.unassigned);
@@ -3563,6 +3953,9 @@ public final class ValueLoopDecoder {
      *            whether the variable can hold a number, as far as anyone can tell now
      */
     private record Assignment(ValueLoop.Variable variable, boolean number) {
+        boolean isField() {
+            return variable.source() == ValueLoop.Source.PROPERTY;
+        }
     }
 
     /** An inlined call. The fields of the decoder describe its code while the call is the innermost one. */
@@ -3679,6 +4072,19 @@ public final class ValueLoopDecoder {
     private record Construction(int constructor, int prototype) {
     }
 
+    /**
+     * An object that the plan uses under the same property name as one whose property has a register.
+     *
+     * @param holder
+     *            the register of the object with that property
+     * @param other
+     *            the register of the object if it stays the same for a batch, or -1
+     * @param cache
+     *            the cache for reads of the property, which can find it in a prototype, or null
+     */
+    private record FieldName(int holder, int other, JSPropertyCache cache) {
+    }
+
     /** A guard that later instructions of the same path can share, and the register that has passed it. */
     private record Guard(int source, int output) {
     }
@@ -3711,18 +4117,37 @@ public final class ValueLoopDecoder {
      * its private fields those that their definition does.
      *
      * @param keys
-     *            the property names in order, none of them an array index. A private name is one of them.
+     *            the property names in order, none of them an array index. A private name is one of them. There is null
+     *            in place of a name where the object copies the properties of another one, whose register is the value.
+     *            Later names and copies replace what earlier ones have defined.
      * @param prototype
      *            the register of the prototype that the instances of a class have, or -1 for an object literal
+     * @param excluded
+     *            a shape with the names that the copy at the beginning leaves out, or null
      */
-    private record ObjectLiteral(JSPropertyKey[] keys, int[] values, int prototype) {
+    private record ObjectLiteral(JSPropertyKey[] keys, int[] values, int prototype, JSShape excluded) {
+        /** In place of an index: a copy can have brought the property along. */
+        static final int HIDDEN = -2;
+        /** In place of a prototype: the object is a list of names, which no script sees. */
+        static final int NO_PROTOTYPE = -2;
+
+        /** The index of the definition of a property that counts, -1 if there is none, or {@link #HIDDEN}. */
         int find(JSPropertyKey key) {
-            return Arrays.asList(keys).indexOf(key);
+            for (int i = keys.length - 1; i >= 0; i--) {
+                if (keys[i] == null ? !isPrivate(key) : keys[i].equals(key)) {
+                    return keys[i] == null ? HIDDEN : i;
+                }
+            }
+            return UNASSIGNED;
+        }
+
+        boolean hasCopies() {
+            return Arrays.asList(keys).contains(null);
         }
 
         /** Whether the other object has the same layout. */
         boolean isSimilar(ObjectLiteral other) {
-            return prototype == other.prototype && Arrays.equals(keys, other.keys);
+            return prototype == other.prototype && excluded == other.excluded && Arrays.equals(keys, other.keys);
         }
     }
 

@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.core.property.EnumerableProperties;
+import com.caoccao.qjs4j.core.property.JSShape;
 
 import java.util.*;
 
@@ -526,7 +528,13 @@ public final class JSONStringifier {
      * them can run the traps of a proxy, which can leave an exception pending.
      */
     public static List<JSPropertyKey> enumerableKeys(JSContext context, JSObject object) {
-        // The shape of a plain object has the answer for all keys, and asking runs no script.
+        JSShape shape = object.getPlainShape();
+        if (shape != null) {
+            // The shape has the list, and asking runs no script.
+            EnumerableProperties properties = shape.getEnumerableProperties();
+            context.checkExecutionInterrupt();
+            return Arrays.asList(properties.getKeys()).subList(0, properties.getNameCount());
+        }
         boolean plain = object.getClass() == JSObject.class;
         List<JSPropertyKey> ownKeys = plain ? Arrays.asList(object.enumerableKeys()) : object.getOwnPropertyKeys();
         List<JSPropertyKey> keys = new ArrayList<>(ownKeys.size());

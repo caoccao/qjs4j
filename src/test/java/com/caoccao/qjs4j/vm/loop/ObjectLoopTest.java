@@ -490,9 +490,14 @@ public class ObjectLoopTest extends BaseJavetTest {
                         GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.COMMIT);
         // The stores come right after the last guard. The loop test and the counter need no steps.
         assertThat(
+                operations("(n, a) => { for (let i = 0; i < n; i++) { const o = a[i & 7]; o.x = i; o.y += i & 1; } }",
+                        "Array.from({ length: 8 }, () => ({ x: 0, y: 0 }))"))
+                .containsExactly(ValueLoop.AND, ValueLoop.ELEMENT, GeneralValueLoop.PUT_VALUE, ValueLoop.FIELD,
+                        ValueLoop.AND, ValueLoop.ADD, GeneralValueLoop.PUT_VALUE, GeneralValueLoop.COMMIT);
+        // An object that stays the same gets the last values at the end of a batch.
+        assertThat(
                 operations("(n, o) => { for (let i = 0; i < n; i++) { o.x = i; o.y += i & 1; } }", "({ x: 0, y: 0 })"))
-                .containsExactly(GeneralValueLoop.PUT_VALUE, ValueLoop.FIELD, ValueLoop.AND, ValueLoop.ADD,
-                        GeneralValueLoop.PUT_VALUE, GeneralValueLoop.COMMIT);
+                .containsExactly(ValueLoop.AND, ValueLoop.ADD);
         // A body that changes the counter or the limit has the loop test among its steps.
         assertThat(operations("(n, h) => { for (let i = 0; i < n; i++) { h[i & 7] = i; if (i === 900) i++; } }",
                 "[1, 2, 3, 4, 5, 6, 7, 8]")).startsWith(BranchingValueLoop.LESS, BranchingValueLoop.EXIT)

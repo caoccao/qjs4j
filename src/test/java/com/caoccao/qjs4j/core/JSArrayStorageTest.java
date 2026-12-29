@@ -105,6 +105,43 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAppendedValuesOfIterators() {
+        assertStringWithJavet(
+                """
+                        const lists = [
+                          new Set(), new Set([1, 2]), new Set(['a', 'b']), new Set([1, 'a', 2]), new Set(['a', 1, NaN, -0]), new Set([null, undefined]),
+                          'text', '', 'a\\u{1F600}b\\uD83D', new Map([[1, 'x'], ['y', 2]]).keys(), new Map([[1, 'x'], ['y', 2]]).values(),
+                          [3, 4].values(), ['c', , 5].values(),
+                        ].map((source) => [...source]);
+                        lists.flatMap((list) => {
+                          const set = new Set(list), text = list.join('');
+                          return [
+                            [...set], [0, ...set], ['x', ...set], [, ...set], [...set, ...set, 1], [...set, 'z', ...set], [...text, ...set], [...set, ...text],
+                          ];
+                        }).map((a) => a.length + ':' + Object.keys(a) + ':' + a.map((v) => (typeof v)[0] + String(v))).join('|')
+                        """,
+                """
+                        const log = [];
+                        for (const values of [[1, 2], ['a', 'b'], [1, 'a'], ['a', 1], [undefined], [null, 3], []]) {
+                          for (const target of [[], [0], ['x'], [, ,], Array(3), Array(20), [1.5, , 'y']]) {
+                            log.push(target.push(...values), target.push(7), target.push('end', ...values, 8), Object.keys(target), target.map(String));
+                          }
+                        }
+                        log.join()
+                        """,
+                """
+                        const numbers = new Set(Array.from({ length: 1000 }, (_, i) => i));
+                        const mixed = new Set(Array.from({ length: 1000 }, (_, i) => i < 700 ? i : 'v' + i));
+                        const texts = new Set(Array.from({ length: 1000 }, (_, i) => i < 300 ? 'v' + i : i));
+                        const long = 'ab\\u{1F600}'.repeat(400);
+                        [[...numbers], [...mixed], [...texts], [...long], [...numbers, ...texts], [...texts, ...numbers], ['x', ...mixed, ...long]].map((a) => {
+                          a.push(1.5);
+                          return [a.length, a[255], a[256], a[299], a[699], a[700], a.at(-1), a.at(-2), Object.keys(a).length].join();
+                        }).join('|')
+                        """);
+    }
+
+    @Test
     public void testAppendHoleAtCapacityKeepsNumericStorage() throws ReflectiveOperationException {
         JSArray array = context.createJSArray();
         for (int i = 0; i < JSArray.INITIAL_CAPACITY; i++) {
@@ -191,6 +228,64 @@ public class JSArrayStorageTest extends BaseJavetTest {
                           }
                         }
                         JSON.stringify(out) + out.map((v) => String(v)).join('|')
+                        """);
+    }
+
+    @Test
+    public void testCopiesKeepHolesAndCanGrow() {
+        assertStringWithJavet(
+                """
+                        const describe = (a) => a.length + ':' + Object.keys(a) + ':' + a.map((v) => Object.is(v, -0) ? '-0' : String(v)).join();
+                        const sources = [[1, 2, 3], [1, , 3], [, 1], [1, 2, ,], [NaN, -0, 1.5], ['a', 1], [1, 'a'], [], [,], [1, , 'a', , 2]];
+                        sources.flatMap((s) => [
+                          [...s], [0, ...s], [...s, ...s, 4], ['x', ...s], [...s, 'x', ...s],
+                          s.slice(), s.slice(1), s.slice(0, 2), s.slice(-1), s.slice().concat(s), s.slice().splice(1, 2),
+                        ]).map(describe).join('|')
+                        """,
+                """
+                        const log = [];
+                        for (const source of [[1, 2, 3], [1, , 3], [1], Array.from({ length: 1000 }, (_, i) => i / 2)]) {
+                          for (const copy of [[...source], source.slice(), [...source.slice(1)]]) {
+                            copy.push(7);
+                            copy[copy.length + 1] = 8;
+                            copy[0] = 'first';
+                            source[1] = -1;
+                            log.push(copy.length, Object.keys(copy).length, copy[1], copy.at(-2), copy.at(-3), source.length);
+                          }
+                        }
+                        log.join()
+                        """,
+                """
+                        Array.prototype[1] = 'inherited';
+                        try {
+                          [[...[1, , 3]].join(), Object.keys([...[1, , 3]]).join(), Object.keys([1, , 3].slice()).join()].join('|');
+                        } finally {
+                          delete Array.prototype[1];
+                        }
+                        """,
+                """
+                        const source = [1, , 3, 4];
+                        Object.defineProperty(Array.prototype, '1', { get() { source.length = 2; return 'getter'; }, configurable: true });
+                        try {
+                          const copy = [...source];
+                          const length = copy.length;
+                          copy.length = 5;
+                          [length, copy.join(), Object.keys(copy).join()].join('|');
+                        } finally {
+                          delete Array.prototype[1];
+                        }
+                        """,
+                """
+                        const long = Array.from({ length: 300000 }, (_, i) => i / 2), part = long.slice(3), copy = [...long];
+                        [part.length, part[0], part[70000], part[150000], part.at(-1), copy.length, copy[70000], copy.at(-1)].join()
+                        """,
+                """
+                        const filled = class extends Array {
+                          static get [Symbol.species]() { return function (length) { return Array.from({ length }, () => 9); }; }
+                        };
+                        const source = filled.from([1, 2, 3]);
+                        delete source[1];
+                        [source.slice().join(), source.splice(0, 3).join()].join('|')
                         """);
     }
 

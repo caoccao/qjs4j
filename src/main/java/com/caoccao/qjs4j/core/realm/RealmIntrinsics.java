@@ -214,6 +214,9 @@ public final class RealmIntrinsics {
         regExpPrototypeExec = cachedRegExpPrototype == null
                 ? null
                 : cachedRegExpPrototype.getOwnDataPropertyForDiagnostics(JSPropertyKey.EXEC);
+        // The guards exist before the first loop runs. HotSpot would compile a creation on demand into all loops.
+        arrayIterationGuard = new ArrayIterationGuard(cachedArrayPrototype, arrayPrototypeValues,
+                getIteratorPrototype(JSIterator.ARRAY_ITERATOR), getIteratorNextIntrinsic(JSIterator.ARRAY_ITERATOR));
         arraySpecies = new SpeciesGuard(intrinsicGlobals.get(JSArray.NAME), cachedArrayPrototype);
         promiseSpecies = new SpeciesGuard(cachedPromiseConstructor, cachedPromisePrototype);
         promiseThen = PropertyGuard.ofData(cachedPromisePrototype, JSPropertyKey.THEN);
@@ -238,11 +241,6 @@ public final class RealmIntrinsics {
      * @return the guard, or null before the realm has finished initializing
      */
     public ArrayIterationGuard getArrayIterationGuard() {
-        if (arrayIterationGuard == null && arrayPrototypeValues != null) {
-            arrayIterationGuard = new ArrayIterationGuard(cachedArrayPrototype, arrayPrototypeValues,
-                    getIteratorPrototype(JSIterator.ARRAY_ITERATOR),
-                    getIteratorNextIntrinsic(JSIterator.ARRAY_ITERATOR));
-        }
         return arrayIterationGuard;
     }
 

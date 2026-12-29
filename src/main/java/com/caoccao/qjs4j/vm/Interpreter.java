@@ -800,7 +800,7 @@ public final class Interpreter {
         pollInterrupt(BACKWARD_JUMPS_PER_POLL);
         NumericLoop plan = frame.caches.sampleLoop(header, jump);
         if (plan == null) {
-            frame.caches.observeLoop(-1, false);
+            frame.caches.observeMissingPlan(jump);
         } else {
             while (true) {
                 int completed = plan.execute(frame, sp);

@@ -36,7 +36,6 @@ public final class DtoaConverter {
     private static final double[] FIXED_SCALES = {1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13,
             1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
     public static final double FIXED_THRESHOLD = 1e21;
-    private static final String FIXED_ZERO_PREFIX = "0." + "0".repeat(22);
 
     public static final int MAX_DIGITS = 100;
     public static final int MAX_PRECISION = 100;
@@ -367,20 +366,7 @@ public final class DtoaConverter {
             }
             return formatInteger(negative ? -rounded : rounded);
         }
-        // At most a sign, a leading zero, a decimal point and 22 fractional digits.
-        StringBuilder result = new StringBuilder(25);
-        if (negative) {
-            result.append('-');
-        }
-        int start = result.length();
-        result.append(rounded);
-        int point = result.length() - fractionDigits;
-        if (point > start) {
-            result.insert(point, '.');
-        } else {
-            result.insert(start, FIXED_ZERO_PREFIX, 0, 2 + start - point);
-        }
-        return result.toString();
+        return ShortestDecimal.formatFixed(negative, rounded, fractionDigits);
     }
 
     /**

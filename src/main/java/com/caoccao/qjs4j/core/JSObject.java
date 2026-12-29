@@ -21,9 +21,11 @@ import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
 import com.caoccao.qjs4j.core.module.JSModuleNamespace;
+import com.caoccao.qjs4j.core.property.EnumerableProperties;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.property.ObjectLayout;
+import com.caoccao.qjs4j.core.property.PropertyCopy;
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -116,18 +118,28 @@ public non-sealed class JSObject extends JSValue {
         }
 
         @Override
+        public JSShape plainShape(JSObject object) {
+            return object.getPlainShape();
+        }
+
+        @Override
         protected JSObject prototype(JSObject object) {
             return object.prototype;
         }
 
         @Override
-        protected JSValue read(JSObject object, int offset) {
+        public JSValue read(JSObject object, int offset) {
             return object.propertyValues[offset];
         }
 
         @Override
         protected JSShape shape(JSObject object) {
             return object.shape;
+        }
+
+        @Override
+        protected JSValue[] values(JSObject object) {
+            return object.propertyValues;
         }
 
         @Override
@@ -318,6 +330,47 @@ public non-sealed class JSObject extends JSValue {
         }
     }
 
+    /**
+     * Copy the enumerable properties of a plain object into this one, if neither object can run script. That takes one
+     * step for all of them where the shapes tell the place of each value.
+     *
+     * @param source
+     *            the object to copy from
+     * @param excluded
+     *            a shape with the names to leave out, or null
+     * @param assigns
+     *            whether to assign the properties, as {@code Object.assign} does, rather than define them
+     * @return false when the ordinary algorithm has to copy them
+     */
+    public final boolean copyProperties(JSObject source, JSShape excluded, boolean assigns) {
+        if (!isPlain() || (objectFlags & NOT_EXTENSIBLE) != 0 || !source.isPlain()) {
+            return false;
+        }
+        if (!source.shape.isShared() && shape.getPropertyCount() == 0
+                && source.shape.getPropertyCount() > JSShape.MAX_SHARED_PROPERTY_COUNT) {
+            EnumerableProperties properties = source.shape.getEnumerableProperties();
+            int[] copied = properties.findCopied(excluded, assigns, prototype);
+            if (copied != null) {
+                propertyValues = properties.select(copied, source.propertyValues);
+                shape = properties.select(copied);
+                return true;
+            }
+        }
+        PropertyCopy copy = source.shape.findCopy(shape, excluded, assigns, prototype);
+        if (copy == null) {
+            return !assigns && defineProperties(source, excluded);
+        }
+        JSShape next = copy.shape();
+        if (copy.isWhole()) {
+            propertyValues = Arrays.copyOf(source.propertyValues, next.getPropertyCount());
+        } else {
+            ensurePropertyValueCapacity(next.getPropertyCount());
+            copy.transfer(source.propertyValues, propertyValues);
+        }
+        shape = next;
+        return true;
+    }
+
     /** CreateDataProperty defines an own, writable, enumerable and configurable data property. */
     public boolean createDataProperty(JSPropertyKey key, JSValue value) {
         return defineProperty(key, value, JSPropertyDescriptor.DataState.All);
@@ -330,6 +383,28 @@ public non-sealed class JSObject extends JSValue {
      */
     public void definePrivatePropertyDirect(JSPropertyKey key, JSPropertyDescriptor descriptor) {
         definePropertyInternal(key, descriptor);
+    }
+
+    /**
+     * Define the enumerable properties of a plain object as data properties of this one, one after the other.
+     *
+     * @return false when that can run script or fail
+     */
+    private boolean defineProperties(JSObject source, JSShape excluded) {
+        EnumerableProperties properties = source.shape.getEnumerableProperties();
+        if (properties.hasAccessors() || excluded != null && excluded.hasIndexProperties()) {
+            return false;
+        }
+        JSPropertyKey[] keys = properties.getKeys();
+        int[] offsets = properties.getOffsets();
+        for (int i = 0; i < keys.length; i++) {
+            JSValue value = source.propertyValues[offsets[i]];
+            if ((excluded == null || !excluded.hasProperty(keys[i])) && !defineProperty(keys[i],
+                    value != null ? value : JSUndefined.INSTANCE, JSPropertyDescriptor.DataState.All)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -647,10 +722,30 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * Fast path for {@code Object.entries}: the name and the value of each own enumerable string property, one after
+     * the other. Returns null when reading them can run script, or when the shape does not have all of them.
+     */
+    public final JSValue[] enumerableStringEntriesFastPath() {
+        EnumerableProperties properties = isPlain() ? shape.getEnumerableProperties() : null;
+        if (properties == null || properties.hasAccessors()) {
+            return null;
+        }
+        JSValue[] names = properties.getNames();
+        int[] offsets = properties.getOffsets();
+        JSValue[] entries = new JSValue[2 * names.length];
+        for (int i = 0; i < names.length; i++) {
+            JSValue value = propertyValues[offsets[i]];
+            entries[2 * i] = names[i];
+            entries[2 * i + 1] = value != null ? value : JSUndefined.INSTANCE;
+        }
+        return entries;
+    }
+
+    /**
      * Fast path for own enumerable string property names as JS strings. Returns null when generic lookup is required.
      */
     public JSValue[] enumerableStringKeyValuesFastPath() {
-        return enumerableStringsFromShape(true);
+        return isPlain() ? shape.getEnumerableProperties().getNames().clone() : null;
     }
 
     /**
@@ -658,44 +753,17 @@ public non-sealed class JSObject extends JSValue {
      * semantics are required.
      */
     public JSValue[] enumerableStringPropertyValuesFastPath() {
-        return enumerableStringsFromShape(false);
-    }
-
-    private JSValue[] enumerableStringsFromShape(boolean keys) {
-        if (getClass() != JSObject.class) {
+        EnumerableProperties properties = isPlain() ? shape.getEnumerableProperties() : null;
+        if (properties == null || properties.hasAccessors()) {
             return null;
         }
-        if (sparseProperties != null || shape.getDeletedPropertyCount() != 0) {
-            return null;
+        int[] offsets = properties.getOffsets();
+        JSValue[] values = new JSValue[properties.getNameCount()];
+        for (int i = 0; i < values.length; i++) {
+            JSValue value = propertyValues[offsets[i]];
+            values[i] = value != null ? value : JSUndefined.INSTANCE;
         }
-        int propertyCount = shape.getPropertyCount();
-        JSValue[] values = new JSValue[propertyCount];
-        int valueCount = 0;
-        for (int index = 0; index < propertyCount; index++) {
-            JSPropertyKey propertyKey = shape.getPropertyKeyAt(index);
-            if (propertyKey == null) {
-                return null;
-            }
-            if (propertyKey.isSymbol() || propertyKey.toArrayIndex() >= 0) {
-                return null;
-            }
-            int flags = shape.getFlagsAt(index);
-            if (!keys && (flags & JSShape.ACCESSOR) != 0) {
-                return null;
-            }
-            if ((flags & JSShape.ENUMERABLE) != 0) {
-                if (keys) {
-                    values[valueCount++] = new JSString(propertyKey.toPropertyString());
-                } else {
-                    JSValue propertyValue = index < propertyValues.length ? propertyValues[index] : null;
-                    values[valueCount++] = propertyValue != null ? propertyValue : JSUndefined.INSTANCE;
-                }
-            }
-        }
-        if (valueCount == values.length) {
-            return values;
-        }
-        return Arrays.copyOf(values, valueCount);
+        return values;
     }
 
     /**
@@ -1282,6 +1350,11 @@ public non-sealed class JSObject extends JSValue {
         return shape.getPropertyOffsetByRawKey(index) >= 0 ? JSPropertyKey.fromIndex(index) : null;
     }
 
+    /** The shape of a plain object, if it has all own properties of the object, or null. */
+    public final JSShape getPlainShape() {
+        return isPlain() ? shape : null;
+    }
+
     /**
      * Get the [[PrimitiveValue]] internal slot. This is for internal use only - not accessible from JavaScript.
      */
@@ -1631,6 +1704,12 @@ public non-sealed class JSObject extends JSValue {
         }
         JSPropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
         return descriptor != null && descriptor.isEnumerable();
+    }
+
+    /** Whether the shape has all own properties of this object, and none of them has a meaning of its own. */
+    private boolean isPlain() {
+        return getClass() == JSObject.class && sparseProperties == null
+                && (rareSlots == null || rareSlots.primitiveValue == null);
     }
 
     /** Returns the enumerability of the first matching own or inherited property. */

@@ -95,13 +95,6 @@ final class NumericCallLinker {
         if (first.atom < 0 || first.args.length > 0 && isReference(first.args[0]) || first.args.length > 1) {
             return linkDirect(body, first, null);
         }
-        var header = body.header;
-        if (first.args.length == 0 && body.saw(first, JSObject.class)) {
-            // The private name occupies one more slot than the call operands.
-            return new NumericLoop.PrivateUpdate(header.counter(), header.limit(), header.comparison(),
-                    header.increment(), body.destination, body.result, Math.max(first.base + 3, body.space),
-                    body.cost - 1, body.inputs(), body.initial, body.operations, first.method(), linkNumbers(body));
-        }
         return linkNumbers(body);
     }
 
@@ -149,11 +142,6 @@ final class NumericCallLinker {
         if (body.destination < 0) {
             if (write == null || calls.size() != 1) {
                 return null;
-            }
-            if (first.args.length == 1 && body.guard == null && body.saw(first, JSObject.class)) {
-                var header = body.header;
-                return new NumericLoop.FieldUpdate(header.counter(), header.limit(), header.comparison(),
-                        header.increment(), body.space, body.inputs(), body.initial, body.operations, write);
             }
             return new NumericLoop.MethodCalls(body, write, null, false, false);
         }

@@ -368,7 +368,8 @@ public class ValueLoop {
         CompiledLoop compiled = this.compiled;
         if (compiled == null) {
             interpret(batch);
-            work += (long) batch.count * steps.length;
+            // A body that only assigns a value has no step.
+            work += (long) batch.count * Math.max(steps.length, 1);
             if (work >= batch.virtualMachine.loopCompilationThreshold) {
                 // Do not try again if the plan is not suitable.
                 work = Long.MIN_VALUE;
@@ -767,6 +768,10 @@ public class ValueLoop {
                 // undo that, or the next iteration closes the variable. Until then the plan does not start.
                 return null;
             }
+            if (variable.source == Source.PROPERTY) {
+                // The next plan stores the property as the iterations do.
+                return new Mismatch(variable, true);
+            }
             if (variable.source == Source.GLOBAL) {
                 JSContext context = frame.virtualMachine.context;
                 GlobalVariableCache cache = origin instanceof InlinedFunction.Global global
@@ -957,6 +962,10 @@ public class ValueLoop {
         METHOD,
         /** No value, but the condition that a new object inherits nothing under the names that the plan assigns. */
         OBJECT_PROTOTYPE,
+        /** No value, but the condition that no property with a register has another name in the plan. */
+        PROPERTIES,
+        /** A property of an object that stays the same, which the plan assigns. */
+        PROPERTY,
         /** What the instances of a class inherit from, or the parent of its constructor. */
         PROTOTYPE,
         THIS,
@@ -1060,8 +1069,9 @@ public class ValueLoop {
      * @param index
      *            the number of the local or the capture, or the atom of the global
      * @param owner
-     *            null if the function with the loop has such a variable. Otherwise the name of a global, or the
-     *            {@link InlinedFunction.Key} of a function that the loop calls.
+     *            null if the function with the loop has such a variable. Otherwise the name of a global, the
+     *            {@link InlinedFunction.Key} of a function that the loop calls, or the {@link ObjectField.Name} of a
+     *            property.
      */
     record Variable(Source source, int index, Object owner) {
         Variable(Source source, int index) {

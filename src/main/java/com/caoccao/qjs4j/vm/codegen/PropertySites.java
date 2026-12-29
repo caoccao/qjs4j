@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.utils.jvm.JvmClass;
 import com.caoccao.qjs4j.utils.jvm.JvmCode;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.PrivateField;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 
 import java.util.HashSet;
@@ -69,15 +70,19 @@ final class PropertySites {
         sites = new Site[steps.length];
         Set<JSPropertyKey> stored = new HashSet<>();
         for (ValueLoop.Step step : steps) {
-            if (step.opcode() == GeneralValueLoop.PUT_VALUE) {
+            if (step.opcode() == GeneralValueLoop.PUT_VALUE && step.field() != null) {
                 stored.add(step.field().getKey());
             }
         }
         for (int i = 0; i < steps.length; i++) {
             ValueLoop.Step step = steps[i];
+            if (step.intrinsic() instanceof PrivateField field) {
+                sites[i] = new Site(JSValue.class, compact ? List.of() : field.getLayouts());
+                continue;
+            }
             boolean finds = step.opcode() == ValueLoop.FIELD || step.opcode() == GeneralValueLoop.PUT_ITEM
                     || step.opcode() == ValueLoop.CALL && step.field() != null && !step.stable();
-            if (finds || step.opcode() == GeneralValueLoop.PUT_VALUE) {
+            if (finds || step.opcode() == GeneralValueLoop.PUT_VALUE && step.field() != null) {
                 // A store can change what a prototype has under this name.
                 boolean inherits = finds && !stored.contains(step.field().getKey());
                 boolean own = step.opcode() == ValueLoop.FIELD || step.opcode() == GeneralValueLoop.PUT_VALUE;

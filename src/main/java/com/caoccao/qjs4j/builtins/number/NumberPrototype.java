@@ -80,46 +80,50 @@ public final class NumberPrototype {
      * Number.prototype.toExponential(fractionDigits) ES2020 20.1.3.2
      */
     public static JSValue toExponential(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg.asNumberWithDownCast().map(jsNumber -> {
-            double value = jsNumber.value();
-            // Per ES spec: compute f (step 2), check NaN (step 4),
-            // check Infinity (step 7), then validate range (step 8)
-            boolean hasDigitsArg = args.length > 0 && !args[0].isUndefined();
-            double fractionDigitsRaw = hasDigitsArg ? JSTypeConversions.toInteger(context, args[0]) : 0;
-            if (Double.isNaN(value)) {
-                return new JSString("NaN");
-            }
-            if (Double.isInfinite(value)) {
-                return new JSString(value > 0 ? "Infinity" : "-Infinity");
-            }
-            if (!hasDigitsArg) {
-                return new JSString(DtoaConverter.convertExponentialWithoutFractionDigits(value));
-            }
-            int fractionDigits = (int) fractionDigitsRaw;
-            if (fractionDigits < 0 || fractionDigits > DtoaConverter.MAX_DIGITS) {
-                return context.throwRangeError("toExponential() argument must be between 0 and 100");
-            }
-            return new JSString(DtoaConverter.convertExponentialWithFractionDigits(value, fractionDigits));
-        }).orElseGet(() -> context.throwTypeError("Number.prototype.toExponential requires that 'this' be a Number"));
+        JSNumber number = toThisNumber(thisArg);
+        if (number == null) {
+            return context.throwTypeError("Number.prototype.toExponential requires that 'this' be a Number");
+        }
+        double value = number.value();
+        // Per ES spec: compute f (step 2), check NaN (step 4),
+        // check Infinity (step 7), then validate range (step 8)
+        boolean hasDigitsArg = args.length > 0 && !args[0].isUndefined();
+        double fractionDigitsRaw = hasDigitsArg ? JSTypeConversions.toInteger(context, args[0]) : 0;
+        if (Double.isNaN(value)) {
+            return new JSString("NaN");
+        }
+        if (Double.isInfinite(value)) {
+            return new JSString(value > 0 ? "Infinity" : "-Infinity");
+        }
+        if (!hasDigitsArg) {
+            return new JSString(DtoaConverter.convertExponentialWithoutFractionDigits(value));
+        }
+        int fractionDigits = (int) fractionDigitsRaw;
+        if (fractionDigits < 0 || fractionDigits > DtoaConverter.MAX_DIGITS) {
+            return context.throwRangeError("toExponential() argument must be between 0 and 100");
+        }
+        return new JSString(DtoaConverter.convertExponentialWithFractionDigits(value, fractionDigits));
     }
 
     /**
      * Number.prototype.toFixed(fractionDigits) ES2020 20.1.3.3
      */
     public static JSValue toFixed(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg.asNumberWithDownCast().map(jsNumber -> {
-            double value = jsNumber.value();
-            int fractionDigits = 0;
-            // Get fractionDigits
-            if (args.length > 0 && !args[0].isUndefined()) {
-                fractionDigits = (int) JSTypeConversions.toInteger(context, args[0]);
-            }
-            // RangeError if out of bounds [0, 100]
-            if (fractionDigits < 0 || fractionDigits > DtoaConverter.MAX_DIGITS) {
-                return context.throwRangeError("toFixed() digits argument must be between 0 and 100");
-            }
-            return new JSString(DtoaConverter.convertFixed(value, fractionDigits));
-        }).orElseGet(() -> context.throwTypeError("Number.prototype.toFixed requires that 'this' be a Number"));
+        JSNumber number = toThisNumber(thisArg);
+        if (number == null) {
+            return context.throwTypeError("Number.prototype.toFixed requires that 'this' be a Number");
+        }
+        double value = number.value();
+        int fractionDigits = 0;
+        // Get fractionDigits
+        if (args.length > 0 && !args[0].isUndefined()) {
+            fractionDigits = (int) JSTypeConversions.toInteger(context, args[0]);
+        }
+        // RangeError if out of bounds [0, 100]
+        if (fractionDigits < 0 || fractionDigits > DtoaConverter.MAX_DIGITS) {
+            return context.throwRangeError("toFixed() digits argument must be between 0 and 100");
+        }
+        return new JSString(DtoaConverter.convertFixed(value, fractionDigits));
     }
 
     /**
@@ -128,81 +132,101 @@ public final class NumberPrototype {
      * would leave {@code (1234567.891).toLocaleString()} without grouping separators.
      */
     public static JSValue toLocaleString(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg.asNumberWithDownCast().map(jsNumber -> {
-            JSValue numberFormatValue = JSIntlObject.createNumberFormat(context, null, args,
-                    "Number.prototype.toLocaleString");
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            return new JSString(((JSIntlNumberFormat) numberFormatValue).format(jsNumber.value()));
-        }).orElseGet(() -> context.throwTypeError("Number.prototype.toLocaleString requires that 'this' be a Number"));
+        JSNumber number = toThisNumber(thisArg);
+        if (number == null) {
+            return context.throwTypeError("Number.prototype.toLocaleString requires that 'this' be a Number");
+        }
+        JSValue numberFormatValue = JSIntlObject.createNumberFormat(context, null, args,
+                "Number.prototype.toLocaleString");
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        return new JSString(((JSIntlNumberFormat) numberFormatValue).format(number.value()));
     }
 
     /**
      * Number.prototype.toPrecision(precision) ES2020 20.1.3.5
      */
     public static JSValue toPrecision(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg.asNumberWithDownCast().map(jsNumber -> {
-            double value = jsNumber.value();
-            // Per ES spec: if precision is undefined, use toString (step 2)
-            if (args.length == 0 || args[0] instanceof JSUndefined) {
-                return new JSString(DtoaConverter.convert(value));
-            }
-            // Compute p (step 3), then check NaN (step 4), Infinity (step 7),
-            // then validate range (step 8)
-            double precisionRaw = JSTypeConversions.toInteger(context, args[0]);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (Double.isNaN(value)) {
-                return new JSString("NaN");
-            }
-            if (Double.isInfinite(value)) {
-                return new JSString(value > 0 ? "Infinity" : "-Infinity");
-            }
-            int precision = (int) precisionRaw;
-            if (precision < 1 || precision > DtoaConverter.MAX_PRECISION) {
-                return context.throwRangeError("toPrecision() argument must be between 1 and 100");
-            }
-            return new JSString(DtoaConverter.convertWithPrecision(value, precision));
-        }).orElseGet(() -> context.throwTypeError("Number.prototype.toPrecision requires that 'this' be a Number"));
+        JSNumber number = toThisNumber(thisArg);
+        if (number == null) {
+            return context.throwTypeError("Number.prototype.toPrecision requires that 'this' be a Number");
+        }
+        double value = number.value();
+        // Per ES spec: if precision is undefined, use toString (step 2)
+        if (args.length == 0 || args[0] instanceof JSUndefined) {
+            return new JSString(DtoaConverter.convert(value));
+        }
+        // Compute p (step 3), then check NaN (step 4), Infinity (step 7),
+        // then validate range (step 8)
+        double precisionRaw = JSTypeConversions.toInteger(context, args[0]);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (Double.isNaN(value)) {
+            return new JSString("NaN");
+        }
+        if (Double.isInfinite(value)) {
+            return new JSString(value > 0 ? "Infinity" : "-Infinity");
+        }
+        int precision = (int) precisionRaw;
+        if (precision < 1 || precision > DtoaConverter.MAX_PRECISION) {
+            return context.throwRangeError("toPrecision() argument must be between 1 and 100");
+        }
+        return new JSString(DtoaConverter.convertWithPrecision(value, precision));
     }
 
     /**
      * Number.prototype.toString(radix) ES2020 20.1.3.6
      */
     public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg.asNumberWithDownCast().map(jsNumber -> {
-            double value = jsNumber.value();
-            // Per ES spec: compute radix (step 2-3), validate range (step 4),
-            // then handle special values (steps 6+)
-            int radix = args.length > 0 && !(args[0] instanceof JSUndefined)
-                    ? (int) JSTypeConversions.toInteger(context, args[0])
-                    : 10;
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (radix < 2 || radix > 36) {
-                return context.throwRangeError("toString() radix argument must be between 2 and 36");
-            }
-            if (Double.isNaN(value)) {
-                return new JSString("NaN");
-            }
-            if (Double.isInfinite(value)) {
-                return new JSString(value > 0 ? "Infinity" : "-Infinity");
-            }
-            if (radix == 10) {
-                return new JSString(DtoaConverter.convert(value));
-            }
-            return new JSString(DtoaConverter.convertToRadix(value, radix));
-        }).orElseGet(() -> context.throwTypeError("Number.prototype.toString requires that 'this' be a Number"));
+        JSNumber number = toThisNumber(thisArg);
+        if (number == null) {
+            return context.throwTypeError("Number.prototype.toString requires that 'this' be a Number");
+        }
+        double value = number.value();
+        // Per ES spec: compute radix (step 2-3), validate range (step 4),
+        // then handle special values (steps 6+)
+        int radix = args.length > 0 && !(args[0] instanceof JSUndefined)
+                ? (int) JSTypeConversions.toInteger(context, args[0])
+                : 10;
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (radix < 2 || radix > 36) {
+            return context.throwRangeError("toString() radix argument must be between 2 and 36");
+        }
+        if (Double.isNaN(value)) {
+            return new JSString("NaN");
+        }
+        if (Double.isInfinite(value)) {
+            return new JSString(value > 0 ? "Infinity" : "-Infinity");
+        }
+        if (radix == 10) {
+            return new JSString(DtoaConverter.convert(value));
+        }
+        return new JSString(DtoaConverter.convertToRadix(value, radix));
+    }
+
+    /**
+     * The number of a receiver, or null if it is neither a number nor an object that holds one. These functions run in
+     * hot loops, so they do without the calls of an {@code Optional}, which HotSpot would not always compile into the
+     * loop.
+     */
+    private static JSNumber toThisNumber(JSValue receiver) {
+        if (receiver instanceof JSNumber number) {
+            return number;
+        }
+        return receiver instanceof JSNumberObject boxed ? boxed.getValue() : null;
     }
 
     /**
      * Number.prototype.valueOf() ES2020 20.1.3.7
      */
     public static JSValue valueOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg.asNumberWithDownCast().map(jsNumber -> (JSValue) jsNumber)
-                .orElseGet(() -> context.throwTypeError("Number.prototype.valueOf requires that 'this' be a Number"));
+        JSNumber number = toThisNumber(thisArg);
+        return number == null
+                ? context.throwTypeError("Number.prototype.valueOf requires that 'this' be a Number")
+                : number;
     }
 }

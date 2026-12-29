@@ -72,8 +72,11 @@ public final class CallLoop {
         if (values != null) {
             values.pollEarly(frame.virtualMachine);
             boolean waits = values.skip > 0;
-            remaining -= values.execute(frame, base);
+            int count = values.execute(frame, base);
+            remaining -= count;
             doubts.observe(!waits && values.skip == 0);
+            // A plan that does well starts earlier in the next activation, like the numeric ones.
+            frame.caches.observeLoop(count, values.compiled != null);
             if (remaining == 0) {
                 return 0;
             }

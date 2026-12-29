@@ -71,6 +71,8 @@ public final class FunctionCaches {
     private GlobalVariableCache[] globalVariableCaches;
     /** Positive as long as the plans of the loops do well. */
     private int loopBalance;
+    /** Whether the plan of a loop has done well in the last interval. */
+    private boolean loopProgress;
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
     private Object[] siteData;
@@ -251,20 +253,6 @@ public final class FunctionCaches {
         return cache != null ? cache : createFieldCache(getFieldCaches, atomIndex, JSPropertyCache.Operation.GET);
     }
 
-    /** A leading PUSH_THIS has no other site data. Cache only the arithmetic, never a receiver or its values. */
-    public NumericLoop.FieldReduction getFieldReduction() {
-        if (!NumericLoopDecoder.isFieldReductionCandidate(bytecode)) {
-            return null;
-        }
-        Object[] sites = siteData();
-        if (sites[0] == null) {
-            NumericLoop.FieldReduction plan = NumericLoopDecoder.decodeFieldReduction(bytecode);
-            sites[0] = plan == null ? Boolean.FALSE : plan;
-            return plan;
-        }
-        return sites[0] instanceof NumericLoop.FieldReduction plan ? plan : null;
-    }
-
     /**
      * The inline cache of a {@code PUT_FIELD} name.
      *
@@ -419,6 +407,12 @@ public final class FunctionCaches {
      *            whether the plan has generated code
      */
     public void observeLoop(int count, boolean generated) {
+        if (count == 0 && loopProgress) {
+            // The loop has ended where an interval did, which says nothing about the plan.
+            loopProgress = false;
+            return;
+        }
+        loopProgress = count >= WORTHWHILE_ITERATIONS;
         if (count >= Interpreter.BACKWARD_JUMPS_PER_POLL && !generated) {
             loopBalance = -MAX_LOOP_BALANCE;
         } else if (count >= WORTHWHILE_ITERATIONS) {
@@ -427,6 +421,14 @@ public final class FunctionCaches {
             loopBalance = Math.max(loopBalance - 1, -MAX_LOOP_BALANCE);
         }
         firstPoll = loopBalance > 0 ? EARLY_JUMPS : Interpreter.BACKWARD_JUMPS_PER_POLL;
+    }
+
+    /** Note that a loop has no numeric plan. If its calls run in another one, that plan tells how it does. */
+    public void observeMissingPlan(int jump) {
+        if (siteData == null || !(siteData[jump] instanceof LoopFeedback feedback) || feedback.calls == null
+                || feedback.calls.values == null) {
+            observeLoop(-1, false);
+        }
     }
 
     /** Remember that an addition concatenates strings, as V8 collects feedback for its compilers. */

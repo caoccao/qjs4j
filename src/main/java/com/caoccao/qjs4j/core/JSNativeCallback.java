@@ -43,6 +43,11 @@ public interface JSNativeCallback {
         LINKING,
         /** Nothing. */
         PURE,
+        /**
+         * Make sure that no store which comes before the call in the script is still to be made. The result depends on
+         * the values that the properties of the first argument have.
+         */
+        READING,
         /** Put back the last match if the call does not happen; see {@link Recording}. */
         RECORDING
     }
@@ -131,7 +136,7 @@ public interface JSNativeCallback {
      */
     record Primitive(JSNativeCallback callback, Class<? extends JSValue> type) implements Pure {
         /** An object can run script as it converts, and neither a symbol nor a BigInt converts to a number. */
-        private static boolean accepts(JSValue argument) {
+        public static boolean accepts(JSValue argument) {
             return !(argument instanceof JSObject || argument instanceof JSSymbol || argument instanceof JSBigInt);
         }
 
