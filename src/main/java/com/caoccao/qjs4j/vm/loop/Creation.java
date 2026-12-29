@@ -23,7 +23,7 @@ import com.caoccao.qjs4j.core.JSValue;
  * What a {@link GeneralValueLoop} creates from registers in one step, with everything that the object has by then. V8
  * folds the allocations of an object that is still being built in the same way.
  */
-public abstract sealed class Creation permits ClosureCreation, InstanceCreation, LiteralCreation {
+public abstract sealed class Creation permits ClosureCreation, CopyCreation, InstanceCreation, LiteralCreation {
     private final int[] sources;
 
     Creation(int[] sources) {

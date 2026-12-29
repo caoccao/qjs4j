@@ -620,39 +620,6 @@ public final class NumericLoopDecoder {
                 decoder.stack[0]);
     }
 
-    /** Stack: this -> field -> field argument -> number -> number this -> number -> empty. */
-    public static NumericLoop.FieldReduction decodeFieldReduction(Bytecode code) {
-        int length = code.getLength();
-        int start = 1 + OpcodeCodes.SIZE_I32;
-        int store = length - (1 + OpcodeCodes.SIZE_I32 + 2);
-        if (store <= start || code.readOpcode(1) != OpcodeCodes.GET_FIELD
-                || code.readOpcode(store) != OpcodeCodes.PUSH_THIS
-                || code.readOpcode(store + 1) != OpcodeCodes.PUT_FIELD
-                || code.readOpcode(length - 2) != OpcodeCodes.DROP
-                || code.readOpcode(length - 1) != OpcodeCodes.RETURN_UNDEF) {
-            return null;
-        }
-        int atom = code.readI32(2);
-        if (atom < 0 || atom >= code.getAtoms().length || code.readI32(store + 2) != atom) {
-            return null;
-        }
-        NumericLoopDecoder decoder = new NumericLoopDecoder(code, start, length, length - store);
-        int field = decoder.next++;
-        decoder.stack[decoder.sp++] = field;
-        if (!decoder.decodeBody(false) || decoder.read != null || decoder.inputs.length() != 1) {
-            return null;
-        }
-        NumericLoop.Result result = decoder.decodeResult();
-        if (decoder.operations.size() != 1) {
-            return null;
-        }
-        NumericLoop.Binary operation = decoder.operations.get(0);
-        int charge = 1 + length / Interpreter.CODE_BYTES_PER_COUNT + decoder.handlerCost;
-        return operation.left() == field && operation.right() == 0
-                ? new NumericLoop.FieldReduction(atom, operation, result.truncate(), charge)
-                : null;
-    }
-
     /**
      * Both the unboxed and general call plans must agree on the loop test and the back edge.
      *
@@ -737,12 +704,6 @@ public final class NumericLoopDecoder {
     /** Whether a candidate has the form of the loops that numeric plans and call plans are made for. */
     public static boolean isCountedOrForOf(Bytecode code, int header, int jump) {
         return code.readOpcode(header) == Opcode.FOR_OF_NEXT.getCode() || decodeHeader(code, header, jump) != null;
-    }
-
-    public static boolean isFieldReductionCandidate(Bytecode code) {
-        int length = code.getLength();
-        return length > 0 && length <= MAX_BYTES && code.getLocalCount() <= MAX_LOCALS
-                && code.readOpcode(0) == OpcodeCodes.PUSH_THIS;
     }
 
     /** Whether a loop of any form is short enough for a {@link GeneralValueLoop}. */

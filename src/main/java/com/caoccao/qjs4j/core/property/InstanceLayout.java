@@ -34,6 +34,7 @@ import java.util.List;
  * prototype alive. A chain of plain objects with the same shapes lacks the same names.
  */
 public final class InstanceLayout {
+    /** The shapes of the prototypes, none for an object without one, or null if any prototype will do. */
     private final JSShape[] chain;
     private final int[] chainVersions;
     private final JSShape shape;
@@ -41,8 +42,8 @@ public final class InstanceLayout {
     private InstanceLayout(JSShape shape, JSShape[] chain) {
         this.shape = shape;
         this.chain = chain;
-        chainVersions = new int[chain.length];
-        for (int i = 0; i < chain.length; i++) {
+        chainVersions = new int[chain == null ? 0 : chain.length];
+        for (int i = 0; i < chainVersions.length; i++) {
             chainVersions[i] = chain[i].getVersion();
         }
     }
@@ -65,7 +66,7 @@ public final class InstanceLayout {
     /** Whether instances that inherit from the prototype still get this layout. Runs no script. */
     public boolean matches(JSObject prototype) {
         JSShape[] shapes = chain;
-        if (shapes.length == 0) {
+        if (shapes == null) {
             return true;
         }
         JSObject current = prototype;
@@ -79,6 +80,11 @@ public final class InstanceLayout {
         return current == null;
     }
 
+    /** The shape of a finished instance. */
+    JSShape shape() {
+        return shape;
+    }
+
     /** Follows the stores of a constructor on a new object. Each store answers its slot, or -1 to give up. */
     public static final class Builder {
         /** The most prototypes to check for each instance. */
@@ -90,8 +96,13 @@ public final class InstanceLayout {
         private JSShape shape;
 
         public Builder(JSContext context, JSObject prototype) {
+            this(context.getRootShape(), prototype);
+        }
+
+        /** Follow the stores on an object that has properties already. */
+        Builder(JSShape shape, JSObject prototype) {
             chain = plainChain(prototype);
-            shape = context.getRootShape();
+            this.shape = shape;
         }
 
         private int add(JSPropertyKey key, int flags) {
@@ -111,7 +122,7 @@ public final class InstanceLayout {
 
         public InstanceLayout build() {
             return new InstanceLayout(shape,
-                    assigns ? chain.stream().map(PROPERTY_LAYOUT::shape).toArray(JSShape[]::new) : new JSShape[0]);
+                    assigns ? chain.stream().map(PROPERTY_LAYOUT::shape).toArray(JSShape[]::new) : null);
         }
 
         /** A class field, which defines the property whatever the prototype chain has. */
@@ -128,6 +139,20 @@ public final class InstanceLayout {
         /** The slot of an own property, or -1. */
         public int find(JSPropertyKey key) {
             return shape.getPropertyOffset(key);
+        }
+
+        /** Whether all prototypes are plain objects, so that the layout can tell whether they are still the same. */
+        boolean hasChain() {
+            return chain != null;
+        }
+
+        /** Whether a prototype has a property of a name. The layout only matches prototypes that do from then on. */
+        boolean inherits(JSPropertyKey key) {
+            if (chain == null || inheritsNothing(key)) {
+                return false;
+            }
+            assigns = true;
+            return true;
         }
 
         /**

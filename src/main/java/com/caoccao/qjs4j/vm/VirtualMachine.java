@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -397,6 +398,12 @@ public final class VirtualMachine {
 
         JSObject sourceObject = toObject(sourceValue);
         if (sourceObject == null) {
+            return;
+        }
+
+        JSShape excludedNames = excludeListValue instanceof JSObject object ? object.getPlainShape() : null;
+        if ((excludedNames != null || excludeListValue == null || excludeListValue.isNullOrUndefined())
+                && targetObject.copyProperties(sourceObject, excludedNames, false)) {
             return;
         }
 

@@ -154,6 +154,37 @@ final class ShortestDecimal {
         return format(bits < 0, digits, decimalExponent, exponential);
     }
 
+    /**
+     * Print a decimal with a fixed number of digits after the point, and one digit in front of it at least. A number
+     * below one takes no path of its own: loops over small numbers would otherwise make HotSpot compile them again.
+     *
+     * @param digits
+     *            the decimal without its point, not negative
+     * @param fractionDigits
+     *            how many of the digits come after the point, at least one
+     */
+    static String formatFixed(boolean negative, long digits, int fractionDigits) {
+        byte[] text = new byte[(negative ? 2 : 1) + Math.max(length(digits), fractionDigits + 1)];
+        int end = text.length;
+        int left = fractionDigits;
+        for (; left > 1; left -= 2) {
+            long rest = digits / 100;
+            end = writePair(text, end, (int) (digits - rest * 100));
+            digits = rest;
+        }
+        if (left == 1) {
+            long rest = digits / 10;
+            text[--end] = (byte) ('0' + (digits - rest * 10));
+            digits = rest;
+        }
+        text[--end] = '.';
+        writeDigits(text, end, digits);
+        if (negative) {
+            text[0] = '-';
+        }
+        return new String(text, StandardCharsets.ISO_8859_1);
+    }
+
     private static int length(long digits) {
         int length = 1;
         for (long limit = 10; length < 18 && digits >= limit; limit *= 10) {

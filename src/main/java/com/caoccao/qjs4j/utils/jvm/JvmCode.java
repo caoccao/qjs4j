@@ -59,6 +59,7 @@ public final class JvmCode {
     public static final int IASTORE = 0x4F;
     private static final int ICONST_0 = 0x03;
     public static final int IF_ACMPEQ = 0xA5;
+    public static final int IF_ACMPNE = 0xA6;
     public static final int IF_ICMPEQ = 0x9F;
     public static final int IF_ICMPGE = 0xA2;
     public static final int IF_ICMPGT = 0xA3;
@@ -105,6 +106,7 @@ public final class JvmCode {
     private static final int NEW = 0xBB;
     private static final int NEWARRAY = 0xBC;
     public static final int NOP = 0x00;
+    public static final int POP = 0x57;
     private static final int PUTFIELD = 0xB5;
     private static final int PUTSTATIC = 0xB3;
     static final int RETURN = 0xB1;
@@ -119,14 +121,13 @@ public final class JvmCode {
     private final JvmClass.Bytes code = new JvmClass.Bytes();
     private int frameCount;
     private final JvmClass.Bytes frames = new JvmClass.Bytes();
-    private Label handler;
     private int lastFrame = -1;
     /** The types of the variables, the parameters first. */
     private final ArrayList<Class<?>> locals = new ArrayList<>();
     private final JvmClass owner;
+    /** The parts of the code with a handler. The JVM takes the first one that covers an instruction. */
+    private final ArrayList<Region> regions = new ArrayList<>();
     private int slots;
-    private Label tryEnd;
-    private Label tryStart;
 
     public JvmCode(JvmClass owner) {
         this.owner = owner;
@@ -170,16 +171,19 @@ public final class JvmCode {
             return;
         }
         int delta = label.position - lastFrame - 1;
-        if (operand != null) {
-            frames.u1(SAME_LOCALS_1_STACK_ITEM_FRAME_EXTENDED).u2(delta);
-            writeType(operand);
-        } else if (frameCount == 0) {
+        if (frameCount == 0) {
             // The first frame describes the variables, and the others refer to it.
             frames.u1(255).u2(delta).u2(locals.size());
             for (Class<?> local : locals) {
                 writeType(local);
             }
-            frames.u2(0);
+            frames.u2(operand == null ? 0 : 1);
+            if (operand != null) {
+                writeType(operand);
+            }
+        } else if (operand != null) {
+            frames.u1(SAME_LOCALS_1_STACK_ITEM_FRAME_EXTENDED).u2(delta);
+            writeType(operand);
         } else if (delta < 64) {
             frames.u1(delta);
         } else {
@@ -189,11 +193,8 @@ public final class JvmCode {
         frameCount++;
     }
 
-    /** Start the handler of the exceptions between two labels. It finds the exception on the operand stack. */
-    public void bindHandler(Label start, Label end) {
-        tryStart = start;
-        tryEnd = end;
-        handler = new Label();
+    /** Start a handler. It finds the exception on the operand stack. */
+    public void bindHandler(Label handler) {
         bind(handler, Throwable.class);
     }
 
@@ -211,6 +212,21 @@ public final class JvmCode {
     public JvmCode get(JvmClass.Member field) {
         code.u1(GETFIELD).u2(owner.constant(field));
         return this;
+    }
+
+    /**
+     * Send the exceptions of a class between two labels to a handler, unless they are part of a region that the code
+     * has already.
+     */
+    public void guard(Label start, Label end, Label handler, Class<? extends Throwable> type) {
+        regions.add(new Region(start, end, handler, type == Throwable.class ? 0 : owner.constant(type)));
+    }
+
+    /** The place that the code has reached. No jump leads there. */
+    public Label here() {
+        Label label = new Label();
+        label.position = code.size();
+        return label;
     }
 
     /** Add a constant to a variable, which takes a longer instruction if one of them needs more than a byte. */
@@ -375,12 +391,11 @@ public final class JvmCode {
 
     /** Write the content of the Code attribute behind its name. */
     void writeTo(JvmClass.Bytes method) {
-        boolean guarded = handler != null;
         int table = frameCount == 0 ? 0 : owner.utf8("StackMapTable");
-        method.u4(12 + code.size() + (guarded ? 8 : 0) + (table == 0 ? 0 : 8 + frames.size()));
-        method.u2(MAX_STACK).u2(slots).u4(code.size()).append(code).u2(guarded ? 1 : 0);
-        if (guarded) {
-            method.u2(tryStart.position).u2(tryEnd.position).u2(handler.position).u2(0);
+        method.u4(12 + code.size() + 8 * regions.size() + (table == 0 ? 0 : 8 + frames.size()));
+        method.u2(MAX_STACK).u2(slots).u4(code.size()).append(code).u2(regions.size());
+        for (Region region : regions) {
+            method.u2(region.start.position).u2(region.end.position).u2(region.handler.position).u2(region.type);
         }
         if (table == 0) {
             method.u2(0);
@@ -418,5 +433,9 @@ public final class JvmCode {
         public boolean isUsed() {
             return !jumps.isEmpty() || !entries.isEmpty();
         }
+    }
+
+    /** A part of the code whose exceptions go to a handler. The type is the index of their class, or 0 for all. */
+    private record Region(Label start, Label end, Label handler, int type) {
     }
 }

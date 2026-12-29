@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
 
 import java.util.ArrayList;
@@ -34,18 +35,24 @@ import java.util.Set;
  * Enumerator for for-in loops. Iterates over enumerable properties of an object.
  */
 public class JSForInEnumerator {
+    /** The most prototypes to look at before the names are collected in the ordinary way. */
+    private static final int MAX_PROTOTYPES = 8;
     private final JSContext context;
     private int index;
-    private final List<String> keys;
+    /** The names to go through, which the enumerator does not change. */
+    private JSValue[] names;
     private final JSObject rootObject;
+    /** The shape of the object if all of the names are those of its own properties, or null. */
+    private JSShape shape;
+    private int version;
 
     /** Collect the keys of a value; what script that this runs throws is left pending in the context. */
     public JSForInEnumerator(JSContext context, JSValue object) {
         this.context = context;
-        this.keys = new ArrayList<>();
+        this.names = JSValue.NO_ARGS;
         this.index = 0;
         this.rootObject = object instanceof JSObject jsObject ? jsObject : null;
-        if (rootObject != null) {
+        if (rootObject != null && !findOwnNames()) {
             collectKeys();
         }
     }
@@ -59,6 +66,7 @@ public class JSForInEnumerator {
      * prototype chain. The specification includes them.
      */
     private void collectKeys() {
+        List<JSValue> keys = new ArrayList<>();
         Set<String> seenPropertyNames = new HashSet<>();
         PrototypeWalk walk = new PrototypeWalk(context);
         boolean endsAtProxy = !(rootObject instanceof JSProxy);
@@ -75,7 +83,7 @@ public class JSForInEnumerator {
                 }
                 String propertyName = key.toPropertyString();
                 if (seenPropertyNames.add(propertyName) && enumerable) {
-                    keys.add(propertyName);
+                    keys.add(new JSString(propertyName));
                 }
             }
             if (context.hasPendingException()) {
@@ -84,19 +92,48 @@ public class JSForInEnumerator {
             if (endsAtProxy && object instanceof JSProxy) {
                 // V8 has asked for the next prototype by the time it stops, which the proxy's trap can observe.
                 walk.next(object);
-                return;
+                break;
             }
         }
+        names = keys.toArray(JSValue.NO_ARGS);
+    }
+
+    /**
+     * Take the names from the shape of the object if nothing on its prototype chain has a property to add. V8 has an
+     * enum cache for this case, which is by far the most common one.
+     *
+     * @return false when the names have to be collected
+     */
+    private boolean findOwnNames() {
+        JSShape own = rootObject.getPlainShape();
+        if (own == null) {
+            return false;
+        }
+        JSObject object = rootObject.getPrototype();
+        for (int i = 0; object != null; i++) {
+            JSShape inherited = object.getPlainShape();
+            if (i == MAX_PROTOTYPES || inherited == null || inherited.getEnumerableProperties().getNameCount() != 0) {
+                return false;
+            }
+            object = object.getPrototype();
+        }
+        names = own.getEnumerableProperties().getNames();
+        shape = own;
+        version = own.getVersion();
+        return true;
     }
 
     /**
      * Get the next property key, or null if iteration is complete.
      */
     public JSValue next() {
-        while (index < keys.size()) {
-            String key = keys.get(index++);
-            if (rootObject.isPropertyEnumerable(JSPropertyKey.fromString(key)) || context.hasPendingException()) {
-                return new JSString(key);
+        while (index < names.length) {
+            JSValue name = names[index++];
+            // The loop leaves out a property that its body has deleted. With the same shape, all of them are there.
+            if (shape != null && rootObject.getPlainShape() == shape && shape.getVersion() == version
+                    || rootObject.isPropertyEnumerable(JSPropertyKey.fromString(((JSString) name).value()))
+                    || context.hasPendingException()) {
+                return name;
             }
         }
         return JSUndefined.INSTANCE;

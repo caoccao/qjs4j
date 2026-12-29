@@ -125,7 +125,7 @@ public final class GeneralValueLoop extends ValueLoop {
                     }
                 }
                 case LINK -> link(receiver, values[store.right()]);
-                case PUT_VALUE -> store.field().replace((JSObject) receiver, slots[i],
+                case PUT_VALUE -> replace(receiver, slots[i],
                         store.unboxed() ? JSNumber.of(numbers[store.right()]) : values[store.right()]);
                 default ->
                     putItem(context, writes[store.site()], receiver, values[store.right()], values[store.second()]);
@@ -397,7 +397,9 @@ public final class GeneralValueLoop extends ValueLoop {
                             stores[pending++] = step;
                             continue;
                         case PUT_VALUE : {
-                            int slot = findSlot(step.field(), values[step.left()], global);
+                            int slot = step.intrinsic() instanceof PrivateField field
+                                    ? field.findSlot(values[step.left()])
+                                    : findSlot(step.field(), values[step.left()], global);
                             if (slot < 0) {
                                 break iteration;
                             }
@@ -590,6 +592,11 @@ public final class GeneralValueLoop extends ValueLoop {
         if (write.store().put(null, receiver, first, second) == null) {
             write.call(context, receiver, first);
         }
+    }
+
+    /** Store the value of a property that an object has. Its layout has not changed since the slot was found. */
+    public static void replace(JSValue receiver, int slot, JSValue value) {
+        JSObject.PROPERTY_LAYOUT.replace((JSObject) receiver, slot, value);
     }
 
     /** Make a store unless the collection does not take the item. It must be the only one of its iteration. */

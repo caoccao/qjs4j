@@ -60,6 +60,24 @@ public abstract class ObjectLayout {
 
     protected abstract boolean extensible(JSObject object);
 
+    /**
+     * Where a plain object has a data property that an assignment can replace.
+     *
+     * @param rawKey
+     *            a string that is no array index, or a private name. Freezing an object does not freeze its private
+     *            fields.
+     * @return -1 when the assignment does more than that, or fails
+     */
+    public final int findWritable(JSObject object, Object rawKey) {
+        if (object.getClass() != JSObject.class) {
+            return -1;
+        }
+        JSShape shape = shape(object);
+        int offset = shape.getPropertyOffsetByRawKey(rawKey);
+        return offset >= 0 && (shape.getFlagsAt(offset) & (JSShape.ACCESSOR | JSShape.WRITABLE)) == JSShape.WRITABLE
+                && (rawKey instanceof JSSymbol || !frozen(object)) ? offset : -1;
+    }
+
     protected abstract boolean frozen(JSObject object);
 
     /** The getter of the accessor property at an offset, or null if it has none. */
@@ -90,9 +108,17 @@ public abstract class ObjectLayout {
 
     protected abstract boolean ordinary(JSObject object);
 
+    /** The shape of a plain object, if it has all own properties of the object, or null. */
+    public abstract JSShape plainShape(JSObject object);
+
     protected abstract JSObject prototype(JSObject object);
 
-    protected abstract JSValue read(JSObject object, int offset);
+    public abstract JSValue read(JSObject object, int offset);
+
+    /** Replace the value of a property that {@link #findWritable} has found. */
+    public final void replace(JSObject object, int offset, JSValue value) {
+        write(object, offset, value);
+    }
 
     /** Plain objects with the same own property layout and the same start of the prototype chain. */
     public final boolean sameShapeAndPrototype(JSObject first, JSObject other) {
@@ -101,6 +127,9 @@ public abstract class ObjectLayout {
     }
 
     protected abstract JSShape shape(JSObject object);
+
+    /** The values of an object by their offsets. */
+    protected abstract JSValue[] values(JSObject object);
 
     protected abstract void write(JSObject object, int offset, JSValue value);
 }

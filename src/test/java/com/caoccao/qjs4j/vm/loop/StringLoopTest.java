@@ -41,6 +41,110 @@ public class StringLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testBuiltinFunctions() {
+        // Generated code calls the function that it has met by itself, and checks that it is still the same one.
+        assertStringWithJavet(
+                """
+                        const log = [], digits = [0, 1, 2, 5, 20, 21, 100, undefined, null, '3', true, NaN, -0.5];
+                        let s = 0;
+                        for (let i = 0; i < 4000; i++) {
+                          const text = (i / 8).toFixed(digits[i % digits.length]);
+                          s = (s * 31 + text.length + text.charCodeAt(i % text.length)) | 0;
+                          if (i % 500 < 13) log.push(text, (-i / 1000).toFixed(2), (i / 1000).toFixed(2), (i * 1e18).toFixed(1));
+                        }
+                        [s, log].join()
+                        """,
+                """
+                        const log = [];
+                        const run = (digits, limit) => {
+                          let i = 0, s = 0;
+                          try {
+                            for (; i < 3000; i++) s += (i / 4).toFixed(i < limit ? digits : 101).length;
+                          } catch (error) {
+                            log.push(error.constructor.name, error.message);
+                          }
+                          log.push(i, s);
+                        };
+                        run(2, 3000); run(2, 2500); run(2, 0); run(101, 5000); run(-1, 1); run(3, 2999);
+                        log.join()
+                        """, """
+                        const log = [], counts = [2, 0, 3, 1];
+                        let s = 0;
+                        for (let i = 0; i < 3000; i++) {
+                          try {
+                            s += 'ab'.repeat(i % 700 === 699 ? -1 : counts[i & 3]).length;
+                            s += (i & 63).toString(i % 900 === 899 ? 1 : 2 + (i & 31)).length;
+                          } catch (error) {
+                            log.push(i, error.message);
+                          }
+                        }
+                        [s, log].join()
+                        """, """
+                        const original = Number.prototype.toFixed, log = [];
+                        let s = 0;
+                        const run = (from, to) => {
+                          for (let i = from; i < to; i++) s = (s * 7 + (i / 3).toFixed(1).length) | 0;
+                          log.push(s);
+                        };
+                        run(0, 3000);
+                        Number.prototype.toFixed = function (digits) { return 'n'.repeat(digits + 4); };
+                        run(0, 3000);
+                        Number.prototype.toFixed = Number.prototype.toExponential;
+                        run(1, 3000);
+                        Number.prototype.toFixed = original;
+                        run(0, 3000);
+                        delete Number.prototype.toFixed;
+                        try { run(0, 3000); } catch (error) { log.push(error.message); }
+                        Number.prototype.toFixed = original;
+                        log.join()
+                        """, """
+                        const values = ['abc', 12, 'de', 7.5, [1, 2], true, 'f', 255], log = [];
+                        let s = 0;
+                        for (let i = 0; i < 4000; i++) {
+                          const value = values[i % (i < 2000 ? 4 : 8)];
+                          const text = value.toString();
+                          s = (s * 31 + text.length + text.charCodeAt(0)) | 0;
+                          if (i % 499 === 0) log.push(text);
+                        }
+                        [s, log].join()
+                        """,
+                """
+                        const words = ['abcdef', 'xyz', '', 'long text'], log = [];
+                        let s = 0;
+                        for (let i = 0; i < 3000; i++) {
+                          const word = words[i & 3];
+                          s = (s * 31 + word.slice().length + word.slice(1).length + word.slice(1, 3).length + word.slice(1, 3, 5).length) | 0;
+                          s = (s + parseInt('12', 8, 0) + parseInt(word) + Number('3') + String(i).length + word.at(-1)?.length) | 0;
+                          s = (s + word.indexOf('x') + word.padEnd(4, '-').length + word.concat('a', 'b', 'c').length) | 0;
+                        }
+                        String(s)
+                        """,
+                """
+                        const log = [];
+                        const odd = [1, { valueOf() { log.push('valueOf'); return 2; } }, 10n, Symbol.iterator, 3];
+                        let s = 0;
+                        for (let i = 0; i < 2000; i++) {
+                          const argument = i % 400 === 399 ? odd[(i / 400) | 0] : 2;
+                          try { s += (i / 7).toFixed(argument).length; } catch (error) { log.push(i, error.constructor.name); }
+                        }
+                        [s, log].join()
+                        """,
+                """
+                        const run = (digits, n) => {
+                          const log = [], o = { x: 0 };
+                          const converted = { valueOf() { log.push(o.x); return 2; } };
+                          let s = 0;
+                          for (let i = 0; i < n; i++) {
+                            o.x++;
+                            s += (i / 3).toFixed(i % 50 === 49 ? converted : digits).length;
+                          }
+                          return [s, log.length, log.slice(0, 5)].join();
+                        };
+                        [run(undefined, 3000), run(2, 3000), run('2', 3000), run(null, 3000)].join('|')
+                        """);
+    }
+
+    @Test
     public void testConversionFunctions() {
         assertStringWithJavet(
                 """

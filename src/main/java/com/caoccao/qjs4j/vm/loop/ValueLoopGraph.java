@@ -32,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -407,11 +408,13 @@ final class ValueLoopGraph {
         }
         JSPropertyCache field = switch (store.opcode) {
             case GeneralValueLoop.PUT_ITEM -> store.caches.getFieldReadCache(store.atom);
-            case GeneralValueLoop.PUT_VALUE -> store.caches.getFieldWriteCache(store.atom);
+            // A private name has no cache.
+            case GeneralValueLoop.PUT_VALUE ->
+                store.atom == UNASSIGNED ? null : store.caches.getFieldWriteCache(store.atom);
             default -> null;
         };
         return new ValueLoop.Step(store.opcode, store.left, first, second, 0, UNASSIGNED, arguments.length, store.site,
-                false, store.unboxed, false, false, false, field, null, store.cost);
+                false, store.unboxed, false, false, false, field, store.intrinsic, store.cost);
     }
 
     Merge end() {
@@ -527,8 +530,8 @@ final class ValueLoopGraph {
         for (Operation store : operations) {
             boolean stored = switch (store.opcode) {
                 case GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM -> name == null;
-                case GeneralValueLoop.PUT_VALUE -> read.opcode == ValueLoop.COMPUTED
-                        || name != null && name.equals(store.caches.getPropertyKey(store.atom));
+                case GeneralValueLoop.PUT_VALUE -> store.atom != UNASSIGNED && (read.opcode == ValueLoop.COMPUTED
+                        || name != null && name.equals(store.caches.getPropertyKey(store.atom)));
                 default -> false;
             };
             if (stored) {
@@ -589,7 +592,8 @@ final class ValueLoopGraph {
                 boolean number = true;
                 for (int i = 0; i < phi.sources.length; i++) {
                     Register source = get(phi.sources[i]);
-                    number &= source.unboxed
+                    // The counter of a loop is a number in any case.
+                    number &= source.unboxed || isHeaderLocal(phi.sources[i])
                             || source.number && !source.value && source.isNumberAt(end.edges.get(i).block);
                 }
                 local.number = number;
@@ -1229,12 +1233,14 @@ final class ValueLoopGraph {
      * @param elements
      *            the stores into the elements of arrays, the last one at the end
      * @param values
-     *            the last store under each property name
+     *            the last store under each property name, which can be private
+     * @param objects
+     *            the registers of all objects that get a new value for a property
      * @param items
      *            whether a map or a set gets an entry
      */
-    record Stores(List<Store> elements, Map<String, Store> values, boolean items) {
-        static final Stores NONE = new Stores(List.of(), Map.of(), false);
+    record Stores(List<Store> elements, Map<JSPropertyKey, Store> values, Set<Integer> objects, boolean items) {
+        static final Stores NONE = new Stores(List.of(), Map.of(), Set.of(), false);
 
         /** The stores that one of two paths makes. Nothing is known then about the last one. */
         Stores merge(Stores other) {
@@ -1244,31 +1250,35 @@ final class ValueLoopGraph {
             ArrayList<Store> elements = new ArrayList<>(this.elements);
             elements.addAll(other.elements);
             elements.replaceAll(store -> new Store(store.receiver, UNASSIGNED, UNASSIGNED));
-            HashMap<String, Store> values = new HashMap<>(this.values);
+            HashMap<JSPropertyKey, Store> values = new HashMap<>(this.values);
             other.values.forEach((name, store) -> values.merge(name, store,
                     (first, second) -> first.equals(second) ? first : Store.UNKNOWN));
             values.replaceAll(
                     (name, store) -> store.equals(this.values.get(name)) && store.equals(other.values.get(name))
                             ? store
                             : Store.UNKNOWN);
-            return new Stores(List.copyOf(elements), Map.copyOf(values), items || other.items);
+            HashSet<Integer> objects = new HashSet<>(this.objects);
+            objects.addAll(other.objects);
+            return new Stores(List.copyOf(elements), Map.copyOf(values), Set.copyOf(objects), items || other.items);
         }
 
         /** With a store into an array. An append has no key, because it also changes the length. */
         Stores withElement(int array, int key, int value) {
             ArrayList<Store> elements = new ArrayList<>(this.elements);
             elements.add(new Store(array, key, value));
-            return new Stores(List.copyOf(elements), values, items);
+            return new Stores(List.copyOf(elements), values, objects, items);
         }
 
         Stores withItem() {
-            return new Stores(elements, values, true);
+            return new Stores(elements, values, objects, true);
         }
 
-        Stores withValue(String name, int object, int value) {
-            HashMap<String, Store> values = new HashMap<>(this.values);
+        Stores withValue(JSPropertyKey name, int object, int value) {
+            HashMap<JSPropertyKey, Store> values = new HashMap<>(this.values);
             values.put(name, new Store(object, UNASSIGNED, value));
-            return new Stores(elements, Map.copyOf(values), items);
+            HashSet<Integer> objects = new HashSet<>(this.objects);
+            objects.add(object);
+            return new Stores(elements, Map.copyOf(values), Set.copyOf(objects), items);
         }
 
         /** A store, with the registers of its operands, or -1 for one that differs from path to path. */

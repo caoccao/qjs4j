@@ -649,90 +649,6 @@ public class NumericLoopTest extends BaseJavetTest {
     }
 
     @Test
-    public void testFieldUpdateBatchAndInterrupt() {
-        disableGeneratedCode();
-        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
-                ((o, n) => { for (let i = 0; i < n; ++i) o.step(i); return o.x; })
-                """);
-        JSObject object = (JSObject) context.eval("({x: 0, step(v) { this.x = (this.x + v) | 0; }})");
-        JSBytecodeFunction step = (JSBytecodeFunction) object.get("step");
-        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, object, JSNumber.of(262144)), -131072);
-        object.set("x", JSNumber.of(0));
-        JSValue[] args = {object, JSNumber.of(1024)};
-        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, args), 523776);
-        Bytecode code = loop.getBytecode();
-        int jump = find(code, Opcode.GOTO);
-        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
-        NumericLoop plan = loop.getTemplate().getCaches().sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.FieldUpdate.class);
-        assertThat(plan.stackSpace).isEqualTo(3);
-        VirtualMachine virtualMachine = context.getVirtualMachine();
-        int saved = virtualMachine.interruptCounter;
-        int depth = context.getMaxCallDepth();
-        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
-        int charge = 1 + step.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-        frame.activate(virtualMachine, null, 0, 0, false);
-        frame.locals[2] = JSNumber.of(0);
-        try {
-            object.set("x", JSNumber.of(1));
-            virtualMachine.interruptCounter = interval * charge;
-            assertThat(plan.execute(frame, 0)).isZero();
-            virtualMachine.interruptCounter++;
-            assertThat(plan.execute(frame, frame.stack().length - 2)).isZero();
-            assertThat(plan.execute(frame, frame.stack().length - 3)).isEqualTo(interval);
-            assertNumberValue(object.get("x"), 1 + interval * (interval - 1) / 2);
-            assertNumberValue(frame.locals[2], interval);
-            assertThat(virtualMachine.lastConstructorThisArg).isSameAs(object);
-            assertThat(virtualMachine.interruptCounter).isOne();
-
-            JSValue replacement = context.eval("(function (v) { this.x = this.x - v; })");
-            object.set("step", replacement);
-            virtualMachine.interruptCounter = 10000;
-            // The new function has no property feedback, even though the receiver shape still matches.
-            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            object.set("step", step);
-            context.setMaxCallDepth(1);
-            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            context.setMaxCallDepth(depth);
-            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
-            assertNumberValue(frame.locals[2], interval);
-            assertNumberValue(object.get("x"), 1 + interval * (interval - 1) / 2);
-
-            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            int completed = 3 * interval;
-            object.set("x", JSNumber.of(0));
-            pollLate(loop);
-            virtualMachine.interruptCounter = entry + completed * (charge + 1) + charge;
-            context.getRuntime().requestInterrupt();
-            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
-                    .isInstanceOf(JSTerminationException.class);
-            context.getRuntime().clearInterrupt();
-            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
-            assertNumberValue(object.get("x"), completed * (completed - 1) / 2);
-
-            // Refill both read caches for the frozen layout. Only the final store should miss.
-            assertThat(object.freeze()).isTrue();
-            assertThat(loop.getTemplate().caches.findFieldReadCache(code.readI32(find(code, Opcode.GET_FIELD2) + 1))
-                    .recordGet(context, object)).isSameAs(step);
-            int field = step.getTemplate().caches.getFieldReduction().atom();
-            assertThat(step.getTemplate().caches.findFieldReadCache(field).recordGet(context, object))
-                    .isSameAs(object.get("x"));
-            virtualMachine.lastConstructorThisArg = JSUndefined.INSTANCE;
-            virtualMachine.interruptCounter = 10000;
-            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
-            assertThat(virtualMachine.lastConstructorThisArg).isSameAs(JSUndefined.INSTANCE);
-            assertNumberValue(frame.locals[2], interval);
-            assertNumberValue(object.get("x"), completed * (completed - 1) / 2);
-        } finally {
-            context.getRuntime().clearInterrupt();
-            context.setMaxCallDepth(depth);
-            virtualMachine.interruptCounter = saved;
-        }
-    }
-
-    @Test
     public void testFieldUpdateClosuresAndNumbers() {
         assertStringWithJavet("""
                 (() => {
@@ -788,8 +704,6 @@ public class NumericLoopTest extends BaseJavetTest {
                   return o.x;
                 })()
                 """);
-        JSBytecodeFunction otherField = (JSBytecodeFunction) context.eval("(function (v) { this.y = this.x + v; })");
-        assertThat(otherField.getTemplate().caches.getFieldReduction()).isNull();
     }
 
     @Test
@@ -2306,93 +2220,6 @@ public class NumericLoopTest extends BaseJavetTest {
                 }
                 [sum(1600, [1, 2]), sum(600, [1, 'a']), sum(2000, [1, 2])].join()
                 """);
-    }
-
-    @Test
-    public void testPrivateUpdateBatch() {
-        disableGeneratedCode();
-        JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
-                ((o, n, s) => {
-                    for (let i = 0; i < n; i++) s = (s + o.step()) | 0;
-                    return s;
-                })
-                """);
-        JSObject object = (JSObject) context.eval("""
-                new class {
-                    #x = 0;
-                    step() { return ++this.#x; }
-                    reset(x) { this.#x = x; }
-                    value() { return this.#x; }
-                }()
-                """);
-        JSBytecodeFunction step = (JSBytecodeFunction) object.get("step");
-        JSFunction value = (JSFunction) object.get("value");
-        int warm = 262144;
-        assertNumberValue(loop.call(context, JSUndefined.INSTANCE, object, JSNumber.of(warm), JSNumber.of(0)),
-                warm / 2);
-        Bytecode code = loop.getBytecode();
-        int jump = find(code, Opcode.GOTO);
-        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
-        NumericLoop plan = loop.getTemplate().caches.sampleLoop(header, jump);
-        assertThat(plan).isInstanceOf(NumericLoop.PrivateUpdate.class);
-        assertThat(plan.stackSpace).isEqualTo(4);
-        JSValue[] args = {object, JSNumber.of(1024), JSNumber.of(0)};
-        StackFrame frame = new StackFrame(loop, JSUndefined.INSTANCE, args, args.length, null, null, 0);
-        VirtualMachine virtualMachine = context.getVirtualMachine();
-        frame.activate(virtualMachine, null, 0, 0, false);
-        frame.locals[3] = JSNumber.of(0);
-        int saved = virtualMachine.interruptCounter;
-        int depth = context.getMaxCallDepth();
-        int interval = Interpreter.BACKWARD_JUMPS_PER_POLL;
-        int charge = 2 + step.getBytecode().getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-        try {
-            virtualMachine.interruptCounter = interval * charge;
-            assertThat(plan.execute(frame, 0)).isZero();
-            virtualMachine.interruptCounter++;
-            assertThat(plan.execute(frame, frame.stack().length - 3)).isZero();
-            context.setMaxCallDepth(1);
-            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            context.setMaxCallDepth(depth);
-            assertThat(plan.execute(frame, frame.stack().length - 4)).isEqualTo(interval);
-            assertThat(virtualMachine.interruptCounter).isOne();
-            assertThat(virtualMachine.lastConstructorThisArg).isSameAs(object);
-            assertNumberValue(frame.locals[2], interval * warm + interval * (interval + 1) / 2);
-            assertNumberValue(frame.locals[3], interval);
-            assertNumberValue(value.call(context, object), warm + interval);
-
-            int entry = 1 + code.getLength() / Interpreter.CODE_BYTES_PER_COUNT;
-            pollLate(loop);
-            virtualMachine.interruptCounter = entry + 3 * interval * (charge + 1) + charge;
-            context.getRuntime().requestInterrupt();
-            assertThatThrownBy(() -> loop.call(context, JSUndefined.INSTANCE, args))
-                    .isInstanceOf(JSTerminationException.class);
-            context.getRuntime().clearInterrupt();
-            assertThat(virtualMachine.valueStack.getStackTop()).isZero();
-            assertNumberValue(value.call(context, object), warm + 4 * interval);
-
-            // Replace the method in place so the inherited cache still hits, with a different private name.
-            JSValue borrowed = context.eval("(class { #x; step() { return ++this.#x; } }).prototype.step");
-            object.getPrototype().set("step", borrowed);
-            virtualMachine.interruptCounter = 10000;
-            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
-            assertNumberValue(value.call(context, object), warm + 4 * interval);
-
-            object.getPrototype().set("step", step);
-            JSObject coercible = (JSObject) context.eval("({calls: 0, valueOf() { return ++this.calls; }})");
-            ((JSFunction) object.get("reset")).call(context, object, coercible);
-            virtualMachine.interruptCounter = 10000;
-            assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            assertThat(virtualMachine.interruptCounter).isEqualTo(10000);
-            assertThat(value.call(context, object)).isSameAs(coercible);
-            assertNumberValue(coercible.get("calls"), 0);
-            assertNumberValue(frame.locals[2], interval * warm + interval * (interval + 1) / 2);
-            assertNumberValue(frame.locals[3], interval);
-        } finally {
-            context.getRuntime().clearInterrupt();
-            context.setMaxCallDepth(depth);
-            virtualMachine.interruptCounter = saved;
-        }
     }
 
     @Test

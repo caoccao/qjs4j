@@ -89,12 +89,42 @@ public class JvmCodeTest {
         code.increment(result, 1).jump(JvmCode.GOTO, start);
         code.bind(end);
         code.load(int.class, result).load(long.class, wide).emit(JvmCode.L2I).emit(JvmCode.IADD).emit(JvmCode.IRETURN);
-        code.bindHandler(start, end);
+        JvmCode.Label handler = new JvmCode.Label();
+        code.guard(start, end, handler, Throwable.class);
+        code.bindHandler(handler);
         code.instanceOf(RuntimeException.class);
         MethodHandle run = define(MethodType.methodType(int.class, double.class));
         assertThat((int) run.invokeExact(3.0)).isEqualTo(105);
         assertThat((int) run.invokeExact(0.5)).isEqualTo(5);
         assertThat((int) run.invokeExact(-7.5)).isEqualTo(13);
+    }
+
+    /** Regions that overlap. The first one that covers an instruction and has the class of the exception counts. */
+    @Test
+    public void testHandlers() throws Throwable {
+        int text = code.addLocal(String.class);
+        int result = code.addLocal(int.class);
+        JvmClass.Member parse = JvmClass.Member.staticMethod(Integer.class, "parseInt", int.class, String.class);
+        JvmClass.Member length = JvmClass.Member.method(String.class, "length", int.class);
+        JvmCode.Label number = new JvmCode.Label();
+        JvmCode.Label any = new JvmCode.Label();
+        code.push(0).store(int.class, result);
+        JvmCode.Label outer = code.here();
+        code.load(String.class, text).invoke(length).store(int.class, result);
+        JvmCode.Label inner = code.here();
+        code.load(String.class, text).invoke(parse).store(int.class, result);
+        JvmCode.Label end = code.here();
+        code.guard(inner, end, number, NumberFormatException.class);
+        code.load(int.class, result).emit(JvmCode.IRETURN);
+        code.bindHandler(number);
+        code.emit(JvmCode.POP).increment(result, 100).load(int.class, result).emit(JvmCode.IRETURN);
+        code.guard(outer, end, any, Throwable.class);
+        code.bindHandler(any);
+        code.instanceOf(NullPointerException.class);
+        MethodHandle run = define(MethodType.methodType(int.class, String.class));
+        assertThat((int) run.invokeExact("42")).isEqualTo(42);
+        assertThat((int) run.invokeExact("text")).isEqualTo(104);
+        assertThat((int) run.invokeExact((String) null)).isEqualTo(1);
     }
 
     /** A slot above 255 and a constant index above 255 need instructions of another form. */

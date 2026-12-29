@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.property;
 
+import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 
@@ -80,6 +81,11 @@ public final class JSShape {
      */
     private static final int LOOKUPS_BEFORE_OFFSET_TABLE = 8;
     /**
+     * The most kinds of copies a shape remembers. Another one takes the place of the last one, so the first ones, which
+     * are likely to come again, stay.
+     */
+    private static final int MAX_COPIES = 4;
+    /**
      * The most that the deletions on the way to a shape of the tree may {@linkplain #readdedPropertyCount cost}. An
      * object that would need more gets a shape of its own. The first deletions of a small object cost little and its
      * next ones usually lead back to a shape in use. An object used as a dictionary reaches the limit soon, with no
@@ -87,7 +93,7 @@ public final class JSShape {
      */
     static final int MAX_READDED_PROPERTY_COUNT = 64;
     /** The most properties a shared shape has; an object that adds more gets a shape of its own. */
-    static final int MAX_SHARED_PROPERTY_COUNT = 64;
+    public static final int MAX_SHARED_PROPERTY_COUNT = 64;
     /** The most transitions a shared shape records; an object taking another one gets a shape of its own. */
     static final int MAX_TRANSITIONS = 64;
     /**
@@ -103,7 +109,15 @@ public final class JSShape {
      * property at all, and this answers it without a scan.
      */
     private int arrayIndexKeyCount;
+    /** Whether an object with this shape has been copied, so that the next copy is worth a description. */
+    private boolean copied;
+    /** The copies that objects with this shape have been the source of, or null before the second one. */
+    private PropertyCopy[] copies;
     private int deletedPropertyCount;
+    /** The properties that a script can enumerate, or null until one has done so twice. */
+    private EnumerableProperties enumerableProperties;
+    /** Whether something has asked for the enumerable properties, so that they are worth the memory the next time. */
+    private boolean enumerated;
     private int lastLookupOffset;
     // Single-entry lookup memo. Deliberately unsynchronised: a shape is confined to its realm's thread.
     private Object lastLookupRawKey;
@@ -346,6 +360,42 @@ public final class JSShape {
         return -1;
     }
 
+    /**
+     * How to copy the enumerable properties of an object with this shape into another object. Many shapes, such as
+     * those of objects that a script uses as dictionaries, only ever have one copy. So the first one gets no answer.
+     *
+     * @param target
+     *            the shape of the target
+     * @param excluded
+     *            a shape with the names to leave out, or null
+     * @param assigns
+     *            whether to assign the properties, rather than define them
+     * @param prototype
+     *            what the target inherits from. It decides whether an assignment adds a property or does something
+     *            else.
+     * @return null when the properties have to be copied one by one
+     */
+    public PropertyCopy findCopy(JSShape target, JSShape excluded, boolean assigns, JSObject prototype) {
+        PropertyCopy[] known = copies;
+        if (known != null) {
+            for (PropertyCopy copy : known) {
+                if (copy.matches(target, excluded, assigns) && (!assigns || copy.allows(prototype))) {
+                    return copy.isPossible() ? copy : null;
+                }
+            }
+        }
+        if (!copied) {
+            copied = true;
+            return null;
+        }
+        PropertyCopy copy = PropertyCopy.of(this, target, excluded, assigns, prototype);
+        if (copy == null) {
+            return null;
+        }
+        recordCopy(copy);
+        return copy.isPossible() ? copy : null;
+    }
+
     /** Find a key by its hash, once enough lookups have paid for the table. */
     private int findInLargeShape(Object rawKey) {
         if (offsetTable == null) {
@@ -375,6 +425,23 @@ public final class JSShape {
      */
     public int getDeletedPropertyCount() {
         return deletedPropertyCount;
+    }
+
+    /**
+     * The properties that a script can enumerate. The shape keeps the list from the second time on. A program can go
+     * through a lot of objects once whose shapes are all different, and the lists could take as much memory as the
+     * objects.
+     */
+    public EnumerableProperties getEnumerableProperties() {
+        EnumerableProperties known = enumerableProperties;
+        if (known == null) {
+            known = EnumerableProperties.of(this);
+            if (enumerated) {
+                enumerableProperties = known;
+            }
+            enumerated = true;
+        }
+        return known;
     }
 
     /**
@@ -485,6 +552,12 @@ public final class JSShape {
     private void onMutated() {
         version++;
         lastLookupRawKey = null;
+        if (enumerated || copied) {
+            enumerated = false;
+            copied = false;
+            enumerableProperties = null;
+            copies = null;
+        }
     }
 
     /**
@@ -516,6 +589,19 @@ public final class JSShape {
         }
         removals[offset] = new WeakReference<>(shape);
         return shape;
+    }
+
+    private void recordCopy(PropertyCopy copy) {
+        PropertyCopy[] known = copies;
+        if (known == null) {
+            copies = new PropertyCopy[]{copy};
+            return;
+        }
+        if (known.length < MAX_COPIES) {
+            known = Arrays.copyOf(known, known.length + 1);
+            copies = known;
+        }
+        known[known.length - 1] = copy;
     }
 
     private boolean recordTransition(Object rawKey, int flags, Transition transition, JSShape child) {
@@ -586,6 +672,22 @@ public final class JSShape {
             }
         }
         return -1;
+    }
+
+    /**
+     * A shape of an object's own with some properties of this one, all of them as an object literal defines them.
+     *
+     * @param offsets
+     *            where this shape has the properties, none of which has an array index as its name
+     */
+    JSShape select(int[] offsets) {
+        JSPropertyKey[] keys = new JSPropertyKey[offsets.length];
+        for (int i = 0; i < offsets.length; i++) {
+            keys[i] = propertyKeys[offsets[i]];
+        }
+        int[] flags = new int[offsets.length];
+        Arrays.fill(flags, DEFAULT_DATA);
+        return new JSShape(null, keys, flags, offsets.length, 0, 0, 0, false);
     }
 
     /**

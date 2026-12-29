@@ -22,6 +22,8 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.CallLoopTest;
 import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
 import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
+import com.caoccao.qjs4j.vm.loop.CopyLoopTest;
+import com.caoccao.qjs4j.vm.loop.FieldLoopTest;
 import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopPlans;
@@ -552,6 +554,20 @@ public class CompiledLoopTest extends BaseJavetTest {
         }
     }
 
+    static final class Copies extends CopyLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class Fields extends FieldLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
     static final class Indexed extends IndexedLoopTest {
         @Override
         protected JSRuntime createRuntime() {
@@ -626,6 +642,13 @@ public class CompiledLoopTest extends BaseJavetTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(0);
+        }
+    }
+
+    static final class WarmUpOfCopies extends CopyLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
         }
     }
 

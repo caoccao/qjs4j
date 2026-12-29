@@ -527,13 +527,6 @@ public final class JSPropertyCache {
     }
 
     /**
-     * Assign a property that the object has, once {@link #findReplaced} has found it. No layout may have changed since.
-     */
-    public void replace(JSObject object, int slot, JSValue value) {
-        PROPERTY_LAYOUT.write(object, slot, value);
-    }
-
-    /**
      * Whether to look the property up: within the budget of misses, always; past it, once in {@link #LOOKUPS_PER_RETRY}
      * lookups. A megamorphic cache looks up without recording, and every {@link #LOOKUPS_PER_MEGAMORPHIC_RETRY} lookups
      * starts over, empty, because the shapes the site meets may have settled since.

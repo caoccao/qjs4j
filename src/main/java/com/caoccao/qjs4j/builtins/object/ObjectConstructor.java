@@ -60,6 +60,10 @@ public final class ObjectConstructor {
                 continue;
             }
 
+            if (target.copyProperties(sourceObject, null, true)) {
+                continue;
+            }
+
             // Step 4b.ii: Let keys be from.[[OwnPropertyKeys]]()
             List<JSPropertyKey> keys = sourceObject.getOwnPropertyKeys();
             if (context.hasPendingException()) {
@@ -265,56 +269,7 @@ public final class ObjectConstructor {
      * enumerable string-keyed [key, value] pairs.
      */
     public static JSValue entries(JSContext context, JSValue thisArg, JSValue[] args) {
-        return enumerableOwnProperties(context, args, EnumerableKind.ENTRY);
-    }
-
-    private static JSValue enumerableOwnProperties(JSContext context, JSValue[] args, EnumerableKind kind) {
-        JSValue target = JSValue.argumentOrUndefined(args, 0);
-        JSObject object = objectArgument(context, target);
-        if (object == null) {
-            return objectArgumentError(context, target);
-        }
-
-        boolean ordinaryObject = object.getClass() == JSObject.class;
-        JSValue[] fastResult = null;
-        if (kind == EnumerableKind.VALUE) {
-            fastResult = object.enumerableStringPropertyValuesFastPath();
-        } else if (kind == EnumerableKind.KEY && ordinaryObject) {
-            fastResult = object.enumerableStringKeyValuesFastPath();
-        }
-        if (fastResult != null) {
-            return context.createJSArray(fastResult, ordinaryObject);
-        }
-
-        List<JSPropertyKey> propertyKeys = object.getOwnPropertyKeys();
-        boolean pairs = kind == EnumerableKind.ENTRY;
-        if (!pairs && context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        JSArray entries = pairs ? context.createJSArray() : null;
-        List<JSValue> values = pairs ? null : new ArrayList<>();
-        for (JSPropertyKey key : propertyKeys) {
-            if (key.isSymbol()) {
-                continue;
-            }
-            boolean enumerable = object.isOwnPropertyEnumerable(key);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (enumerable) {
-                JSValue value = kind == EnumerableKind.KEY ? new JSString(key.toPropertyString()) : object.get(key);
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-                if (entries != null) {
-                    entries.push(
-                            context.createJSArray(new JSValue[]{new JSString(key.toPropertyString()), value}, true));
-                } else {
-                    values.add(value);
-                }
-            }
-        }
-        return entries != null ? entries : context.createJSArray(values.toArray(JSValue.NO_ARGS), true);
+        return OwnProperties.ENTRIES.call(context, thisArg, args);
     }
 
     /**
@@ -470,7 +425,7 @@ public final class ObjectConstructor {
      * Object.keys(obj) ES2020 19.1.2.16 Returns an array of a given object's own enumerable property names.
      */
     public static JSValue keys(JSContext context, JSValue thisArg, JSValue[] args) {
-        return enumerableOwnProperties(context, args, EnumerableKind.KEY);
+        return OwnProperties.KEYS.call(context, thisArg, args);
     }
 
     static JSObject objectArgument(JSContext context, JSValue target) {
@@ -481,7 +436,7 @@ public final class ObjectConstructor {
         return context.hasPendingException() ? null : boxed;
     }
 
-    private static JSValue objectArgumentError(JSContext context, JSValue target) {
+    static JSValue objectArgumentError(JSContext context, JSValue target) {
         return target.isNullOrUndefined()
                 ? context.throwTypeError("Cannot convert undefined or null to object")
                 : JSUndefined.INSTANCE;
@@ -610,19 +565,13 @@ public final class ObjectConstructor {
      * Object.values(obj) ES2020 19.1.2.21 Returns an array of a given object's own enumerable property values.
      */
     public static JSValue values(JSContext context, JSValue thisArg, JSValue[] args) {
-        return enumerableOwnProperties(context, args, EnumerableKind.VALUE);
+        return OwnProperties.VALUES.call(context, thisArg, args);
     }
 
     private static JSValue withObjectArgument(JSContext context, JSValue[] args, ObjectOperation operation) {
         JSValue target = JSValue.argumentOrUndefined(args, 0);
         JSObject object = objectArgument(context, target);
         return object == null ? objectArgumentError(context, target) : operation.apply(context, object, args);
-    }
-
-    private enum EnumerableKind {
-        ENTRY,
-        KEY,
-        VALUE
     }
 
     @FunctionalInterface

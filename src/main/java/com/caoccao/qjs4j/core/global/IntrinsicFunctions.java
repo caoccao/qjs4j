@@ -37,6 +37,7 @@ import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.builtins.object.FunctionPrototype;
 import com.caoccao.qjs4j.builtins.object.ObjectConstructor;
 import com.caoccao.qjs4j.builtins.object.ObjectPrototype;
+import com.caoccao.qjs4j.builtins.object.OwnProperties;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.builtins.promise.PromisePrototype;
 import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
@@ -408,10 +409,10 @@ enum IntrinsicFunctions {
         properties.method(Method.IS_EXTENSIBLE, ObjectConstructor::isExtensible);
         properties.method("isFrozen", 1, ObjectConstructor::isFrozen);
         properties.method("isSealed", 1, ObjectConstructor::isSealed);
-        properties.method("keys", 1, ObjectConstructor::keys);
-        properties.method("entries", 1, ObjectConstructor::entries);
+        properties.method("keys", 1, OwnProperties.KEYS);
+        properties.method("entries", 1, OwnProperties.ENTRIES);
         properties.method("fromEntries", 1, ObjectConstructor::fromEntries);
-        properties.method("values", 1, ObjectConstructor::values);
+        properties.method("values", 1, OwnProperties.VALUES);
         properties.method("groupBy", 2, ObjectConstructor::groupBy);
         properties.transparent("defineProperties", "defineProperty", "freeze", "getOwnPropertyDescriptors",
                 "getOwnPropertySymbols", "isFrozen", "isSealed", "seal");
