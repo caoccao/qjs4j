@@ -1150,16 +1150,16 @@ public class StringPrototypeTest extends BaseJavetTest {
     @Test
     public void testToString() {
         // Normal case
-        var toString_ = nativeMethod(StringPrototype::toString_);
-        assertStringValue(toString_.call(string), "hello world");
+        var toString = nativeMethod(StringPrototype::toString);
+        assertStringValue(toString.call(string), "hello world");
 
         // Empty string
         JSString empty = new JSString("");
-        assertStringValue(toString_.call(empty), "");
+        assertStringValue(toString.call(empty), "");
 
         // Non-string thisArg
         try {
-            toString_.call(42);
+            toString.call(42);
         } catch (Exception e) {
             assertThat(e.getMessage())
                     .isEqualTo("TypeError: String.prototype.toString requires that 'this' be a String");

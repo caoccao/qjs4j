@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.core.eval.CompilationCache;
 import com.caoccao.qjs4j.core.eval.EvalRunner;
 import com.caoccao.qjs4j.core.eval.GlobalEval;
+import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
 import com.caoccao.qjs4j.core.module.ModuleLoader;
 import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
@@ -117,6 +118,8 @@ public final class JSContext implements AutoCloseable {
     private JSValue nativeConstructorNewTarget;
     private JSValue pendingException;
     private IJSPromiseRejectCallback promiseRejectCallback;
+    // What Math.random draws from
+    private final RandomNumbers randomNumbers = new RandomNumbers();
     // The realm's intrinsic objects and prototype-resolution rules; see RealmIntrinsics
     private final RealmIntrinsics realmIntrinsics;
     // The compiled patterns that RegExp objects with the same source and flags share
@@ -1337,6 +1340,11 @@ public final class JSContext implements AutoCloseable {
 
     public JSObject getPrototypeFromConstructor(JSObject constructor, String intrinsicDefaultPrototypeName) {
         return realmIntrinsics.getPrototypeFromConstructor(constructor, intrinsicDefaultPrototypeName);
+    }
+
+    /** The generator behind the realm's {@code Math.random}. */
+    public RandomNumbers getRandomNumbers() {
+        return randomNumbers;
     }
 
     /** The compiled patterns that the regular expressions of this realm share. */

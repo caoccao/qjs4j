@@ -62,25 +62,9 @@ final class IteratorZip {
         return row;
     }
 
-    private JSValue close(JSContext context, JSValue receiver, JSValue[] args) {
-        if (state == State.EXECUTING) {
-            return context.throwTypeError("Generator is already running");
-        }
-        if (state == State.DONE) {
-            return completed(context);
-        }
-        // A return before the first next is already complete during IteratorClose.
-        state = state == State.START ? State.DONE : State.EXECUTING;
-        try {
-            return closeAll(context, iterators, null);
-        } finally {
-            state = State.DONE;
-        }
-    }
-
     private JSValue create(JSContext context) {
         return createIteratorObject(context, new JSNativeFunction(context, "next", 0, this::next),
-                new JSNativeFunction(context, "return", 0, this::close), IteratorObjectKind.HELPER);
+                new JSNativeFunction(context, "return", 0, this::return_), IteratorObjectKind.HELPER);
     }
 
     private JSValue differentLengths(JSContext context) {
@@ -151,6 +135,22 @@ final class IteratorZip {
         } catch (RuntimeException e) {
             state = State.DONE;
             throw e;
+        }
+    }
+
+    private JSValue return_(JSContext context, JSValue receiver, JSValue[] args) {
+        if (state == State.EXECUTING) {
+            return context.throwTypeError("Generator is already running");
+        }
+        if (state == State.DONE) {
+            return completed(context);
+        }
+        // A return before the first next is already complete during IteratorClose.
+        state = state == State.START ? State.DONE : State.EXECUTING;
+        try {
+            return closeAll(context, iterators, null);
+        } finally {
+            state = State.DONE;
         }
     }
 

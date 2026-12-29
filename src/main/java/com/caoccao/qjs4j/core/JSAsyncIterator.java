@@ -150,7 +150,7 @@ public class JSAsyncIterator extends JSObject {
      * @return the promise
      */
     public static JSPromise asyncFromSyncReturn(JSContext context, JSObject syncIterator) {
-        return AsyncFromSyncIterator.returnMethod(context, syncIterator, JSValue.NO_ARGS);
+        return AsyncFromSyncIterator.return_(context, syncIterator, JSValue.NO_ARGS);
     }
 
     public static JSPromise awaitIteratorValue(JSContext context, JSPromise promise) {
@@ -178,10 +178,10 @@ public class JSAsyncIterator extends JSObject {
         // installed on Object.prototype, merely because a loop started.
         JSObject wrapper = context.createJSObject();
         wrapper.defineProperty(JSPropertyKey.RETURN, new JSNativeFunction(context, "return", 1,
-                (childContext, thisArg, args) -> AsyncFromSyncIterator.returnMethod(childContext, syncIterator, args)),
+                (childContext, thisArg, args) -> AsyncFromSyncIterator.return_(childContext, syncIterator, args)),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
         wrapper.defineProperty(JSPropertyKey.THROW, new JSNativeFunction(context, "throw", 1,
-                (childContext, thisArg, args) -> AsyncFromSyncIterator.throwMethod(childContext, syncIterator, args)),
+                (childContext, thisArg, args) -> AsyncFromSyncIterator.throw_(childContext, syncIterator, args)),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
         return wrapper;
     }

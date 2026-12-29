@@ -70,8 +70,8 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
             }
             JSObject result = switch (resumeKind) {
                 case NEXT -> driver.next(inputValue);
-                case RETURN -> driver.returnMethod(inputValue);
-                case THROW -> driver.throwMethod(inputValue);
+                case RETURN -> driver.return_(inputValue);
+                case THROW -> driver.throw_(inputValue);
             };
             if (state.isAwaitSuspended()) {
                 JSPromise awaited = context.getVirtualMachine().consumeAwaitSuspensionPromise();

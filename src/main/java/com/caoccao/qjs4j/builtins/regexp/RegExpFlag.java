@@ -46,17 +46,13 @@ enum RegExpFlag {
         this.slot = slot;
     }
 
-    JSValue read(JSContext context, JSValue receiver, boolean accessor) {
+    JSValue read(JSContext context, JSValue receiver) {
         if (RegExpPrototype.isRegExpPrototypeObject(context, receiver)) {
             return JSUndefined.INSTANCE;
         }
-        if (receiver instanceof JSRegExp regexp) {
-            return JSBoolean.valueOf(slot.test(regexp));
-        }
-        if (accessor) {
-            return RegExpPrototype.throwNotRegExp(context, name);
-        }
-        return this == DOT_ALL ? RegExpPrototype.throwNotRegExp(context, name) : JSUndefined.INSTANCE;
+        return receiver instanceof JSRegExp regexp
+                ? JSBoolean.valueOf(slot.test(regexp))
+                : RegExpPrototype.throwNotRegExp(context, name);
     }
 
     static JSValue readFlags(JSContext context, JSObject regexp) {

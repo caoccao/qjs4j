@@ -130,7 +130,7 @@ public final class TemporalPlainDateTimePrototype {
         return JSTemporalPlainTime.create(context, plainDateTime.getIsoDateTime().time());
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalPlainDateTime plainDateTime = RECEIVER.require(context, thisArg, "toString");
         if (plainDateTime == null) {
             return JSUndefined.INSTANCE;

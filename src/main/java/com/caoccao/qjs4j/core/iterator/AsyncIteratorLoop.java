@@ -35,11 +35,15 @@ public final class AsyncIteratorLoop {
         this.iterator = iterator;
         this.callback = callback;
         completion = context.createJSPromise();
-        nextFulfilled = new JSNativeFunction(context, "onNextFulfilled", 1, this::accept);
-        nextRejected = new JSNativeFunction(context, "onNextRejected", 1, this::reject);
+        nextFulfilled = new JSNativeFunction(context, "onNextFulfilled", 1, this::onNextFulfilled);
+        nextRejected = new JSNativeFunction(context, "onNextRejected", 1, this::onNextRejected);
     }
 
-    private JSValue accept(JSContext child, JSValue receiver, JSValue[] args) {
+    private void advance() {
+        iterator.next().observe(context, nextFulfilled, nextRejected);
+    }
+
+    private JSValue onNextFulfilled(JSContext child, JSValue receiver, JSValue[] args) {
         JSValue result = JSValue.argumentOrUndefined(args, 0);
         if (!(result instanceof JSObject object)) {
             JSValue error = context.throwTypeError(
@@ -62,11 +66,7 @@ public final class AsyncIteratorLoop {
         return JSUndefined.INSTANCE;
     }
 
-    private void advance() {
-        iterator.next().observe(context, nextFulfilled, nextRejected);
-    }
-
-    private JSValue reject(JSContext child, JSValue receiver, JSValue[] args) {
+    private JSValue onNextRejected(JSContext child, JSValue receiver, JSValue[] args) {
         JSValue reason = JSValue.argumentOrUndefined(args, 0);
         JSPromise closing = iterator.close();
         if (closing == null) {

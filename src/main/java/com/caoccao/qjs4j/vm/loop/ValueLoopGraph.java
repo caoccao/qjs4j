@@ -1008,9 +1008,13 @@ final class ValueLoopGraph {
                     && !takesNext();
         }
 
-        /** Whether the operation is one step that only reads its operands and the objects they refer to. */
+        /**
+         * Whether the operation is one step that only reads its operands and the objects they refer to. A function
+         * without operands gives something else each time.
+         */
         private boolean isRepeatable() {
-            return opcode >= 0 && opcode <= ValueLoop.XOR && opcode != ValueLoop.CALL && excluded == UNASSIGNED;
+            return opcode >= 0 && opcode <= ValueLoop.XOR && opcode != ValueLoop.CALL && excluded == UNASSIGNED
+                    && (opcode != ValueLoop.EVALUATE || intrinsic.numberFunction().form().arity > 0);
         }
 
         /** Whether the operation is a test that accepts numbers and references alike. */

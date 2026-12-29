@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.builtins.array;
 import com.caoccao.qjs4j.builtins.object.ObjectPrototype;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.IteratorKind;
 
 import java.util.Set;
 
@@ -81,6 +82,14 @@ public final class ArrayPrototype {
         return ArrayMutation.copyWithin(context, thisArg, args);
     }
 
+    private static JSValue createIterator(JSContext context, JSValue thisArg, IteratorKind kind) {
+        JSObject source = JSTypeConversions.toObject(context, thisArg);
+        if (source == null) {
+            return context.throwTypeError("Cannot convert undefined or null to object");
+        }
+        return JSIterator.indexedIterator(context, source, kind);
+    }
+
     /**
      * Array.prototype[Symbol.unscopables] ES2015 23.1.3.32 Returns an object containing property names that are
      * excluded from with statement binding. These are methods added in ES2015 and later that should not be included in
@@ -94,6 +103,13 @@ public final class ArrayPrototype {
             unscopables.set(key, JSBoolean.TRUE);
         }
         return unscopables;
+    }
+
+    /**
+     * Array.prototype.entries() Returns an iterator of [index, value] pairs.
+     */
+    public static JSValue entries(JSContext context, JSValue thisArg, JSValue[] args) {
+        return createIterator(context, thisArg, IteratorKind.ENTRIES);
     }
 
     /**
@@ -213,6 +229,13 @@ public final class ArrayPrototype {
     public static JSValue join(JSContext context, JSValue thisArg, JSValue[] args) {
         ArrayLikeElements elements = ArrayLikeElements.ordinary(context, thisArg, "join");
         return elements == null ? context.getPendingException() : ArrayJoin.join(context, elements, args, false);
+    }
+
+    /**
+     * Array.prototype.keys() Returns an iterator of array indices.
+     */
+    public static JSValue keys(JSContext context, JSValue thisArg, JSValue[] args) {
+        return createIterator(context, thisArg, IteratorKind.KEYS);
     }
 
     /**
@@ -419,11 +442,19 @@ public final class ArrayPrototype {
     }
 
     /**
+     * Array.prototype.values() Returns an iterator of array values.
+     */
+    public static JSValue values(JSContext context, JSValue thisArg, JSValue[] args) {
+        return thisArg instanceof JSArray array
+                ? JSIterator.arrayIterator(context, array)
+                : createIterator(context, thisArg, IteratorKind.VALUES);
+    }
+
+    /**
      * Array.prototype.with(index, value) ES2023 23.1.3.34 Returns a new array with the element at the given index
      * replaced (immutable version of arr[index] = value).
      */
     public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
         return ArrayCopy.with(context, thisArg, args);
     }
-
 }

@@ -38,7 +38,7 @@ public final class JSSymbol extends JSValue {
     public static final JSSymbol MATCH = new JSSymbol("Symbol.match", JSSymbol.WELL_KNOWN_ID_START + 6);
     public static final JSSymbol MATCH_ALL = new JSSymbol("Symbol.matchAll", JSSymbol.WELL_KNOWN_ID_START + 7);
     public static final String NAME = "Symbol";
-    private static final AtomicInteger nextId = new AtomicInteger(0);
+    private static final AtomicInteger NEXT_ID = new AtomicInteger(0);
     public static final JSSymbol REPLACE = new JSSymbol("Symbol.replace", JSSymbol.WELL_KNOWN_ID_START + 8);
     public static final JSSymbol SEARCH = new JSSymbol("Symbol.search", JSSymbol.WELL_KNOWN_ID_START + 9);
     public static final JSSymbol SPECIES = new JSSymbol("Symbol.species", JSSymbol.WELL_KNOWN_ID_START + 11);
@@ -74,7 +74,7 @@ public final class JSSymbol extends JSValue {
             PrivateMethodOwner privateMethodOwner) {
         this.privateName = privateName;
         this.privateMethodOwner = privateMethodOwner;
-        this.id = nextId.getAndIncrement();
+        this.id = NEXT_ID.getAndIncrement();
         this.description = description;
         this.registered = registered;
         this.wellKnown = false;

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
@@ -64,6 +65,8 @@ public final class GeneralValueLoop extends ValueLoop {
     /** Store the value of a property that an object has. */
     public static final int PUT_VALUE = 42;
     public final Creation[] creations;
+    /** The generator of the random numbers that the steps draw, or null. */
+    public final RandomNumbers generator;
     /** Steps with the same result in every iteration, which a batch runs once before the first one. */
     public final Step[] invariants;
     /** Whether each iteration takes a value from the iterator whose record is on top of the stack. */
@@ -90,15 +93,21 @@ public final class GeneralValueLoop extends ValueLoop {
         // A step has to check each number, because a hole can stand for something else.
         boolean numeric = false;
         boolean records = false;
+        RandomNumbers generator = null;
         int stores = 0;
         for (Step step : steps) {
             if (step.opcode() == NEXT || step.opcode() == NEXT_SECOND) {
                 numeric = step.opcode() == NEXT && step.toNumber() && !step.toValue();
             }
             records |= step.contract() == JSNativeCallback.Contract.RECORDING;
+            if (step.opcode() == EVALUATE
+                    && step.intrinsic().numberFunction().operation() instanceof RandomNumbers randomNumbers) {
+                generator = randomNumbers;
+            }
             stores += step.opcode() >= PUT_ELEMENT ? 1 : 0;
         }
         iteratesNumbers = numeric;
+        this.generator = generator;
         this.records = records;
         this.stores = stores;
     }
@@ -189,6 +198,10 @@ public final class GeneralValueLoop extends ValueLoop {
         int count = batch.count;
         int position = 0;
         int budget = virtualMachine.interruptCounter;
+        RandomNumbers generator = this.generator;
+        // Where the generator is after the completed iterations.
+        long first = generator == null ? 0 : generator.getFirst();
+        long second = generator == null ? 0 : generator.getSecond();
         try {
             iteration : while (count < limit && (loop == null || isInRange(numbers))) {
                 budget = virtualMachine.interruptCounter;
@@ -442,6 +455,10 @@ public final class GeneralValueLoop extends ValueLoop {
                     numbers[loop.counter()] += loop.increment();
                 }
                 count++;
+                if (generator != null) {
+                    first = generator.getFirst();
+                    second = generator.getSecond();
+                }
             }
             if (count < limit && (loop == null || isInRange(numbers))) {
                 // The interpreter repeats this iteration and charges all of it.
@@ -450,6 +467,9 @@ public final class GeneralValueLoop extends ValueLoop {
         } finally {
             batch.count = count;
             batch.position = position;
+            if (generator != null) {
+                generator.restore(first, second);
+            }
         }
     }
 

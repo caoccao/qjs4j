@@ -22,7 +22,7 @@ import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 
 /** Intl.PluralRules construction, selection and resolved options. */
-final class IntlPluralRulesBuiltins {
+public final class IntlPluralRulesBuiltins {
     private IntlPluralRulesBuiltins() {
     }
 
@@ -39,7 +39,11 @@ final class IntlPluralRulesBuiltins {
         return constructor.finish(pluralRules);
     }
 
-    static JSValue pluralRulesSelect(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue resolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlPluralRules.class, "PluralRules");
+    }
+
+    public static JSValue select(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlPluralRules pluralRules)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.PluralRules.prototype.select", thisArg);
         }
@@ -50,7 +54,7 @@ final class IntlPluralRulesBuiltins {
         return new JSString(pluralRules.select(value));
     }
 
-    static JSValue pluralRulesSelectRange(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue selectRange(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlPluralRules pluralRules)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.PluralRules.prototype.selectRange", thisArg);
         }

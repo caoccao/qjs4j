@@ -133,6 +133,8 @@ final class TryStatementCompiler {
 
             if (handler.getParameter() != null) {
                 enterCatchScope(compilerContext, handler.getParameter(), tryStatement.getBlock());
+            } else {
+                emitter.emitOpcode(Opcode.DROP);
             }
             compileTryFinallyBlock(compilerContext, handler.getBody());
             if (handler.getParameter() != null) {

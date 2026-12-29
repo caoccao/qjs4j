@@ -65,8 +65,11 @@ interface StepOperands {
                 operands.readNumber(step.right());
             }
             case ValueLoop.EVALUATE -> {
-                operands.readNumber(step.left());
-                if (step.intrinsic().numberFunction().form().arity > 1) {
+                int arity = step.intrinsic().numberFunction().form().arity;
+                if (arity > 0) {
+                    operands.readNumber(step.left());
+                }
+                if (arity > 1) {
                     operands.readNumber(step.right());
                 }
             }

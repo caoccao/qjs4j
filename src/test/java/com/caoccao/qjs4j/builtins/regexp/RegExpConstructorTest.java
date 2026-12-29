@@ -191,17 +191,18 @@ public class RegExpConstructorTest extends BaseJavetTest {
 
     @Test
     public void testGetFlags() {
-        JSRegExp regexp = new JSRegExp(context, "test", "gimsuy");
+        JSRegExp regexp = context.createJSRegExp("test", "gimsuy");
 
         var getFlags = nativeMethod(RegExpPrototype::getFlags);
         assertStringValue(getFlags.call(regexp), "gimsuy");
 
         // Edge case: no flags
-        JSRegExp regexp2 = new JSRegExp(context, "test", "");
+        JSRegExp regexp2 = context.createJSRegExp("test", "");
         assertStringValue(getFlags.call(regexp2), "");
 
-        // Edge case: called on non-RegExp
-        assertPendingTypeError(getFlags.call(new JSArray(context)));
+        // Edge case: called on another object, and on a value that is none
+        assertStringValue(getFlags.call(context.createJSArray()), "");
+        assertPendingTypeError(getFlags.call("not regexp"));
     }
 
     @Test
@@ -213,8 +214,8 @@ public class RegExpConstructorTest extends BaseJavetTest {
         JSRegExp regexp2 = new JSRegExp(context, "test", "i");
         assertThat(getGlobal.call(regexp2)).isSameAs(JSBoolean.FALSE);
 
-        // Edge case: called on non-RegExp (should return undefined)
-        assertThat(getGlobal.call("not regexp").isUndefined()).isTrue();
+        // Edge case: called on non-RegExp
+        assertPendingTypeError(getGlobal.call("not regexp"));
     }
 
     @Test
@@ -226,8 +227,8 @@ public class RegExpConstructorTest extends BaseJavetTest {
         JSRegExp regexp2 = new JSRegExp(context, "test", "g");
         assertThat(getIgnoreCase.call(regexp2)).isSameAs(JSBoolean.FALSE);
 
-        // Edge case: called on non-RegExp (should return undefined)
-        assertThat(getIgnoreCase.call(JSNull.INSTANCE).isUndefined()).isTrue();
+        // Edge case: called on non-RegExp
+        assertPendingTypeError(getIgnoreCase.call(JSNull.INSTANCE));
     }
 
     @Test
@@ -239,8 +240,8 @@ public class RegExpConstructorTest extends BaseJavetTest {
         JSRegExp regexp2 = new JSRegExp(context, "test", "");
         assertThat(getMultiline.call(regexp2)).isSameAs(JSBoolean.FALSE);
 
-        // Edge case: called on non-RegExp (should return undefined)
-        assertThat(getMultiline.call(JSBoolean.TRUE).isUndefined()).isTrue();
+        // Edge case: called on non-RegExp
+        assertPendingTypeError(getMultiline.call(JSBoolean.TRUE));
     }
 
     @Test
@@ -525,7 +526,7 @@ public class RegExpConstructorTest extends BaseJavetTest {
     public void testToString() {
         JSRegExp regexp = context.createJSRegExp("test", "gi");
 
-        var toStringMethod = nativeMethod(RegExpPrototype::toStringMethod);
+        var toStringMethod = nativeMethod(RegExpPrototype::toString);
         assertStringValue(toStringMethod.call(regexp), "/test/gi");
 
         // Edge case: empty pattern (should be /(?:)/ per ES spec)

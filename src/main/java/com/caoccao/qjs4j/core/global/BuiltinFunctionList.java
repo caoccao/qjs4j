@@ -51,7 +51,8 @@ final class BuiltinFunctionList {
                         JSPropertyDescriptor.DataState.ConfigurableWritable);
                 continue;
             }
-            JSNativeFunction function = new JSNativeFunction(context, entry.name, entry.length, entry.callback);
+            JSNativeFunction function = new JSNativeFunction(context, entry.name, entry.length,
+                    entry.callback.forRealm(context));
             if (entry.transparent) {
                 function.markCallerTransparent();
             }

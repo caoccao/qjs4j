@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm.loop;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.property.CopyLayout;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
@@ -185,6 +186,8 @@ public final class ValueLoopDecoder {
     private final ArrayList<InlinedFunction> functions = new ArrayList<>();
     /** Whether the plan can create objects and store into them. */
     private final boolean general;
+    /** The generator of the random numbers that the plan draws, or null. */
+    private RandomNumbers generator;
     /** The names of the globals that the body uses, with their atoms. */
     private final HashMap<String, Integer> globals = new HashMap<>();
     private final ValueLoopGraph graph;
@@ -978,7 +981,9 @@ public final class ValueLoopDecoder {
         if (direct instanceof JSNativeCallback.Pure pure && decodeNumberFunction(pure, method, base, arguments)) {
             return true;
         }
-        if (count > MAX_ARGUMENTS) {
+        if (count > MAX_ARGUMENTS || direct instanceof JSNativeCallback.Pure pure
+                && pure.contract() == JSNativeCallback.Contract.DRAWING) {
+            // Only the step of a number function draws random numbers.
             return false;
         }
         if (method != null) {
@@ -1913,6 +1918,15 @@ public final class ValueLoopDecoder {
             // The loop has met other functions here. A step that calls them finds one for each batch.
             return false;
         }
+        if (function.operation() instanceof RandomNumbers) {
+            if (!general) {
+                return needGeneralPlan();
+            }
+            if (generator != null && generator != function.operation()) {
+                return false;
+            }
+            generator = (RandomNumbers) function.operation();
+        }
         int[] operands = function.folds() ? arguments : Arrays.copyOf(arguments, function.form().arity);
         for (int operand : operands) {
             if (!expectsNumber(callback, operand)) {
@@ -2250,6 +2264,12 @@ public final class ValueLoopDecoder {
         NumberFunction function = callback.numberFunction();
         for (int i = 0; i < operands.length; i++) {
             operands[i] = number(operands[i]);
+        }
+        if (operands.length == 0) {
+            // The step has no operands and names a constant instead.
+            int none = graph.literal(JSNumber.of(0));
+            emit(ValueLoop.EVALUATE, none, none, ValueLoopGraph.Kind.NUMBER).intrinsic = callback;
+            return true;
         }
         int result = operands[0];
         int next = 1;

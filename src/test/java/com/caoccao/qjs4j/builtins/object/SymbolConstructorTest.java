@@ -94,7 +94,7 @@ public class SymbolConstructorTest extends BaseJavetTest {
     @Test
     public void testKeyFor() {
         // Normal case: symbol from registry
-        JSSymbol symbol = callFunction(SymbolConstructor::symbolFor, "registryKey").asSymbol().orElseThrow();
+        JSSymbol symbol = callFunction(SymbolConstructor::for_, "registryKey").asSymbol().orElseThrow();
         var keyFor = builtin(SymbolConstructor::keyFor);
         assertStringValue(keyFor.call(symbol), "registryKey");
 
@@ -118,7 +118,7 @@ public class SymbolConstructorTest extends BaseJavetTest {
     @Test
     public void testSymbolFor() {
         // Normal case: create new symbol in registry
-        var symbolFor = builtin(SymbolConstructor::symbolFor);
+        var symbolFor = builtin(SymbolConstructor::for_);
         JSValue result = symbolFor.call("test");
         JSSymbol symbol1 = result.asSymbol().orElseThrow();
         assertThat(symbol1.getDescription()).isEqualTo("test");
@@ -183,9 +183,9 @@ public class SymbolConstructorTest extends BaseJavetTest {
                 JSContext context1 = runtime1.createContext();
                 JSRuntime runtime2 = new JSRuntime();
                 JSContext context2 = runtime2.createContext()) {
-            JSSymbol symbol1 = SymbolConstructor.symbolFor(context1, JSUndefined.INSTANCE, nativeArguments("sameKey"))
+            JSSymbol symbol1 = SymbolConstructor.for_(context1, JSUndefined.INSTANCE, nativeArguments("sameKey"))
                     .asSymbol().orElseThrow();
-            JSSymbol symbol2 = SymbolConstructor.symbolFor(context2, JSUndefined.INSTANCE, nativeArguments("sameKey"))
+            JSSymbol symbol2 = SymbolConstructor.for_(context2, JSUndefined.INSTANCE, nativeArguments("sameKey"))
                     .asSymbol().orElseThrow();
 
             assertThat(symbol1).isNotEqualTo(symbol2);

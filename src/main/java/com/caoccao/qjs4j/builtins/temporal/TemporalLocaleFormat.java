@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.builtins.temporal;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.intl.IntlDateTimeFormatBuiltins;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.IsoDate;
 import com.caoccao.qjs4j.core.temporal.calendar.IsoCalendarDate;
@@ -44,7 +45,7 @@ public final class TemporalLocaleFormat {
         JSValue instant = JSTemporalInstant.create(context, zonedDateTime.getEpochNanoseconds());
         return context.hasPendingException()
                 ? JSUndefined.INSTANCE
-                : JSIntlObject.dateTimeFormatFormat(context, formatter, new JSValue[]{instant});
+                : IntlDateTimeFormatBuiltins.format(context, formatter, new JSValue[]{instant});
     }
 
     private static JSValue formatDate(JSContext context, JSTemporalCalendarDate date, JSValue[] args, String method) {
@@ -64,7 +65,7 @@ public final class TemporalLocaleFormat {
                 date = JSTemporalPlainYearMonth.create(context, middle, date.getCalendarId());
             }
         }
-        return JSIntlObject.dateTimeFormatFormat(context, formatter, new JSValue[]{date});
+        return IntlDateTimeFormatBuiltins.format(context, formatter, new JSValue[]{date});
     }
 
     public static <T extends JSTemporalCalendarDate> JSValue formatDate(JSContext context, JSValue receiver,
@@ -89,11 +90,11 @@ public final class TemporalLocaleFormat {
                 "time".equals(components) ? "time" : "any", components, null, method);
         return context.hasPendingException()
                 ? JSUndefined.INSTANCE
-                : JSIntlObject.dateTimeFormatFormat(context, formatter, new JSValue[]{value});
+                : IntlDateTimeFormatBuiltins.format(context, formatter, new JSValue[]{value});
     }
 
     static boolean matchesCalendar(JSContext context, JSValue formatter, TemporalCalendarId calendar) {
-        JSValue options = JSIntlObject.dateTimeFormatResolvedOptions(context, formatter, JSValue.NO_ARGS);
+        JSValue options = IntlDateTimeFormatBuiltins.resolvedOptions(context, formatter, JSValue.NO_ARGS);
         if (context.hasPendingException()) {
             return false;
         }

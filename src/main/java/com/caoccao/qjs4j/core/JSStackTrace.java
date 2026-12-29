@@ -60,7 +60,7 @@ public final class JSStackTrace {
         }
         if (context.hasPendingException()) {
             JSValue exception = context.takePendingException();
-            JSValue description = JSError.errorToString(context, exception, JSValue.NO_ARGS);
+            JSValue description = JSError.toString(context, exception, JSValue.NO_ARGS);
             if (context.hasPendingException()) {
                 context.clearPendingException();
                 return "<error>";

@@ -272,7 +272,7 @@ final class IteratorHelpers {
 
         final JSObject create(JSContext context, JSContext returnContext) {
             return createIteratorObject(context, new JSNativeFunction(context, "next", 0, this::next),
-                    new JSNativeFunction(returnContext, "return", 0, this::returnMethod), IteratorObjectKind.HELPER);
+                    new JSNativeFunction(returnContext, "return", 0, this::return_), IteratorObjectKind.HELPER);
         }
 
         final JSValue next(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -291,7 +291,7 @@ final class IteratorHelpers {
             }
         }
 
-        final JSValue returnMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+        final JSValue return_(JSContext context, JSValue thisArg, JSValue[] args) {
             if (running) {
                 return context.throwTypeError("Generator is already running");
             }

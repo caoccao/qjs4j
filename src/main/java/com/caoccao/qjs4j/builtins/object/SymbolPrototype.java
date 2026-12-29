@@ -43,7 +43,7 @@ public final class SymbolPrototype {
     /**
      * Symbol.prototype[@@toPrimitive](hint) ES2020 19.4.3.4 Returns the primitive value.
      */
-    public static JSValue toPrimitive(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue symbolToPrimitive(JSContext context, JSValue thisArg, JSValue[] args) {
         return thisArg.asSymbolWithDownCast().map(jsSymbol -> (JSValue) jsSymbol).orElseGet(
                 () -> context.throwTypeError("Symbol.prototype [ @@toPrimitive ] requires that 'this' be a Symbol"));
     }

@@ -24,18 +24,23 @@ import java.math.MathContext;
  * these functions open. V8 has the correctly rounded ones, where {@link Math} is off by one unit in the last place for
  * some percent of the numbers, so that {@code Math.log2(2 ** 29)} is no integer.
  * <p>
- * A quick computation gives the value as the sum of two doubles. When its error could change the rounding, which is so
- * for less than one number in ten thousand, the value is computed in decimal.
+ * Up to three computations of the same value follow each other. A quick one has enough digits unless the exact value is
+ * close to the middle between two doubles. Then its error could change the rounding, and one with more digits decides,
+ * which computes with sums of two doubles throughout. For less than one number in ten thousand, its error is too large
+ * as well, and the value is computed in decimal.
  */
 public final class ExponentialFunctions {
     /** The number of digits of the decimal computation. */
     private static final MathContext DIGITS = new MathContext(70);
-    /** The relative error within which the quick power of e is right. */
+    /** The relative error within which the more exact power of e is right. */
     private static final double EXP_ERROR = 0x1p-74;
     /** The same for the power less one, which loses some digits to the difference. */
     private static final double EXPM1_ERROR = 0x1p-68;
     private static final BigDecimal LN_10;
     private static final BigDecimal LN_2;
+    /** ln 2 in two parts. A sum of the first one's multiples and a quick logarithm's first part is exact. */
+    private static final double LN_2_HIGH;
+    private static final double LN_2_LOW;
     private static final DoubleDouble LN_2_PARTS;
     /** The same for the logarithms. */
     private static final double LOG_ERROR = 0x1p-80;
@@ -50,16 +55,33 @@ public final class ExponentialFunctions {
     private static final double MAX_EXPONENT = 710;
     /** Up to here, a power of e is zero. */
     private static final double MIN_EXPONENT = -746;
+    /** The bits of a number after the first one that choose the factor which brings it close to one. */
+    private static final int QUICK_BITS = 8;
+    /** The same for a quick power of e, apart from the error of its exponent. */
+    private static final double QUICK_EXP_ERROR = 0x1p-66;
+    /** The relative error within which a quick logarithm is right, also after a multiplication. */
+    private static final double QUICK_LOG_ERROR = 0x1.8p-68;
+    /** The distance between the entries of {@link #QUICK_LOGS}. */
+    private static final int QUICK_LOG_SIZE = 4;
+    /**
+     * For each value of these bits the factor, which is a multiple of 2**-9, and its negated logarithm in two parts.
+     */
+    private static final double[] QUICK_LOGS;
+    /** The exponents of the powers that the quick computation covers. No such power is near the ends of the range. */
+    private static final double QUICK_MAX_EXPONENT = 700;
+    /** The smallest weight of a bit in the first parts of the logarithms that the quick computation adds. */
+    private static final double QUICK_UNIT = 0x1p-42;
     static final int STEP_BITS = 7;
     /** ln 2 / STEPS in two parts. The first is so short that its product with a number of steps is exact. */
     private static final double STEP_HIGH = 0x1.62e42fefcp-8;
     private static final double STEP_LOW = -0x1.c610ca86c3899p-44;
-    /** 2**(step / STEPS) as the sums of two doubles. */
-    private static final double[] STEP_POWERS_HIGH;
-    private static final double[] STEP_POWERS_LOW;
+    /** 2**(step / STEPS) for each step as the sum of two doubles, which follow each other. */
+    private static final double[] STEP_POWERS;
     /** The powers of e are products of 2**(step / STEPS) and a power whose exponent is at most half a step. */
     private static final int STEPS = 1 << STEP_BITS;
     private static final double STEPS_PER_UNIT = 184.6649652337873;
+    /** The number of digits for tables whose entries have two doubles. */
+    private static final MathContext TABLE_DIGITS = new MathContext(45);
     private static final DoubleDouble THIRD;
     /** How many bits a number in the middle between two doubles has. */
     private static final int TIE_BITS = 54;
@@ -73,8 +95,7 @@ public final class ExponentialFunctions {
         LOG2_E = DoubleDouble.of(BigDecimal.ONE.divide(LN_2, DIGITS));
         LOG10_E = DoubleDouble.of(BigDecimal.ONE.divide(LN_10, DIGITS));
         THIRD = DoubleDouble.of(BigDecimal.ONE.divide(BigDecimal.valueOf(3), DIGITS));
-        STEP_POWERS_HIGH = new double[STEPS];
-        STEP_POWERS_LOW = new double[STEPS];
+        STEP_POWERS = new double[2 * STEPS];
         BigDecimal root = BigDecimal.valueOf(2);
         for (int i = 0; i < STEP_BITS; i++) {
             root = root.sqrt(DIGITS);
@@ -82,18 +103,33 @@ public final class ExponentialFunctions {
         BigDecimal power = BigDecimal.ONE;
         for (int step = 0; step < STEPS; step++) {
             DoubleDouble parts = DoubleDouble.of(power);
-            STEP_POWERS_HIGH[step] = parts.high();
-            STEP_POWERS_LOW[step] = parts.low();
+            STEP_POWERS[2 * step] = parts.high();
+            STEP_POWERS[2 * step + 1] = parts.low();
             power = power.multiply(root, DIGITS);
         }
         int factors = 1 << LOG_FACTOR_BITS - 1;
         LOG_FACTORS_HIGH = new double[factors + 1];
         LOG_FACTORS_LOW = new double[factors + 1];
+        BigDecimal logOfFactor = LN_2;
         for (int i = 0; i <= factors; i++) {
-            BigDecimal factor = BigDecimal.valueOf(factors + i).divide(BigDecimal.valueOf(2 * factors));
-            DoubleDouble parts = i == 0 ? LN_2_PARTS : DoubleDouble.of(decimalLog(factor).negate());
+            DoubleDouble parts = i == factors ? new DoubleDouble(0, 0) : DoubleDouble.of(logOfFactor);
             LOG_FACTORS_HIGH[i] = parts.high();
             LOG_FACTORS_LOW[i] = parts.low();
+            logOfFactor = logOfFactor.subtract(logOfRatio(factors + i));
+        }
+        LN_2_HIGH = Math.rint(LN_2_PARTS.high() / QUICK_UNIT) * QUICK_UNIT;
+        LN_2_LOW = LN_2.subtract(new BigDecimal(LN_2_HIGH)).doubleValue();
+        int intervals = 1 << QUICK_BITS;
+        QUICK_LOGS = new double[intervals * QUICK_LOG_SIZE];
+        for (int i = 0; i < intervals; i++) {
+            // The first factor is one, so that a number near one keeps all digits of its difference from one.
+            double factor = i == 0 ? 1 : Math.rint(2 * intervals / (1 + (i + 0.5) / intervals)) / (2 * intervals);
+            DoubleDouble log = logParts(factor, false);
+            double high = -Math.rint(log.high() / QUICK_UNIT) * QUICK_UNIT;
+            int entry = i * QUICK_LOG_SIZE;
+            QUICK_LOGS[entry] = factor;
+            QUICK_LOGS[entry + 1] = high;
+            QUICK_LOGS[entry + 2] = -(log.high() + high + log.low());
         }
     }
 
@@ -158,6 +194,10 @@ public final class ExponentialFunctions {
         if (Math.abs(x) < TINY) {
             return 1;
         }
+        double quick = quickPower(x, 0);
+        if (!Double.isNaN(quick)) {
+            return quick;
+        }
         double result = scaledPower(x, 0, EXP_ERROR);
         return Double.isNaN(result) ? decimalExp(new BigDecimal(x)).doubleValue() : result;
     }
@@ -180,13 +220,14 @@ public final class ExponentialFunctions {
         DoubleDouble rest = rest(x, 0, steps);
         DoubleDouble powerLessOne = powerLessOne(rest.high(), rest.low());
         int step = steps & STEPS - 1;
+        double stepHigh = STEP_POWERS[2 * step];
+        double stepLow = STEP_POWERS[2 * step + 1];
         int exponent = steps >> STEP_BITS;
         // 2**(step / STEPS) * (e**rest - 1) + (2**(step / STEPS) - 2**-exponent)
-        DoubleDouble product = powerLessOne.multiply(STEP_POWERS_HIGH[step], STEP_POWERS_LOW[step]);
-        DoubleDouble difference = DoubleDouble.exactSum(STEP_POWERS_HIGH[step], -Math.scalb(1.0, -exponent));
+        DoubleDouble product = powerLessOne.multiply(stepHigh, stepLow);
+        DoubleDouble difference = DoubleDouble.exactSum(stepHigh, -Math.scalb(1.0, -exponent));
         DoubleDouble sum = DoubleDouble.exactSum(difference.high(), product.high());
-        double rounded = DoubleDouble
-                .sum(sum.high(), sum.low() + (difference.low() + (product.low() + STEP_POWERS_LOW[step])))
+        double rounded = DoubleDouble.sum(sum.high(), sum.low() + (difference.low() + (product.low() + stepLow)))
                 .round(EXPM1_ERROR);
         return Double.isNaN(rounded)
                 ? decimalExp(new BigDecimal(x)).subtract(BigDecimal.ONE).doubleValue()
@@ -203,6 +244,10 @@ public final class ExponentialFunctions {
     public static double log(double x) {
         if (!(x > 0 && x < Double.POSITIVE_INFINITY)) {
             return logOfOther(x);
+        }
+        double quick = quickLog(x).round(QUICK_LOG_ERROR);
+        if (!Double.isNaN(quick)) {
+            return quick;
         }
         double rounded = logParts(x, false).round(LOG_ERROR);
         return Double.isNaN(rounded) ? decimalLog(new BigDecimal(x)).doubleValue() : rounded;
@@ -233,14 +278,14 @@ public final class ExponentialFunctions {
         if (Math.abs(x) < TINY) {
             return x;
         }
-        DoubleDouble log;
-        if (Math.abs(x) < 0x1p-8) {
-            log = logParts(x, true);
-        } else {
-            DoubleDouble sum = DoubleDouble.exactSum(1, x);
-            log = logParts(sum.high(), false).plus(sum.low() / sum.high());
+        boolean nearOne = Math.abs(x) < 0x1p-8;
+        DoubleDouble sum = DoubleDouble.exactSum(1, x);
+        double rest = sum.low() / sum.high();
+        double quick = (nearOne ? quickLog(x, 0, 0) : quickLog(sum.high()).plus(rest)).round(QUICK_LOG_ERROR);
+        if (!Double.isNaN(quick)) {
+            return quick;
         }
-        double rounded = log.round(LOG_ERROR);
+        double rounded = (nearOne ? logParts(x, true) : logParts(sum.high(), false).plus(rest)).round(LOG_ERROR);
         return Double.isNaN(rounded) ? decimalLog(new BigDecimal(x).add(BigDecimal.ONE)).doubleValue() : rounded;
     }
 
@@ -258,6 +303,22 @@ public final class ExponentialFunctions {
     /** The logarithm of zero, a negative number, infinity or NaN. */
     private static double logOfOther(double x) {
         return x == 0 ? Double.NEGATIVE_INFINITY : x > 0 ? x : Double.NaN;
+    }
+
+    /**
+     * {@code ln((number + 1) / number)} with the digits of two doubles, from the series of the inverse hyperbolic
+     * tangent.
+     */
+    private static BigDecimal logOfRatio(int number) {
+        BigDecimal divisor = BigDecimal.valueOf(2L * number + 1);
+        BigDecimal square = divisor.multiply(divisor);
+        BigDecimal power = BigDecimal.valueOf(2).divide(divisor, TABLE_DIGITS);
+        BigDecimal sum = power;
+        for (int i = 3; power.precision() - power.scale() > -TABLE_DIGITS.getPrecision(); i += 2) {
+            power = power.divide(square, TABLE_DIGITS);
+            sum = sum.add(power.divide(BigDecimal.valueOf(i), TABLE_DIGITS));
+        }
+        return sum;
     }
 
     /**
@@ -311,6 +372,10 @@ public final class ExponentialFunctions {
         if (!(x > 0 && x < Double.POSITIVE_INFINITY)) {
             return logOfOther(x);
         }
+        double quick = quickLog(x).multiply(inverse.high(), inverse.low()).round(QUICK_LOG_ERROR);
+        if (!Double.isNaN(quick)) {
+            return quick;
+        }
         double rounded = logParts(x, false).multiply(inverse.high(), inverse.low()).round(LOG_ERROR);
         return Double.isNaN(rounded) ? decimalLog(new BigDecimal(x)).divide(logOfBase, DIGITS).doubleValue() : rounded;
     }
@@ -331,8 +396,9 @@ public final class ExponentialFunctions {
         double base = Math.abs(x);
         double absoluteExponent = Math.abs(y);
         if (!(base > 0 && base < Double.POSITIVE_INFINITY && absoluteExponent > 0
-                && absoluteExponent < Double.POSITIVE_INFINITY) || base == 1) {
-            return Math.pow(x, y);
+                && absoluteExponent < Double.POSITIVE_INFINITY)) {
+            // The JVM has no quick way for a zero, which is common. A negative one can have a negative power.
+            return y > 0 && Double.doubleToRawLongBits(x) == 0 ? 0 : Math.pow(x, y);
         }
         boolean negative = false;
         if (x < 0) {
@@ -349,10 +415,11 @@ public final class ExponentialFunctions {
     static DoubleDouble power(int steps, double restHigh, double restLow) {
         DoubleDouble powerLessOne = powerLessOne(restHigh, restLow);
         int step = steps & STEPS - 1;
-        double powerHigh = STEP_POWERS_HIGH[step];
-        DoubleDouble product = powerLessOne.multiply(powerHigh, STEP_POWERS_LOW[step]);
+        double powerHigh = STEP_POWERS[2 * step];
+        double powerLow = STEP_POWERS[2 * step + 1];
+        DoubleDouble product = powerLessOne.multiply(powerHigh, powerLow);
         DoubleDouble sum = DoubleDouble.sum(powerHigh, product.high());
-        return DoubleDouble.sum(sum.high(), sum.low() + (product.low() + STEP_POWERS_LOW[step]));
+        return DoubleDouble.sum(sum.high(), sum.low() + (product.low() + powerLow));
     }
 
     /** {@code e**(high + low) - 1} for an exponent of half a step at most: two terms of the series in two parts. */
@@ -373,7 +440,13 @@ public final class ExponentialFunctions {
         if (y == -1) {
             return 1 / x;
         }
-        DoubleDouble log = logParts(x, false);
+        DoubleDouble log = quickLog(x);
+        double high = log.high() * y;
+        double quick = quickPower(high, Math.fma(log.high(), y, -high) + log.low() * y);
+        if (!Double.isNaN(quick)) {
+            return quick;
+        }
+        log = logParts(x, false);
         if (Math.abs(log.high() * y) >= -MIN_EXPONENT) {
             return log.high() > 0 == y > 0 ? Double.POSITIVE_INFINITY : 0;
         }
@@ -416,6 +489,78 @@ public final class ExponentialFunctions {
             }
         }
         return decimalPow(x, y);
+    }
+
+    /**
+     * ln x for a positive finite number, within {@link #QUICK_LOG_ERROR}. The rest is small, but need not be less than
+     * half a unit in the last place.
+     */
+    private static DoubleDouble quickLog(double x) {
+        int exponent = -Double.MAX_EXPONENT;
+        if (x < Double.MIN_NORMAL) {
+            // A subnormal number has fewer bits.
+            x *= 0x1p54;
+            exponent -= 54;
+        }
+        long bits = Double.doubleToRawLongBits(x);
+        int entry = ((int) (bits >>> 52 - QUICK_BITS) & (1 << QUICK_BITS) - 1) * QUICK_LOG_SIZE;
+        double fraction = Double.longBitsToDouble(bits & 0xf_ffff_ffff_ffffL | 0x3ff0_0000_0000_0000L);
+        // Exact, and at most 2**-8: the product has 62 bits at most, and the difference has lost the first ones.
+        return quickLog(Math.fma(fraction, QUICK_LOGS[entry], -1), exponent + (int) (bits >>> 52), entry);
+    }
+
+    /**
+     * {@code exponent * ln(2) - ln(factor) + ln(1 + x)} for a small x. Only the first two terms of the series need more
+     * digits than a double has. The sum of the logarithms is either zero or larger than x.
+     *
+     * @param entry
+     *            where {@link #QUICK_LOGS} has the factor
+     */
+    private static DoubleDouble quickLog(double x, int exponent, int entry) {
+        double square = x * x;
+        double half = square / 2;
+        double higherTerms = Math.fma(square, Math.fma(square,
+                Math.fma(square, 1.0 / 9, Math.fma(x, -1.0 / 8, 1.0 / 7)), Math.fma(x, -1.0 / 6, 1.0 / 5)),
+                Math.fma(x, -1.0 / 4, 1.0 / 3));
+        double rest = Math.fma(x * square, higherTerms, Math.fma(x, x, -square) * -0.5);
+        double logs = Math.fma(exponent, LN_2_HIGH, QUICK_LOGS[entry + 1]);
+        double sum = logs + x;
+        double high = sum - half;
+        return new DoubleDouble(high,
+                logs - sum + x + (sum - high - half) + (Math.fma(exponent, LN_2_LOW, QUICK_LOGS[entry + 2]) + rest));
+    }
+
+    /**
+     * {@code e**(high + low)} rounded, or NaN when the error could change it or the power is not covered. The exponent
+     * can have the relative error of a {@linkplain #quickLog quick logarithm}.
+     */
+    private static double quickPower(double high, double low) {
+        if (!(Math.abs(high) < QUICK_MAX_EXPONENT)) {
+            return Double.NaN;
+        }
+        double steps = Math.rint(high * STEPS_PER_UNIT);
+        // Exact, because the product has 53 bits at most and is close to the exponent.
+        double reduced = Math.fma(steps, -STEP_HIGH, high);
+        low = Math.fma(steps, -STEP_LOW, low);
+        double rest = reduced + low;
+        low += reduced - rest;
+        double square = rest * rest;
+        double higherTerms = Math.fma(square,
+                Math.fma(square, Math.fma(rest, 1.0 / 720, 1.0 / 120), Math.fma(rest, 1.0 / 24, 1.0 / 6)) * rest,
+                square / 2);
+        int allSteps = (int) steps;
+        int step = allSteps & STEPS - 1;
+        double power = STEP_POWERS[2 * step];
+        double powerLow = STEP_POWERS[2 * step + 1];
+        double product = power * rest;
+        double sum = power + product;
+        double tail = power - sum + product + (Math.fma(power, rest, -product)
+                + Math.fma(power, higherTerms + low, Math.fma(powerLow, rest, powerLow)));
+        double error = sum * (QUICK_EXP_ERROR + Math.abs(high) * QUICK_LOG_ERROR);
+        double rounded = sum + (tail + error);
+        return rounded == sum + (tail - error)
+                ? rounded * Double.longBitsToDouble((long) (allSteps >> STEP_BITS) + Double.MAX_EXPONENT << 52)
+                : Double.NaN;
     }
 
     /** What is left of {@code high + low} without a number of steps. */

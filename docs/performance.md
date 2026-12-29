@@ -293,9 +293,15 @@ The loops add up the results. `k` is a small integer that changes in every itera
 | `Math.max(0, Math.min(255, x))` | 37.4 ns | 0.46 ns | 0.67 ns |
 | `table[Math.floor(k / 2)]` | 28.6 ns | 1.38 ns | 1.13 ns |
 | `k ** 2` | 26.0 ns | 0.68 ns | 0.70 ns |
-| `Math.pow(k, 1.5)` | 35.8 ns | 29.3 ns | 5.13 ns |
+| `Math.pow(k, 1.5)` | 35.5 ns | 6.01 ns | 5.13 ns |
+| `Math.log(k)` | 26.1 ns | 2.74 ns | 2.81 ns |
+| `Math.exp(x)` | 29.2 ns | 3.63 ns | 3.17 ns |
 | `h = Math.imul(h ^ k, 16777619) >>> 0` | 33.1 ns | 1.16 ns | 1.04 ns |
 | `Math.sin(k)` | 29.8 ns | 3.76 ns | 4.52 ns |
+| `Math.random()` | 20.6 ns | 0.94 ns | 3.54 ns |
+| `Math.floor(Math.random() * 6) + 1` | 39.4 ns | 0.95 ns | 3.42 ns |
+| `if (x * x + y * y < 1)`, two random numbers | 53.6 ns | 1.75 ns | 8.79 ns |
+| Shuffling an array with `Math.random()`, per element | 62.5 ns | 8.30 ns | 3.78 ns |
 | `if (Number.isInteger(x))`, numbers | 33.6 ns | 0.79 ns | 0.44 ns |
 | `if (Number.isInteger(x))`, values of several types | 28.7 ns | 1.99 ns | 0.50 ns |
 | `if (!isNaN(x))` | 27.0 ns | 0.79 ns | 0.47 ns |

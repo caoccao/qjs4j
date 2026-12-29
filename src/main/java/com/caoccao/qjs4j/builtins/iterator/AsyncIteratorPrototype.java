@@ -26,10 +26,19 @@ public final class AsyncIteratorPrototype {
     private AsyncIteratorPrototype() {
     }
 
+    private static JSPromise createPromiseResolve(JSContext context, JSValue value) {
+        JSPromise wrapperPromise = JSPromise.promiseResolve(context, value);
+        if (wrapperPromise == null) {
+            wrapperPromise = context.createJSPromise();
+            wrapperPromise.rejectPendingException(context);
+        }
+        return wrapperPromise;
+    }
+
     /**
      * %AsyncIteratorPrototype%[@@asyncDispose](). Calls `this.return?.(undefined)` and resolves to `undefined`.
      */
-    public static JSValue asyncDispose(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue symbolAsyncDispose(JSContext context, JSValue thisArg, JSValue[] args) {
         JSPromise resultPromise = context.createJSPromise();
 
         if (thisArg.isNullOrUndefined()) {
@@ -81,14 +90,5 @@ public final class AsyncIteratorPrototype {
                     return JSUndefined.INSTANCE;
                 }), resultPromise.rejectHandler(context, ""));
         return resultPromise;
-    }
-
-    private static JSPromise createPromiseResolve(JSContext context, JSValue value) {
-        JSPromise wrapperPromise = JSPromise.promiseResolve(context, value);
-        if (wrapperPromise == null) {
-            wrapperPromise = context.createJSPromise();
-            wrapperPromise.rejectPendingException(context);
-        }
-        return wrapperPromise;
     }
 }

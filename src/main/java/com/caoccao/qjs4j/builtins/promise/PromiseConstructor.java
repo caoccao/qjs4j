@@ -163,7 +163,7 @@ public final class PromiseConstructor {
     /**
      * Promise.try(callback, ...args)
      */
-    public static JSValue tryMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue try_(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject)) {
             return context.throwTypeError("Promise.try called on non-object");
         }

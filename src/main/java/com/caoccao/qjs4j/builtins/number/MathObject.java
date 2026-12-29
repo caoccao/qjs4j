@@ -55,7 +55,8 @@ public final class MathObject {
     public static final double PI = Math.PI; // 3.141592653589793
     /** Also what the operator {@code **} does. */
     public static final JSNativeCallback.Primitive POW = numeric(NumberFunction.binary(ExponentialFunctions::pow));
-    public static final JSNativeCallback RANDOM = new JSNativeCallback.Source(Math::random, MathObject::random);
+    public static final JSNativeCallback RANDOM = new JSNativeCallback.RealmSource(JSContext::getRandomNumbers,
+            MathObject::random);
     public static final double SQRT1_2 = Math.sqrt(0.5); // 0.7071067811865476
     public static final double SQRT2 = Math.sqrt(2); // 1.4142135623730951
     private static final int SUM_PRECISE_ACCUMULATOR_LENGTH = 39;
@@ -379,7 +380,7 @@ public final class MathObject {
      * Math.random() ES2020 20.2.2.27
      */
     public static JSValue random(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.random());
+        return JSNumber.of(context.getRandomNumbers().getAsDouble());
     }
 
     private static double round(double x) {

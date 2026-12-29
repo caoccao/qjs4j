@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import java.util.function.DoubleSupplier;
@@ -36,8 +37,15 @@ public interface JSNativeCallback {
         return CallingConvention.CALLBACK;
     }
 
+    /** The callback for a function of a realm. One that depends on the state of the realm has another one for each. */
+    default JSNativeCallback forRealm(JSContext context) {
+        return this;
+    }
+
     /** What a caller has to do that runs a {@link Pure} callback ahead of the script. */
     enum Contract {
+        /** Put back the {@linkplain RandomNumbers generator} of the random numbers if the call does not happen. */
+        DRAWING,
         /**
          * Register the object that the callback has created, once the call is certain to happen; see {@link Linking}.
          */
@@ -217,8 +225,8 @@ public interface JSNativeCallback {
     /**
      * A function of its operands alone. It runs no script and has no effect, so a caller can drop the result and repeat
      * the call. That lets a loop run a whole iteration ahead and give it back to ordinary dispatch when a later step
-     * fails. A callback that counts its calls or draws a random number is not pure. One that reads the clock is,
-     * because no script can tell a repeated call from a slower one.
+     * fails. A callback that counts its calls is not pure. One that reads the clock is, because no script can tell a
+     * repeated call from a slower one. For some others, the caller has to do what their {@link Contract} says.
      */
     interface Pure extends Direct {
         default Contract contract() {
@@ -306,6 +314,19 @@ public interface JSNativeCallback {
         JSValue apply(JSValue receiver, JSValue key);
     }
 
+    /** A {@link Source} that belongs to the realm of the function. */
+    record RealmSource(Function<JSContext, DoubleSupplier> sample, JSNativeCallback boxed) implements JSNativeCallback {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return boxed.call(context, thisArg, args);
+        }
+
+        @Override
+        public JSNativeCallback forRealm(JSContext context) {
+            return new Source(sample.apply(context), boxed);
+        }
+    }
+
     /**
      * A function like the pure ones, except that it records in the realm the match that it has found, from where
      * {@code RegExp.$1} and the others read it. A caller that runs ahead can only repeat the call after it has put back
@@ -319,8 +340,18 @@ public interface JSNativeCallback {
         }
     }
 
-    /** Sample a fresh value for each call. The boxed form may cache the representation of the current value. */
-    record Source(DoubleSupplier sample, JSNativeCallback boxed) implements Direct, DoubleUnaryOperator {
+    /**
+     * Sample a fresh value for each call. The boxed form may cache the representation of the current value.
+     *
+     * @param numberFunction
+     *            the function that takes the sample
+     */
+    record Source(DoubleSupplier sample, JSNativeCallback boxed,
+            NumberFunction numberFunction) implements Pure, DoubleUnaryOperator {
+        public Source(DoubleSupplier sample, JSNativeCallback boxed) {
+            this(sample, boxed, NumberFunction.source(sample));
+        }
+
         @Override
         public double applyAsDouble(double ignored) {
             return sample.getAsDouble();
@@ -337,8 +368,18 @@ public interface JSNativeCallback {
         }
 
         @Override
+        public Contract contract() {
+            return sample instanceof RandomNumbers ? Contract.DRAWING : Contract.PURE;
+        }
+
+        @Override
         public CallingConvention convention() {
             return CallingConvention.NULLARY;
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return boxed.call(context, receiver, JSValue.NO_ARGS);
         }
 
         @Override

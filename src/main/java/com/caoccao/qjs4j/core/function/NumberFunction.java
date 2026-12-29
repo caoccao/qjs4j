@@ -23,13 +23,15 @@ import com.caoccao.qjs4j.core.JSValue;
 
 import java.util.function.DoubleBinaryOperator;
 import java.util.function.DoublePredicate;
+import java.util.function.DoubleSupplier;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.IntBinaryOperator;
 import java.util.function.IntUnaryOperator;
 
 /**
  * What a built-in function such as {@code Math.max} computes, as Java code that takes and returns unboxed numbers. It
- * depends on its operands alone and has no effect, so a caller can run it ahead, repeat it or drop its result.
+ * depends on its operands alone and has no effect, so a caller can run it ahead, repeat it or drop its result. Only a
+ * {@linkplain Form#SOURCE source} gives another number each time.
  * <p>
  * The code is an object with one of the functional interfaces of the JDK. A caller that knows the function calls the
  * method of that interface on a constant. HotSpot then knows the code, inlines it, and has an instruction of the
@@ -73,6 +75,7 @@ public record NumberFunction(Form form, Object operation, NumberFunction integer
             case INTEGER_BINARY -> ((IntBinaryOperator) operation).applyAsInt(JSTypeConversions.toInt32(first),
                     JSTypeConversions.toInt32(second));
             case INTEGER_UNARY -> ((IntUnaryOperator) operation).applyAsInt(JSTypeConversions.toInt32(first));
+            case SOURCE -> ((DoubleSupplier) operation).getAsDouble();
             case TEST -> ((DoublePredicate) operation).test(first) ? 1 : 0;
             case UNARY -> ((DoubleUnaryOperator) operation).applyAsDouble(first);
         };
@@ -107,6 +110,11 @@ public record NumberFunction(Form form, Object operation, NumberFunction integer
         return new NumberFunction(Form.UNARY, operation, integer(IntUnaryOperator.identity()), false);
     }
 
+    /** A function without operands, such as a clock or a {@linkplain RandomNumbers generator of random numbers}. */
+    public static NumberFunction source(DoubleSupplier operation) {
+        return new NumberFunction(Form.SOURCE, operation, null, false);
+    }
+
     /** A function whose result is a boolean. */
     public static NumberFunction test(DoublePredicate operation) {
         return new NumberFunction(Form.TEST, operation, null, false);
@@ -121,6 +129,7 @@ public record NumberFunction(Form form, Object operation, NumberFunction integer
         BINARY(DoubleBinaryOperator.class, "applyAsDouble", double.class, double.class, 2),
         INTEGER_BINARY(IntBinaryOperator.class, "applyAsInt", int.class, int.class, 2),
         INTEGER_UNARY(IntUnaryOperator.class, "applyAsInt", int.class, int.class, 1),
+        SOURCE(DoubleSupplier.class, "getAsDouble", double.class, double.class, 0),
         TEST(DoublePredicate.class, "test", boolean.class, double.class, 1),
         UNARY(DoubleUnaryOperator.class, "applyAsDouble", double.class, double.class, 1);
 

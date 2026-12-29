@@ -197,16 +197,16 @@ public class RegExpPrototypeTest extends BaseJavetTest {
     @Test
     public void testGetFlags() {
         // Normal case: no flags
-        JSRegExp regexp = new JSRegExp(context, "test", "");
+        JSRegExp regexp = context.createJSRegExp("test", "");
         var getFlags = nativeMethod(RegExpPrototype::getFlags);
         assertStringValue(getFlags.call(regexp), "");
 
         // Normal case: multiple flags
-        JSRegExp withFlags = new JSRegExp(context, "hello", "gim");
+        JSRegExp withFlags = context.createJSRegExp("hello", "gim");
         assertStringValue(getFlags.call(withFlags), "gim");
 
         // Normal case: single flag
-        JSRegExp singleFlag = new JSRegExp(context, "world", "i");
+        JSRegExp singleFlag = context.createJSRegExp("world", "i");
         assertStringValue(getFlags.call(singleFlag), "i");
 
         // Edge case: called on non-RegExp
@@ -229,7 +229,8 @@ public class RegExpPrototypeTest extends BaseJavetTest {
         assertThat(getGlobal.call(noFlags)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: called on non-RegExp
-        assertThat(getGlobal.call("not a regexp")).isEqualTo(JSUndefined.INSTANCE);
+        assertPendingTypeError(getGlobal.call("not a regexp"),
+                "RegExp.prototype.global getter called on non-RegExp object");
     }
 
     @Test
@@ -248,7 +249,8 @@ public class RegExpPrototypeTest extends BaseJavetTest {
         assertThat(getIgnoreCase.call(noFlags)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: called on non-RegExp
-        assertThat(getIgnoreCase.call("not a regexp")).isEqualTo(JSUndefined.INSTANCE);
+        assertPendingTypeError(getIgnoreCase.call("not a regexp"),
+                "RegExp.prototype.ignoreCase getter called on non-RegExp object");
     }
 
     @Test
@@ -267,7 +269,8 @@ public class RegExpPrototypeTest extends BaseJavetTest {
         assertThat(getMultiline.call(noFlags)).isEqualTo(JSBoolean.FALSE);
 
         // Edge case: called on non-RegExp
-        assertThat(getMultiline.call("not a regexp")).isEqualTo(JSUndefined.INSTANCE);
+        assertPendingTypeError(getMultiline.call("not a regexp"),
+                "RegExp.prototype.multiline getter called on non-RegExp object");
     }
 
     @Test
@@ -533,7 +536,7 @@ public class RegExpPrototypeTest extends BaseJavetTest {
     public void testToStringMethod() {
         // Normal case: simple regex
         JSRegExp regexp = context.createJSRegExp("test", "");
-        var toStringMethod = nativeMethod(RegExpPrototype::toStringMethod);
+        var toStringMethod = nativeMethod(RegExpPrototype::toString);
         assertStringValue(toStringMethod.call(regexp), "/test/");
 
         // Normal case: regex with flags

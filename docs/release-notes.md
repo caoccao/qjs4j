@@ -16,6 +16,8 @@
 - **Moved:** Most types of `com.caoccao.qjs4j.vm` are now in child packages, for example `vm.bytecode.Bytecode` and `vm.opcode.Opcode`. They are engine internals.
 - **Moved:** The packages `regexp` and `unicode` are now `utils.regexp` and `utils.unicode`.
 - **Renamed:** Abbreviated names are spelled out, for example `VariableDeclarator.getInit()` is now `getInitializer()`, `JSBytecodeFunction.getClosureVars()` is `getClosureVariables()` and `IsoDateTime.toEpochNs(...)` is `toEpochNanoseconds(...)`. `FunctionParams` is now `FunctionParameters`, and the methods that return it are named `getFunctionParameters()`.
+- **Renamed:** `JSGenerator.returnMethod(...)` and `throwMethod(...)` are now `return_(...)` and `throw_(...)`, as in `JSAsyncGenerator`.
+- **Moved:** The static methods of `JSIntlObject` that belong to one Intl type are in the class of that type, for example `IntlNumberFormatBuiltins.formatRange(...)`.
 - **Removed:** `JSContext.moduleLinker()`, `JSContext.importBindingInstaller()` and the types behind them. To import a module from Java, use `JSContext.loadDynamicImportModule(specifier, referrerFilename)`.
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.
 - **Removed:** The `JSContext` methods for the engine's evaluation of `eval` code, such as `pushEvalOverlay(...)` and `evalDirectInternal(...)`.

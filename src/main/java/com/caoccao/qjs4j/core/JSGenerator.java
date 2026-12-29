@@ -217,7 +217,7 @@ public final class JSGenerator extends JSObject {
     /**
      * Generator.prototype.return(value) Based on QuickJS js_generator_next with GEN_MAGIC_RETURN.
      */
-    public JSObject returnMethod(JSValue value) {
+    public JSObject return_(JSValue value) {
         return resumeAbrupt(JSGeneratorState.ResumeKind.RETURN, value == null ? JSUndefined.INSTANCE : value);
     }
 
@@ -248,7 +248,7 @@ public final class JSGenerator extends JSObject {
     /**
      * Generator.prototype.throw(exception) Based on QuickJS js_generator_next with GEN_MAGIC_THROW.
      */
-    public JSObject throwMethod(JSValue exception) {
+    public JSObject throw_(JSValue exception) {
         return resumeAbrupt(JSGeneratorState.ResumeKind.THROW, exception);
     }
 

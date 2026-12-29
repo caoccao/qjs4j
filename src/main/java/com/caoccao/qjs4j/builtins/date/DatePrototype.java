@@ -470,7 +470,7 @@ public final class DatePrototype {
         return formatWithDateTimeFormat(context, thisArg, args, "toLocaleTimeString", "time", "time");
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         return getDateString(context, thisArg, "toString", FORMAT_TO_STRING, PART_ALL);
     }
 

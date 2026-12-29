@@ -25,7 +25,7 @@ import java.util.*;
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.ListFormat construction and formatting of iterable string lists. */
-final class IntlListFormatBuiltins {
+public final class IntlListFormatBuiltins {
     private IntlListFormatBuiltins() {
     }
 
@@ -47,7 +47,11 @@ final class IntlListFormatBuiltins {
                 : constructor.finish(new JSIntlListFormat(context, constructor.locale(), style, type));
     }
 
-    private static JSValue format(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
+    public static JSValue format(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatList(context, thisArg, args, false);
+    }
+
+    private static JSValue formatList(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
         if (!(thisArg instanceof JSIntlListFormat listFormat)) {
             String method = toParts ? "formatToParts" : "format";
             return BuiltinErrors.incompatibleReceiver(context, "Intl.ListFormat.prototype." + method, thisArg);
@@ -67,12 +71,12 @@ final class IntlListFormatBuiltins {
         return result;
     }
 
-    static JSValue listFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
-        return format(context, thisArg, args, false);
+    public static JSValue formatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatList(context, thisArg, args, true);
     }
 
-    static JSValue listFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
-        return format(context, thisArg, args, true);
+    public static JSValue resolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlListFormat.class, "ListFormat");
     }
 
     /**

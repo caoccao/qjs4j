@@ -525,16 +525,16 @@ public class FunctionPrototypeTest extends BaseJavetTest {
         // Normal case: function with name (QuickJS format)
         JSFunction testFunction = new JSNativeFunction(context, "testFunction", 1,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
-        var toString_ = nativeMethod(FunctionPrototype::toString_);
-        assertStringValue(toString_.call(testFunction), "function testFunction() { [native code] }");
+        var toString = nativeMethod(FunctionPrototype::toString);
+        assertStringValue(toString.call(testFunction), "function testFunction() { [native code] }");
 
         // Normal case: function without name
         JSFunction anonymousFunction = new JSNativeFunction(context, "", 1,
                 (childContext, thisArg, args) -> JSUndefined.INSTANCE);
-        assertStringValue(toString_.call(anonymousFunction), "function () { [native code] }");
+        assertStringValue(toString.call(anonymousFunction), "function () { [native code] }");
 
         // Edge case: called on non-function
-        assertTypeError(toString_.call("not a function"));
+        assertTypeError(toString.call("not a function"));
         assertThat(context.getPendingException()).isNotNull();
         context.clearPendingException(); // Clear the exception before next test
 

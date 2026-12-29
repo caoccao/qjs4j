@@ -462,7 +462,7 @@ public final class TypedArrayPrototype {
         return createIterator(context, thisArg, "%TypedArray%.prototype.values", IteratorKind.VALUES);
     }
 
-    public static JSValue withMethod(JSContext context, JSValue thisArg, JSValue[] args) {
-        return TypedArrayCopy.withMethod(context, thisArg, args);
+    public static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
+        return TypedArrayCopy.with(context, thisArg, args);
     }
 }

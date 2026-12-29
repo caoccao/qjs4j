@@ -113,7 +113,9 @@ final class InlinedFunction implements ValueLoop.Origin {
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
             return values[register] instanceof JSNativeFunction function
-                    && function.getPureCallback(frame.virtualMachine.context) == callback ? JSUndefined.INSTANCE : null;
+                    && function.getPureCallback(frame.virtualMachine.context, callback.contract()) == callback
+                            ? JSUndefined.INSTANCE
+                            : null;
         }
 
         @Override

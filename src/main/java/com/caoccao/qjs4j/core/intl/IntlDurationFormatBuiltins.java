@@ -25,7 +25,7 @@ import java.util.*;
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.createPartObject;
 
 /** Intl.DurationFormat construction and prototype methods. */
-final class IntlDurationFormatBuiltins {
+public final class IntlDurationFormatBuiltins {
     private IntlDurationFormatBuiltins() {
     }
 
@@ -126,15 +126,8 @@ final class IntlDurationFormatBuiltins {
     /**
      * Intl.DurationFormat.prototype.format(duration)
      */
-    static JSValue durationFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue format(JSContext context, JSValue thisArg, JSValue[] args) {
         return formatDuration(context, thisArg, args, false);
-    }
-
-    /**
-     * Intl.DurationFormat.prototype.formatToParts(duration)
-     */
-    static JSValue durationFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
-        return formatDuration(context, thisArg, args, true);
     }
 
     private static JSValue formatDuration(JSContext context, JSValue thisArg, JSValue[] args, boolean partsRequested) {
@@ -163,5 +156,19 @@ final class IntlDurationFormatBuiltins {
             result.set(i, partObject);
         }
         return result;
+    }
+
+    /**
+     * Intl.DurationFormat.prototype.formatToParts(duration)
+     */
+    public static JSValue formatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatDuration(context, thisArg, args, true);
+    }
+
+    /**
+     * Intl.DurationFormat.prototype.resolvedOptions()
+     */
+    public static JSValue resolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDurationFormat.class, "DurationFormat");
     }
 }

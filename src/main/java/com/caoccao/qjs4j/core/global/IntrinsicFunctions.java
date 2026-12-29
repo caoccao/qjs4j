@@ -51,7 +51,16 @@ import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.global.BuiltinFunctionList.Method;
-import com.caoccao.qjs4j.core.intl.JSIntlObject;
+import com.caoccao.qjs4j.core.intl.IntlCollatorBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlDateTimeFormatBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlDisplayNamesBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlDurationFormatBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlListFormatBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlLocaleBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlNumberFormatBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlPluralRulesBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlRelativeTimeFormatBuiltins;
+import com.caoccao.qjs4j.core.intl.IntlSegmenterBuiltins;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 
 import java.util.function.Consumer;
@@ -101,9 +110,9 @@ enum IntrinsicFunctions {
         properties.method(Method.INCLUDES, ArrayPrototype::includes);
         properties.method(Method.INDEX_OF, ArrayPrototype::indexOf);
         properties.method(Method.JOIN, ArrayPrototype::join);
-        properties.method("keys", 0, IteratorPrototype::arrayKeys);
-        properties.method("entries", 0, IteratorPrototype::arrayEntries);
-        properties.method("values", 0, IteratorPrototype::arrayValues);
+        properties.method("keys", 0, ArrayPrototype::keys);
+        properties.method("entries", 0, ArrayPrototype::entries);
+        properties.method("values", 0, ArrayPrototype::values);
         properties.method(Method.FOR_EACH, ArrayPrototype::forEach);
         properties.method(Method.FILTER, ArrayPrototype::filter);
         properties.method("flat", 0, ArrayPrototype::flat);
@@ -128,8 +137,8 @@ enum IntrinsicFunctions {
         properties.transparent();
     }),
     COLLATOR_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::collatorResolvedOptions);
-        properties.getter("compare", JSIntlObject::collatorCompareGetter);
+        properties.method(Method.RESOLVED_OPTIONS, IntlCollatorBuiltins::resolvedOptions);
+        properties.getter("compare", IntlCollatorBuiltins::getCompare);
         properties.transparent();
     }),
     DATA_VIEW_PROTOTYPE(properties -> {
@@ -166,7 +175,7 @@ enum IntrinsicFunctions {
         properties.transparent();
     }),
     DATE_PROTOTYPE(properties -> {
-        properties.pure(JSDate.class, "toString", 0, DatePrototype::toStringMethod);
+        properties.pure(JSDate.class, "toString", 0, DatePrototype::toString);
         properties.pure(JSDate.class, "toDateString", 0, DatePrototype::toDateString);
         properties.pure(JSDate.class, "toTimeString", 0, DatePrototype::toTimeString);
         properties.pure(JSDate.class, "toISOString", 0, DatePrototype::toISOString);
@@ -215,35 +224,35 @@ enum IntrinsicFunctions {
         properties.transparent();
     }),
     DATE_TIME_FORMAT_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::dateTimeFormatResolvedOptions);
-        properties.method("formatToParts", 1, JSIntlObject::dateTimeFormatFormatToParts);
-        properties.getter("format", JSIntlObject::dateTimeFormatFormatGetter);
-        properties.method(Method.FORMAT_RANGE, JSIntlObject::dateTimeFormatFormatRange);
-        properties.method(Method.FORMAT_RANGE_TO_PARTS, JSIntlObject::dateTimeFormatFormatRangeToParts);
+        properties.method(Method.RESOLVED_OPTIONS, IntlDateTimeFormatBuiltins::resolvedOptions);
+        properties.method("formatToParts", 1, IntlDateTimeFormatBuiltins::formatToParts);
+        properties.getter("format", IntlDateTimeFormatBuiltins::getFormat);
+        properties.method(Method.FORMAT_RANGE, IntlDateTimeFormatBuiltins::formatRange);
+        properties.method(Method.FORMAT_RANGE_TO_PARTS, IntlDateTimeFormatBuiltins::formatRangeToParts);
         properties.transparent();
     }),
     DISPLAY_NAMES_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::displayNamesResolvedOptions);
-        properties.method("of", 1, JSIntlObject::displayNamesOf);
+        properties.method(Method.RESOLVED_OPTIONS, IntlDisplayNamesBuiltins::resolvedOptions);
+        properties.method("of", 1, IntlDisplayNamesBuiltins::of);
         properties.transparent();
     }),
     DURATION_FORMAT_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::durationFormatResolvedOptions);
-        properties.method("format", 1, JSIntlObject::durationFormatFormat);
-        properties.method("formatToParts", 1, JSIntlObject::durationFormatFormatToParts);
+        properties.method(Method.RESOLVED_OPTIONS, IntlDurationFormatBuiltins::resolvedOptions);
+        properties.method("format", 1, IntlDurationFormatBuiltins::format);
+        properties.method("formatToParts", 1, IntlDurationFormatBuiltins::formatToParts);
         properties.transparent();
     }),
     FUNCTION_PROTOTYPE(properties -> {
         properties.method("apply", 2, FunctionPrototype::apply);
         properties.method("bind", 1, FunctionPrototype::bind);
         properties.method("call", 1, FunctionPrototype.CALL);
-        properties.method("toString", 0, FunctionPrototype::toString_);
+        properties.method("toString", 0, FunctionPrototype::toString);
         properties.transparent();
     }),
     GENERATOR_PROTOTYPE(properties -> {
         properties.method("next", 1, GeneratorPrototype::next);
-        properties.method("return", 1, GeneratorPrototype::returnMethod);
-        properties.method("throw", 1, GeneratorPrototype::throwMethod);
+        properties.method("return", 1, GeneratorPrototype::return_);
+        properties.method("throw", 1, GeneratorPrototype::throw_);
     }),
     GLOBAL_NUMBER_FUNCTIONS(properties -> {
         properties.numeric(Method.IS_FINITE, GlobalFunction::isFinite, NumberFunction.test(Double::isFinite));
@@ -285,33 +294,33 @@ enum IntrinsicFunctions {
         properties.method("includes", 1, IteratorPrototype::includes);
     }),
     LIST_FORMAT_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::listFormatResolvedOptions);
-        properties.method("format", 1, JSIntlObject::listFormatFormat);
-        properties.method("formatToParts", 1, JSIntlObject::listFormatFormatToParts);
+        properties.method(Method.RESOLVED_OPTIONS, IntlListFormatBuiltins::resolvedOptions);
+        properties.method("format", 1, IntlListFormatBuiltins::format);
+        properties.method("formatToParts", 1, IntlListFormatBuiltins::formatToParts);
     }),
     LOCALE_PROTOTYPE(properties -> {
-        properties.method("toString", 0, JSIntlObject::localeToString);
-        properties.method("maximize", 0, JSIntlObject::localeMaximize);
-        properties.method("minimize", 0, JSIntlObject::localeMinimize);
-        properties.getter("language", JSIntlObject::localeGetLanguage);
-        properties.getter("script", JSIntlObject::localeGetScript);
-        properties.getter("region", JSIntlObject::localeGetRegion);
-        properties.getter("variants", JSIntlObject::localeGetVariants);
-        properties.getter("baseName", JSIntlObject::localeGetBaseName);
-        properties.getter("calendar", JSIntlObject::localeGetCalendar);
-        properties.getter("caseFirst", JSIntlObject::localeGetCaseFirst);
-        properties.getter("collation", JSIntlObject::localeGetCollation);
-        properties.getter("firstDayOfWeek", JSIntlObject::localeGetFirstDayOfWeek);
-        properties.getter("hourCycle", JSIntlObject::localeGetHourCycle);
-        properties.getter("numeric", JSIntlObject::localeGetNumeric);
-        properties.getter("numberingSystem", JSIntlObject::localeGetNumberingSystem);
-        properties.method("getCalendars", 0, JSIntlObject::localeGetCalendars);
-        properties.method("getCollations", 0, JSIntlObject::localeGetCollations);
-        properties.method("getHourCycles", 0, JSIntlObject::localeGetHourCycles);
-        properties.method("getNumberingSystems", 0, JSIntlObject::localeGetNumberingSystems);
-        properties.method("getTimeZones", 0, JSIntlObject::localeGetTimeZones);
-        properties.method("getTextInfo", 0, JSIntlObject::localeGetTextInfo);
-        properties.method("getWeekInfo", 0, JSIntlObject::localeGetWeekInfo);
+        properties.method("toString", 0, IntlLocaleBuiltins::toString);
+        properties.method("maximize", 0, IntlLocaleBuiltins::maximize);
+        properties.method("minimize", 0, IntlLocaleBuiltins::minimize);
+        properties.getter("language", IntlLocaleBuiltins::getLanguage);
+        properties.getter("script", IntlLocaleBuiltins::getScript);
+        properties.getter("region", IntlLocaleBuiltins::getRegion);
+        properties.getter("variants", IntlLocaleBuiltins::getVariants);
+        properties.getter("baseName", IntlLocaleBuiltins::getBaseName);
+        properties.getter("calendar", IntlLocaleBuiltins::getCalendar);
+        properties.getter("caseFirst", IntlLocaleBuiltins::getCaseFirst);
+        properties.getter("collation", IntlLocaleBuiltins::getCollation);
+        properties.getter("firstDayOfWeek", IntlLocaleBuiltins::getFirstDayOfWeek);
+        properties.getter("hourCycle", IntlLocaleBuiltins::getHourCycle);
+        properties.getter("numeric", IntlLocaleBuiltins::getNumeric);
+        properties.getter("numberingSystem", IntlLocaleBuiltins::getNumberingSystem);
+        properties.method("getCalendars", 0, IntlLocaleBuiltins::getCalendars);
+        properties.method("getCollations", 0, IntlLocaleBuiltins::getCollations);
+        properties.method("getHourCycles", 0, IntlLocaleBuiltins::getHourCycles);
+        properties.method("getNumberingSystems", 0, IntlLocaleBuiltins::getNumberingSystems);
+        properties.method("getTimeZones", 0, IntlLocaleBuiltins::getTimeZones);
+        properties.method("getTextInfo", 0, IntlLocaleBuiltins::getTextInfo);
+        properties.method("getWeekInfo", 0, IntlLocaleBuiltins::getWeekInfo);
         properties.transparent();
     }),
     MAP_PROTOTYPE(properties -> {
@@ -320,11 +329,11 @@ enum IntrinsicFunctions {
         properties.method("has", 1, MapPrototype.HAS);
         properties.method(Method.DELETE, MapPrototype::delete);
         properties.method(Method.CLEAR, MapPrototype::clear);
-        properties.method("entries", 0, IteratorPrototype::mapEntriesIterator);
+        properties.method("entries", 0, MapPrototype::entries);
         properties.method(Method.FOR_EACH, MapPrototype::forEach);
-        properties.method("keys", 0, IteratorPrototype::mapKeysIterator);
+        properties.method("keys", 0, MapPrototype::keys);
         properties.getter("size", MapPrototype::getSize);
-        properties.method("values", 0, IteratorPrototype::mapValuesIterator);
+        properties.method("values", 0, MapPrototype::values);
         properties.method(Method.GET_OR_INSERT, MapPrototype::getOrInsert);
         properties.method(Method.GET_OR_INSERT_COMPUTED, MapPrototype::getOrInsertComputed);
     }),
@@ -376,11 +385,11 @@ enum IntrinsicFunctions {
                 NumberFunction.test(NumberPrototype::isSafeInteger));
     }),
     NUMBER_FORMAT_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::numberFormatResolvedOptions);
-        properties.method("formatToParts", 1, JSIntlObject::numberFormatFormatToParts);
-        properties.getter("format", JSIntlObject::numberFormatFormatGetter);
-        properties.method(Method.FORMAT_RANGE, JSIntlObject::numberFormatFormatRange);
-        properties.method(Method.FORMAT_RANGE_TO_PARTS, JSIntlObject::numberFormatFormatRangeToParts);
+        properties.method(Method.RESOLVED_OPTIONS, IntlNumberFormatBuiltins::resolvedOptions);
+        properties.method("formatToParts", 1, IntlNumberFormatBuiltins::formatToParts);
+        properties.getter("format", IntlNumberFormatBuiltins::getFormat);
+        properties.method(Method.FORMAT_RANGE, IntlNumberFormatBuiltins::formatRange);
+        properties.method(Method.FORMAT_RANGE_TO_PARTS, IntlNumberFormatBuiltins::formatRangeToParts);
         properties.transparent();
     }),
     NUMBER_PROTOTYPE(properties -> {
@@ -436,9 +445,9 @@ enum IntrinsicFunctions {
         properties.method(Method.TO_LOCALE_STRING, ObjectPrototype::toLocaleString);
     }),
     PLURAL_RULES_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::pluralRulesResolvedOptions);
-        properties.method("select", 1, JSIntlObject::pluralRulesSelect);
-        properties.method("selectRange", 2, JSIntlObject::pluralRulesSelectRange);
+        properties.method(Method.RESOLVED_OPTIONS, IntlPluralRulesBuiltins::resolvedOptions);
+        properties.method("select", 1, IntlPluralRulesBuiltins::select);
+        properties.method("selectRange", 2, IntlPluralRulesBuiltins::selectRange);
         properties.transparent();
     }),
     PROMISE_CONSTRUCTOR(properties -> {
@@ -451,12 +460,12 @@ enum IntrinsicFunctions {
         properties.method("resolve", 1, PromiseConstructor::resolve);
         properties.method("reject", 1, PromiseConstructor::reject);
         properties.method("withResolvers", 0, PromiseConstructor::withResolvers);
-        properties.method("try", 1, PromiseConstructor::tryMethod);
+        properties.method("try", 1, PromiseConstructor::try_);
     }),
     PROMISE_PROTOTYPE(properties -> {
         properties.method("then", 2, PromisePrototype.Chaining.THEN);
         properties.method("catch", 1, PromisePrototype.Chaining.CATCH);
-        properties.method("finally", 1, PromisePrototype::finallyMethod);
+        properties.method("finally", 1, PromisePrototype::finally_);
     }),
     REFLECT(properties -> {
         properties.method(Method.DEFINE_PROPERTY, JSReflectObject::defineProperty);
@@ -476,30 +485,30 @@ enum IntrinsicFunctions {
     }),
     REGEXP_PROTOTYPE(properties -> {
         properties.method("exec", 1, RegExpPrototype.Search.EXEC);
-        properties.getter("dotAll", RegExpPrototype::getDotAllAccessor);
-        properties.getter("flags", RegExpPrototype::getFlagsAccessor);
-        properties.getter("global", RegExpPrototype::getGlobalAccessor);
-        properties.getter("hasIndices", RegExpPrototype::getHasIndicesAccessor);
-        properties.getter("ignoreCase", RegExpPrototype::getIgnoreCaseAccessor);
-        properties.getter("multiline", RegExpPrototype::getMultilineAccessor);
-        properties.getter("source", RegExpPrototype::getSourceAccessor);
-        properties.getter("sticky", RegExpPrototype::getStickyAccessor);
-        properties.getter("unicode", RegExpPrototype::getUnicodeAccessor);
-        properties.getter("unicodeSets", RegExpPrototype::getUnicodeSetsAccessor);
+        properties.getter("dotAll", RegExpPrototype::getDotAll);
+        properties.getter("flags", RegExpPrototype::getFlags);
+        properties.getter("global", RegExpPrototype::getGlobal);
+        properties.getter("hasIndices", RegExpPrototype::getHasIndices);
+        properties.getter("ignoreCase", RegExpPrototype::getIgnoreCase);
+        properties.getter("multiline", RegExpPrototype::getMultiline);
+        properties.getter("source", RegExpPrototype::getSource);
+        properties.getter("sticky", RegExpPrototype::getSticky);
+        properties.getter("unicode", RegExpPrototype::getUnicode);
+        properties.getter("unicodeSets", RegExpPrototype::getUnicodeSets);
         properties.method("compile", 2, RegExpPrototype::compile);
-        properties.method("toString", 0, RegExpPrototype::toStringMethod);
+        properties.method("toString", 0, RegExpPrototype::toString);
         properties.method("test", 1, RegExpPrototype.Search.TEST);
         properties.transparent("toString");
     }),
     RELATIVE_TIME_FORMAT_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::relativeTimeFormatResolvedOptions);
-        properties.method("format", 2, JSIntlObject::relativeTimeFormatFormat);
-        properties.method("formatToParts", 2, JSIntlObject::relativeTimeFormatFormatToParts);
+        properties.method(Method.RESOLVED_OPTIONS, IntlRelativeTimeFormatBuiltins::resolvedOptions);
+        properties.method("format", 2, IntlRelativeTimeFormatBuiltins::format);
+        properties.method("formatToParts", 2, IntlRelativeTimeFormatBuiltins::formatToParts);
         properties.transparent();
     }),
     SEGMENTER_PROTOTYPE(properties -> {
-        properties.method(Method.RESOLVED_OPTIONS, JSIntlObject::segmenterResolvedOptions);
-        properties.method("segment", 1, JSIntlObject::segmenterSegment);
+        properties.method(Method.RESOLVED_OPTIONS, IntlSegmenterBuiltins::resolvedOptions);
+        properties.method("segment", 1, IntlSegmenterBuiltins::segment);
         properties.transparent();
     }),
     SET_PROTOTYPE(properties -> {
@@ -573,7 +582,7 @@ enum IntrinsicFunctions {
         properties.method("substring", 2, StringPrototype.Range.SUBSTRING);
         properties.method("sup", 0, StringPrototype::sup);
         properties.pure(JSString.class, "startsWith", 1, StringPrototype::startsWith);
-        properties.method("toString", 0, StringPrototype::toString_);
+        properties.method("toString", 0, StringPrototype::toString);
         properties.pure(JSString.class, "toWellFormed", 0, StringPrototype::toWellFormed);
         properties.pure(JSString.class, "trim", 0, StringPrototype::trim);
         properties.pure(JSString.class, "trimStart", 0, StringPrototype::trimStart);
@@ -620,7 +629,7 @@ enum IntrinsicFunctions {
         properties.method("subarray", 2, TypedArrayPrototype::subarray);
         properties.method(Method.TO_REVERSED, TypedArrayPrototype::toReversed);
         properties.method(Method.TO_SORTED, TypedArrayPrototype::toSorted);
-        properties.method("with", 2, TypedArrayPrototype::withMethod);
+        properties.method("with", 2, TypedArrayPrototype::with);
         properties.method(Method.TO_LOCALE_STRING, TypedArrayPrototype::toLocaleString);
         properties.transparent("copyWithin", "fill", "includes", "indexOf", "lastIndexOf", "reverse");
     }),

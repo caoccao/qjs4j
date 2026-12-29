@@ -172,13 +172,6 @@ final class RegExpStringOperations {
         return RegExpPrototype.exec(context, regexpObject, new JSValue[]{inputString});
     }
 
-    static JSValue regExpStringIteratorNext(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSRegExpStringIterator regExpStringIterator)) {
-            return BuiltinErrors.incompatibleReceiver(context, "%RegExpStringIterator%.prototype.next", thisArg);
-        }
-        return regExpStringIterator.next(context);
-    }
-
     static JSValue setLastIndexOrThrow(JSContext context, JSObject regexpObject, JSValue value) {
         PropertyOperations.setOrThrow(context, regexpObject, JSPropertyKey.LAST_INDEX, value);
         return JSUndefined.INSTANCE;
@@ -604,7 +597,7 @@ final class RegExpStringOperations {
         return flags.indexOf('u') >= 0 || flags.indexOf('v') >= 0;
     }
 
-    private static final class JSRegExpStringIterator extends JSObject {
+    static final class JSRegExpStringIterator extends JSObject {
         private boolean done;
         private final boolean fullUnicode;
         private final boolean global;
@@ -628,7 +621,7 @@ final class RegExpStringOperations {
             }
         }
 
-        private JSValue next(JSContext context) {
+        JSValue next(JSContext context) {
             if (done) {
                 return createIteratorResultObject(context, JSUndefined.INSTANCE, true);
             }
