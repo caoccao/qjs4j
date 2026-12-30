@@ -26,7 +26,7 @@ import static com.caoccao.qjs4j.core.intl.IntlNumberOptions.*;
 /**
  * Intl.NumberFormat constructor and prototype methods.
  */
-final class IntlNumberFormatBuiltins {
+public final class IntlNumberFormatBuiltins {
     private static final String[] COMPACT_DISPLAY_VALUES = {"short", "long"};
 
     private static final String[] CURRENCY_DISPLAY_VALUES = {"code", "symbol", "narrowSymbol", "name"};
@@ -120,6 +120,14 @@ final class IntlNumberFormatBuiltins {
         return constructor.finish(numberFormat);
     }
 
+    public static JSValue format(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype.format", thisArg);
+        }
+        NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
+        return value == null ? JSUndefined.INSTANCE : new JSString(numberFormat.format(value));
+    }
+
     private static JSValue formatNumberRange(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
         if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
             String method = toParts ? "formatRangeToParts" : "formatRange";
@@ -147,6 +155,34 @@ final class IntlNumberFormatBuiltins {
         return toParts
                 ? numberFormat.formatRangeToParts(context, start, end)
                 : new JSString(numberFormat.formatRange(start, end));
+    }
+
+    public static JSValue formatRange(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatNumberRange(context, thisArg, args, false);
+    }
+
+    public static JSValue formatRangeToParts(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatNumberRange(context, thisArg, args, true);
+    }
+
+    public static JSValue formatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
+            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype.formatToParts", thisArg);
+        }
+        NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
+        return value == null ? JSUndefined.INSTANCE : numberFormat.formatToParts(context, value);
+    }
+
+    public static JSValue getFormat(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (!(thisArg instanceof JSObject receiver)) {
+            return BuiltinErrors.incompatibleReceiver(context, "get Intl.NumberFormat.prototype.format", thisArg);
+        }
+        JSIntlNumberFormat numberFormat = IntlLegacyConstructor.unwrap(context, receiver, JSIntlNumberFormat.class,
+                "NumberFormat");
+        if (numberFormat == null) {
+            return context.getPendingException();
+        }
+        return numberFormat.getOrCreateBoundFunction(context, 1, IntlNumberFormatBuiltins::format);
     }
 
     private static boolean isWellFormedCurrencyCode(String currencyCode) {
@@ -177,42 +213,6 @@ final class IntlNumberFormatBuiltins {
                 && IntlBuiltins.SANCTIONED_SIMPLE_UNITS.contains(parts[1]);
     }
 
-    static JSValue numberFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype.format", thisArg);
-        }
-        NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
-        return value == null ? JSUndefined.INSTANCE : new JSString(numberFormat.format(value));
-    }
-
-    static JSValue numberFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSObject receiver)) {
-            return BuiltinErrors.incompatibleReceiver(context, "get Intl.NumberFormat.prototype.format", thisArg);
-        }
-        JSIntlNumberFormat numberFormat = IntlLegacyConstructor.unwrap(context, receiver, JSIntlNumberFormat.class,
-                "NumberFormat");
-        if (numberFormat == null) {
-            return context.getPendingException();
-        }
-        return numberFormat.getOrCreateBoundFunction(context, 1, IntlNumberFormatBuiltins::numberFormatFormat);
-    }
-
-    static JSValue numberFormatFormatRange(JSContext context, JSValue thisArg, JSValue[] args) {
-        return formatNumberRange(context, thisArg, args, false);
-    }
-
-    static JSValue numberFormatFormatRangeToParts(JSContext context, JSValue thisArg, JSValue[] args) {
-        return formatNumberRange(context, thisArg, args, true);
-    }
-
-    static JSValue numberFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlNumberFormat numberFormat)) {
-            return BuiltinErrors.incompatibleReceiver(context, "Intl.NumberFormat.prototype.formatToParts", thisArg);
-        }
-        NumberValue value = toNumberValue(context, numberFormat, JSValue.argumentOrUndefined(args, 0));
-        return value == null ? JSUndefined.INSTANCE : numberFormat.formatToParts(context, value);
-    }
-
     /** GetBooleanOrStringNumberFormatOption for {@code useGrouping}: a strategy, or {@code false} for no grouping. */
     private static String readUseGrouping(IntlOptions options, String fallback) {
         JSContext context = options.context();
@@ -235,6 +235,10 @@ final class IntlNumberFormatBuiltins {
             case "min2", "auto", "always" -> text;
             default -> options.rejectValue(JSPropertyKey.USE_GROUPING, JSCall.describeValue(value));
         };
+    }
+
+    public static JSValue resolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlNumberFormat.class, "NumberFormat");
     }
 
     /** ToIntlMathematicalValue; the result is null after an exception. */

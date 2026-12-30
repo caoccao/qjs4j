@@ -457,6 +457,18 @@ public final class AndroidSmoke {
                     """);
             context.processMicrotasks();
             check(context, "interpreted Promise chain", "androidSmokeChainResult === 1024");
+            check(context, "Android-safe Math.fma and random-number paths", """
+                    (() => {
+                      let state = 24681357;
+                      for (let i = 0; i < 128; i++) {
+                        const sample = Math.random();
+                        if (!(sample >= 0 && sample < 1)) return false;
+                        state = Math.imul(state, 1664525) + 1013904223 | 0;
+                      }
+                      return Number.isFinite(Math.exp(0.25)) && Math.abs(Math.log(Math.E) - 1) < 1e-14
+                        && Math.pow(1.25, 3) === 1.953125 && state !== 0;
+                    })();
+                    """);
             check(context, "BigInt compact arithmetic and overflow promotion", """
                     (() => {
                       let value = 2147483647n;

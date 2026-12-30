@@ -98,7 +98,7 @@ public final class TemporalPlainYearMonthPrototype {
         return date == null ? JSUndefined.INSTANCE : JSTemporalPlainDate.create(context, date, calendar);
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         return TemporalDateFormat.formatDate(context, thisArg, args, RECEIVER);
     }
 

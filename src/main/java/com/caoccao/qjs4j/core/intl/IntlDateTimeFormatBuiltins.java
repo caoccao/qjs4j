@@ -37,7 +37,7 @@ import java.util.*;
 /**
  * ECMA-402 DateTimeFormat initialization, Temporal conversion and range formatting.
  */
-final class IntlDateTimeFormatBuiltins {
+public final class IntlDateTimeFormatBuiltins {
     private static final String[] FORMAT_STYLE_VALUES = {"short", "medium", "long", "full"};
     private static final Set<String> HOUR_CYCLES = Set.of("h11", "h12", "h23", "h24");
 
@@ -239,32 +239,8 @@ final class IntlDateTimeFormatBuiltins {
         return array;
     }
 
-    static JSValue dateTimeFormatFormat(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue format(JSContext context, JSValue thisArg, JSValue[] args) {
         return formatDateTime(context, thisArg, args, false);
-    }
-
-    static JSValue dateTimeFormatFormatGetter(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSObject receiver)) {
-            return BuiltinErrors.incompatibleReceiver(context, "get Intl.DateTimeFormat.prototype.format", thisArg);
-        }
-        JSIntlDateTimeFormat dateTimeFormat = IntlLegacyConstructor.unwrap(context, receiver,
-                JSIntlDateTimeFormat.class, "DateTimeFormat");
-        if (dateTimeFormat == null) {
-            return context.getPendingException();
-        }
-        return dateTimeFormat.getOrCreateBoundFunction(context, 1, IntlDateTimeFormatBuiltins::dateTimeFormatFormat);
-    }
-
-    static JSValue dateTimeFormatFormatRange(JSContext context, JSValue thisArg, JSValue[] args) {
-        return formatDateRange(context, thisArg, args, false);
-    }
-
-    static JSValue dateTimeFormatFormatRangeToParts(JSContext context, JSValue thisArg, JSValue[] args) {
-        return formatDateRange(context, thisArg, args, true);
-    }
-
-    static JSValue dateTimeFormatFormatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
-        return formatDateTime(context, thisArg, args, true);
     }
 
     private static JSValue formatDateRange(JSContext context, JSValue thisArg, JSValue[] args, boolean toParts) {
@@ -323,6 +299,27 @@ final class IntlDateTimeFormatBuiltins {
                 : new JSString(dateTimeFormat.format(formattable.kind(), formattable.epochMillis()));
     }
 
+    /**
+     * Intl.DateTimeFormat.prototype.formatRange(startDate, endDate)
+     */
+    public static JSValue formatRange(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatDateRange(context, thisArg, args, false);
+    }
+
+    /**
+     * Intl.DateTimeFormat.prototype.formatRangeToParts(startDate, endDate)
+     */
+    public static JSValue formatRangeToParts(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatDateRange(context, thisArg, args, true);
+    }
+
+    /**
+     * Intl.DateTimeFormat.prototype.formatToParts(date)
+     */
+    public static JSValue formatToParts(JSContext context, JSValue thisArg, JSValue[] args) {
+        return formatDateTime(context, thisArg, args, true);
+    }
+
     private static DateTimeFormattable fromPlainDateTime(JSContext context, DateKind kind, IsoDateTime dateTime,
             TemporalCalendarId calendar, String errorMessage) {
         try {
@@ -331,6 +328,21 @@ final class IntlDateTimeFormatBuiltins {
         } catch (DateTimeException e) {
             return context.rejectRangeError(errorMessage);
         }
+    }
+
+    /**
+     * Getter for Intl.DateTimeFormat.prototype.format.
+     */
+    public static JSValue getFormat(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (!(thisArg instanceof JSObject receiver)) {
+            return BuiltinErrors.incompatibleReceiver(context, "get Intl.DateTimeFormat.prototype.format", thisArg);
+        }
+        JSIntlDateTimeFormat dateTimeFormat = IntlLegacyConstructor.unwrap(context, receiver,
+                JSIntlDateTimeFormat.class, "DateTimeFormat");
+        if (dateTimeFormat == null) {
+            return context.getPendingException();
+        }
+        return dateTimeFormat.getOrCreateBoundFunction(context, 1, IntlDateTimeFormatBuiltins::format);
     }
 
     private static boolean isFormattableEpochMillisValid(JSContext context, DateTimeFormattable formattable) {
@@ -467,6 +479,10 @@ final class IntlDateTimeFormatBuiltins {
     /** The TypeError for a value that cannot be formatted with the formatter's options, or with the other end. */
     private static <T> T rejectTemporal(JSContext context, JSValue value) {
         return context.rejectTypeError("Invalid argument for Temporal " + JSCall.describeValue(value));
+    }
+
+    public static JSValue resolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlDateTimeFormat.class, "DateTimeFormat");
     }
 
     private static DateTimeFormattable toDateTimeFormattable(JSContext context, JSValue value) {

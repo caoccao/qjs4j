@@ -289,8 +289,7 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
 
         // Normal case: return on empty generator
         JSGenerator generator2 = JSGenerator.fromArray(context, emptyArray);
-        assertIteratorResult(callBuiltin(GeneratorPrototype::returnMethod, generator2, "done"), new JSString("done"),
-                true);
+        assertIteratorResult(callBuiltin(GeneratorPrototype::return_, generator2, "done"), new JSString("done"), true);
     }
 
     @Test
@@ -436,7 +435,7 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
         JSGenerator generator = JSGenerator.fromArray(context, array);
 
         // Normal case: return with value
-        var returnMethod = nativeMethod(GeneratorPrototype::returnMethod);
+        var returnMethod = nativeMethod(GeneratorPrototype::return_);
         JSValue result = returnMethod.call(generator, "returned");
         assertIteratorResult(result, new JSString("returned"), true);
 
@@ -492,7 +491,7 @@ public class GeneratorPrototypeTest extends BaseJavetTest {
         JSGenerator generator = JSGenerator.fromArray(context, array);
 
         // Normal case: throw with exception
-        var throwMethod = nativeMethod(GeneratorPrototype::throwMethod);
+        var throwMethod = nativeMethod(GeneratorPrototype::throw_);
         JSValue result = throwMethod.call(generator, "test exception");
         // In this simplified implementation, throw completes the generator and returns an error
         assertGeneratorThrowResult(result);

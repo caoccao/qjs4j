@@ -28,8 +28,10 @@ import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopPlans;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
+import com.caoccao.qjs4j.vm.loop.NumberFunctionLoopTest;
 import com.caoccao.qjs4j.vm.loop.ObjectLoopTest;
 import com.caoccao.qjs4j.vm.loop.OuterVariableLoopTest;
+import com.caoccao.qjs4j.vm.loop.RandomNumberLoopTest;
 import com.caoccao.qjs4j.vm.loop.RegExpLoopTest;
 import com.caoccao.qjs4j.vm.loop.StringLoopTest;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
@@ -596,6 +598,13 @@ public class CompiledLoopTest extends BaseJavetTest {
         }
     }
 
+    static final class NumberFunctions extends NumberFunctionLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
     static final class Numbers extends NumericLoopTest {
         @Override
         protected JSRuntime createRuntime() {
@@ -618,6 +627,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class Predicates extends IndexedPredicateTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(0);
+        }
+    }
+
+    static final class RandomNumbers extends RandomNumberLoopTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(0);

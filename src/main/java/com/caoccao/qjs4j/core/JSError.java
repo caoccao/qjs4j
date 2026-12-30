@@ -244,7 +244,7 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         JSObject errorPrototype = new JSObject(context);
         context.transferPrototype(errorPrototype, JSObject.NAME);
         linkConstructor(errorConstructor, errorPrototype, NAME);
-        defineTransparentMethod(errorPrototype, "toString", 0, JSError::errorToString);
+        defineTransparentMethod(errorPrototype, "toString", 0, JSError::toString);
 
         // V8 extensions: Error.captureStackTrace and Error.stackTraceLimit
         defineTransparentMethod(errorConstructor, "captureStackTrace", 2, JSError::captureStackTrace);
@@ -276,51 +276,6 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         function.markCallerTransparent();
         target.defineProperty(JSPropertyKey.fromString(name), function,
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
-    }
-
-    /**
-     * Error.prototype.toString() — ES2024 20.5.3.4 Following QuickJS js_error_toString.
-     */
-    public static JSValue errorToString(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSObject error)) {
-            return BuiltinErrors.incompatibleReceiver(context, "Error.prototype.toString", thisArg);
-        }
-
-        JSValue nameValue = error.get(JSPropertyKey.NAME);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        String name;
-        if (nameValue instanceof JSUndefined) {
-            name = NAME;
-        } else {
-            name = JSTypeConversions.toJavaString(context, nameValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        JSValue messageValue = error.get(JSPropertyKey.MESSAGE);
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        String message;
-        if (messageValue instanceof JSUndefined) {
-            message = "";
-        } else {
-            message = JSTypeConversions.toJavaString(context, messageValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-        }
-
-        if (name.isEmpty()) {
-            return new JSString(message);
-        }
-        if (message.isEmpty()) {
-            return new JSString(name);
-        }
-        return new JSString(name + ": " + message);
     }
 
     /**
@@ -371,5 +326,50 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
                 ? null
                 : JSTypeConversions.toJavaString(context,
                         JSTypeConversions.toPrimitiveNatively(context, value, JSTypeConversions.PreferredType.STRING));
+    }
+
+    /**
+     * Error.prototype.toString() — ES2024 20.5.3.4 Following QuickJS js_error_toString.
+     */
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (!(thisArg instanceof JSObject error)) {
+            return BuiltinErrors.incompatibleReceiver(context, "Error.prototype.toString", thisArg);
+        }
+
+        JSValue nameValue = error.get(JSPropertyKey.NAME);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        String name;
+        if (nameValue instanceof JSUndefined) {
+            name = NAME;
+        } else {
+            name = JSTypeConversions.toJavaString(context, nameValue);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+        }
+
+        JSValue messageValue = error.get(JSPropertyKey.MESSAGE);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        String message;
+        if (messageValue instanceof JSUndefined) {
+            message = "";
+        } else {
+            message = JSTypeConversions.toJavaString(context, messageValue);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+        }
+
+        if (name.isEmpty()) {
+            return new JSString(message);
+        }
+        if (message.isEmpty()) {
+            return new JSString(name);
+        }
+        return new JSString(name + ": " + message);
     }
 }

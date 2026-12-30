@@ -35,22 +35,22 @@ import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
  * Bodies without conditions also run here if they concatenate strings or call functions; see {@link ValueLoop}.
  */
 public final class BranchingValueLoop extends ValueLoop {
-    public static final int COPY = 17;
-    public static final int EQUAL = 18;
-    public static final int EXIT = 19;
-    public static final int JUMP = 20;
-    public static final int LESS = 21;
-    public static final int LESS_EQUAL = 22;
-    public static final int MOVE = 23;
-    public static final int NONZERO = 24;
-    public static final int NULLISH = 25;
-    public static final int REQUIRE = 26;
-    public static final int SAME = 27;
-    public static final int TEST = 28;
-    public static final int TRUTHY = 29;
-    public static final int TYPEOF = 30;
-    public static final int UNBOX = 31;
-    public static final int UNDETECTABLE = 32;
+    public static final int COPY = 19;
+    public static final int EQUAL = 20;
+    public static final int EXIT = 21;
+    public static final int JUMP = 22;
+    public static final int LESS = 23;
+    public static final int LESS_EQUAL = 24;
+    public static final int MOVE = 25;
+    public static final int NONZERO = 26;
+    public static final int NULLISH = 27;
+    public static final int REQUIRE = 28;
+    public static final int SAME = 29;
+    public static final int TEST = 30;
+    public static final int TRUTHY = 31;
+    public static final int TYPEOF = 32;
+    public static final int UNBOX = 33;
+    public static final int UNDETECTABLE = 34;
 
     BranchingValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,
             double[] numbers, JSValue[] literals, Input[] inputs, Step[] steps, Output[] outputs) {
@@ -117,6 +117,12 @@ public final class BranchingValueLoop extends ValueLoop {
                         case SAR :
                             numbers[step.output()] = Interpreter.int32(numbers[step.left()]) >> Interpreter
                                     .int32(numbers[step.right()]);
+                            continue;
+                        case SHR :
+                            numbers[step.output()] = shiftUnsigned(numbers[step.left()], numbers[step.right()]);
+                            continue;
+                        case EVALUATE :
+                            numbers[step.output()] = step.evaluate(numbers);
                             continue;
                         case INT32 :
                             numbers[step.output()] = Interpreter.int32(numbers[step.left()]);
@@ -282,13 +288,16 @@ public final class BranchingValueLoop extends ValueLoop {
     @Override
     boolean start(StackFrame frame, int sp, Batch batch) {
         for (Input input : inputs) {
-            // A path that needs a value the plan could not load finds no reference in its register.
-            if (!input.load(frame, batch.numbers, batch.values) && input.required()) {
-                // The loop test needs the counter and the limit as numbers in any case.
-                mismatch = input.register() == loop.counter() || input.register() == loop.limit()
-                        ? null
-                        : input.explain(frame);
-                return false;
+            if (!input.load(frame, batch.numbers, batch.values)) {
+                if (input.required()) {
+                    // The loop test needs the counter and the limit as numbers in any case.
+                    mismatch = input.register() == loop.counter() || input.register() == loop.limit()
+                            ? null
+                            : input.explain(frame);
+                    return false;
+                }
+                // A path that needs the value finds no reference in its register.
+                noteOtherFunction(input, frame);
             }
         }
         return true;

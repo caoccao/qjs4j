@@ -53,7 +53,7 @@ enum TemporalIntrinsic {
         prototype.method(Method.SUBTRACT, TemporalDurationPrototype::subtract);
         prototype.method(Method.ROUND, TemporalDurationPrototype::round);
         prototype.method("total", 1, TemporalDurationPrototype::total);
-        prototype.method("toString", 0, TemporalDurationPrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalDurationPrototype::toString);
         prototype.method("toJSON", 0, TemporalDurationPrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalDurationPrototype::toLocaleString);
         prototype.method(Method.VALUE_OF, TemporalDurationPrototype::valueOf);
@@ -75,7 +75,7 @@ enum TemporalIntrinsic {
         prototype.method(Method.SINCE, TemporalInstantPrototype::since);
         prototype.method(Method.ROUND, TemporalInstantPrototype::round);
         prototype.method(Method.EQUALS, TemporalInstantPrototype::equals);
-        prototype.method("toString", 0, TemporalInstantPrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalInstantPrototype::toString);
         prototype.method("toJSON", 0, TemporalInstantPrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalInstantPrototype::toLocaleString);
         prototype.method(Method.VALUE_OF, TemporalInstantPrototype::valueOf);
@@ -98,7 +98,7 @@ enum TemporalIntrinsic {
         prototype.method(Method.TO_PLAIN_DATE_TIME, TemporalPlainDatePrototype::toPlainDateTime);
         prototype.method("toPlainMonthDay", 0, TemporalPlainDatePrototype::toPlainMonthDay);
         prototype.method("toPlainYearMonth", 0, TemporalPlainDatePrototype::toPlainYearMonth);
-        prototype.method("toString", 0, TemporalPlainDatePrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalPlainDatePrototype::toString);
         prototype.method(Method.TO_ZONED_DATE_TIME, TemporalPlainDatePrototype::toZonedDateTime);
         prototype.method(Method.UNTIL, TemporalPlainDatePrototype::until);
         prototype.method(Method.VALUE_OF, TemporalPlainDatePrototype::valueOf);
@@ -125,7 +125,7 @@ enum TemporalIntrinsic {
         prototype.method(Method.TO_LOCALE_STRING, TemporalPlainDateTimePrototype::toLocaleString);
         prototype.method("toPlainDate", 0, TemporalPlainDateTimePrototype::toPlainDate);
         prototype.method(Method.TO_PLAIN_TIME, TemporalPlainDateTimePrototype::toPlainTime);
-        prototype.method("toString", 0, TemporalPlainDateTimePrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalPlainDateTimePrototype::toString);
         prototype.method(Method.TO_ZONED_DATE_TIME, TemporalPlainDateTimePrototype::toZonedDateTime);
         prototype.method(Method.UNTIL, TemporalPlainDateTimePrototype::until);
         prototype.method(Method.VALUE_OF, TemporalPlainDateTimePrototype::valueOf);
@@ -148,7 +148,7 @@ enum TemporalIntrinsic {
         prototype.method("toJSON", 0, TemporalPlainMonthDayPrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalPlainMonthDayPrototype::toLocaleString);
         prototype.method("toPlainDate", 1, TemporalPlainMonthDayPrototype::toPlainDate);
-        prototype.method("toString", 0, TemporalPlainMonthDayPrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalPlainMonthDayPrototype::toString);
         prototype.method(Method.VALUE_OF, TemporalPlainMonthDayPrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainMonthDayPrototype::with);
         prototype.order("calendarId", "monthCode", "day", "with", "equals", "toLocaleString", "toString", "toJSON",
@@ -166,7 +166,7 @@ enum TemporalIntrinsic {
         prototype.method(Method.SUBTRACT, TemporalPlainTimePrototype::subtract);
         prototype.method("toJSON", 0, TemporalPlainTimePrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalPlainTimePrototype::toLocaleString);
-        prototype.method("toString", 0, TemporalPlainTimePrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalPlainTimePrototype::toString);
         prototype.method(Method.UNTIL, TemporalPlainTimePrototype::until);
         prototype.method(Method.VALUE_OF, TemporalPlainTimePrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainTimePrototype::with);
@@ -189,7 +189,7 @@ enum TemporalIntrinsic {
         prototype.method("toJSON", 0, TemporalPlainYearMonthPrototype::toJSON);
         prototype.method(Method.TO_LOCALE_STRING, TemporalPlainYearMonthPrototype::toLocaleString);
         prototype.method("toPlainDate", 1, TemporalPlainYearMonthPrototype::toPlainDate);
-        prototype.method("toString", 0, TemporalPlainYearMonthPrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalPlainYearMonthPrototype::toString);
         prototype.method(Method.UNTIL, TemporalPlainYearMonthPrototype::until);
         prototype.method(Method.VALUE_OF, TemporalPlainYearMonthPrototype::valueOf);
         prototype.method(Method.WITH, TemporalPlainYearMonthPrototype::with);
@@ -224,7 +224,7 @@ enum TemporalIntrinsic {
         prototype.method("toPlainDate", 0, TemporalZonedDateTimePrototype::toPlainDate);
         prototype.method(Method.TO_PLAIN_DATE_TIME, TemporalZonedDateTimePrototype::toPlainDateTime);
         prototype.method(Method.TO_PLAIN_TIME, TemporalZonedDateTimePrototype::toPlainTime);
-        prototype.method("toString", 0, TemporalZonedDateTimePrototype::toStringMethod);
+        prototype.method("toString", 0, TemporalZonedDateTimePrototype::toString);
         prototype.method(Method.UNTIL, TemporalZonedDateTimePrototype::until);
         prototype.method(Method.VALUE_OF, TemporalZonedDateTimePrototype::valueOf);
         prototype.method(Method.WITH, TemporalZonedDateTimePrototype::with);

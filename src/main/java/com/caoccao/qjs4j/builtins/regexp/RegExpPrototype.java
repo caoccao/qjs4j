@@ -214,27 +214,14 @@ public final class RegExpPrototype {
         return createResult(context, regexp, inputString, offsets);
     }
 
-    public static JSValue getDotAllAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.DOT_ALL.read(context, thisArg, true);
+    public static JSValue getDotAll(JSContext context, JSValue thisArg, JSValue[] args) {
+        return RegExpFlag.DOT_ALL.read(context, thisArg);
     }
 
     /**
      * get RegExp.prototype.flags ES2020 21.2.5.3
      */
     public static JSValue getFlags(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (isRegExpPrototypeObject(context, thisArg)) {
-            return JSString.EMPTY;
-        }
-        if (!(thisArg instanceof JSRegExp regexpObject)) {
-            return throwNotRegExp(context, "flags");
-        }
-        if (regexpObject.getPrototype() == null) {
-            return new JSString(regexpObject.getFlags());
-        }
-        return RegExpFlag.readFlags(context, regexpObject);
-    }
-
-    public static JSValue getFlagsAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
             return context.throwTypeError(
                     "RegExp.prototype.flags getter called on non-object " + JSCall.describeValue(thisArg));
@@ -249,51 +236,31 @@ public final class RegExpPrototype {
      * get RegExp.prototype.global ES2020 21.2.5.4
      */
     public static JSValue getGlobal(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.GLOBAL.read(context, thisArg, false);
+        return RegExpFlag.GLOBAL.read(context, thisArg);
     }
 
-    public static JSValue getGlobalAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.GLOBAL.read(context, thisArg, true);
-    }
-
-    public static JSValue getHasIndicesAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.HAS_INDICES.read(context, thisArg, true);
+    public static JSValue getHasIndices(JSContext context, JSValue thisArg, JSValue[] args) {
+        return RegExpFlag.HAS_INDICES.read(context, thisArg);
     }
 
     /**
      * get RegExp.prototype.ignoreCase ES2020 21.2.5.5
      */
     public static JSValue getIgnoreCase(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.IGNORE_CASE.read(context, thisArg, false);
-    }
-
-    public static JSValue getIgnoreCaseAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.IGNORE_CASE.read(context, thisArg, true);
+        return RegExpFlag.IGNORE_CASE.read(context, thisArg);
     }
 
     /**
      * get RegExp.prototype.multiline ES2020 21.2.5.7
      */
     public static JSValue getMultiline(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.MULTILINE.read(context, thisArg, false);
-    }
-
-    public static JSValue getMultilineAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.MULTILINE.read(context, thisArg, true);
+        return RegExpFlag.MULTILINE.read(context, thisArg);
     }
 
     /**
      * get RegExp.prototype.source ES2020 21.2.5.10
      */
     public static JSValue getSource(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSRegExp regexp)) {
-            return throwNotRegExp(context, "source");
-        }
-
-        return new JSString(escapeRegExpSourcePattern(regexp.getPattern()));
-    }
-
-    public static JSValue getSourceAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
         if (isRegExpPrototypeObject(context, thisArg)) {
             return new JSString("(?:)");
         }
@@ -303,16 +270,16 @@ public final class RegExpPrototype {
         return new JSString(escapeRegExpSourcePattern(regexp.getPattern()));
     }
 
-    public static JSValue getStickyAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.STICKY.read(context, thisArg, true);
+    public static JSValue getSticky(JSContext context, JSValue thisArg, JSValue[] args) {
+        return RegExpFlag.STICKY.read(context, thisArg);
     }
 
-    public static JSValue getUnicodeAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.UNICODE.read(context, thisArg, true);
+    public static JSValue getUnicode(JSContext context, JSValue thisArg, JSValue[] args) {
+        return RegExpFlag.UNICODE.read(context, thisArg);
     }
 
-    public static JSValue getUnicodeSetsAccessor(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpFlag.UNICODE_SETS.read(context, thisArg, true);
+    public static JSValue getUnicodeSets(JSContext context, JSValue thisArg, JSValue[] args) {
+        return RegExpFlag.UNICODE_SETS.read(context, thisArg);
     }
 
     static boolean isRegExpPrototypeObject(JSContext context, JSValue value) {
@@ -347,13 +314,6 @@ public final class RegExpPrototype {
             }
         }
         return offsets;
-    }
-
-    /**
-     * %RegExpStringIteratorPrototype%.next()
-     */
-    public static JSValue regExpStringIteratorNext(JSContext context, JSValue thisArg, JSValue[] args) {
-        return RegExpStringOperations.regExpStringIteratorNext(context, thisArg, args);
     }
 
     /**
@@ -406,7 +366,7 @@ public final class RegExpPrototype {
      * RegExp.prototype.toString() ES2024 22.2.5.14 Reads "source" and "flags" properties from the this value (any
      * object).
      */
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
             return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.toString", thisArg);
         }

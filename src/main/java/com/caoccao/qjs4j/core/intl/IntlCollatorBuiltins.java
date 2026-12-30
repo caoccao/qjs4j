@@ -25,7 +25,7 @@ import java.util.*;
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.*;
 
 /** Intl.Collator construction, locale options and bound comparison. */
-final class IntlCollatorBuiltins {
+public final class IntlCollatorBuiltins {
     private IntlCollatorBuiltins() {
     }
 
@@ -45,7 +45,7 @@ final class IntlCollatorBuiltins {
         return tag.toString();
     }
 
-    static JSValue collatorCompare(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue compare(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlCollator collator)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Collator.prototype.compare", thisArg);
         }
@@ -58,18 +58,6 @@ final class IntlCollatorBuiltins {
             return JSUndefined.INSTANCE;
         }
         return JSNumber.of(collator.compare(left, right));
-    }
-
-    /**
-     * Getter for Intl.Collator.prototype.compare. Per ECMA-402 §10.3.3, this is an accessor property that returns a
-     * bound compare function.
-     */
-    static JSValue collatorCompareGetter(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (!(thisArg instanceof JSIntlCollator collator)) {
-            return BuiltinErrors.incompatibleReceiver(context, "get Intl.Collator.prototype.compare", thisArg);
-        }
-        // Return the cached bound compare function, creating it on first access
-        return collator.getOrCreateBoundFunction(context, 2, IntlCollatorBuiltins::collatorCompare);
     }
 
     static JSValue createCollator(JSContext context, JSObject prototype, JSValue[] args, String service) {
@@ -125,5 +113,21 @@ final class IntlCollatorBuiltins {
         JSIntlCollator collator = new JSIntlCollator(context, resolvedLocale, sensitivity, usage, collation, numeric,
                 caseFirst, ignorePunctuation, resolvedLocaleTag);
         return constructor.finish(collator);
+    }
+
+    /**
+     * Getter for Intl.Collator.prototype.compare. Per ECMA-402 §10.3.3, this is an accessor property that returns a
+     * bound compare function.
+     */
+    public static JSValue getCompare(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (!(thisArg instanceof JSIntlCollator collator)) {
+            return BuiltinErrors.incompatibleReceiver(context, "get Intl.Collator.prototype.compare", thisArg);
+        }
+        // Return the cached bound compare function, creating it on first access
+        return collator.getOrCreateBoundFunction(context, 2, IntlCollatorBuiltins::compare);
+    }
+
+    public static JSValue resolvedOptions(JSContext context, JSValue thisArg, JSValue[] args) {
+        return IntlServiceObject.resolvedOptions(context, thisArg, JSIntlCollator.class, "Collator");
     }
 }

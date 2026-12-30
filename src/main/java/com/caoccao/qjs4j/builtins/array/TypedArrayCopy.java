@@ -391,7 +391,7 @@ final class TypedArrayCopy {
         return copyWithReplacement(context, typedArray, length, true, -1, JSUndefined.INSTANCE);
     }
 
-    static JSValue withMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    static JSValue with(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTypedArray typedArray = TypedArrayPrototype.validateTypedArray(context, thisArg,
                 "%TypedArray%.prototype.with");
         if (typedArray == null) {

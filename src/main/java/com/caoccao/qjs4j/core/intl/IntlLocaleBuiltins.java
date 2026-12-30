@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
 import static com.caoccao.qjs4j.core.intl.IntlBuiltins.canonicalizeLocaleTag;
 
 /** ECMA-402 Intl.Locale construction, accessors and locale information operations. */
-final class IntlLocaleBuiltins {
+public final class IntlLocaleBuiltins {
     private static final String EMPTY_TAG = "First argument to Intl.Locale constructor can't be empty or missing";
     /** A region with the name of a part of it: unicode_subdivision_id. */
     private static final Pattern SUBDIVISION = Pattern.compile("(?:[A-Za-z]{2}|[0-9]{3})[0-9A-Za-z]{1,4}");
@@ -139,7 +139,15 @@ final class IntlLocaleBuiltins {
         };
     }
 
-    static JSValue localeGetCalendars(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getBaseName(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "baseName", JSIntlLocale::getBaseName);
+    }
+
+    public static JSValue getCalendar(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "calendar", JSIntlLocale::getCalendar);
+    }
+
+    public static JSValue getCalendars(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getCalendars", thisArg);
         }
@@ -154,7 +162,15 @@ final class IntlLocaleBuiltins {
         return result;
     }
 
-    static JSValue localeGetCollations(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getCaseFirst(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "caseFirst", JSIntlLocale::getCaseFirst);
+    }
+
+    public static JSValue getCollation(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "collation", JSIntlLocale::getCollation);
+    }
+
+    public static JSValue getCollations(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getCollations", thisArg);
         }
@@ -170,7 +186,15 @@ final class IntlLocaleBuiltins {
         return result;
     }
 
-    static JSValue localeGetHourCycles(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getFirstDayOfWeek(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "firstDayOfWeek", JSIntlLocale::getFirstDayOfWeek);
+    }
+
+    public static JSValue getHourCycle(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "hourCycle", JSIntlLocale::getHourCycle);
+    }
+
+    public static JSValue getHourCycles(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getHourCycles", thisArg);
         }
@@ -181,7 +205,15 @@ final class IntlLocaleBuiltins {
         return singleStringArray(context, value);
     }
 
-    static JSValue localeGetNumberingSystems(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getLanguage(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "language", JSIntlLocale::getLanguage);
+    }
+
+    public static JSValue getNumberingSystem(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "numberingSystem", JSIntlLocale::getNumberingSystem);
+    }
+
+    public static JSValue getNumberingSystems(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getNumberingSystems", thisArg);
         }
@@ -192,14 +224,22 @@ final class IntlLocaleBuiltins {
         return singleStringArray(context, value);
     }
 
-    static JSValue localeGetNumeric(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getNumeric(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.numeric", thisArg);
         }
         return intlLocale.isNumericSet() ? JSBoolean.valueOf(intlLocale.getNumeric()) : JSBoolean.FALSE;
     }
 
-    static JSValue localeGetTextInfo(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getRegion(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "region", locale -> IntlBuiltins.nullIfEmpty(locale.getRegion()));
+    }
+
+    public static JSValue getScript(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "script", locale -> IntlBuiltins.nullIfEmpty(locale.getScript()));
+    }
+
+    public static JSValue getTextInfo(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getTextInfo", thisArg);
         }
@@ -210,7 +250,7 @@ final class IntlLocaleBuiltins {
         return result;
     }
 
-    static JSValue localeGetTimeZones(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getTimeZones(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getTimeZones", thisArg);
         }
@@ -225,7 +265,11 @@ final class IntlLocaleBuiltins {
         return result;
     }
 
-    static JSValue localeGetWeekInfo(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue getVariants(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "variants", locale -> IntlBuiltins.nullIfEmpty(locale.getVariant()));
+    }
+
+    public static JSValue getWeekInfo(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSIntlLocale intlLocale)) {
             return BuiltinErrors.incompatibleReceiver(context, "Intl.Locale.prototype.getWeekInfo", thisArg);
         }
@@ -253,6 +297,14 @@ final class IntlLocaleBuiltins {
         }
         String value = getter.apply(locale);
         return value == null ? JSUndefined.INSTANCE : new JSString(value);
+    }
+
+    public static JSValue maximize(JSContext context, JSValue thisArg, JSValue[] args) {
+        return changeLikelySubtags(context, thisArg, true);
+    }
+
+    public static JSValue minimize(JSContext context, JSValue thisArg, JSValue[] args) {
+        return changeLikelySubtags(context, thisArg, false);
     }
 
     /**
@@ -285,4 +337,7 @@ final class IntlLocaleBuiltins {
         return result;
     }
 
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
+        return localeString(context, thisArg, "toString", JSIntlLocale::getTag);
+    }
 }

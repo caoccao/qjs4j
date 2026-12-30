@@ -17,14 +17,46 @@
 package com.caoccao.qjs4j.compilation.compiler;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * A {@code return}, {@code break} or {@code continue} leaves the blocks it crosses innermost first: a try block's catch
- * handler, a scope's {@code using} resources, a {@code finally} block, a loop's iterator and a running {@code finally}
- * body are each handled where they nest, and a jump leaves nothing outside its target. Compared with V8.
+ * handler, a scope's {@code using} resources, a {@code finally} block, a loop's iterator or enumerator and a running
+ * {@code finally} body are each handled where they nest, and a jump leaves nothing outside its target. Compared with
+ * V8.
  */
 public class UnwindOrderTest extends BaseJavetTest {
+    @Test
+    public void testACatchClauseWithoutAParameterLeavesNothingBehind() {
+        assertStringWithJavet(
+                """
+                        const log = [];
+                        const run = (f) => { try { log.push(f()); } catch (e) { log.push('threw ' + e); } };
+                        run(() => { try { } finally { try { throw 1; } catch { } } return 'done'; });
+                        run(() => { try { return 'returned'; } finally { try { throw 1; } catch { log.push('caught'); } } });
+                        run(() => { try { throw 2; } catch (e) { return e; } finally { try { throw 1; } catch { } } });
+                        run(() => { try { throw 3; } finally { try { throw 1; } catch { } } });
+                        run(() => { for (const i of [1, 2, 3]) { try { } finally { try { throw i; } catch { if (i < 3) continue; } } return i; } });
+                        run(() => { let n = 0; for (const key in { a: 1, b: 2 }) { try { throw key; } catch { n++; } } return n; });
+                        run(() => { try { try { throw 4; } catch { throw 5; } } catch { } finally { try { throw 6; } catch { log.push(6); } } return 7; });
+                        log.join()
+                        """,
+                """
+                        const g = (function* () { try { yield 1; } finally { try { throw 2; } catch { yield 3; } yield 4; } })();
+                        [g.next(), g.return(5), g.next(), g.next()].map(r => r.value + ':' + r.done).join()
+                        """,
+                "try { } finally { try { throw 1; } catch { } } 'value'", """
+                        (async () => {
+                          try { await null; } finally { try { await Promise.reject(1); } catch { } }
+                          return 'async';
+                        })()""");
+    }
+
     @Test
     public void testAForOfIterationsResourceIsDisposedHoweverItEnds() {
         assertStringWithJavet(
@@ -122,6 +154,33 @@ public class UnwindOrderTest extends BaseJavetTest {
     }
 
     @Test
+    public void testAJumpOutOfAForInLoopDropsItsEnumerator() {
+        assertStringWithJavet(
+                """
+                        const o = { a: 1, b: 2, c: 3 };
+                        const log = [];
+                        const run = (f) => { log.push('|'); try { log.push(f()); } catch (e) { log.push('threw ' + e); } };
+                        run(() => { outer: for (const i in o) { for (const j in o) { log.push(i + j); continue outer; } } });
+                        run(() => { outer: for (const i in o) { for (const j in o) { log.push(i + j); break outer; } } });
+                        run(() => { outer: for (const i of [1, 2, 3]) { for (const j in o) { log.push(i + j); continue outer; } } });
+                        run(() => { outer: for (const i in o) { for (const j of [1, 2]) { for (const k in o) { log.push(i + j + k); continue outer; } } } });
+                        run(() => { block: { for (const j in o) { log.push(j); break block; } } return 'after'; });
+                        run(() => { for (const i in o) { for (const j in o) return i + j; } });
+                        run(() => { try { return 1; } finally { for (const j in o) return j; } });
+                        run(() => { outer: for (const i in o) { try { log.push(i); } finally { for (const j in o) { log.push(j); continue outer; } } } });
+                        run(() => { outer: for (const i of [1, 2]) { try { log.push(i); } finally { try { log.push('x'); } finally { for (const j in o) { log.push(j); break outer; } } } } });
+                        run(() => { outer: for (const i in o) { for (const j in o) { try { log.push(i + j); continue outer; } finally { log.push('finally'); } } } });
+                        run(() => { outer: for (const i in o) { try { for (const j in o) { log.push(i + j); continue outer; } } finally { log.push('finally'); } } });
+                        run(() => { for (const i in o) { try { throw i; } catch { for (const j in o) { try { return i + j; } finally { log.push('finally'); } } } } });
+                        run(() => { outer: for (const i in o) { switch (i) { case 'b': for (const j in o) { log.push(j); continue outer; } default: log.push(i); } } });
+                        log.join()""",
+                """
+                        const o = { a: 1, b: 2 };
+                        const g = (function* () { outer: for (const i in o) { for (const j in o) { yield i + j; continue outer; } } })();
+                        [...g].join()""");
+    }
+
+    @Test
     public void testAJumpOutOfATryBlockLeavesItsCatchClauseBehind() {
         // What runs after a jump leaves a try block - a disposer, a finally block, an iterator's return(), or a later
         // statement of the function - is not caught by that block's catch clause.
@@ -189,6 +248,29 @@ public class UnwindOrderTest extends BaseJavetTest {
                           const g2 = plain(); await g2.next(); await g2.return(8); out.push('delegationWithoutReturn: ' + log.join());
                           return out.join(' | ');
                         })()""");
+    }
+
+    @Test
+    public void testAnIterationLeavesNothingOnTheOperandStack() {
+        // One value that stays behind in each iteration would fill the stack.
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(200));
+                JSContext context = runtime.createContext()) {
+            assertThat(context
+                    .eval("""
+                            const o = { a: 1, b: 2 };
+                            let n = 0;
+                            for (let i = 0; i < 1000; i++) { try { throw i; } catch { n++; } }
+                            for (let i = 0; i < 1000; i++) { try { throw i; } catch { continue; } finally { n++; } }
+                            for (let i = 0; i < 1000; i++) { try { } finally { try { throw i; } catch { n++; } } }
+                            for (let i = 0; i < 1000; i++) { block: for (const key in o) { for (const other in o) { n++; break block; } } }
+                            outer: for (let i = 0; i < 1000; i++) { for (const key in o) { n++; continue outer; } }
+                            outer: for (let i = 0; i < 1000; i++) { for (const key in o) { for (const x of [1, 2]) { n++; continue outer; } } }
+                            outer: for (let i = 0; i < 1000; i++) { try { } finally { for (const key in o) { n++; continue outer; } } }
+                            outer: for (let i = 0; i < 1000; i++) { for (const key in o) { switch (key) { case 'a': n++; continue outer; } } }
+                            n
+                            """))
+                    .hasToString("8000");
+        }
     }
 
     @Test

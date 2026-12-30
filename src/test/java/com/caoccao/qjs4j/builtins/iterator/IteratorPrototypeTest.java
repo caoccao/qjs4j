@@ -17,6 +17,9 @@
 package com.caoccao.qjs4j.builtins.iterator;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
+import com.caoccao.qjs4j.builtins.collection.MapPrototype;
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
 import org.junit.jupiter.api.Test;
@@ -65,11 +68,11 @@ public class IteratorPrototypeTest extends BaseJavetTest {
     @Test
     public void testArrayEntries() {
         JSArray array = new JSArray(context, new JSString("a"), new JSString("b"));
-        JSIterator iterator = iterator(IteratorPrototype::arrayEntries, array);
+        JSIterator iterator = iterator(ArrayPrototype::entries, array);
         assertEntry(iterator, JSNumber.of(0), new JSString("a"));
         assertEntry(iterator, JSNumber.of(1), new JSString("b"));
         assertValues(iterator);
-        assertInvalidReceiver(IteratorPrototype::arrayEntries, JSNull.INSTANCE);
+        assertInvalidReceiver(ArrayPrototype::entries, JSNull.INSTANCE);
     }
 
     @Test
@@ -93,9 +96,9 @@ public class IteratorPrototypeTest extends BaseJavetTest {
     @Test
     public void testArrayKeys() {
         JSArray array = nativeArray(10, 20);
-        JSIterator iterator = iterator(IteratorPrototype::arrayKeys, array);
+        JSIterator iterator = iterator(ArrayPrototype::keys, array);
         assertValues(iterator, JSNumber.of(0), JSNumber.of(1));
-        assertValues(iterator(IteratorPrototype::arrayKeys, new JSObject(context)));
+        assertValues(iterator(ArrayPrototype::keys, new JSObject(context)));
     }
 
     @Test
@@ -115,10 +118,9 @@ public class IteratorPrototypeTest extends BaseJavetTest {
     @Test
     public void testArrayValues() {
         JSArray array = new JSArray(context, new JSNumber(1), new JSString("hello"), JSBoolean.TRUE);
-        JSIterator iterator = iterator(IteratorPrototype::arrayValues, array);
+        JSIterator iterator = iterator(ArrayPrototype::values, array);
         assertValues(iterator, JSNumber.of(1), new JSString("hello"), JSBoolean.TRUE);
-        assertValues(iterator(IteratorPrototype::arrayValues, new JSString("hi")), new JSString("h"),
-                new JSString("i"));
+        assertValues(iterator(ArrayPrototype::values, new JSString("hi")), new JSString("h"), new JSString("i"));
     }
 
     @Test
@@ -193,11 +195,11 @@ public class IteratorPrototypeTest extends BaseJavetTest {
         JSMap map = new JSMap(context);
         map.mapSet(new JSString("key1"), new JSString("value1"));
         map.mapSet(new JSString("key2"), new JSNumber(42));
-        JSIterator iterator = iterator(IteratorPrototype::mapEntriesIterator, map);
+        JSIterator iterator = iterator(MapPrototype::entries, map);
         assertEntry(iterator, new JSString("key1"), new JSString("value1"));
         assertEntry(iterator, new JSString("key2"), JSNumber.of(42));
         assertValues(iterator);
-        assertInvalidReceiver(IteratorPrototype::mapEntriesIterator, new JSArray(context));
+        assertInvalidReceiver(MapPrototype::entries, new JSArray(context));
     }
 
     @Test
@@ -205,9 +207,9 @@ public class IteratorPrototypeTest extends BaseJavetTest {
         JSMap map = new JSMap(context);
         map.mapSet(new JSString("a"), new JSNumber(1));
         map.mapSet(new JSString("b"), new JSNumber(2));
-        JSIterator iterator = iterator(IteratorPrototype::mapKeysIterator, map);
+        JSIterator iterator = iterator(MapPrototype::keys, map);
         assertValues(iterator, new JSString("a"), new JSString("b"));
-        assertInvalidReceiver(IteratorPrototype::mapKeysIterator, JSUndefined.INSTANCE);
+        assertInvalidReceiver(MapPrototype::keys, JSUndefined.INSTANCE);
     }
 
     @Test
@@ -215,9 +217,9 @@ public class IteratorPrototypeTest extends BaseJavetTest {
         JSMap map = new JSMap(context);
         map.mapSet(new JSNumber(1), new JSString("one"));
         map.mapSet(new JSNumber(2), new JSString("two"));
-        JSIterator iterator = iterator(IteratorPrototype::mapValuesIterator, map);
+        JSIterator iterator = iterator(MapPrototype::values, map);
         assertValues(iterator, new JSString("one"), new JSString("two"));
-        assertInvalidReceiver(IteratorPrototype::mapValuesIterator, new JSString("not a map"));
+        assertInvalidReceiver(MapPrototype::values, new JSString("not a map"));
     }
 
     @Test
@@ -275,14 +277,13 @@ public class IteratorPrototypeTest extends BaseJavetTest {
     @Test
     public void testStringIterator() {
         JSString string = new JSString("abc");
-        assertValues(iterator(IteratorPrototype::stringIterator, string), new JSString("a"), new JSString("b"),
+        assertValues(iterator(StringPrototype::symbolIterator, string), new JSString("a"), new JSString("b"),
                 new JSString("c"));
-        assertValues(iterator(IteratorPrototype::stringIterator, new JSString("")));
+        assertValues(iterator(StringPrototype::symbolIterator, new JSString("")));
         JSObject boxedString = new JSObject(context);
         boxedString.setPrimitiveValue(string);
-        iterator(IteratorPrototype::stringIterator, boxedString);
-        assertValues(iterator(IteratorPrototype::stringIterator, new JSNumber(12)), new JSString("1"),
-                new JSString("2"));
-        assertInvalidReceiver(IteratorPrototype::stringIterator, JSUndefined.INSTANCE);
+        iterator(StringPrototype::symbolIterator, boxedString);
+        assertValues(iterator(StringPrototype::symbolIterator, new JSNumber(12)), new JSString("1"), new JSString("2"));
+        assertInvalidReceiver(StringPrototype::symbolIterator, JSUndefined.INSTANCE);
     }
 }

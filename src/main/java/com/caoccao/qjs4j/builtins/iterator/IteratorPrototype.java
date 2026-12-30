@@ -16,13 +16,11 @@
 
 package com.caoccao.qjs4j.builtins.iterator;
 
-import com.caoccao.qjs4j.builtins.collection.MapPrototype;
 import com.caoccao.qjs4j.builtins.collection.SetPrototype;
 import com.caoccao.qjs4j.builtins.number.NumberPrototype;
 import com.caoccao.qjs4j.builtins.text.JoinBuilder;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
-import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
@@ -33,37 +31,6 @@ import com.caoccao.qjs4j.core.property.PrototypeWalk;
 public final class IteratorPrototype {
 
     private IteratorPrototype() {
-    }
-
-    /**
-     * Array.prototype.entries() Returns an iterator of [index, value] pairs.
-     */
-    public static JSValue arrayEntries(JSContext context, JSValue thisArg, JSValue[] args) {
-        return arrayIterator(context, thisArg, IteratorKind.ENTRIES);
-    }
-
-    private static JSValue arrayIterator(JSContext context, JSValue thisArg, IteratorKind kind) {
-        JSObject source = JSTypeConversions.toObject(context, thisArg);
-        if (source == null) {
-            return context.throwTypeError("Cannot convert undefined or null to object");
-        }
-        return JSIterator.indexedIterator(context, source, kind);
-    }
-
-    /**
-     * Array.prototype.keys() Returns an iterator of array indices.
-     */
-    public static JSValue arrayKeys(JSContext context, JSValue thisArg, JSValue[] args) {
-        return arrayIterator(context, thisArg, IteratorKind.KEYS);
-    }
-
-    /**
-     * Array.prototype.values() Returns an iterator of array values.
-     */
-    public static JSValue arrayValues(JSContext context, JSValue thisArg, JSValue[] args) {
-        return thisArg instanceof JSArray array
-                ? JSIterator.arrayIterator(context, array)
-                : arrayIterator(context, thisArg, IteratorKind.VALUES);
     }
 
     /**
@@ -121,30 +88,6 @@ public final class IteratorPrototype {
                             : callSafe(childContext, returnMethod, wrappedIterator);
                 });
         return createIteratorObject(context, nextFunction, returnFunction, IteratorObjectKind.WRAPPER);
-    }
-
-    /**
-     * %Iterator.prototype%[Symbol.dispose]() (explicit resource management): call the receiver's {@code return} with no
-     * arguments when it has one, and return undefined whatever it returns. {@code return} is read as GetMethod reads
-     * it, from a primitive receiver's prototype too.
-     */
-    public static JSValue dispose(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (thisArg.isNullOrUndefined()) {
-            return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'return')");
-        }
-        JSObject object = JSTypeConversions.toObject(context, thisArg);
-        JSValue returnMethod = object.get(JSPropertyKey.RETURN, thisArg);
-        if (context.hasPendingException()) {
-            return context.getPendingException();
-        }
-        if (returnMethod instanceof JSUndefined || returnMethod instanceof JSNull) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!JSTypeChecking.isCallable(returnMethod)) {
-            return context.throwTypeError(notCallableProperty(returnMethod, JSPropertyKey.RETURN, object));
-        }
-        callSafe(context, returnMethod, thisArg);
-        return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
     }
 
     /**
@@ -406,27 +349,6 @@ public final class IteratorPrototype {
     }
 
     /**
-     * Map.prototype.entries() - returns iterator Returns an iterator of [key, value] pairs.
-     */
-    public static JSValue mapEntriesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        return MapPrototype.entries(context, thisArg, args);
-    }
-
-    /**
-     * Map.prototype.keys() - returns iterator Returns an iterator of keys.
-     */
-    public static JSValue mapKeysIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        return MapPrototype.keys(context, thisArg, args);
-    }
-
-    /**
-     * Map.prototype.values() - returns iterator Returns an iterator of values.
-     */
-    public static JSValue mapValuesIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        return MapPrototype.values(context, thisArg, args);
-    }
-
-    /**
      * The {@code next} of %ArrayIteratorPrototype%, %MapIteratorPrototype%, %SetIteratorPrototype%,
      * %StringIteratorPrototype% or %SegmentIteratorPrototype%: it steps only an iterator of its own kind, since each
      * reads the internal slots of its kind, and otherwise throws V8's TypeError.
@@ -575,35 +497,27 @@ public final class IteratorPrototype {
     }
 
     /**
-     * String.prototype[Symbol.iterator]() Returns an iterator of string characters.
+     * %Iterator.prototype%[Symbol.dispose]() (explicit resource management): call the receiver's {@code return} with no
+     * arguments when it has one, and return undefined whatever it returns. {@code return} is read as GetMethod reads
+     * it, from a primitive receiver's prototype too.
      */
-    public static JSValue stringIterator(JSContext context, JSValue thisArg, JSValue[] args) {
-        // ES2024 22.1.5.1: String.prototype[@@iterator]()
-        // Step 1: Let O be ? RequireObjectCoercible(this value).
-        if (JSTypeChecking.isNullish(thisArg)) {
-            return context.throwTypeError("String.prototype[Symbol.iterator] called on null or undefined");
+    public static JSValue symbolDispose(JSContext context, JSValue thisArg, JSValue[] args) {
+        if (thisArg.isNullOrUndefined()) {
+            return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'return')");
         }
-        // Step 2: Let S be ? ToString(O).
-        if (thisArg instanceof JSString primitive) {
-            return JSIterator.stringIterator(context, primitive);
+        JSObject object = JSTypeConversions.toObject(context, thisArg);
+        JSValue returnMethod = object.get(JSPropertyKey.RETURN, thisArg);
+        if (context.hasPendingException()) {
+            return context.getPendingException();
         }
-        if (thisArg instanceof JSObject object) {
-            // Fast path for boxed strings
-            JSValue primitiveValue = object.getPrimitiveValue();
-            if (primitiveValue instanceof JSString boxedString) {
-                return JSIterator.stringIterator(context, boxedString);
-            }
-            // General object: use ToString coercion (handles custom toString)
-            JSString string = JSTypeConversions.toString(context, object);
-            if (context.hasPendingException()) {
-                return context.getPendingException();
-            }
-            return JSIterator.stringIterator(context, string);
+        if (returnMethod instanceof JSUndefined || returnMethod instanceof JSNull) {
+            return JSUndefined.INSTANCE;
         }
-        JSString string = JSTypeConversions.toString(context, thisArg);
-        return context.hasPendingException()
-                ? context.getPendingException()
-                : JSIterator.stringIterator(context, string);
+        if (!JSTypeChecking.isCallable(returnMethod)) {
+            return context.throwTypeError(notCallableProperty(returnMethod, JSPropertyKey.RETURN, object));
+        }
+        callSafe(context, returnMethod, thisArg);
+        return context.hasPendingException() ? context.getPendingException() : JSUndefined.INSTANCE;
     }
 
     /**

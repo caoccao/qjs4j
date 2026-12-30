@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.builtins.temporal.duration;
 
 import com.caoccao.qjs4j.builtins.temporal.TemporalReceiver;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.intl.IntlDurationFormatBuiltins;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 import com.caoccao.qjs4j.core.temporal.TemporalDuration;
@@ -236,10 +237,10 @@ public final class TemporalDurationPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        return JSIntlObject.durationFormatFormat(context, durationFormat, new JSValue[]{duration});
+        return IntlDurationFormatBuiltins.format(context, durationFormat, new JSValue[]{duration});
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalDuration duration = RECEIVER.require(context, thisArg, "toString");
         if (duration == null) {
             return JSUndefined.INSTANCE;

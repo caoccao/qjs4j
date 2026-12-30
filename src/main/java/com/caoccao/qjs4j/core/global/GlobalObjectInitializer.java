@@ -32,13 +32,17 @@ import com.caoccao.qjs4j.builtins.object.*;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.builtins.regexp.RegExpConstructor;
 import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
+import com.caoccao.qjs4j.builtins.regexp.RegExpStringIteratorPrototype;
 import com.caoccao.qjs4j.builtins.temporal.TemporalNow;
 import com.caoccao.qjs4j.builtins.text.StringConstructor;
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.JSGlobalObject.GlobalFunction;
 import com.caoccao.qjs4j.core.buffer.JSTypedArrayKind;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.intl.IntlLegacyConstructor;
+import com.caoccao.qjs4j.core.intl.IntlSegmentsBuiltins;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.exceptions.JSErrorType;
 
@@ -251,7 +255,7 @@ public final class GlobalObjectInitializer {
         defineInitializedMethod(asyncIteratorPrototype, JSPropertyKey.SYMBOL_ASYNC_ITERATOR, "[Symbol.asyncIterator]",
                 0, (context, thisArg, args) -> thisArg);
         defineInitializedMethod(asyncIteratorPrototype, JSPropertyKey.SYMBOL_ASYNC_DISPOSE, "[Symbol.asyncDispose]", 0,
-                AsyncIteratorPrototype::asyncDispose);
+                AsyncIteratorPrototype::symbolAsyncDispose);
 
         // Create AsyncGenerator.prototype inheriting from AsyncIteratorPrototype
         JSObject asyncGeneratorPrototype = createGeneratorPrototype(asyncIteratorPrototype);
@@ -581,7 +585,7 @@ public final class GlobalObjectInitializer {
     private void initializeIntlObject() {
         JSObject intlObject = context.createJSObject();
         defineMethod(intlObject, "getCanonicalLocales", 1, JSIntlObject::getCanonicalLocales);
-        defineMethod(intlObject, "supportedValuesOf", 1, JSIntlObject::supportedValuesOf_Intl);
+        defineMethod(intlObject, "supportedValuesOf", 1, JSIntlObject::supportedValuesOf);
         markCallerTransparent(intlObject, "getCanonicalLocales", "supportedValuesOf");
 
         installIntlConstructor(intlObject, "DateTimeFormat", 0, false, IntrinsicFunctions.DATE_TIME_FORMAT_PROTOTYPE,
@@ -602,9 +606,9 @@ public final class GlobalObjectInitializer {
                 JSIntlObject::createDisplayNames);
         JSObject segmentDataPrototype = context.createJSObject();
         defineInitializedMethod(segmentDataPrototype, JSPropertyKey.fromString("containing"), "containing", 1,
-                JSIntlObject::segmentsContaining);
+                IntlSegmentsBuiltins::containing);
         defineInitializedMethod(segmentDataPrototype, JSPropertyKey.SYMBOL_ITERATOR, "[Symbol.iterator]", 0,
-                JSIntlObject::segmentsIterator);
+                IntlSegmentsBuiltins::symbolIterator);
         installIntlConstructor(intlObject, "Segmenter", 0, true, IntrinsicFunctions.SEGMENTER_PROTOTYPE, (context,
                 prototype, args) -> JSIntlObject.createSegmenter(context, prototype, segmentDataPrototype, args));
         installIntlConstructor(intlObject, "DurationFormat", 0, true, IntrinsicFunctions.DURATION_FORMAT_PROTOTYPE,
@@ -651,7 +655,7 @@ public final class GlobalObjectInitializer {
                 toStringTagGetter, toStringTagSetter, JSPropertyDescriptor.AccessorState.Configurable));
 
         iteratorPrototype.defineProperty(JSPropertyKey.SYMBOL_DISPOSE,
-                new JSNativeFunction(context, "[Symbol.dispose]", 0, IteratorPrototype::dispose),
+                new JSNativeFunction(context, "[Symbol.dispose]", 0, IteratorPrototype::symbolDispose),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
 
         // Create shared iterator-type-specific prototypes inheriting from Iterator.prototype
@@ -677,7 +681,7 @@ public final class GlobalObjectInitializer {
 
         JSObject regExpStringIteratorPrototype = new JSObject(context);
         regExpStringIteratorPrototype.setPrototype(iteratorPrototype);
-        defineMethod(regExpStringIteratorPrototype, "next", 0, RegExpPrototype::regExpStringIteratorNext);
+        defineMethod(regExpStringIteratorPrototype, "next", 0, RegExpStringIteratorPrototype::next);
         regExpStringIteratorPrototype.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG,
                 new JSString("RegExp String Iterator"), JSPropertyDescriptor.DataState.Configurable);
         context.registerIteratorPrototype("RegExp String Iterator", regExpStringIteratorPrototype);
@@ -751,7 +755,8 @@ public final class GlobalObjectInitializer {
         context.transferPrototype(numberPrototype, JSObject.NAME);
         // Create Number constructor
         JSNativeFunction numberConstructor = new JSNativeFunction(context, JSNumberObject.NAME, 1,
-                new JSNativeCallback.Primitive(NumberConstructor::call, JSValue.class), true);
+                new JSNativeCallback.Primitive(NumberConstructor::call, JSValue.class, NumberFunction.CONVERSION),
+                true);
         linkConstructor(numberConstructor, numberPrototype, JSConstructorType.NUMBER_OBJECT);
         IntrinsicFunctions.NUMBER_PROTOTYPE.install(numberPrototype);
         defineBuiltin(globalObject, JSNumberObject.NAME, numberConstructor);
@@ -964,7 +969,7 @@ public final class GlobalObjectInitializer {
 
         // String.prototype[Symbol.iterator]
         stringPrototype.defineProperty(JSPropertyKey.SYMBOL_ITERATOR,
-                new JSNativeFunction(context, "[Symbol.iterator]", 0, IteratorPrototype::stringIterator),
+                new JSNativeFunction(context, "[Symbol.iterator]", 0, StringPrototype::symbolIterator),
                 JSPropertyDescriptor.DataState.ConfigurableWritable);
 
         // Add static methods
@@ -993,11 +998,11 @@ public final class GlobalObjectInitializer {
         defineGetter(symbolPrototype, "description", SymbolPrototype::getDescription);
         defineToStringTag(symbolPrototype, JSSymbol.NAME);
         symbolPrototype.defineProperty(JSPropertyKey.SYMBOL_TO_PRIMITIVE,
-                new JSNativeFunction(context, "[Symbol.toPrimitive]", 1, SymbolPrototype::toPrimitive),
+                new JSNativeFunction(context, "[Symbol.toPrimitive]", 1, SymbolPrototype::symbolToPrimitive),
                 JSPropertyDescriptor.DataState.Configurable);
 
         // Symbol static methods
-        defineMethod(symbolConstructor, "for", 1, SymbolConstructor::symbolFor);
+        defineMethod(symbolConstructor, "for", 1, SymbolConstructor::for_);
         defineMethod(symbolConstructor, "keyFor", 1, SymbolConstructor::keyFor);
         markCallerTransparent(symbolConstructor, "for", "keyFor");
 

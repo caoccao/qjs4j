@@ -132,7 +132,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // Multiple calls should return consistent format
         JSDate date = new JSDate(context, 1704067200000L); // 2024-01-01 00:00:00 UTC
 
-        var toStringMethod = builtin(DatePrototype::toStringMethod, date);
+        var toStringMethod = builtin(DatePrototype::toString, date);
         JSValue result1 = toStringMethod.call();
         JSValue result2 = toStringMethod.call();
 
@@ -145,7 +145,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // We can't hardcode the exact output, but we can verify the format
         JSDate date = new JSDate(context, 0); // Unix epoch
 
-        JSValue result = callBuiltin(DatePrototype::toStringMethod, date);
+        JSValue result = callBuiltin(DatePrototype::toString, date);
         String string = ((JSString) result).value();
 
         // Should contain 1970 (epoch year)
@@ -163,7 +163,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // Test with specific timestamp: 2025-01-01 00:00:00 UTC
         JSDate date = new JSDate(context, 1735689600000L);
 
-        JSValue result = callBuiltin(DatePrototype::toStringMethod, date);
+        JSValue result = callBuiltin(DatePrototype::toString, date);
         assertThat(result).isInstanceOf(JSString.class);
 
         String string = ((JSString) result).value();
@@ -195,7 +195,7 @@ public class DatePrototypeTest extends BaseJavetTest {
     @Test
     public void testDateToStringOnNonDate() {
         // Calling toString on non-Date should throw TypeError
-        assertThat(callBuiltin(DatePrototype::toStringMethod, "not a date")).isInstanceOf(JSError.class);
+        assertThat(callBuiltin(DatePrototype::toString, "not a date")).isInstanceOf(JSError.class);
         assertThat(context.hasPendingException()).isTrue();
 
         assertThat(context.getPendingException()).isInstanceOf(JSError.class);
@@ -218,7 +218,7 @@ public class DatePrototypeTest extends BaseJavetTest {
                     .isEqualTo(summer.substring(16));
         }
         assertThat(context.eval("String(new Date(1735689600000))").toString()).isEqualTo(winter);
-        assertStringValue(callBuiltin(DatePrototype::toStringMethod, new JSDate(context, 1735689600000L)), winter);
+        assertStringValue(callBuiltin(DatePrototype::toString, new JSDate(context, 1735689600000L)), winter);
         assertStringValue(callBuiltin(DatePrototype::toTimeString, new JSDate(context, 1750000000000L)),
                 summer.substring(16));
     }
@@ -241,7 +241,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         // This test documents the difference between V8 and RFC 1123 formats
         JSDate date = new JSDate(context, 1735689600000L);
 
-        JSValue result = callBuiltin(DatePrototype::toStringMethod, date);
+        JSValue result = callBuiltin(DatePrototype::toString, date);
         String v8Format = ((JSString) result).value();
 
         // V8 format should NOT have a comma after day name
@@ -398,7 +398,7 @@ public class DatePrototypeTest extends BaseJavetTest {
     public void testToString() {
         JSDate date = new JSDate(context, 1735689600000L);
 
-        var toStringMethod = nativeMethod(DatePrototype::toStringMethod);
+        var toStringMethod = nativeMethod(DatePrototype::toString);
         assertThat(toStringMethod.call(date)).isInstanceOfSatisfying(JSString.class, jsString -> {
             assertThat(jsString.value()).isNotEmpty();
         });
@@ -415,7 +415,7 @@ public class DatePrototypeTest extends BaseJavetTest {
     @Test
     public void testToStringForNonFiniteJavaDates() {
         for (double value : new double[]{Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY, Double.NaN}) {
-            assertStringValue(callBuiltin(DatePrototype::toStringMethod, new JSDate(context, value)), "Invalid Date");
+            assertStringValue(callBuiltin(DatePrototype::toString, new JSDate(context, value)), "Invalid Date");
         }
     }
 

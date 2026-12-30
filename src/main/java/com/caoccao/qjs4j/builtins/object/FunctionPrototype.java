@@ -215,7 +215,7 @@ public final class FunctionPrototype {
     /**
      * Function.prototype.toString() Following QuickJS js_function_toString.
      */
-    public static JSValue toString_(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         // QuickJS check_function: accept JSFunction and callable JSProxy
         if (!JSTypeChecking.isCallable(thisArg)) {
             return context.throwTypeError("Function.prototype.toString requires that 'this' be a Function");

@@ -141,7 +141,7 @@ public final class TemporalPlainTimePrototype {
                 "Temporal.PlainTime.prototype.toLocaleString");
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalPlainTime plainTime = RECEIVER.require(context, thisArg, "toString");
         if (plainTime == null) {
             return JSUndefined.INSTANCE;

@@ -119,8 +119,8 @@ final class ObjectDestructuringCompiler {
                 int object = compilerContext.storeTemporary("#referenceObject");
                 compilerContext.callSiteNames.namePatternRead(property, source);
                 read(emitter, atom);
-                if (property.getValue() instanceof AssignmentPattern pattern_) {
-                    PatternCompiler.emitDefaultValue(compilerContext, pattern_.getLeft(), pattern_.getRight());
+                if (property.getValue() instanceof AssignmentPattern assignment) {
+                    PatternCompiler.emitDefaultValue(compilerContext, assignment.getLeft(), assignment.getRight());
                 }
                 emitter.emitGetLocal(object);
                 emitter.emitGetLocal(name);

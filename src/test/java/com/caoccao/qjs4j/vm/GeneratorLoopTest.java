@@ -180,7 +180,7 @@ public class GeneratorLoopTest extends BaseJavetTest {
             assertThat(first.value()).isEqualTo(JSNumber.of(0));
             assertThat(state.hasPendingResumeRecord()).isFalse();
             assertThat(generator.step()).isEqualTo(JSNumber.of(steps + 1));
-            assertThat(generator.returnMethod(JSNumber.of(42)).get("value")).isEqualTo(JSNumber.of(42));
+            assertThat(generator.return_(JSNumber.of(42)).get("value")).isEqualTo(JSNumber.of(42));
         } finally {
             context.getRuntime().clearInterrupt();
             virtualMachine.interruptCounter = saved;

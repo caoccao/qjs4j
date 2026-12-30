@@ -16,7 +16,10 @@
 
 package com.caoccao.qjs4j.vm.loop;
 
+import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.property.CopyLayout;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
@@ -85,12 +88,14 @@ import java.util.stream.IntStream;
  * <p>
  * A store into any other object waits for the end of the iteration, after its last guard. The steps in between still
  * find what was there before. So a read that a waiting store can change either takes the stored value from its register
- * or ends the path. What a batch reads only once, such as a method, must not have a name that the loop assigns.
+ * or ends the path. What a batch reads only once, such as a method, must not have a name that the loop assigns. The
+ * method of an object that stays the same can, if each batch finds that the loop assigns other objects.
  * <p>
- * A call of a script function continues in the code of the function, whose parameters are names for the registers of
- * the arguments. The values that the variables of the loop have at the time tell what it calls. The array of a rest
- * parameter is another list of registers. A condition on constants is settled here, and with it a loop over arguments,
- * which only repeats its body.
+ * A built-in function that only computes something from numbers is an operation on their registers. A call of a script
+ * function continues in the code of the function, whose parameters are names for the registers of the arguments. The
+ * values that the variables of the loop have at the time tell what it calls. The array of a rest parameter is another
+ * list of registers. A condition on constants is settled here, and with it a loop over arguments, which only repeats
+ * its body.
  * <p>
  * A {@code try} block needs no work of its own. No step throws. One that would fails its guard instead, so no path of
  * the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the interpreter
@@ -165,6 +170,8 @@ public final class ValueLoopDecoder {
     private int end;
     /** The properties that get no register, because the plan needs them where they are. */
     private final Set<ValueLoop.Variable> excludedFields;
+    /** Whether the plan only assumes that some value is a number, which the function that takes it does not need. */
+    private boolean expectsNumbers;
     /** The names that the plan has, besides the first one, for objects whose property has a register. */
     private final ArrayList<FieldName> fieldNames = new ArrayList<>();
     /** Whether another property can still get a register. */
@@ -179,6 +186,8 @@ public final class ValueLoopDecoder {
     private final ArrayList<InlinedFunction> functions = new ArrayList<>();
     /** Whether the plan can create objects and store into them. */
     private final boolean general;
+    /** The generator of the random numbers that the plan draws, or null. */
+    private RandomNumbers generator;
     /** The names of the globals that the body uses, with their atoms. */
     private final HashMap<String, Integer> globals = new HashMap<>();
     private final ValueLoopGraph graph;
@@ -191,7 +200,7 @@ public final class ValueLoopDecoder {
     /** The literals that stand for those of the paths to the current merge. */
     private final HashMap<List<Integer>, Integer> joined = new HashMap<>();
     private int locals;
-    /** The names of the methods that a batch can look up once for all of its iterations. */
+    /** The names that a batch can look up once for all of its iterations, except for {@link #methods}. */
     private final Set<String> looked = new HashSet<>();
     /** The registers that only hold objects which this iteration has created. */
     private final BitSet made = new BitSet();
@@ -220,8 +229,8 @@ public final class ValueLoopDecoder {
     private int sp;
     private int space = 2;
     private int[] stack;
-    /** The property names that the plan assigns on objects that exist, except for private ones. */
-    private final Set<String> stored = new HashSet<>();
+    /** The property names that the plan assigns, except for private ones, with the registers of the objects. */
+    private final HashMap<String, Set<Integer>> stored = new HashMap<>();
     /** The stores of this path that wait for the end of the iteration. */
     private ValueLoopGraph.Stores stores = ValueLoopGraph.Stores.NONE;
     private final boolean storesValues;
@@ -850,7 +859,7 @@ public final class ValueLoopDecoder {
         if (reachable) {
             jump(end);
         }
-        if (!Collections.disjoint(looked, stored)) {
+        if (!Collections.disjoint(looked, stored.keySet()) || !separateMethods()) {
             conflicts = true;
             return null;
         }
@@ -890,7 +899,11 @@ public final class ValueLoopDecoder {
             graph.input(new ValueLoop.Variable(ValueLoop.Source.CLOSURES, 0), UNASSIGNED, true,
                     new InlinedFunction.Closures(shared.toArray(InlinedFunction.Shared[]::new), own, declared), true);
         }
-        return graph.link(assigned, fresh, space, callCount);
+        ValueLoop plan = graph.link(assigned, fresh, space, callCount);
+        if (plan != null) {
+            plan.expectsNumbers = expectsNumbers;
+        }
+        return plan;
     }
 
     /**
@@ -956,8 +969,7 @@ public final class ValueLoopDecoder {
             return false;
         }
         // A plain call has an undefined receiver. The steps rely on it: only a method can depend on its receiver.
-        if (method == null && graph.get(receiver).literal != JSUndefined.INSTANCE || count > MAX_ARGUMENTS
-                || !hasValues(count + 1)) {
+        if (method == null && graph.get(receiver).literal != JSUndefined.INSTANCE || !hasValues(count + 1)) {
             return false;
         }
         cost++;
@@ -966,6 +978,14 @@ public final class ValueLoopDecoder {
         JSNativeCallback.Direct direct = callee instanceof JSNativeFunction function
                 ? function.getDirectCallback(frame.virtualMachine.context)
                 : null;
+        if (direct instanceof JSNativeCallback.Pure pure && decodeNumberFunction(pure, method, base, arguments)) {
+            return true;
+        }
+        if (count > MAX_ARGUMENTS || direct instanceof JSNativeCallback.Pure pure
+                && pure.contract() == JSNativeCallback.Contract.DRAWING) {
+            // Only the step of a number function draws random numbers.
+            return false;
+        }
         if (method != null) {
             looked.add(code.getAtom(method.atom));
             if (direct instanceof JSNativeCallback.Write write) {
@@ -1179,9 +1199,7 @@ public final class ValueLoopDecoder {
         Closure own = closure == UNASSIGNED ? null : (Closure) deferred.get(~closure);
         int receiver = stack[base + 1];
         int target = own == null ? stack[base] : own.model;
-        boolean stable = own != null || (method == null
-                ? isStable(target)
-                : isStable(method.receiver) && sample(method.receiver) instanceof JSObject);
+        boolean stable = own != null || isFixed(method, target);
         boolean exists = receiver >= 0;
         if (!exists && !constructs && !function.isArrow() && !isObjectLiteral(receiver)) {
             return false;
@@ -1476,6 +1494,19 @@ public final class ValueLoopDecoder {
             }
             case SAR -> {
                 return arithmetic(ValueLoop.SAR);
+            }
+            case SHR -> {
+                cost++;
+                return arithmetic(ValueLoop.SHR);
+            }
+            case POW -> {
+                cost++;
+                if (sp < 2) {
+                    return false;
+                }
+                int exponent = operand(stack[--sp]);
+                int power = operand(stack[--sp]);
+                return power != UNASSIGNED && exponent != UNASSIGNED && evaluate(MathObject.POW, power, exponent);
             }
             case NEG -> {
                 cost++;
@@ -1868,6 +1899,50 @@ public final class ValueLoopDecoder {
                 && compare(BranchingValueLoop.EQUAL, number(left), number(right), expected);
     }
 
+    /**
+     * Stack: callee receiver argument... -> result. Compute a built-in function of numbers in the plan itself, like an
+     * operator. Each batch makes sure once that the call still finds this function, and checks for an interrupt once
+     * instead of for each call.
+     *
+     * @return false, with the stack as it is, when the plan has to call the function
+     */
+    private boolean decodeNumberFunction(JSNativeCallback.Pure callback, Lookup method, int base, int[] arguments) {
+        NumberFunction function = callback.numberFunction();
+        if (function == null || !function.accepts(arguments.length) || !isFixed(method, stack[base])) {
+            return false;
+        }
+        ValueLoop.Variable variable = new ValueLoop.Variable(ValueLoop.Source.BUILTIN, 0,
+                new InlinedFunction.Builtin.Name(graph.variableOf(method == null ? stack[base] : method.receiver),
+                        method == null ? null : code.getAtom(method.atom)));
+        if (graph.isDoubtful(variable)) {
+            // The loop has met other functions here. A step that calls them finds one for each batch.
+            return false;
+        }
+        if (function.operation() instanceof RandomNumbers) {
+            if (!general) {
+                return needGeneralPlan();
+            }
+            if (generator != null && generator != function.operation()) {
+                return false;
+            }
+            generator = (RandomNumbers) function.operation();
+        }
+        int[] operands = function.folds() ? arguments : Arrays.copyOf(arguments, function.form().arity);
+        for (int operand : operands) {
+            if (!expectsNumber(callback, operand)) {
+                return false;
+            }
+        }
+        expectsNumbers |= callback instanceof JSNativeCallback.Primitive
+                && Arrays.stream(operands).anyMatch(operand -> !graph.get(operand).unboxed);
+        int target = method == null
+                ? stack[base]
+                : inputMethod(new InlinedFunction.Method(method.receiver, method.atom, caches));
+        input(variable, UNASSIGNED, new InlinedFunction.Builtin(target, callback));
+        sp = base;
+        return evaluate(callback, operands);
+    }
+
     /** Stack: empty -> object. What a function finds out about its own call. */
     private boolean decodeSpecialObject(int type) {
         JSBytecodeFunction function = call.target;
@@ -2180,6 +2255,41 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * Stack: empty -> result. Compute the number function of a callback.
+     *
+     * @param operands
+     *            as many as the function has, or more if it folds
+     */
+    private boolean evaluate(JSNativeCallback.Pure callback, int... operands) {
+        NumberFunction function = callback.numberFunction();
+        for (int i = 0; i < operands.length; i++) {
+            operands[i] = number(operands[i]);
+        }
+        if (operands.length == 0) {
+            // The step has no operands and names a constant instead.
+            int none = graph.literal(JSNumber.of(0));
+            emit(ValueLoop.EVALUATE, none, none, ValueLoopGraph.Kind.NUMBER).intrinsic = callback;
+            return true;
+        }
+        int result = operands[0];
+        int next = 1;
+        do {
+            int second = function.form().arity == 1 ? result : operands[next++];
+            if (graph.get(result).literal instanceof JSNumber first
+                    && graph.get(second).literal instanceof JSNumber other) {
+                result = graph.literal(function.box(function.compute(first.value(), other.value())));
+            } else {
+                emit(ValueLoop.EVALUATE, result, second, ValueLoopGraph.Kind.NUMBER).intrinsic = callback;
+                result = stack[--sp];
+            }
+        } while (next < operands.length);
+        // The step gives one or zero as the result of a test, and most readers of that branch.
+        return function.form() == NumberFunction.Form.TEST && graph.get(result).literal == null
+                ? compare(BranchingValueLoop.NONZERO, result, result, true)
+                : push(result);
+    }
+
+    /**
      * Send the iterations that read a property of the global object to the interpreter, because the plan holds the
      * current value of an assigned global in a register.
      *
@@ -2194,6 +2304,26 @@ public final class ValueLoopDecoder {
         }
         read.excluded = inputGlobalObject(variable);
         return true;
+    }
+
+    /**
+     * Whether an argument of a function is a number, as far as the plan can tell. The callback itself takes any other
+     * primitive value.
+     */
+    private boolean expectsNumber(JSNativeCallback.Pure callback, int argument) {
+        ValueLoopGraph.Register register = graph.get(argument);
+        JSValue known = sample(argument);
+        if (register.unboxed) {
+            return true;
+        }
+        if (register.isNeverNumber() || known != null && !(known instanceof JSNumber)) {
+            return false;
+        }
+        if (!(callback instanceof JSNativeCallback.Primitive)) {
+            return true;
+        }
+        // Scripts often test and convert values that are not numbers.
+        return !graph.isCautious() && (known != null || !callback.numberFunction().isForAnyValue());
     }
 
     /** The function for a call. Two calls of the same one have the same captures. */
@@ -2496,7 +2626,6 @@ public final class ValueLoopDecoder {
 
     /** The register of what a call finds as a method of an object that stays the same. */
     private int inputMethod(InlinedFunction.Method method) {
-        looked.add(code.getAtom(method.atom()));
         int index = methods.indexOf(method);
         if (index < 0) {
             index = methods.size();
@@ -2544,6 +2673,18 @@ public final class ValueLoopDecoder {
     /** Whether a stack slot holds something that can be there twice, or not at all. */
     private boolean isCopyable(int slot) {
         return slot >= 0 || deferred.get(~slot) instanceof Condition || isVirtual(slot);
+    }
+
+    /**
+     * Whether a call finds the same function for a whole batch.
+     *
+     * @param method
+     *            the method that it calls, or null for a call of the function in a register
+     */
+    private boolean isFixed(Lookup method, int function) {
+        return method == null
+                ? isStable(function)
+                : isStable(method.receiver) && sample(method.receiver) instanceof JSObject;
     }
 
     /** Whether a local that the body is about to assign belongs to the loop test, which then has to be in the body. */
@@ -3516,6 +3657,24 @@ public final class ValueLoopDecoder {
         return true;
     }
 
+    /**
+     * Make sure that the methods that a batch finds once do not depend on a property that the loop assigns, although
+     * the names are the same, as in {@code stats.max = Math.max(stats.max, x)}.
+     */
+    private boolean separateMethods() {
+        for (InlinedFunction.Method method : methods) {
+            String name = method.caches().getPropertyKey(method.atom()).asString();
+            for (int object : stored.getOrDefault(name, Set.of())) {
+                if (!isStable(object) || sample(object) == sample(method.receiver()) || graph.isDoubtful(APART)) {
+                    return false;
+                }
+                fieldNames.add(
+                        new FieldName(object, method.receiver(), method.caches().getFieldReadCache(method.atom())));
+            }
+        }
+        return true;
+    }
+
     private void setSample(int register, JSValue value) {
         if (register >= samples.length) {
             samples = Arrays.copyOf(samples, 2 * register);
@@ -3699,12 +3858,15 @@ public final class ValueLoopDecoder {
             sp--;
             return true;
         }
-        if (!storesValues || !hasValues(2)
-                || !storeField(stack[sp - 1], caches.getPropertyKey(atom), atom, stack[sp - 2])) {
+        if (!storesValues || !hasValues(2)) {
+            return false;
+        }
+        int object = stack[sp - 1];
+        if (!storeField(object, caches.getPropertyKey(atom), atom, stack[sp - 2])) {
             return false;
         }
         sp--;
-        stored.add(name);
+        stored.computeIfAbsent(name, key -> new HashSet<>()).add(object);
         return true;
     }
 
@@ -4073,10 +4235,10 @@ public final class ValueLoopDecoder {
     }
 
     /**
-     * An object that the plan uses under the same property name as one whose property has a register.
+     * An object that the plan uses under the same property name as one that it assigns this property of.
      *
      * @param holder
-     *            the register of the object with that property
+     *            the register of the object that the loop assigns
      * @param other
      *            the register of the object if it stays the same for a batch, or -1
      * @param cache

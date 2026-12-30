@@ -33,6 +33,8 @@ final class LoopContext {
     final int breakTargetScopeDepth;
     final List<Integer> continuePositions = new ArrayList<>();
     final int continueTargetScopeDepth;
+    /** Whether the loop is a {@code for...in} loop, which keeps its enumerator on the operand stack. */
+    boolean hasEnumerator;
     boolean hasIterator;
     boolean isRegularStatement; // true for labeled non-loop statements (break allowed, continue not)
     boolean isSwitchStatement;

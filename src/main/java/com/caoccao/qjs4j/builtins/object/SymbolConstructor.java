@@ -35,6 +35,15 @@ public final class SymbolConstructor {
     }
 
     /**
+     * Symbol.for(key) ES2020 19.4.2.1 Returns a Symbol from the global symbol registry.
+     */
+    public static JSValue for_(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSValue keyValue = JSValue.argumentOrUndefined(args, 0);
+        String key = JSTypeConversions.toJavaString(context, keyValue);
+        return context.getRuntime().getOrCreateGlobalSymbol(key);
+    }
+
+    /**
      * Symbol.asyncDispose
      */
     public static JSValue getAsyncDispose(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -98,14 +107,5 @@ public final class SymbolConstructor {
         }
 
         return JSUndefined.INSTANCE;
-    }
-
-    /**
-     * Symbol.for(key) ES2020 19.4.2.1 Returns a Symbol from the global symbol registry.
-     */
-    public static JSValue symbolFor(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSValue keyValue = JSValue.argumentOrUndefined(args, 0);
-        String key = JSTypeConversions.toJavaString(context, keyValue);
-        return context.getRuntime().getOrCreateGlobalSymbol(key);
     }
 }

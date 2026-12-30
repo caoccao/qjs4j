@@ -34,16 +34,17 @@ public final class NumberPrototype {
                 JSValue.argumentOrUndefined(args, 0) instanceof JSNumber number && Double.isFinite(number.value()));
     }
 
+    public static boolean isInteger(double value) {
+        // An infinity less itself is NaN.
+        return value - Math.floor(value) == 0;
+    }
+
     /**
      * Number.isInteger(value) ES2020 20.1.2.3
      */
     public static JSValue isInteger(JSContext context, JSValue thisArg, JSValue[] args) {
         return JSBoolean
-                .valueOf(JSValue.argumentOrUndefined(args, 0) instanceof JSNumber number && isIntegral(number.value()));
-    }
-
-    private static boolean isIntegral(double value) {
-        return Double.isFinite(value) && value == Math.floor(value);
+                .valueOf(JSValue.argumentOrUndefined(args, 0) instanceof JSNumber number && isInteger(number.value()));
     }
 
     /**
@@ -54,12 +55,16 @@ public final class NumberPrototype {
                 JSValue.argumentOrUndefined(args, 0) instanceof JSNumber number && Double.isNaN(number.value()));
     }
 
+    public static boolean isSafeInteger(double value) {
+        return isInteger(value) && Math.abs(value) <= MAX_SAFE_INTEGER;
+    }
+
     /**
      * Number.isSafeInteger(value) ES2020 20.1.2.5
      */
     public static JSValue isSafeInteger(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSBoolean.valueOf(JSValue.argumentOrUndefined(args, 0) instanceof JSNumber number
-                && isIntegral(number.value()) && Math.abs(number.value()) <= MAX_SAFE_INTEGER);
+        return JSBoolean.valueOf(
+                JSValue.argumentOrUndefined(args, 0) instanceof JSNumber number && isSafeInteger(number.value()));
     }
 
     /**

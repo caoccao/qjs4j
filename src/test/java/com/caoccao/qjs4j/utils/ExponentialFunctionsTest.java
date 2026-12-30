@@ -78,6 +78,42 @@ public class ExponentialFunctionsTest extends BaseJavetTest {
     }
 
     @Test
+    public void testHardNumbers() {
+        // The exact values are so close to the middle between two doubles that a small mistake in the quick
+        // computation,
+        // or in its estimate of its own error, shows in the result.
+        for (double x : new double[]{1.003854395030834, 1.0038113359317105, 1.0038624710579473, 1.0038839865498004,
+                1.0011707781156953, 0.9985568079558399, 1.0035972043771049, 1.0036831544657316}) {
+            assertNearest("log", x, ExponentialFunctions::log, ExponentialFunctions::decimalLog);
+        }
+        for (double x : new double[]{1.0038851775693851, 1.003875893252896, 1.0038890584829836, 0.9979467748476833,
+                1.0038473781561856, 1.0024419522349126}) {
+            assertNearest("log2", x, ExponentialFunctions::log2,
+                    value -> ExponentialFunctions.decimalLog(value).divide(LN_2, MathContext.DECIMAL128));
+        }
+        for (double x : new double[]{1.0038756272665947, 1.0038920113438452, 1.0039039450213183, 1.0031011062780277,
+                0.9985231600776486, 1.0033184742297039}) {
+            assertNearest("log10", x, ExponentialFunctions::log10,
+                    value -> ExponentialFunctions.decimalLog(value).divide(LN_10, MathContext.DECIMAL128));
+        }
+        for (double x : new double[]{0.003034185152500868, 0.0023577429819852114, 0.0029940109234303236,
+                0.0029529398307204247, 0.0038690289948135614}) {
+            assertNearest("log1p", x, ExponentialFunctions::log1p,
+                    value -> ExponentialFunctions.decimalLog(value.add(BigDecimal.ONE)));
+        }
+        for (double x : new double[]{-0.04024006426334381, -0.0034149684943258762}) {
+            assertNearest("exp", x, ExponentialFunctions::exp, ExponentialFunctions::decimalExp);
+        }
+        double[][] powers = {{0.3257313668727875, 0.04139643907546997}, {4.515861511230469, 0.016141602769494057},
+                {0.8742711544036865, -0.06597266346216202}, {0.9271640777587891, 0.18462280929088593},
+                {1.3205235004425049, -0.010123271495103836}, {1.0081329345703125, -1.5801753997802734}};
+        for (double[] power : powers) {
+            assertThat(ExponentialFunctions.pow(power[0], power[1])).as("%s ** %s", power[0], power[1])
+                    .isEqualTo(ExponentialFunctions.decimalPow(power[0], power[1]));
+        }
+    }
+
+    @Test
     public void testIntegerLogarithms() {
         for (int exponent = -1074; exponent < 1024; exponent++) {
             assertThat(ExponentialFunctions.log2(Math.scalb(1.0, exponent))).isEqualTo(exponent);

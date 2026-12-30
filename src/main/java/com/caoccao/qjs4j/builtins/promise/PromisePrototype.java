@@ -28,7 +28,7 @@ public final class PromisePrototype {
      * Promise.prototype.catch(onRejected) ES2020 25.6.5.1 Returns a new Promise, and attaches a callback for rejection
      * only.
      */
-    private static JSValue catchMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    private static JSValue catch_(JSContext context, JSValue thisArg, JSValue[] args) {
         // catch is just then(undefined, onRejected)
         if (thisArg.isNullOrUndefined()) {
             return context.throwTypeError("Cannot read properties of " + thisArg + " (reading 'then')");
@@ -38,6 +38,28 @@ public final class PromisePrototype {
             return then(context, promise, JSUndefined.INSTANCE, onRejected);
         }
         return invokeThen(context, thisArg, new JSValue[]{JSUndefined.INSTANCE, onRejected});
+    }
+
+    /**
+     * Promise.prototype.finally(onFinally) ES2020 25.6.5.2 Returns a new Promise, and attaches a callback that is
+     * called when the promise is settled.
+     */
+    public static JSValue finally_(JSContext context, JSValue thisArg, JSValue[] args) {
+        JSValue onFinallyValue = JSValue.argumentOrUndefined(args, 0);
+        if (!(thisArg instanceof JSObject promise)) {
+            return context.throwTypeError("Promise.prototype.finally called on non-object");
+        }
+        JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+        if (!JSTypeChecking.isCallable(onFinallyValue)) {
+            return invokeThen(context, thisArg, new JSValue[]{onFinallyValue, onFinallyValue});
+        }
+
+        JSNativeFunction thenFinally = finallyHandler(context, constructor, onFinallyValue, false);
+        JSNativeFunction catchFinally = finallyHandler(context, constructor, onFinallyValue, true);
+        return invokeThen(context, thisArg, new JSValue[]{thenFinally, catchFinally});
     }
 
     private static JSNativeFunction finallyHandler(JSContext context, JSValue constructor, JSValue onFinally,
@@ -62,28 +84,6 @@ public final class PromisePrototype {
                     });
             return invokeThen(childContext, promise, new JSValue[]{continuation});
         });
-    }
-
-    /**
-     * Promise.prototype.finally(onFinally) ES2020 25.6.5.2 Returns a new Promise, and attaches a callback that is
-     * called when the promise is settled.
-     */
-    public static JSValue finallyMethod(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSValue onFinallyValue = JSValue.argumentOrUndefined(args, 0);
-        if (!(thisArg instanceof JSObject promise)) {
-            return context.throwTypeError("Promise.prototype.finally called on non-object");
-        }
-        JSValue constructor = JSCall.speciesConstructor(context, promise, context.getIntrinsicGlobal(JSPromise.NAME));
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        if (!JSTypeChecking.isCallable(onFinallyValue)) {
-            return invokeThen(context, thisArg, new JSValue[]{onFinallyValue, onFinallyValue});
-        }
-
-        JSNativeFunction thenFinally = finallyHandler(context, constructor, onFinallyValue, false);
-        JSNativeFunction catchFinally = finallyHandler(context, constructor, onFinallyValue, true);
-        return invokeThen(context, thisArg, new JSValue[]{thenFinally, catchFinally});
     }
 
     private static JSValue invokeThen(JSContext context, JSValue target, JSValue[] thenArgs) {
@@ -137,7 +137,7 @@ public final class PromisePrototype {
 
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
-            return this == THEN ? then(context, thisArg, args) : catchMethod(context, thisArg, args);
+            return this == THEN ? then(context, thisArg, args) : catch_(context, thisArg, args);
         }
 
         /**

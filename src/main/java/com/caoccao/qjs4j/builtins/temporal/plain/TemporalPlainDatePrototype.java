@@ -105,7 +105,7 @@ public final class TemporalPlainDatePrototype {
         return TemporalCalendarFields.yearMonthOf(context, plainDate.getIsoDate(), plainDate.getCalendarId());
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         return TemporalDateFormat.formatDate(context, thisArg, args, RECEIVER);
     }
 

@@ -898,6 +898,38 @@ public final class StringPrototype {
         return createHTML(context, thisArg, args, "sup", "sup", null);
     }
 
+    /**
+     * String.prototype[Symbol.iterator]() Returns an iterator of string characters.
+     */
+    public static JSValue symbolIterator(JSContext context, JSValue thisArg, JSValue[] args) {
+        // ES2024 22.1.5.1: String.prototype[@@iterator]()
+        // Step 1: Let O be ? RequireObjectCoercible(this value).
+        if (JSTypeChecking.isNullish(thisArg)) {
+            return context.throwTypeError("String.prototype[Symbol.iterator] called on null or undefined");
+        }
+        // Step 2: Let S be ? ToString(O).
+        if (thisArg instanceof JSString primitive) {
+            return JSIterator.stringIterator(context, primitive);
+        }
+        if (thisArg instanceof JSObject object) {
+            // Fast path for boxed strings
+            JSValue primitiveValue = object.getPrimitiveValue();
+            if (primitiveValue instanceof JSString boxedString) {
+                return JSIterator.stringIterator(context, boxedString);
+            }
+            // General object: use ToString coercion (handles custom toString)
+            JSString string = JSTypeConversions.toString(context, object);
+            if (context.hasPendingException()) {
+                return context.getPendingException();
+            }
+            return JSIterator.stringIterator(context, string);
+        }
+        JSString string = JSTypeConversions.toString(context, thisArg);
+        return context.hasPendingException()
+                ? context.getPendingException()
+                : JSIterator.stringIterator(context, string);
+    }
+
     private static JSValue throwNullReceiver(JSContext context, String method) {
         return context.throwTypeError("String.prototype." + method + " called on null or undefined");
     }
@@ -930,7 +962,7 @@ public final class StringPrototype {
     /**
      * String.prototype.toString() ES2020 21.1.3.23
      */
-    public static JSValue toString_(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         return thisArg.asStringWithDownCast().map(jsString -> (JSValue) jsString)
                 .orElseGet(() -> context.throwTypeError("String.prototype.toString requires that 'this' be a String"));
     }

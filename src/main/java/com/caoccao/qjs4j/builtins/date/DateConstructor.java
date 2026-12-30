@@ -27,7 +27,7 @@ public final class DateConstructor {
 
     public static JSValue call(JSContext context, JSValue thisArg, JSValue[] args) {
         JSDate date = context.createJSDate(JSDate.dateNow());
-        return DatePrototype.toStringMethod(context, date, args);
+        return DatePrototype.toString(context, date, args);
     }
 
     public static JSValue now(JSContext context, JSValue thisArg, JSValue[] args) {

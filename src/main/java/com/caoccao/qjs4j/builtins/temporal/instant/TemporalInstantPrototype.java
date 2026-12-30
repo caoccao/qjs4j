@@ -193,7 +193,7 @@ public final class TemporalInstantPrototype {
                 "Temporal.Instant.prototype.toLocaleString");
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalInstant instant = RECEIVER.require(context, thisArg, "toString");
         if (instant == null) {
             return JSUndefined.INSTANCE;

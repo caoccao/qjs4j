@@ -217,6 +217,7 @@ final class ForLoopCompiler {
         BytecodeEmitter emitter = compilerContext.emitter;
         int loopStart = emitter.currentOffset();
         LoopContext loop = enterForLoop(compilerContext, loopStart);
+        loop.hasEnumerator = true;
 
         emitter.emitOpcode(Opcode.FOR_IN_NEXT);
         emitter.emitOpcode(Opcode.DUP);

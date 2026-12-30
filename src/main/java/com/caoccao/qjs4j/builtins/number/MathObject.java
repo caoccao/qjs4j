@@ -18,29 +18,45 @@ package com.caoccao.qjs4j.builtins.number;
 
 import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.utils.Float16;
 import com.caoccao.qjs4j.utils.ExponentialFunctions;
 import com.caoccao.qjs4j.utils.HyperbolicFunctions;
 
+import java.util.function.DoubleUnaryOperator;
+
 /**
  * Implementation of JavaScript Math object. Based on ES2020 Math object specification.
  */
 public final class MathObject {
+    public static final JSNativeCallback.Primitive ATAN2 = numeric(NumberFunction.binary(Math::atan2));
+
+    public static final JSNativeCallback.Primitive CLZ32 = numeric(
+            NumberFunction.integer(Integer::numberOfLeadingZeros));
     // Math constants
     public static final double E = Math.E; // 2.718281828459045
-
+    public static final JSNativeCallback.Primitive HYPOT = folding(0, NumberFunction.folding(Math::hypot, null));
+    public static final JSNativeCallback.Primitive IMUL = numeric(
+            NumberFunction.integer((left, right) -> left * right));
     public static final double LN10 = 2.302585092994046;
     public static final double LN2 = 0.6931471805599453;
     public static final double LOG10E = 0.4342944819032518;
     public static final double LOG2E = 1.4426950408889634;
+    public static final JSNativeCallback.Primitive MAX = folding(Double.NEGATIVE_INFINITY,
+            NumberFunction.folding(Math::max, Math::max));
+    public static final JSNativeCallback.Primitive MIN = folding(Double.POSITIVE_INFINITY,
+            NumberFunction.folding(Math::min, Math::min));
     /**
      * Where V8 changes the formulas of the inverse hyperbolic functions, as it compares only the first 32 bits. The
      * last digits depend on the formula.
      */
     private static final double MORE_THAN_TWO = 0x1.00001p1;
     public static final double PI = Math.PI; // 3.141592653589793
-    public static final JSNativeCallback RANDOM = new JSNativeCallback.Source(Math::random, MathObject::random);
+    /** Also what the operator {@code **} does. */
+    public static final JSNativeCallback.Primitive POW = numeric(NumberFunction.binary(ExponentialFunctions::pow));
+    public static final JSNativeCallback RANDOM = new JSNativeCallback.RealmSource(JSContext::getRandomNumbers,
+            MathObject::random);
     public static final double SQRT1_2 = Math.sqrt(0.5); // 0.7071067811865476
     public static final double SQRT2 = Math.sqrt(2); // 1.4142135623730951
     private static final int SUM_PRECISE_ACCUMULATOR_LENGTH = 39;
@@ -63,22 +79,18 @@ public final class MathObject {
         return Unary.ACOS.call(context, thisArg, args);
     }
 
-    /**
-     * Math.acosh(x) ES2020 20.2.2.3
-     */
-    public static JSValue acosh(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
+    private static double acosh(double x) {
         if (Double.isNaN(x)) {
-            return JSNumber.of(Double.NaN);
+            return Double.NaN;
         }
         if (x < 1.0) {
-            return JSNumber.of(Double.NaN);
+            return Double.NaN;
         }
         if (x == 1.0) {
-            return JSNumber.of(0.0);
+            return 0.0;
         }
         if (Double.isInfinite(x)) {
-            return JSNumber.of(Double.POSITIVE_INFINITY);
+            return Double.POSITIVE_INFINITY;
         }
 
         double result;
@@ -90,7 +102,14 @@ public final class MathObject {
             double delta = x - 1.0;
             result = ExponentialFunctions.log1p(delta + Math.sqrt(2.0 * delta + delta * delta));
         }
-        return JSNumber.of(result);
+        return result;
+    }
+
+    /**
+     * Math.acosh(x) ES2020 20.2.2.3
+     */
+    public static JSValue acosh(JSContext context, JSValue thisArg, JSValue[] args) {
+        return Unary.ACOSH.call(context, thisArg, args);
     }
 
     /**
@@ -100,13 +119,9 @@ public final class MathObject {
         return Unary.ASIN.call(context, thisArg, args);
     }
 
-    /**
-     * Math.asinh(x) ES2020 20.2.2.5
-     */
-    public static JSValue asinh(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
+    private static double asinh(double x) {
         if (x == 0.0 || Double.isNaN(x) || Double.isInfinite(x)) {
-            return JSNumber.of(x);
+            return x;
         }
 
         double absoluteValue = Math.abs(x);
@@ -122,7 +137,14 @@ public final class MathObject {
             double squared = absoluteValue * absoluteValue;
             resultMagnitude = ExponentialFunctions.log1p(absoluteValue + squared / (1.0 + Math.sqrt(1.0 + squared)));
         }
-        return JSNumber.of(Math.copySign(resultMagnitude, x));
+        return Math.copySign(resultMagnitude, x);
+    }
+
+    /**
+     * Math.asinh(x) ES2020 20.2.2.5
+     */
+    public static JSValue asinh(JSContext context, JSValue thisArg, JSValue[] args) {
+        return Unary.ASINH.call(context, thisArg, args);
     }
 
     /**
@@ -136,30 +158,24 @@ public final class MathObject {
      * Math.atan2(y, x) ES2020 20.2.2.8
      */
     public static JSValue atan2(JSContext context, JSValue thisArg, JSValue[] args) {
-        double y = args.length > 0 ? JSTypeConversions.toDouble(context, args[0]) : Double.NaN;
-        double x = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : Double.NaN;
-        return JSNumber.of(Math.atan2(y, x));
+        return ATAN2.call(context, thisArg, args);
     }
 
-    /**
-     * Math.atanh(x) ES2020 20.2.2.7
-     */
-    public static JSValue atanh(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
+    private static double atanh(double x) {
         if (Double.isNaN(x)) {
-            return JSNumber.of(Double.NaN);
+            return Double.NaN;
         }
         if (x < -1.0 || x > 1.0) {
-            return JSNumber.of(Double.NaN);
+            return Double.NaN;
         }
         if (x == -1.0) {
-            return JSNumber.of(Double.NEGATIVE_INFINITY);
+            return Double.NEGATIVE_INFINITY;
         }
         if (x == 1.0) {
-            return JSNumber.of(Double.POSITIVE_INFINITY);
+            return Double.POSITIVE_INFINITY;
         }
         if (x == 0.0) {
-            return JSNumber.of(x);
+            return x;
         }
 
         double absoluteValue = Math.abs(x);
@@ -170,7 +186,14 @@ public final class MathObject {
         } else {
             resultMagnitude = 0.5 * ExponentialFunctions.log1p((2.0 * absoluteValue) / (1.0 - absoluteValue));
         }
-        return JSNumber.of(Math.copySign(resultMagnitude, x));
+        return Math.copySign(resultMagnitude, x);
+    }
+
+    /**
+     * Math.atanh(x) ES2020 20.2.2.7
+     */
+    public static JSValue atanh(JSContext context, JSValue thisArg, JSValue[] args) {
+        return Unary.ATANH.call(context, thisArg, args);
     }
 
     /**
@@ -191,11 +214,7 @@ public final class MathObject {
      * Math.clz32(x) ES2020 20.2.2.11 Count leading zeros in 32-bit representation
      */
     public static JSValue clz32(JSContext context, JSValue thisArg, JSValue[] args) {
-        if (args.length == 0) {
-            return JSNumber.of(32);
-        }
-        int value = JSTypeConversions.toInt32(context, args[0]);
-        return JSNumber.of(Integer.numberOfLeadingZeros(value));
+        return CLZ32.call(context, thisArg, args);
     }
 
     /**
@@ -212,18 +231,21 @@ public final class MathObject {
         return Unary.COSH.call(context, thisArg, args);
     }
 
+    private static double exp(double x) {
+        if (x == 1.0) {
+            return E;
+        }
+        if (x == -1.0) {
+            return 1.0 / E;
+        }
+        return ExponentialFunctions.exp(x);
+    }
+
     /**
      * Math.exp(x) ES2020 20.2.2.14
      */
     public static JSValue exp(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
-        if (x == 1.0) {
-            return JSNumber.of(E);
-        }
-        if (x == -1.0) {
-            return JSNumber.of(1.0 / E);
-        }
-        return JSNumber.of(ExponentialFunctions.exp(x));
+        return Unary.EXP.call(context, thisArg, args);
     }
 
     /**
@@ -233,26 +255,11 @@ public final class MathObject {
         return Unary.EXPM1.call(context, thisArg, args);
     }
 
-    private static JSValue extremum(JSContext context, JSValue[] args, boolean maximum) {
-        double result = maximum ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
-        // Even after a NaN, later arguments can have observable conversions.
-        for (JSValue arg : args) {
-            double value = JSTypeConversions.toDouble(context, arg);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            result = maximum ? Math.max(result, value) : Math.min(result, value);
-        }
-        return JSNumber.of(result);
-    }
-
     /**
      * Math.f16round(x) QuickJS extension.
      */
     public static JSValue f16round(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
-        short half = Float16.toHalf(x);
-        return JSNumber.of(Float16.toFloat(half));
+        return Unary.F16ROUND.call(context, thisArg, args);
     }
 
     /**
@@ -263,38 +270,45 @@ public final class MathObject {
     }
 
     /**
+     * A function of any number of arguments that uses each of them with the result so far.
+     *
+     * @param start
+     *            the result without arguments
+     */
+    private static JSNativeCallback.Primitive folding(double start, NumberFunction function) {
+        return new JSNativeCallback.Primitive((context, thisArg, args) -> {
+            double result = start;
+            // Even after a NaN, later arguments can have observable conversions.
+            for (JSValue arg : args) {
+                double value = JSTypeConversions.toDouble(context, arg);
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
+                result = function.compute(result, value);
+            }
+            return JSNumber.of(result);
+        }, JSValue.class, function);
+    }
+
+    /**
      * Math.fround(x) ES2020 20.2.2.17 Round to nearest 32-bit float
      */
     public static JSValue fround(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
-        return JSNumber.of((float) x);
+        return Unary.FROUND.call(context, thisArg, args);
     }
 
     /**
      * Math.hypot(...values) ES2020 20.2.2.18 Returns sqrt(sum of squares)
      */
     public static JSValue hypot(JSContext context, JSValue thisArg, JSValue[] args) {
-        double result = 0.0;
-        for (JSValue arg : args) {
-            double x = JSTypeConversions.toDouble(context, arg);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            result = Math.hypot(result, x);
-        }
-        return JSNumber.of(result);
+        return HYPOT.call(context, thisArg, args);
     }
 
     /**
      * Math.imul(x, y) ES2020 20.2.2.19 32-bit integer multiplication
      */
     public static JSValue imul(JSContext context, JSValue thisArg, JSValue[] args) {
-        int left = args.length > 0 ? JSTypeConversions.toInt32(context, args[0]) : 0;
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-        int right = args.length > 1 ? JSTypeConversions.toInt32(context, args[1]) : 0;
-        return JSNumber.of(left * right);
+        return IMUL.call(context, thisArg, args);
     }
 
     /**
@@ -322,62 +336,64 @@ public final class MathObject {
      * Math.log2(x) ES2020 20.2.2.23
      */
     public static JSValue log2(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
-        return JSNumber.of(ExponentialFunctions.log2(x));
+        return Unary.LOG2.call(context, thisArg, args);
     }
 
     /**
      * Math.max(...values) ES2020 20.2.2.24
      */
     public static JSValue max(JSContext context, JSValue thisArg, JSValue[] args) {
-        return extremum(context, args, true);
+        return MAX.call(context, thisArg, args);
     }
 
     /**
      * Math.min(...values) ES2020 20.2.2.25
      */
     public static JSValue min(JSContext context, JSValue thisArg, JSValue[] args) {
-        return extremum(context, args, false);
+        return MIN.call(context, thisArg, args);
     }
 
     private static double numberArgument(JSContext context, JSValue[] args) {
         return args.length == 0 ? Double.NaN : JSTypeConversions.toDouble(context, args[0]);
     }
 
+    /** A function of one or two arguments. A missing one is NaN. */
+    private static JSNativeCallback.Primitive numeric(NumberFunction function) {
+        return new JSNativeCallback.Primitive((context, thisArg, args) -> {
+            double first = numberArgument(context, args);
+            if (function.form().arity == 1 || context.hasPendingException()) {
+                return function.box(function.compute(first, 0));
+            }
+            double second = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : Double.NaN;
+            return function.box(function.compute(first, second));
+        }, JSValue.class, function);
+    }
+
     /**
      * Math.pow(base, exponent) ES2020 20.2.2.26
      */
     public static JSValue pow(JSContext context, JSValue thisArg, JSValue[] args) {
-        double base = args.length > 0 ? JSTypeConversions.toDouble(context, args[0]) : Double.NaN;
-        double exponent = args.length > 1 ? JSTypeConversions.toDouble(context, args[1]) : Double.NaN;
-        return JSNumber.of(ExponentialFunctions.pow(base, exponent));
+        return POW.call(context, thisArg, args);
     }
 
     /**
      * Math.random() ES2020 20.2.2.27
      */
     public static JSValue random(JSContext context, JSValue thisArg, JSValue[] args) {
-        return JSNumber.of(Math.random());
+        return JSNumber.of(context.getRandomNumbers().getAsDouble());
+    }
+
+    private static double round(double x) {
+        // Not floor(x + 0.5): that sum is not exact for the largest number below 0.5 and for large odd numbers.
+        double above = Math.ceil(x);
+        return above - 0.5 > x ? above - 1 : above;
     }
 
     /**
      * Math.round(x) ES2020 20.2.2.28
      */
     public static JSValue round(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
-        if (Double.isNaN(x) || x == 0.0 || Double.isInfinite(x)) {
-            return JSNumber.of(x);
-        }
-        if (x >= -0.5 && x < 0) {
-            return JSNumber.of(-0.0);
-        }
-        // Use floor(x) then check fractional part to avoid double-rounding
-        // issues that occur with floor(x + 0.5) when x + 0.5 is exact
-        double floor = Math.floor(x);
-        if (x - floor >= 0.5) {
-            return JSNumber.of(floor + 1.0);
-        }
-        return JSNumber.of(floor);
+        return Unary.ROUND.call(context, thisArg, args);
     }
 
     /**
@@ -467,15 +483,15 @@ public final class MathObject {
         return Unary.TANH.call(context, thisArg, args);
     }
 
+    private static double trunc(double x) {
+        return x > 0 ? Math.floor(x) : Math.ceil(x);
+    }
+
     /**
      * Math.trunc(x) ES2020 20.2.2.35
      */
     public static JSValue trunc(JSContext context, JSValue thisArg, JSValue[] args) {
-        double x = numberArgument(context, args);
-        if (Double.isNaN(x) || Double.isInfinite(x) || x == 0.0) {
-            return JSNumber.of(x);
-        }
-        return JSNumber.of(x > 0 ? Math.floor(x) : Math.ceil(x));
+        return Unary.TRUNC.call(context, thisArg, args);
     }
 
     private static final class SumPreciseState {
@@ -649,38 +665,60 @@ public final class MathObject {
     }
 
     /**
-     * QuickJS's JS_CFUNC_f_f calling convention for the Math built-ins that directly wrap a Java double operation. With
-     * a Number argument these callbacks cannot run script or observe the receiver. Other inputs still go through
-     * ToNumber in the native call frame.
+     * QuickJS's JS_CFUNC_f_f calling convention for the functions of one number. With a Number argument these callbacks
+     * cannot run script or observe the receiver. Other inputs still go through ToNumber in the native call frame.
      */
     public enum Unary implements JSNativeCallback.UnaryNumber, JSNativeCallback.Pure {
-        ABS,
-        ACOS,
-        ASIN,
-        ATAN,
-        CBRT,
-        CEIL,
-        COS,
-        COSH,
-        EXPM1,
-        FLOOR,
-        LOG,
-        LOG10,
-        LOG1P,
-        SIGN,
-        SIN,
-        SINH,
-        SQRT,
-        TAN,
-        TANH;
+        ABS(Math::abs),
+        ACOS(Math::acos),
+        ACOSH(MathObject::acosh),
+        ASIN(Math::asin),
+        ASINH(MathObject::asinh),
+        ATAN(Math::atan),
+        ATANH(MathObject::atanh),
+        CBRT(Math::cbrt),
+        CEIL(NumberFunction.rounding(Math::ceil)),
+        COS(Math::cos),
+        COSH(HyperbolicFunctions::cosh),
+        EXP(MathObject::exp),
+        EXPM1(ExponentialFunctions::expm1),
+        F16ROUND(value -> Float16.toFloat(Float16.toHalf(value))),
+        FLOOR(NumberFunction.rounding(Math::floor)),
+        FROUND(value -> (float) value),
+        LOG(ExponentialFunctions::log),
+        LOG10(ExponentialFunctions::log10),
+        LOG1P(ExponentialFunctions::log1p),
+        LOG2(ExponentialFunctions::log2),
+        ROUND(NumberFunction.rounding(MathObject::round)),
+        SIGN(Math::signum),
+        SIN(Math::sin),
+        SINH(HyperbolicFunctions::sinh),
+        SQRT(Math::sqrt),
+        TAN(Math::tan),
+        TANH(HyperbolicFunctions::tanh),
+        TRUNC(NumberFunction.rounding(MathObject::trunc));
+
+        private final NumberFunction numberFunction;
+
+        Unary(DoubleUnaryOperator operator) {
+            this(NumberFunction.unary(operator));
+        }
+
+        Unary(NumberFunction numberFunction) {
+            this.numberFunction = numberFunction;
+        }
 
         public JSNumber apply(double value) {
             return JSNumber.of(applyAsDouble(value));
         }
 
+        /**
+         * Compute the {@link #numberFunction()} for a caller that all functions share, such as the interpreter. HotSpot
+         * can inline a direct call there, but not one that finds the code through an object. With a case for every
+         * function, this method would be too large to be inlined itself.
+         */
         @Override
         public double applyAsDouble(double value) {
-            // Use direct calls even when the same script mixes many different Math functions.
             return switch (this) {
                 case ABS -> Math.abs(value);
                 case ACOS -> Math.acos(value);
@@ -701,6 +739,7 @@ public final class MathObject {
                 case SQRT -> Math.sqrt(value);
                 case TAN -> Math.tan(value);
                 case TANH -> HyperbolicFunctions.tanh(value);
+                default -> numberFunction.compute(value, 0);
             };
         }
 
@@ -717,6 +756,11 @@ public final class MathObject {
         @Override
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
             return arity == 1 && first instanceof JSNumber number ? apply(number.value()) : null;
+        }
+
+        @Override
+        public NumberFunction numberFunction() {
+            return numberFunction;
         }
 
         @Override

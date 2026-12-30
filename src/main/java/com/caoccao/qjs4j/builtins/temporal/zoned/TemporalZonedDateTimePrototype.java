@@ -310,7 +310,7 @@ public final class TemporalZonedDateTimePrototype {
         return JSTemporalPlainTime.create(context, localDateTime.time());
     }
 
-    public static JSValue toStringMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue toString(JSContext context, JSValue thisArg, JSValue[] args) {
         JSTemporalZonedDateTime zonedDateTime = RECEIVER.require(context, thisArg, "toString");
         if (zonedDateTime == null) {
             return JSUndefined.INSTANCE;

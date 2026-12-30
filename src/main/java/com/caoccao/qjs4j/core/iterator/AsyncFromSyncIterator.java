@@ -127,7 +127,7 @@ public final class AsyncFromSyncIterator {
      * %AsyncFromSyncIteratorPrototype%.return(value): without a sync {@code return}, the result is
      * {@code { value, done: true }}; a rejected value does not close the iterator.
      */
-    public static JSPromise returnMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
+    public static JSPromise return_(JSContext context, JSObject syncIterator, JSValue[] args) {
         // A getter's error is left pending, not thrown.
         JSValue method = syncIterator.get(JSPropertyKey.RETURN);
         if (context.hasPendingException()) {
@@ -149,7 +149,7 @@ public final class AsyncFromSyncIterator {
      * %AsyncFromSyncIteratorPrototype%.throw(value): without a sync {@code throw}, the sync iterator is closed and the
      * promise rejects with a TypeError, or with the error closing it raised.
      */
-    public static JSPromise throwMethod(JSContext context, JSObject syncIterator, JSValue[] args) {
+    public static JSPromise throw_(JSContext context, JSObject syncIterator, JSValue[] args) {
         JSValue method = syncIterator.get(JSPropertyKey.THROW);
         if (context.hasPendingException()) {
             return JSAsyncIterator.rejectPendingException(context);

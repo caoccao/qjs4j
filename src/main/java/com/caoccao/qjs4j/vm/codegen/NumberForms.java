@@ -19,6 +19,8 @@ package com.caoccao.qjs4j.vm.codegen;
 import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSTypedArray;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
@@ -143,6 +145,8 @@ final class NumberForms implements StepOperands {
             case ValueLoop.AND -> Math.min(isPositive(left) ? bits[left] : INT, isPositive(right) ? bits[right] : INT);
             case ValueLoop.INT32 -> Math.min(bits[left], INT);
             case ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.XOR -> INT;
+            case ValueLoop.SHR -> isShifted(right) ? INT : Integer.SIZE;
+            case ValueLoop.EVALUATE -> bitsOf(step, functionOf(step));
             case ValueLoop.ADD, ValueLoop.SUB ->
                 bitsOfSum(Math.max(bits[left], bits[right]), Math.min(bits[left], bits[right]));
             // Zero times a negative number is a negative zero.
@@ -153,6 +157,14 @@ final class NumberForms implements StepOperands {
             case BranchingValueLoop.TEST -> step.unboxed() ? 1 : ANY;
             default -> ANY;
         };
+    }
+
+    /** The bits of what a function gives that suits the operands of a step. */
+    private int bitsOf(ValueLoop.Step step, NumberFunction function) {
+        if (function.form().result != int.class) {
+            return function.form() == NumberFunction.Form.TEST ? 1 : ANY;
+        }
+        return function == step.intrinsic().numberFunction() ? INT : Math.max(bits[step.left()], bits[step.right()]);
     }
 
     /** The bits of the sum of two numbers with these bits. A {@link #SUM} stays one if the other number is small. */
@@ -350,6 +362,14 @@ final class NumberForms implements StepOperands {
                 : NO_GROWTH;
     }
 
+    /** What computes a step: the function of the step, or the one for integers if the operands are. */
+    NumberFunction functionOf(ValueLoop.Step step) {
+        NumberFunction function = step.intrinsic().numberFunction();
+        return function.integers() != null && bits[step.left()] <= INT && bits[step.right()] <= INT
+                ? function.integers()
+                : function;
+    }
+
     /**
      * The largest magnitude that a register can have at the start of a batch.
      *
@@ -415,6 +435,11 @@ final class NumberForms implements StepOperands {
 
     private boolean isPositive(int register) {
         return constants.get(register) && plan.numbers[register] > 0 && bits[register] <= INT;
+    }
+
+    /** Whether a distance to shift by moves the sign bit of an integer. */
+    private boolean isShifted(int distance) {
+        return constants.get(distance) && (Interpreter.int32(plan.numbers[distance]) & Integer.SIZE - 1) != 0;
     }
 
     @Override
@@ -549,7 +574,10 @@ final class NumberForms implements StepOperands {
     /** Whether an operation converts its operands to 32-bit integers. */
     private static boolean isIntegerOperation(ValueLoop.Step step) {
         return switch (step.opcode()) {
-            case ValueLoop.AND, ValueLoop.INT32, ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.XOR -> true;
+            case ValueLoop.AND, ValueLoop.INT32, ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.SHR,
+                    ValueLoop.XOR ->
+                true;
+            case ValueLoop.EVALUATE -> step.intrinsic().numberFunction().form().operand == int.class;
             default -> false;
         };
     }
@@ -568,9 +596,9 @@ final class NumberForms implements StepOperands {
 
     static boolean writesNumber(ValueLoop.Step step) {
         return switch (step.opcode()) {
-            case ValueLoop.ADD, ValueLoop.AND, ValueLoop.DIV, ValueLoop.INT32, ValueLoop.MOD, ValueLoop.MUL,
-                    ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.SUB, ValueLoop.XOR, BranchingValueLoop.MOVE,
-                    BranchingValueLoop.UNBOX ->
+            case ValueLoop.ADD, ValueLoop.AND, ValueLoop.DIV, ValueLoop.EVALUATE, ValueLoop.INT32, ValueLoop.MOD,
+                    ValueLoop.MUL, ValueLoop.OR, ValueLoop.SAR, ValueLoop.SHL, ValueLoop.SHR, ValueLoop.SUB,
+                    ValueLoop.XOR, BranchingValueLoop.MOVE, BranchingValueLoop.UNBOX ->
                 true;
             case BranchingValueLoop.TEST -> step.unboxed() || step.toNumber();
             default -> step.toNumber();

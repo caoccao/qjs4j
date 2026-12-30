@@ -25,11 +25,12 @@ import java.util.List;
 /**
  * Leaving blocks by a {@code return}, {@code break} or {@code continue}: each boundary the jump crosses is handled in
  * the order the boundaries nest, innermost first — a try block's catch handler is removed, a scope's {@code using}
- * resources are disposed, a {@code finally} block runs, a loop's iterator is closed, a {@code finally} body that is
- * running as a subroutine is left. The values each boundary keeps on the operand stack are then on top when it is
- * handled, and the order is the specification's: {@code using outer; try { using inner; return; } finally { ... }}
- * disposes inner, runs the finally block, then disposes outer. A boundary outside a try block runs after the block's
- * catch handler is removed, so the catch clause does not catch what it throws.
+ * resources are disposed, a {@code finally} block runs, a loop's iterator is closed, the enumerator of a
+ * {@code for...in} loop is dropped, a {@code finally} body that is running as a subroutine is left. The values each
+ * boundary keeps on the operand stack are then on top when it is handled, and the order is the specification's:
+ * {@code using outer; try { using inner; return; } finally { ... }} disposes inner, runs the finally block, then
+ * disposes outer. A boundary outside a try block runs after the block's catch handler is removed, so the catch clause
+ * does not catch what it throws.
  */
 final class UnwindCompiler {
     private UnwindCompiler() {
@@ -69,6 +70,9 @@ final class UnwindCompiler {
             if (loop.hasIterator) {
                 boundaries.add(new Boundary(loop.unwindOrdinal,
                         () -> IteratorCompiler.emitLoopIteratorClose(compilerContext, loop)));
+            } else if (loop.hasEnumerator && target != null) {
+                // A return discards the operand stack in the end. Until then, an enumerator does no harm there.
+                boundaries.add(new Boundary(loop.unwindOrdinal, () -> compilerContext.emitter.emitDrops(1)));
             }
         }
         return boundaries;

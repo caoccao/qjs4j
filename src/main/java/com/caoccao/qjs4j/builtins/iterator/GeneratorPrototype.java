@@ -42,22 +42,22 @@ public final class GeneratorPrototype {
     /**
      * Generator.prototype.return(value)
      */
-    public static JSValue returnMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue return_(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSGenerator generator)) {
             return BuiltinErrors.incompatibleReceiver(context, "[Generator].prototype.return", thisArg);
         }
         JSValue value = JSValue.argumentOrUndefined(args, 0);
-        return generator.returnMethod(value);
+        return generator.return_(value);
     }
 
     /**
      * Generator.prototype.throw(exception)
      */
-    public static JSValue throwMethod(JSContext context, JSValue thisArg, JSValue[] args) {
+    public static JSValue throw_(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSGenerator generator)) {
             return BuiltinErrors.incompatibleReceiver(context, "[Generator].prototype.throw", thisArg);
         }
         JSValue exception = JSValue.argumentOrUndefined(args, 0);
-        return generator.throwMethod(exception);
+        return generator.throw_(exception);
     }
 }
