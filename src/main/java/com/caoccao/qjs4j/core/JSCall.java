@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.property.PrototypeWalk;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
-import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
 import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
@@ -75,7 +75,7 @@ public final class JSCall {
         if (callable instanceof JSNativeFunction function) {
             // It hides the script from what it calls as if the script had called it directly.
             VirtualMachine virtualMachine = context.getVirtualMachine();
-            StackFrame caller = virtualMachine.enterNative(function);
+            CallFrame caller = virtualMachine.enterNative(function);
             try {
                 return function.call(context, thisArg, args);
             } finally {

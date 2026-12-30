@@ -4,7 +4,7 @@
 
 ### Java API changes
 
-- **New:** `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a loop or a regular expression does before it gets JVM bytecode of its own. Pass a negative number where classes cannot be defined at run time, for example in a GraalVM native image.
+- **New:** `JSRuntimeOptions.setLoopCompilationThreshold(long)` sets how much work a function, a loop or a regular expression does before it gets JVM bytecode of its own. Pass a negative number where classes cannot be defined at run time, for example in a GraalVM native image.
 - **New:** `JSRuntimeOptions.setNonExtensibleAppliesToPrivate(boolean)` turns on the TC39 proposal "Non-extensible Applies to Private". It is off by default.
 - **Changed:** Getters, setters and targets of bound functions can be any callable object, such as a proxy of a function. `JSPropertyDescriptor.getGetter()` and `getSetter()` and `JSBoundFunction.getTarget()` return `JSObject` instead of `JSFunction`.
 - **Changed:** `JSPromise.addReaction(PromiseReaction)` replaces `addReactions(...)`, and `core.promise.HandlerReaction` replaces `JSPromise.ReactionRecord`. `JSPromise.observe(...)` still takes two functions, either of which can be `null`.

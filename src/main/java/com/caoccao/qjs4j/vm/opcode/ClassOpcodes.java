@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.proxy.JSReflectObject;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.vm.CallStack;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
@@ -276,9 +277,9 @@ final class ClassOpcodes {
                 if (currentBytecodeFunction.isArrow()) {
                     currentBytecodeFunction.setCapturedThisArg(jsObject);
                 }
-                for (StackFrame caller = activeFrame.getCaller(); caller != null; caller = caller.getCaller()) {
-                    if (caller.isDerivedConstructorOf(activeFrame)) {
-                        caller.initializeDerivedThis(jsObject);
+                for (CallFrame caller = activeFrame.getCaller(); caller != null; caller = caller.getCaller()) {
+                    if (caller instanceof StackFrame constructor && constructor.isDerivedConstructorOf(activeFrame)) {
+                        constructor.initializeDerivedThis(jsObject);
                         break;
                     }
                 }

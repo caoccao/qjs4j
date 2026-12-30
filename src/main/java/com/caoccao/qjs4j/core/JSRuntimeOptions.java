@@ -33,7 +33,8 @@ public class JSRuntimeOptions {
     public static final long BYTES_PER_STACK_FRAME = 256;
     /**
      * Default work after which a hot loop or regular expression gets JVM bytecode of its own: about a millisecond of
-     * running time. Android cannot define JVM hidden classes, so it defaults to interpretation.
+     * running time. A function gets it after about 4,000 calls. Android cannot define JVM hidden classes, so it
+     * defaults to interpretation.
      */
     public static final long DEFAULT_LOOP_COMPILATION_THRESHOLD = isAndroidRuntime() ? -1 : 250_000L;
     /**
@@ -353,19 +354,20 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * Choose when a hot loop or regular expression gets JVM bytecode of its own.
+     * Choose when a hot function, loop or regular expression gets JVM bytecode of its own.
      * <p>
-     * The engine interprets both at first. If a loop keeps running, or a pattern keeps matching, the engine generates a
-     * hidden class with its code, which HotSpot can compile to machine code. The class goes away together with the
-     * function or the pattern. A script behaves the same with and without generated code. Turn it off where a host
-     * cannot define classes at run time, such as in a GraalVM native image, or does not want to.
+     * The engine interprets all of them at first. If a function is called again and again, a loop keeps running, or a
+     * pattern keeps matching, the engine generates a hidden class with its code, which HotSpot can compile to machine
+     * code. The class goes away together with the function or the pattern. A script behaves the same with and without
+     * generated code. Turn it off where a host cannot define classes at run time, such as in a GraalVM native image, or
+     * does not want to.
      * <p>
      * Applies to contexts created afterwards.
      *
      * @param loopCompilationThreshold
      *            the operations that a loop runs, or about the characters that a pattern reads, before it gets its
      *            code: 0 generates it at the first opportunity, and a negative number never does. A simple loop over
-     *            numbers is fast from the start and runs four times as many
+     *            numbers is fast from the start and runs four times as many. A call of a function counts as 64
      * @return this
      */
     public JSRuntimeOptions setLoopCompilationThreshold(long loopCompilationThreshold) {
@@ -437,7 +439,8 @@ public class JSRuntimeOptions {
     }
 
     /**
-     * Set the ceiling on the VM's operand stack, in slots shared by all active frames.
+     * Set the ceiling on the VM's operand stack, in slots shared by all active frames. Functions with
+     * {@linkplain #setLoopCompilationThreshold generated code} have their operands on the Java stack instead.
      * <p>
      * It sits beside {@link #setMaxCallDepth(int)}: deep recursion through calls with many operands on the stack can
      * reach this limit first, and either is reported to the script as

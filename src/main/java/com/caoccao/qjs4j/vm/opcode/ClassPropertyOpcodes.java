@@ -26,14 +26,14 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 
 /** Class property bytecodes for private brands and super receivers. */
-final class ClassPropertyOpcodes {
+public final class ClassPropertyOpcodes {
     /** INC or DEC, PUSH_CONST, PUT_PRIVATE_FIELD. */
     private static final int UPDATE_BYTES = 1 + OpcodeCodes.SIZE_I32 + 1;
 
     private ClassPropertyOpcodes() {
     }
 
-    private static JSValue accessPrivateField(VirtualMachine virtualMachine, JSValue receiver, JSValue privateName,
+    public static JSValue accessPrivateField(VirtualMachine virtualMachine, JSValue receiver, JSValue privateName,
             JSValue value, boolean write) {
         if (!(privateName instanceof JSSymbol symbol)) {
             return value;

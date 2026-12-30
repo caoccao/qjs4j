@@ -595,6 +595,15 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
         return ((JSArray) receiver).tryAppendDense(null, value) != null;
     }
 
+    /** Append an element to an array that nothing reads before {@link ArrayOperation#PUBLISH_RESULT}. */
+    public static boolean collect(JSValue receiver, double number) {
+        return ((JSArray) receiver).appendHiddenNumber(number);
+    }
+
+    public static boolean collect(JSValue receiver, JSValue value) {
+        return ((JSArray) receiver).appendHidden(value);
+    }
+
     /** Where an object has the property that a store replaces, or -1. A global can have a register. */
     public static int findSlot(JSPropertyCache field, JSValue receiver, JSObject global) {
         return receiver instanceof JSObject object && object != global ? field.findReplaced(object) : -1;
@@ -616,8 +625,12 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     public static void putElement(JSValue receiver, double key, double number) {
         if (receiver instanceof JSTypedArray array) {
             array.setElement((int) key, number);
-        } else if (!((JSArray) receiver).setDenseNumber((int) key, number)) {
-            putElement(receiver, key, JSNumber.of(number));
+        } else {
+            JSArray array = (JSArray) receiver;
+            int index = (int) key;
+            if (!array.setDenseNumber(index, number) && !array.fillHole(index, number)) {
+                putElement(receiver, key, JSNumber.of(number));
+            }
         }
     }
 

@@ -39,7 +39,7 @@ import java.util.Map;
  * suspended with its locals and resumed by a later activation, which {@link #activate} re-establishes; a frame is never
  * running in two activations at once, because a running generator cannot be resumed.
  */
-public final class StackFrame {
+public final class StackFrame extends CallFrame {
     private static final VarRef[] EMPTY_VAR_REFS = new VarRef[0];
 
     /** {@link #freeNameScope}: the function's free names resolve in the global scope alone. */
@@ -53,11 +53,6 @@ public final class StackFrame {
     /** The function's bytecode and shared execution caches, both null for a native call. */
     public final Bytecode bytecode;
     public final FunctionCaches caches;
-    /**
-     * The frame below, from which the current activation began and which becomes current again when it ends; null while
-     * the frame is not running. A closure or a generator can keep a frame, but never those that happened to call it.
-     */
-    private StackFrame caller;
     private VarRef[] closedVarRefs;
     /**
      * Whether this frame has started defining a class with private names. Only then can its operand stack hold the
@@ -76,31 +71,28 @@ public final class StackFrame {
      * and writes this frame's locals by name after the frame exits, so the frame's VarRefs must stay attached to them.
      */
     private boolean evalDynamicScopeRetained;
-    private final int frameDepth;
     /**
      * Operand stack depth at which the current activation's operands start: the caller's depth when it began.
      */
     public int frameStackBase;
     /** {@link #resolvesFreeNamesGlobally()}, once worked out: one of the {@code FREE_NAMES_*} values. */
     private byte freeNameScope;
-    private final JSFunction function;
     /**
      * The global variable cache of the last reference {@code MAKE_VAR_REF} made to a global variable, which the
      * reference's read and write use when the name they are given is the cache's. A hint, checked before each use.
      */
     GlobalVariableCache globalReference;
+    /** Whether generated code runs the activation at the moment, so that the variables here are out of date. */
+    public boolean inGeneratedCode;
     /** {@link #bytecode}'s instructions. */
     public final byte[] instructions;
     public final JSValue[] locals;
     private VarRef[] localVarRefs;
     private JSArguments mappedArgumentsObject;
-    private final JSValue newTarget;
     /** Set by an opcode that ends the activation: a return, a suspension or a tail call. */
     public boolean opcodeRequestedReturn;
     /** The vars that eval code in the parameter list declared, by name. */
     private Map<String, JSValue> parameterVarBindings;
-    /** The program counter of the instruction this frame is executing, or executed last. */
-    public int pc;
     /**
      * Whether the code reads a closure variable by an index past this frame's own, which reaches a local
      * {@code CLOSE_LOC} closed (see {@link #getVarRef(int)}). Compiled code never does, and closing a local no closure
@@ -119,11 +111,6 @@ public final class StackFrame {
     private final int stackBase;
     /** Whether the frame runs strict code of a sloppy function; see {@link #setStrictCode(boolean)}. */
     private boolean strictCode;
-    /**
-     * The value of {@code this}, or null where only {@link #getDerivedThisRef()} can tell: before {@code super()} has
-     * returned in a derived constructor, and in the arrow functions and eval code that started inside one before that.
-     */
-    public JSValue thisArg;
     private JSArguments unmappedArgumentsObject;
     /**
      * Backward jumps that an early poll will charge although the loop has not made them, as an unsigned byte. The next
@@ -142,14 +129,10 @@ public final class StackFrame {
      * @param argCount
      *            the actual number of arguments (may be &lt; args.length when a shared buffer is used)
      */
-    public StackFrame(JSFunction function, JSValue thisArg, JSValue[] args, int argCount, StackFrame caller,
+    public StackFrame(JSFunction function, JSValue thisArg, JSValue[] args, int argCount, CallFrame caller,
             JSValue newTarget, int stackBase) {
-        this.function = function;
-        this.thisArg = thisArg;
-        this.newTarget = newTarget;
+        super(function, thisArg, newTarget, caller, depthAbove(caller));
         this.stackBase = stackBase;
-        this.caller = caller;
-        frameDepth = caller == null ? 1 : caller.frameDepth + 1;
 
         if (function instanceof JSBytecodeFunction bytecodeFunction) {
             FunctionTemplate template = bytecodeFunction.getTemplate();
@@ -191,14 +174,11 @@ public final class StackFrame {
      * activation, so the frame has no function and is not on the call stack.
      */
     public StackFrame(VirtualMachine virtualMachine, FunctionTemplate template, JSValue[] locals) {
+        super(null, JSUndefined.INSTANCE, JSUndefined.INSTANCE, null, depthOf(virtualMachine.currentFrame));
         this.virtualMachine = virtualMachine;
         this.locals = locals;
-        function = null;
-        newTarget = JSUndefined.INSTANCE;
-        thisArg = JSUndefined.INSTANCE;
         arguments = JSValue.NO_ARGS;
         stackBase = virtualMachine.valueStack.stackTop;
-        frameDepth = virtualMachine.currentFrame == null ? 0 : virtualMachine.currentFrame.frameDepth;
         bytecode = template.bytecode;
         caches = template.caches;
         instructions = bytecode.getInstructions();
@@ -220,7 +200,7 @@ public final class StackFrame {
      * @param savedStrictMode
      *            the caller's strict mode, restored when the activation ends
      */
-    public void activate(VirtualMachine virtualMachine, StackFrame caller, int frameStackBase, int restoreStackTop,
+    public void activate(VirtualMachine virtualMachine, CallFrame caller, int frameStackBase, int restoreStackTop,
             boolean savedStrictMode) {
         this.virtualMachine = virtualMachine;
         this.caller = caller;
@@ -232,6 +212,15 @@ public final class StackFrame {
         this.returnValue = null;
         this.pc = 0;
         this.sp = 0;
+    }
+
+    /** Take over a variable from generated code that closures can share already. */
+    public void adoptVariable(int index, VarRef variable) {
+        if (localVarRefs == null) {
+            localVarRefs = new VarRef[locals.length];
+        }
+        variable.open(locals, index);
+        localVarRefs[index] = variable;
     }
 
     /** Advance by the encoded instruction width, including any operands. */
@@ -251,12 +240,7 @@ public final class StackFrame {
     }
 
     public boolean capturePendingException() {
-        JSContext context = virtualMachine.context;
-        if (context.hasPendingException()) {
-            virtualMachine.pendingException = context.takePendingException();
-            return true;
-        }
-        return false;
+        return virtualMachine.adoptPendingException();
     }
 
     /**
@@ -327,6 +311,18 @@ public final class StackFrame {
         localVarRefs = null;
     }
 
+    @Override
+    public JSValue[] copyLegacyArguments() {
+        JSValue[] values = getArguments().clone();
+        int parameterCount = Math.min(values.length, positionalParameterCount((JSBytecodeFunction) function));
+        for (int i = 0; i < parameterCount; i++) {
+            if (!isCaptured(i)) {
+                values[i] = locals[i];
+            }
+        }
+        return values;
+    }
+
     /**
      * Declare a var of eval code that is no local of the function, unless eval code has declared it before.
      *
@@ -393,6 +389,14 @@ public final class StackFrame {
                 localVarRefs[index] = null;
             }
         }
+    }
+
+    /**
+     * End an activation in generated code. The closures that have its variables keep the frame, but not its callers.
+     */
+    public void end() {
+        closeVarRefsOnExit();
+        leave();
     }
 
     /**
@@ -475,13 +479,9 @@ public final class StackFrame {
         return mapped ? mappedArgumentsObject : unmappedArgumentsObject;
     }
 
-    /**
-     * The frame below on the call stack: that of the code that called this frame's function or resumed its generator.
-     *
-     * @return the frame, or null for the first one and for a frame that is not running
-     */
-    public StackFrame getCaller() {
-        return caller;
+    @Override
+    public Bytecode getBytecode() {
+        return bytecode;
     }
 
     /**
@@ -521,14 +521,6 @@ public final class StackFrame {
         return localIndex != null ? localIndex : -1;
     }
 
-    public int getFrameDepth() {
-        return frameDepth;
-    }
-
-    public JSFunction getFunction() {
-        return function;
-    }
-
     /**
      * The frame of the code that lexically encloses this frame's function, where a name the function did not capture is
      * looked up by name: the caller of direct-eval code, or the frame that created a function that looks names up by
@@ -553,10 +545,6 @@ public final class StackFrame {
         return locals;
     }
 
-    public JSValue getNewTarget() {
-        return newTarget;
-    }
-
     /**
      * Get or create a VarRef for a local variable at the given index. Used during FCLOSURE to create shared references
      * for captured locals. Multiple closures capturing the same local will share the same VarRef.
@@ -576,21 +564,8 @@ public final class StackFrame {
         return parameterVarBindings != null ? parameterVarBindings.get(name) : null;
     }
 
-    /**
-     * The program counter of the instruction this frame is executing, or last executed.
-     *
-     * @return the program counter
-     */
-    public int getProgramCounter() {
-        return pc;
-    }
-
     public int getStackBase() {
         return stackBase;
-    }
-
-    public JSValue getThisArg() {
-        return thisArg != null ? thisArg : JSUndefined.INSTANCE;
     }
 
     /**
@@ -700,6 +675,7 @@ public final class StackFrame {
      *
      * @return true when entered through a native function
      */
+    @Override
     public boolean isEnteredThroughNative() {
         return enteredThroughNative;
     }
@@ -722,8 +698,8 @@ public final class StackFrame {
      *
      * @return the frame below, which becomes current again
      */
-    StackFrame leave() {
-        StackFrame below = caller;
+    CallFrame leave() {
+        CallFrame below = caller;
         caller = null;
         return below;
     }
@@ -869,6 +845,14 @@ public final class StackFrame {
                 locals[index] = value;
             }
         }
+    }
+
+    /** Take over the arguments of an activation from generated code, with the present values of the parameters. */
+    public void setArguments(JSValue[] values) {
+        arguments = values;
+        singleArgument = null;
+        System.arraycopy(values, 0, locals, 0,
+                Math.min(values.length, positionalParameterCount((JSBytecodeFunction) function)));
     }
 
     public void setArgumentsObject(boolean mapped, JSArguments argumentsObject) {

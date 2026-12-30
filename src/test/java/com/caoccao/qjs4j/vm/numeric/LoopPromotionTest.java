@@ -358,6 +358,7 @@ public class LoopPromotionTest extends BaseJavetTest {
     /** The numeric plan runs the loop until it has done enough work, and whatever has no register plan. */
     @Test
     public void testTiers() {
+        disableCompiledFunctions();
         String sum = "(n) => { let s = 0; for (let i = 0; i < n; i++) s = (s + i) | 0; return s; }";
         String walk = "(n, a) => { let s = 0; for (const v of a) s = (s + v) | 0; return s; }";
         String list = "Array.from({ length: 1000 }, (_, i) => i)";
@@ -368,6 +369,7 @@ public class LoopPromotionTest extends BaseJavetTest {
         for (long threshold : new long[]{JSRuntimeOptions.DEFAULT_LOOP_COMPILATION_THRESHOLD, -1}) {
             context.getRuntime().close();
             context = new JSRuntime(new JSRuntimeOptions().setLoopCompilationThreshold(threshold)).createContext();
+            disableCompiledFunctions();
             assertThat(run(sum, 2, 2000)).isNull();
             assertThat(run(walk, 5, 0, list)).isNull();
             assertThat(run(sum, 2, 200_000)).isNull();

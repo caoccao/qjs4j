@@ -202,7 +202,7 @@ public class RecursiveReturnTest extends BaseJavetTest {
         int top = virtualMachine.valueStack.getStackTop();
         int originalBudget = virtualMachine.interruptCounter;
         int originalLimit = context.getMaxCallDepth();
-        StackFrame caller = virtualMachine.currentFrame;
+        CallFrame caller = virtualMachine.currentFrame;
         virtualMachine.currentFrame = new StackFrame(function, JSUndefined.INSTANCE, args, 1, caller,
                 JSUndefined.INSTANCE, top);
         try {

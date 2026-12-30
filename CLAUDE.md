@@ -118,7 +118,7 @@ com.caoccao.qjs4j/
 │   ├── eval/              Evaluation, and the variables around a direct eval
 │   ├── module/            Module records, loading, linking, evaluation and namespaces
 │   └── promise/           Reactions of promises, each of which is also the job that it leads to
-├── vm/                    ← VirtualMachine, Interpreter, StackFrame, CallStack, VarRef
+├── vm/                    ← VirtualMachine, Interpreter, CallFrame, StackFrame, CallStack, VarRef
 │   ├── bytecode/          Bytecode, its metadata and operands, direct eval scopes
 │   ├── opcode/            Opcode, OpcodeCodes and the handlers of the opcodes (*Opcodes)
 │   ├── function/          FunctionTemplate, FunctionCaches, InstancePlan: what closures and instances share
@@ -128,7 +128,7 @@ com.caoccao.qjs4j/
 │   │                      BuiltinCode: what `find`, `map` and the like are in the plan of a loop that calls them.
 │   │                      CallbackLoop: the loops of built-ins that take a callback, such as `reduce`, and runs of
 │   │                      promise jobs with the same handler
-│   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)
+│   └── codegen/           JVM bytecode generated for register plans (LoopCompiler) and hot functions (FunctionCompiler)
 ├── builtins/              ← Constructor + Prototype pairs (ArrayConstructor/ArrayPrototype, etc.)
 ├── exceptions/            ← JSCompilerException, JSSyntaxErrorException, JSTypeErrorException,
 │                            JSRangeErrorException, JSVirtualMachineException, JSErrorException
@@ -218,7 +218,9 @@ internals. A type or member is `public` only where another package uses it, whic
 - **VirtualMachine**: Runs a bytecode function's activation (`execute`), with the generator, tail-call and exception bookkeeping around it
 - **Interpreter**: The dispatch loop — a `switch` on the instruction byte that runs the opcodes most code executes inline on local `pc`/`sp`/stack state, and hands every other opcode, or an operand an inline case leaves alone, to the opcode's handler. `OpcodeCodes` holds the opcode codes the `switch` uses
 - **Opcode**: Enumeration of the bytecode instruction set; each constant's handler implements the opcode in full
-- **StackFrame**: Call frame and activation state in one object (QuickJS `JSStackFrame`): locals, arguments, captures, program counter and operand stack depth
+- **CallFrame**: What every activation shows to the outside: function, `this`, caller and program counter. `VirtualMachine.currentFrame` is up to date whenever code runs that can look at it
+- **StackFrame**: The frame of the interpreter and its activation state in one object (QuickJS `JSStackFrame`): locals, arguments, captures, program counter and operand stack depth. **CompiledFrame** is the light one of generated code, which only creates it when something can ask for it
+- **FunctionCompiler** (vm/codegen/): Turns the bytecode of a hot function into one JVM method, like V8's Sparkplug does with machine code. It keeps no operand stack: each value is in JVM variables in a form that it knows, such as an unboxed number. Where an assumption fails, the interpreter goes on in the middle of the function (`FunctionRuntime.resume`), and **FunctionProfile** has the code generated again. **CompiledRegion** is the same for a loop that the interpreter is in. A loop that has a register plan leaves its code for that from time to time
 - **CallStack**: Value stack for operand manipulation
 - **Bytecode** holds the encoded instructions and operand pools. **BytecodeMetadata** describes local slots, source positions, call names and direct eval scopes.
 - **BytecodeAnalysis** scans instructions and nested captures for direct eval and closure variable usage.

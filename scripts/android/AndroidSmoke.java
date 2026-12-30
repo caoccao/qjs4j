@@ -1,4 +1,5 @@
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
@@ -27,6 +28,19 @@ public final class AndroidSmoke {
         JSRuntimeOptions options = new JSRuntimeOptions().setLoopCompilationThreshold(-1);
         try (JSRuntime runtime = new JSRuntime(options); JSContext context = runtime.createContext()) {
             phase("Android 10 runtime APIs", () -> checkAndroid10RuntimeApis(context));
+            JSNativeFunction host = new JSNativeFunction(context, "hostIdentity", 1, (ctx, receiver, args) -> args[0]);
+            if (!host.belongsToHost() || ((JSNativeFunction) context.eval("Math.abs")).belongsToHost()) {
+                throw new AssertionError("Incorrect host callback classification");
+            }
+            context.getGlobalObject().set("hostIdentity", host);
+            check(context, "hot function with native callbacks", """
+                    (() => {
+                      function magnitude(n) { return hostIdentity(Math.abs(n)); }
+                      let sum = 0;
+                      for (let i = 0; i < 8192; i++) sum += magnitude(-i);
+                      return sum === 33550336;
+                    })();
+                    """);
             StringBuilder output = new StringBuilder();
             context.setJavaGlobal("output", output);
             context.setJavaGlobal("Builder", StringBuilder.class);

@@ -64,6 +64,11 @@ final class InlinedFunction implements ValueLoop.Origin {
         this.depth = depth;
     }
 
+    /** Whether this is the code of a built-in that returns a new array. */
+    boolean createsArray() {
+        return builtin != null && builtin.createsArray();
+    }
+
     /** The function that the register holds, or null when it has other code. */
     JSBytecodeFunction find(JSValue[] values) {
         return values[register] instanceof JSBytecodeFunction function && function.getTemplate() == key.template

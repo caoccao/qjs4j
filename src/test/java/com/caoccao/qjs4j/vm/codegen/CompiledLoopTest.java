@@ -155,6 +155,7 @@ public class CompiledLoopTest extends BaseJavetTest {
         for (int size = 200_000; size < 240_000; size += 9_777) {
             Thread thread = new Thread(null, () -> {
                 try (JSRuntime runtime = createCompilingRuntime(0); JSContext context = runtime.createContext()) {
+                    context.getVirtualMachine().codeRealm = null;
                     // Each level of the recursion runs a loop that has not run before.
                     results.add(context
                             .eval("""

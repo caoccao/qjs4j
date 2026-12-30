@@ -464,6 +464,43 @@ public class LoopNestTest extends BaseJavetTest {
                 """);
     }
 
+    /** An iteration ends in the interpreter, behind the loops inside, whose stores have taken place. */
+    @Test
+    public void testExitsBehindInnerLoops() {
+        String[] scripts = {
+                """
+                        const run = (n) => {
+                          const x = { u: 1, v: 2, w: 3 }, one = (q) => 1;
+                          let s = 0;
+                          for (let i = 0; i < n; i++) { try { for (const k in x) s += one(k); if (i % 7 === 3) throw 1; } catch (e) { } }
+                          return s - 3 * n;
+                        };
+                        [run(100), run(300), run(500), run(700), run(1500)].join()
+                        """,
+                """
+                        const run = (n) => {
+                          const same = (q) => q;
+                          let s = 0;
+                          for (let i = 0; i < n; i++) { try { for (let j = 0; j < 3; j++) s += same(j); if (i % 7 === 3) throw 1; } catch (e) { } }
+                          return s - 3 * n;
+                        };
+                        [run(100), run(300), run(500), run(700), run(1500)].join()
+                        """,
+                """
+                        const run = (n) => {
+                          const o = { u: 1, v: 2 }, one = (q) => 1;
+                          let s = 0;
+                          for (let i = 0; i < n; i++) { for (const k in o) s += one(o[k]); if (i % 5 === 3) s += JSON.parse('0'); }
+                          return s - 2 * n;
+                        };
+                        [run(100), run(300), run(500), run(700), run(1500)].join()
+                        """};
+        assertStringWithJavet(scripts);
+        for (String script : scripts) {
+            LoopPlans.runWithPlans(resetContext(), script);
+        }
+    }
+
     /** The plan takes an iterator, an enumerator or a handler for granted until the interpreter needs it. */
     @Test
     public void testFailuresInside() {

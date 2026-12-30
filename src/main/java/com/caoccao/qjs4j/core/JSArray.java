@@ -40,7 +40,7 @@ public final class JSArray extends JSObject {
      * Bits of the NaN that marks a hole in {@link #doubleArray}. A stored NaN is always canonicalized, so no element
      * value has these bits.
      */
-    static final long HOLE_BITS = 0x7FFC_0DEA_DBEE_F001L;
+    public static final long HOLE_BITS = 0x7FFC_0DEA_DBEE_F001L;
     public static final int INITIAL_CAPACITY = 8;
     /**
      * Elements a dense loop handles between two polls for a host interrupt or an expired execution deadline. It is the
@@ -227,7 +227,7 @@ public final class JSArray extends JSObject {
         if ((objectFlags & FROZEN) != 0 || shape.hasIndexProperties()) {
             return false;
         }
-        return index < length ? hasDenseValue(index) : index == length && canAppendDense();
+        return index < length ? hasDenseValue(index) || canFillHole(index) : index == length && canAppendDense();
     }
 
     /**
@@ -264,6 +264,33 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Append a value to an array that nothing else knows of yet. Until {@link #publishLength}, it does not have the
+     * right length as a property.
+     */
+    public boolean appendHidden(JSValue value) {
+        JSValue[] references = denseArray;
+        int index = (int) length;
+        if (references == null || index >= references.length) {
+            return tryAppendDense(null, value) != null;
+        }
+        references[index] = value;
+        length = index + 1L;
+        return true;
+    }
+
+    /** The same for a number, which needs no object. */
+    public boolean appendHiddenNumber(double value) {
+        double[] numbers = doubleArray;
+        int index = (int) length;
+        if (numbers == null || index >= numbers.length) {
+            return tryAppendDense(null, JSNumber.of(value)) != null;
+        }
+        numbers[index] = toStoredDouble(value);
+        length = index + 1L;
+        return true;
+    }
+
+    /**
      * Turn dense storage into references for good, the first time a value other than a number is stored.
      */
     private void boxDenseStorage(int capacity) {
@@ -282,6 +309,11 @@ public final class JSArray extends JSObject {
     /** Whether {@link #tryAppendDense} appends an element now. */
     public boolean canAppendDense() {
         return length <= denseCapacity() && length < MAX_DENSE_CAPACITY && fastElementLengthOffset() >= 0;
+    }
+
+    /** Whether a missing element below the length can go into dense storage, and no setter is due instead. */
+    private boolean canFillHole(int index) {
+        return isDenseIndex(index) && index < MAX_DENSE_CAPACITY && fastElementLengthOffset() >= 0;
     }
 
     /**
@@ -725,6 +757,18 @@ public final class JSArray extends JSObject {
                 Arrays.fill(denseArray, (int) start, (int) end, value);
             }
         }
+        return true;
+    }
+
+    /**
+     * Store a number in place of a missing element below the length, where {@link #setDenseNumber} does not. An array
+     * whose elements are references or that has a setter for the index needs {@link #setDenseElement}.
+     */
+    public boolean fillHole(int index, double value) {
+        if (doubleArray == null || index < 0 || index >= length || hasDenseValue(index) || !makeRoomInHole(index)) {
+            return false;
+        }
+        doubleArray[index] = toStoredDouble(value);
         return true;
     }
 
@@ -1180,6 +1224,15 @@ public final class JSArray extends JSObject {
         return value != null ? value : super.lookupOwnForGet(key, receiver);
     }
 
+    /** Prepare dense storage for an element that is missing below the length. Return false if it cannot go there. */
+    private boolean makeRoomInHole(int index) {
+        if (!canFillHole(index)) {
+            return false;
+        }
+        ensureDenseCapacity(index + 1);
+        return true;
+    }
+
     /**
      * An array's elements, wherever they are stored, all lie below its length.
      */
@@ -1264,6 +1317,11 @@ public final class JSArray extends JSObject {
             prototypeObject = prototypeObject.getPrototype();
         }
         return false;
+    }
+
+    /** Let the length property follow the elements that {@link #appendHidden} has added. */
+    public void publishLength() {
+        updateLengthProperty();
     }
 
     /**
@@ -1587,8 +1645,8 @@ public final class JSArray extends JSObject {
 
     /**
      * {@code array[index] = value} when that can be a plain dense-storage write: an existing plain element of an
-     * unfrozen array, or an append to an array whose {@link #hasFastElements()} holds. What {@code PUT_ARRAY_EL} does
-     * before building a property key.
+     * unfrozen array, or a hole or the next element of an array whose {@link #hasFastElements()} holds. What
+     * {@code PUT_ARRAY_EL} does before building a property key.
      *
      * @param index
      *            a non-negative index
@@ -1601,7 +1659,7 @@ public final class JSArray extends JSObject {
             return false;
         }
         if (index < length) {
-            if (!hasDenseValue(index)) {
+            if (!hasDenseValue(index) && !makeRoomInHole(index)) {
                 return false;
             }
             setDenseValue(index, value);
@@ -1610,7 +1668,10 @@ public final class JSArray extends JSObject {
         return index == length && tryAppendDense(null, value) != null;
     }
 
-    /** Overwrite an existing numeric element without boxing. A hole can have an inherited setter. */
+    /**
+     * Overwrite an existing numeric element without boxing. A loop that only does this keeps the fields of the array in
+     * registers, so {@link #fillHole} is separate.
+     */
     public boolean setDenseNumber(int index, double value) {
         double[] numbers = doubleArray;
         if (numbers == null || index < 0 || index >= length || index >= numbers.length

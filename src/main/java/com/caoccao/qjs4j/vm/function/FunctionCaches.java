@@ -28,6 +28,10 @@ import com.caoccao.qjs4j.core.value.JSInternalValue;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
 import com.caoccao.qjs4j.vm.Interpreter;
+import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.VirtualMachine;
+import com.caoccao.qjs4j.vm.codegen.CompiledFunction;
+import com.caoccao.qjs4j.vm.codegen.FunctionProfile;
 import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
@@ -72,6 +76,13 @@ public final class FunctionCaches {
     private static final int MAX_LOOP_BALANCE = 8;
     /** DUP, GET_FIELD name, PUT_LOC local. */
     public static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
+    /**
+     * The operations that an activation in the interpreter stands for when a function has to show that it is worth
+     * generated code. That code takes some milliseconds until it is any faster, because the JVM interprets it at first.
+     */
+    private static final int OPERATIONS_PER_ACTIVATION = 64;
+    /** The same for an interval of a loop that has no plan. */
+    private static final int OPERATIONS_PER_POLL = 16 * Interpreter.BACKWARD_JUMPS_PER_POLL;
     /** The iterations that take the interpreter longer than a plan with everything around it. */
     private static final int WORTHWHILE_ITERATIONS = 8;
     private final Bytecode bytecode;
@@ -89,6 +100,8 @@ public final class FunctionCaches {
     private JSPropertyCache[] defineFieldCaches;
     /** The backward jumps before the first poll of an activation. */
     private int firstPoll = Interpreter.BACKWARD_JUMPS_PER_POLL;
+    /** The operations that the activations and the loops without a plan stand for until there is generated code. */
+    private long functionWork;
     /** The sampled loops whose only plan is a {@link GeneralValueLoop}. A function has few of them. */
     private GeneralLoop generalLoops;
     private JSPropertyCache[] getFieldCaches;
@@ -99,8 +112,10 @@ public final class FunctionCaches {
     private int loopBalance;
     /** Whether the plan of a loop has done well in the last interval. */
     private boolean loopProgress;
+    private long loopWork;
     /** The jumps between two polls without a plan, or 0 before the first one. */
     private int pollWithoutPlan;
+    private FunctionProfile profile;
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
     private Object[] siteData;
@@ -132,9 +147,29 @@ public final class FunctionCaches {
         return true;
     }
 
+    /** Let the function run in the interpreter for a while before it gets its code again. */
+    public void coolDown() {
+        functionWork /= 2;
+        loopWork /= 2;
+    }
+
+    /** Count an activation in the interpreter. Return the code that runs this one, or null. */
+    public CompiledFunction countActivation(VirtualMachine virtualMachine, JSBytecodeFunction function) {
+        functionWork += OPERATIONS_PER_ACTIVATION;
+        if (functionWork < virtualMachine.loopCompilationThreshold) {
+            return null;
+        }
+        return getProfile().compile(virtualMachine, function);
+    }
+
     /** The number of additions that have concatenated strings. A plan decoded with fewer can assume too much. */
     public int countConcatenations() {
         return concatenationCount;
+    }
+
+    /** Count jumps back that generated code has made in place of the interpreter. */
+    public void countJumps(int jumps) {
+        innerJumps = Math.min(innerJumps + jumps, MAX_INNER_JUMPS);
     }
 
     /** Keep each opcode's hit profile separate for C2. Only first use of a name takes this shared path. */
@@ -407,6 +442,14 @@ public final class FunctionCaches {
         return pollWithoutPlan;
     }
 
+    /** What the generated code of the function depends on. */
+    public FunctionProfile getProfile() {
+        if (profile == null) {
+            profile = new FunctionProfile(bytecode, this);
+        }
+        return profile;
+    }
+
     /**
      * Get a cached JSPropertyKey for the given atom index. Avoids allocating a new JSPropertyKey on every
      * GET_FIELD/PUT_FIELD opcode.
@@ -451,6 +494,13 @@ public final class FunctionCaches {
         return decodeYieldLoop(resume);
     }
 
+    /** Whether generated code runs the loops of the function, or will soon. */
+    public boolean hasCode(VirtualMachine virtualMachine) {
+        return profile != null
+                ? profile.hasCode(virtualMachine)
+                : virtualMachine.codeRealm != null && virtualMachine.loopCompilationThreshold != Long.MAX_VALUE;
+    }
+
     /** Whether the addition at an instruction position has concatenated strings. */
     public boolean hasConcatenation(int pc) {
         return concatenations != null && concatenations.get(pc);
@@ -485,6 +535,9 @@ public final class FunctionCaches {
             return;
         }
         loopProgress = count >= WORTHWHILE_ITERATIONS;
+        if (loopProgress && profile != null) {
+            profile.notePlan();
+        }
         if (count >= Interpreter.BACKWARD_JUMPS_PER_POLL && !generated) {
             loopBalance = -MAX_LOOP_BALANCE;
         } else if (count >= WORTHWHILE_ITERATIONS) {
@@ -503,6 +556,11 @@ public final class FunctionCaches {
         }
     }
 
+    /** Have the next activation or continuation poll early, because generated code leaves a loop to a plan. */
+    public void pollSoon() {
+        firstPoll = EARLY_JUMPS;
+    }
+
     /** Remember that an addition concatenates strings, as V8 collects feedback for its compilers. */
     public void recordConcatenation(int pc) {
         if (concatenations == null) {
@@ -512,6 +570,19 @@ public final class FunctionCaches {
             concatenations.set(pc);
             concatenationCount++;
         }
+    }
+
+    /**
+     * Go on with a loop that no plan runs in the generated code of its function.
+     *
+     * @return false if there is none. Otherwise the frame has the position where the interpreter goes on.
+     */
+    public boolean runRegion(StackFrame frame) {
+        if (loopWork < frame.virtualMachine.loopCompilationThreshold) {
+            loopWork += OPERATIONS_PER_POLL;
+            return false;
+        }
+        return getProfile().runRegion(frame);
     }
 
     /**

@@ -144,6 +144,7 @@ public class InterpreterDispatchTest extends OpcodeTest {
 
     @Test
     public void testIteratorJumpAndHandlerInterruptBudget() {
+        disableCompiledFunctions();
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitIntOperand(Opcode.GET_LOC, 0);
         emitter.emitOpcode(Opcode.FOR_OF_START);

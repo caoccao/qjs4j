@@ -216,6 +216,32 @@ public final class JSTypeConversions {
                 || value instanceof JSString || value instanceof JSSymbol || value instanceof JSBigInt;
     }
 
+    /** Strict equality of two values of which the first is neither a number nor a string. */
+    private static boolean isSameOther(JSValue x, JSValue y) {
+        // Different types
+        if (x.getClass() != y.getClass()) {
+            return false;
+        }
+
+        // Undefined and null
+        if (JSTypeChecking.isNullish(x)) {
+            return true;
+        }
+
+        // Booleans
+        if (x instanceof JSBoolean xBoolean && y instanceof JSBoolean yBoolean) {
+            return xBoolean == yBoolean;
+        }
+
+        // BigInts
+        if (x instanceof JSBigInt xBigInt && y instanceof JSBigInt yBigInt) {
+            return xBigInt.value().equals(yBigInt.value());
+        }
+
+        // Objects (reference equality)
+        return x == y;
+    }
+
     private static boolean isValidBigIntDigits(String digits, int radix) {
         for (int i = 0; i < digits.length(); i++) {
             char character = digits.charAt(i);
@@ -496,28 +522,7 @@ public final class JSTypeConversions {
             return y instanceof JSString yString && xString.hasSameText(yString);
         }
 
-        // Different types
-        if (x.getClass() != y.getClass()) {
-            return false;
-        }
-
-        // Undefined and null
-        if (JSTypeChecking.isNullish(x)) {
-            return true;
-        }
-
-        // Booleans
-        if (x instanceof JSBoolean xBoolean && y instanceof JSBoolean yBoolean) {
-            return xBoolean == yBoolean;
-        }
-
-        // BigInts
-        if (x instanceof JSBigInt xBigInt && y instanceof JSBigInt yBigInt) {
-            return xBigInt.value().equals(yBigInt.value());
-        }
-
-        // Objects (reference equality)
-        return x == y;
+        return isSameOther(x, y);
     }
 
     private static JSValue stringOperand(JSContext context, JSValue value) {

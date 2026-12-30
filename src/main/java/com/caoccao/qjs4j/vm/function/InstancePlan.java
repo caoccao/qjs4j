@@ -18,7 +18,7 @@ package com.caoccao.qjs4j.vm.function;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
 import com.caoccao.qjs4j.core.value.JSStackValue;
-import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.ArrayList;
@@ -68,7 +68,7 @@ public final class InstancePlan {
 
     /** Whether the activations would get past their checks, have room for their operands and not poll the host. */
     private boolean canRun(VirtualMachine virtualMachine) {
-        StackFrame frame = virtualMachine.currentFrame;
+        CallFrame frame = virtualMachine.currentFrame;
         int depth = frame == null ? 0 : frame.getFrameDepth();
         int levels = parents.length + 1;
         return constructor.getRealmContext() == virtualMachine.context && virtualMachine.interruptCounter > charge

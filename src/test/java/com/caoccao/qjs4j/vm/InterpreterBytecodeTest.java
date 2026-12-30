@@ -274,7 +274,7 @@ public class InterpreterBytecodeTest extends OpcodeTest {
 
     @Test
     public void testFullWidthAndTailCallArgumentCounts() {
-        StackFrame[] captured = new StackFrame[1];
+        CallFrame[] captured = new CallFrame[1];
         JSNativeFunction host = new JSNativeFunction(context, "arity", 0, (context, receiver, args) -> {
             captured[0] = context.getVirtualMachine().getCurrentFrame();
             assertThat(receiver).isEqualTo(JSNumber.of(10));

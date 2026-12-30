@@ -1309,15 +1309,11 @@ public abstract sealed class NumericLoop {
      * check the live write cache for every receiver. Neither a dense read nor a cached store can invoke script.
      */
     static final class IndexedFieldWrite extends NumericLoop {
-        // Let C2 profile ordinary property writes before batching removes most of them from the interpreter.
-        // Count existing back-edge polls, never individual stores.
-        private static final int PROFILE_SAMPLES = 4096;
         private final int atom;
         private final int comparison;
         private final int increment;
         private final int limit;
         private final JSNumber literal;
-        private int profileSamples;
         private final IndexedRead read;
 
         IndexedFieldWrite(int counter, int limit, int comparison, int increment, int value, int stackSpace,
@@ -1334,10 +1330,6 @@ public abstract sealed class NumericLoop {
 
         @Override
         int executeBatch(StackFrame frame, int sp) {
-            if (profileSamples < PROFILE_SAMPLES) {
-                profileSamples++;
-                return 0;
-            }
             JSArray array = read.array(frame);
             JSPropertyCache field = frame.caches.findFieldWriteCache(atom);
             if (array == null || field == null) {
@@ -1620,7 +1612,7 @@ public abstract sealed class NumericLoop {
                 return false;
             }
             if (target instanceof JSArray array) {
-                return array.setDenseNumber(slot, value);
+                return array.setDenseNumber(slot, value) || array.fillHole(slot, value);
             }
             JSTypedArray array = (JSTypedArray) target;
             if (slot >= array.getLength()) {
@@ -1672,7 +1664,8 @@ public abstract sealed class NumericLoop {
             while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, counter, bound)) {
                 registers[destination] = counter;
                 int slot = evaluateIndex(registers, 0, operations.length, index);
-                if (!array.setDenseNumber(slot, registers[result.register])) {
+                double value = registers[result.register];
+                if (!array.setDenseNumber(slot, value) && !array.fillHole(slot, value)) {
                     if (count == 0) {
                         return -1;
                     }

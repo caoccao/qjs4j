@@ -43,7 +43,7 @@ public final class PrivateField implements JSNativeCallback.Pure {
     /** The private name of one evaluation of a class. */
     private final JSSymbol name;
 
-    PrivateField(JSSymbol name) {
+    public PrivateField(JSSymbol name) {
         this.name = name;
     }
 

@@ -214,6 +214,11 @@ public abstract class BaseTest {
                 new JSRuntimeOptions().setModuleLoader(new JSFileSystemModuleLoader()).setTemporalEnabled(true));
     }
 
+    /** Keep functions in the interpreter, for tests that count what it does or look at the plans of its loops. */
+    protected void disableCompiledFunctions() {
+        context.getVirtualMachine().codeRealm = null;
+    }
+
     /** Start over in a runtime whose loops never get generated code, to test the plans that come before it. */
     protected void disableGeneratedCode() {
         context.getRuntime().close();

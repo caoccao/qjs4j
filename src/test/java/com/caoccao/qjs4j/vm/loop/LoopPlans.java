@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm.loop;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSRuntime;
+import com.caoccao.qjs4j.core.JSRuntimeOptions;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
@@ -71,14 +72,27 @@ public final class LoopPlans {
 
     /**
      * Run a script, and make sure that the last loop of its function {@code run} has a plan for the loops inside, too,
-     * which has completed batches.
+     * which has completed batches. The function has no generated code of its own, which would leave fewer iterations to
+     * the plan.
      */
     static void requireNest(JSRuntime owned, String script) {
         try (JSRuntime runtime = owned; JSContext context = runtime.createContext()) {
-            context.eval(script);
+            runWithPlans(context, script);
             ValueLoop plan = findLast((JSBytecodeFunction) context.eval("run"));
             assertThat(plan).as(script).isInstanceOf(LoopNest.class);
             assertThat(((LoopNest) plan).isUseful()).as(script).isTrue();
+        }
+    }
+
+    /**
+     * Run a script with functions in the interpreter, which leaves its loops to plans. The result is the same without.
+     */
+    static void runWithPlans(JSContext context, String script) {
+        context.getVirtualMachine().codeRealm = null;
+        String result = context.eval(script).toString();
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setLoopCompilationThreshold(-1));
+                JSContext plain = runtime.createContext()) {
+            assertThat(result).as(script).isEqualTo(plain.eval(script).toString());
         }
     }
 }

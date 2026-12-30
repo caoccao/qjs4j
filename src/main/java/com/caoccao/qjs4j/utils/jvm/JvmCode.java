@@ -17,12 +17,16 @@
 package com.caoccao.qjs4j.utils.jvm;
 
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.Collections;
 
 /**
  * The instructions of one method of a {@link JvmClass}.
  * <p>
- * The verifier wants to know the type of each local variable wherever a jump leads. Here a method creates all of its
- * variables before the first such place, and the operand stack is empty there. One description then fits every place.
+ * The verifier wants to know the type of each local variable wherever a jump leads. The operand stack is empty there. A
+ * method can create all of its variables before the first such place, so that one description fits every place.
+ * Otherwise the code {@linkplain #JvmCode(JvmClass, int) keeps track} of the variables that have a value on every way
+ * to a place.
  */
 public final class JvmCode {
     public static final int AALOAD = 0x32;
@@ -46,9 +50,11 @@ public final class JvmCode {
     public static final int DDIV = 0x6F;
     private static final int DLOAD = 0x18;
     public static final int DMUL = 0x6B;
+    public static final int DNEG = 0x77;
     private static final int DSTORE = 0x39;
     public static final int DSUB = 0x67;
     public static final int DUP = 0x59;
+    public static final int DUP2 = 0x5C;
     private static final int GETFIELD = 0xB4;
     private static final int GETSTATIC = 0xB2;
     public static final int GOTO = 0xA7;
@@ -84,6 +90,7 @@ public final class JvmCode {
     private static final int INVOKESTATIC = 0xB8;
     private static final int INVOKEVIRTUAL = 0xB6;
     public static final int IOR = 0x80;
+    public static final int IREM = 0x70;
     public static final int IRETURN = 0xAC;
     public static final int ISHL = 0x78;
     public static final int ISHR = 0x7A;
@@ -103,7 +110,7 @@ public final class JvmCode {
     public static final int LMUL = 0x69;
     private static final int LSTORE = 0x37;
     public static final int LSUB = 0x65;
-    /** No instruction sequence of the compiler has more operands at a time. */
+    /** The most operands that an instruction sequence has at a time unless it says otherwise. */
     private static final int MAX_STACK = 16;
     private static final int NEW = 0xBB;
     private static final int NEWARRAY = 0xBC;
@@ -120,19 +127,42 @@ public final class JvmCode {
     private static final int TABLESWITCH = 0xAA;
     private static final int WIDE = 0xC4;
 
+    /** The slots that have a value here, or null if all variables have one before the first jump. */
+    private BitSet assigned;
     private final JvmClass.Bytes code = new JvmClass.Bytes();
+    /** Where the code has first read a variable without a value, or null. Only assertions look for that. */
+    private AssertionError defect;
     private int frameCount;
     private final JvmClass.Bytes frames = new JvmClass.Bytes();
     private int lastFrame = -1;
     /** The types of the variables, the parameters first. */
     private final ArrayList<Class<?>> locals = new ArrayList<>();
+    private final int maxStack;
     private final JvmClass owner;
+    /** The places that jumps lead to, if the code keeps track of the variables. */
+    private final ArrayList<Place> places = new ArrayList<>();
+    /** Whether the code goes on from the last instruction, as far as it keeps track. */
+    private boolean reachable = true;
     /** The parts of the code with a handler. The JVM takes the first one that covers an instruction. */
     private final ArrayList<Region> regions = new ArrayList<>();
     private int slots;
 
     public JvmCode(JvmClass owner) {
         this.owner = owner;
+        maxStack = MAX_STACK;
+    }
+
+    /**
+     * Start a method that can create variables at any place. A variable only has to have a value where the code reads
+     * it. All parameters have one.
+     *
+     * @param maxStack
+     *            the most operands that an instruction sequence has at a time
+     */
+    public JvmCode(JvmClass owner, int maxStack) {
+        this.owner = owner;
+        this.maxStack = maxStack;
+        assigned = new BitSet();
     }
 
     /** Add a variable or a parameter, and return its slot. */
@@ -140,6 +170,13 @@ public final class JvmCode {
         int slot = slots;
         locals.add(type);
         slots += sizeOf(type);
+        return slot;
+    }
+
+    /** Add a parameter, and return its slot. */
+    public int addParameter(Class<?> type) {
+        int slot = addLocal(type);
+        assigned.set(slot);
         return slot;
     }
 
@@ -156,10 +193,34 @@ public final class JvmCode {
 
     /** Let the jumps to a label lead here. */
     public void bind(Label label) {
-        bind(label, null);
+        bindWith(label, null);
     }
 
-    private void bind(Label label, Class<?> operand) {
+    /**
+     * Let the jumps to a label lead here. All of them have to come with values for certain variables, also those from
+     * code that comes later. The code forgets about the other variables.
+     */
+    public void bind(Label label, BitSet needed) {
+        assert !reachable || contains(assigned, needed) || note(needed);
+        assert label.assigned == null || contains(label.assigned, needed) || note(needed);
+        assigned = (BitSet) needed.clone();
+        label.assigned = (BitSet) needed.clone();
+        bind(label);
+    }
+
+    /** Start a handler. It finds the exception on the operand stack. */
+    public void bindHandler(Label handler) {
+        bindWith(handler, Throwable.class);
+    }
+
+    /** Start a handler where certain variables have a value, which they do in all of the code that it belongs to. */
+    public void bindHandler(Label handler, BitSet needed) {
+        assigned = (BitSet) needed.clone();
+        handler.assigned = (BitSet) needed.clone();
+        bindHandler(handler);
+    }
+
+    private void bindWith(Label label, Class<?> operand) {
         label.position = code.size();
         for (int jump : label.jumps) {
             patch(jump, label.position);
@@ -169,6 +230,10 @@ public final class JvmCode {
             code.set4(entry[0], label.position - entry[1]);
         }
         label.entries.clear();
+        if (assigned != null) {
+            reach(label, operand);
+            return;
+        }
         if (label.position == lastFrame) {
             return;
         }
@@ -195,11 +260,6 @@ public final class JvmCode {
         frameCount++;
     }
 
-    /** Start a handler. It finds the exception on the operand stack. */
-    public void bindHandler(Label handler) {
-        bind(handler, Throwable.class);
-    }
-
     public JvmCode cast(Class<?> type) {
         code.u1(CHECKCAST).u2(owner.constant(type));
         return this;
@@ -208,12 +268,18 @@ public final class JvmCode {
     /** Add an instruction without operands. */
     public JvmCode emit(int instruction) {
         code.u1(instruction);
+        reachable &= instruction != ARETURN && instruction != ATHROW && instruction != IRETURN && instruction != RETURN;
         return this;
     }
 
     public JvmCode get(JvmClass.Member field) {
         code.u1(GETFIELD).u2(owner.constant(field));
         return this;
+    }
+
+    /** The slots that have a value on every way to this place. */
+    public BitSet getAssigned() {
+        return (BitSet) assigned.clone();
     }
 
     /**
@@ -228,6 +294,7 @@ public final class JvmCode {
     public Label here() {
         Label label = new Label();
         label.position = code.size();
+        label.assigned = assigned == null ? null : (BitSet) assigned.clone();
         return label;
     }
 
@@ -267,8 +334,15 @@ public final class JvmCode {
         return this;
     }
 
+    /** Whether the code goes on from the last instruction. Only code that keeps track of its variables can tell. */
+    public boolean isReachable() {
+        return reachable;
+    }
+
     public void jump(int instruction, Label target) {
         int start = code.size();
+        leaveTo(target);
+        reachable &= instruction != GOTO;
         code.u1(instruction).u2(0);
         if (target.position < 0) {
             target.jumps.add(start);
@@ -277,7 +351,23 @@ public final class JvmCode {
         }
     }
 
+    /** Note the variables that a jump leaves with. */
+    private void leaveTo(Label target) {
+        if (assigned == null) {
+            return;
+        }
+        if (target.position >= 0) {
+            assert contains(assigned, target.assigned) || note(target.assigned);
+        } else if (target.assigned == null) {
+            target.assigned = (BitSet) assigned.clone();
+        } else {
+            target.assigned.and(assigned);
+        }
+    }
+
     public JvmCode load(Class<?> type, int slot) {
+        assert assigned == null || assigned.get(slot) || note(slot);
+
         return variable(type == double.class ? DLOAD : type == long.class ? LLOAD : type == int.class ? ILOAD : ALOAD,
                 slot);
     }
@@ -286,6 +376,14 @@ public final class JvmCode {
     JvmCode newInstance() {
         code.u1(NEW).u2(owner.self()).u1(DUP).u1(INVOKESPECIAL).u2(owner.selfConstructor());
         return this;
+    }
+
+    /** Remember a mistake. It only counts if the method becomes a part of a class. */
+    private boolean note(Object slots) {
+        if (defect == null) {
+            defect = new AssertionError("No value in " + slots);
+        }
+        return true;
     }
 
     private void patch(int jump, int target) {
@@ -350,12 +448,30 @@ public final class JvmCode {
         return this;
     }
 
+    /** Go on at a label with the variables that have a value on every way there. */
+    private void reach(Label label, Class<?> operand) {
+        if (label.assigned == null) {
+            label.assigned = (BitSet) assigned.clone();
+        } else if (reachable) {
+            label.assigned.and(assigned);
+        }
+        assigned = (BitSet) label.assigned.clone();
+        reachable = true;
+        if (!places.isEmpty() && places.get(places.size() - 1).position == label.position) {
+            places.remove(places.size() - 1);
+        }
+        places.add(new Place(label.position, label.assigned, operand));
+    }
+
     /** The bytes of the instructions so far. */
     public int size() {
         return code.size();
     }
 
     public JvmCode store(Class<?> type, int slot) {
+        if (assigned != null) {
+            assigned.set(slot);
+        }
         return variable(
                 type == double.class ? DSTORE : type == long.class ? LSTORE : type == int.class ? ISTORE : ASTORE,
                 slot);
@@ -364,6 +480,11 @@ public final class JvmCode {
     /** Jump to the label that the integer on the operand stack selects, or to the last one if there is none. */
     public void tableSwitch(Label[] targets, Label other) {
         int start = code.size();
+        for (Label target : targets) {
+            leaveTo(target);
+        }
+        leaveTo(other);
+        reachable = false;
         code.u1(TABLESWITCH);
         while (code.size() % Integer.BYTES != 0) {
             code.u1(0);
@@ -391,11 +512,44 @@ public final class JvmCode {
         code.u4(target.position < 0 ? 0 : target.position - start);
     }
 
+    /** Describe the places that jumps lead to, each with its own variables. */
+    private void writePlaces() {
+        for (Place place : places) {
+            frames.u1(255).u2(place.position - lastFrame - 1);
+            lastFrame = place.position;
+            frameCount++;
+            // A slot without a value counts on its own, also if it is one of two.
+            ArrayList<Class<?>> types = new ArrayList<>();
+            int slot = 0;
+            for (Class<?> local : locals) {
+                if (slot >= place.assigned.length()) {
+                    break;
+                }
+                if (place.assigned.get(slot)) {
+                    types.add(local);
+                } else {
+                    types.addAll(Collections.nCopies(sizeOf(local), null));
+                }
+                slot += sizeOf(local);
+            }
+            frames.u2(types.size());
+            types.forEach(this::writeType);
+            frames.u2(place.operand == null ? 0 : 1);
+            if (place.operand != null) {
+                writeType(place.operand);
+            }
+        }
+    }
+
     /** Write the content of the Code attribute behind its name. */
     void writeTo(JvmClass.Bytes method) {
+        if (defect != null) {
+            throw defect;
+        }
+        writePlaces();
         int table = frameCount == 0 ? 0 : owner.utf8("StackMapTable");
         method.u4(12 + code.size() + 8 * regions.size() + (table == 0 ? 0 : 8 + frames.size()));
-        method.u2(MAX_STACK).u2(slots).u4(code.size()).append(code).u2(regions.size());
+        method.u2(maxStack).u2(slots).u4(code.size()).append(code).u2(regions.size());
         for (Region region : regions) {
             method.u2(region.start.position).u2(region.end.position).u2(region.handler.position).u2(region.type);
         }
@@ -406,9 +560,11 @@ public final class JvmCode {
         }
     }
 
-    /** Write the type of a variable or an operand as the verifier knows it. */
+    /** Write the type of a variable or an operand as the verifier knows it, or null for a slot without a value. */
     private void writeType(Class<?> type) {
-        if (type == int.class) {
+        if (type == null) {
+            frames.u1(0);
+        } else if (type == int.class) {
             frames.u1(1);
         } else if (type == double.class) {
             frames.u1(3);
@@ -419,12 +575,20 @@ public final class JvmCode {
         }
     }
 
+    private static boolean contains(BitSet slots, BitSet others) {
+        BitSet missing = (BitSet) others.clone();
+        missing.andNot(slots);
+        return missing.isEmpty();
+    }
+
     private static int sizeOf(Class<?> type) {
         return type == double.class || type == long.class ? 2 : 1;
     }
 
     /** A place in the code that jumps lead to. */
     public static final class Label {
+        /** The slots that have a value on every way here, if the code keeps track of them. */
+        private BitSet assigned;
         /** The entries of tables that wait for the position: where each one is, and where its instruction starts. */
         private final ArrayList<int[]> entries = new ArrayList<>();
         /** The jumps that wait for the position. */
@@ -435,6 +599,10 @@ public final class JvmCode {
         public boolean isUsed() {
             return !jumps.isEmpty() || !entries.isEmpty();
         }
+    }
+
+    /** A place that jumps lead to, with the slots that have a value there and the type of the only operand, or null. */
+    private record Place(int position, BitSet assigned, Class<?> operand) {
     }
 
     /** A part of the code whose exceptions go to a handler. The type is the index of their class, or 0 for all. */

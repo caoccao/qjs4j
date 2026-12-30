@@ -67,7 +67,7 @@ public final class JvmClass {
     private final String name;
     private int nextConstant = 1;
     /** The fields of the objects that the code refers to. */
-    private final IdentityHashMap<Object, Integer> objects = new IdentityHashMap<>();
+    private final Map<Class<?>, Map<Object, Integer>> objects = new HashMap<>();
     private final Bytes pool = new Bytes();
     private final Class<?> superclass;
 
@@ -125,14 +125,15 @@ public final class JvmClass {
         return member(tag, internalName(member.owner), member.name, member.descriptor());
     }
 
-    /** The constant of a static final field that holds an object. */
+    /** The constant of a static final field that holds an object. One of another type has a field of its own. */
     int constant(Object object, Class<?> type) {
-        Integer field = objects.get(object);
+        Map<Object, Integer> fields = objects.computeIfAbsent(type, key -> new IdentityHashMap<>());
+        Integer field = fields.get(object);
         if (field == null) {
             field = addConstantField("c" + data.size(), type);
             readData().emit(JvmCode.DUP).push(data.size()).emit(JvmCode.AALOAD).cast(type).putStatic(field);
             data.add(object);
-            objects.put(object, field);
+            fields.put(object, field);
         }
         return field;
     }
