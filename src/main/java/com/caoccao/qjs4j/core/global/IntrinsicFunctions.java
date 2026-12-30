@@ -62,6 +62,9 @@ import com.caoccao.qjs4j.core.intl.IntlPluralRulesBuiltins;
 import com.caoccao.qjs4j.core.intl.IntlRelativeTimeFormatBuiltins;
 import com.caoccao.qjs4j.core.intl.IntlSegmenterBuiltins;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.vm.loop.BuiltinCode;
+import com.caoccao.qjs4j.core.ElementSearch;
+import com.caoccao.qjs4j.core.JSNativeCallback;
 
 import java.util.function.Consumer;
 
@@ -84,21 +87,24 @@ enum IntrinsicFunctions {
         properties.transparent();
     }),
     ARRAY_CONSTRUCTOR(properties -> {
-        properties.method("isArray", 1, ArrayConstructor::isArray);
+        properties.method("isArray", 1, new JSNativeCallback.Query(ArrayConstructor::isArray,
+                ArrayConstructor::findArray, JSNativeCallback.Contract.PURE));
         properties.method(Method.FROM, ArrayConstructor::from);
         properties.method("fromAsync", 1, ArrayConstructor::fromAsync);
         properties.method("of", 0, ArrayConstructor::of);
     }),
     ARRAY_PROTOTYPE(properties -> {
-        properties.method(Method.AT, ArrayPrototype::at);
+        properties.scanning(Method.AT, ArrayPrototype::at, ArrayPrototype::findElement);
         properties.method("concat", 1, ArrayPrototype::concat);
         properties.method(Method.COPY_WITHIN, ArrayPrototype::copyWithin);
         properties.method(Method.FILL, ArrayPrototype::fill);
-        properties.method(Method.FIND, ArrayPrototype::find);
-        properties.method(Method.FIND_INDEX, ArrayPrototype::findIndex);
-        properties.method(Method.FIND_LAST, ArrayPrototype::findLast);
-        properties.method(Method.FIND_LAST_INDEX, ArrayPrototype::findLastIndex);
-        properties.method(Method.LAST_INDEX_OF, ArrayPrototype::lastIndexOf);
+        properties.traversing(Method.FIND, ArrayPrototype::find, BuiltinCode.Kind.FIND, false);
+        properties.traversing(Method.FIND_INDEX, ArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX, false);
+        properties.traversing(Method.FIND_LAST, ArrayPrototype::findLast, BuiltinCode.Kind.FIND_LAST, false);
+        properties.traversing(Method.FIND_LAST_INDEX, ArrayPrototype::findLastIndex, BuiltinCode.Kind.FIND_LAST_INDEX,
+                false);
+        properties.scanning(Method.LAST_INDEX_OF, ArrayPrototype::lastIndexOf,
+                ArrayPrototype.answer(ElementSearch.LAST_INDEX_OF));
         properties.method("pop", 0, ArrayPrototype.POP);
         properties.method("push", 1, ArrayPrototype.PUSH);
         properties.method(Method.REVERSE, ArrayPrototype::reverse);
@@ -107,21 +113,21 @@ enum IntrinsicFunctions {
         properties.method(Method.SLICE, ArrayPrototype::slice);
         properties.method(Method.SORT, ArrayPrototype::sort);
         properties.method("splice", 2, ArrayPrototype::splice);
-        properties.method(Method.INCLUDES, ArrayPrototype::includes);
-        properties.method(Method.INDEX_OF, ArrayPrototype::indexOf);
+        properties.scanning(Method.INCLUDES, ArrayPrototype::includes, ArrayPrototype.answer(ElementSearch.INCLUDES));
+        properties.scanning(Method.INDEX_OF, ArrayPrototype::indexOf, ArrayPrototype.answer(ElementSearch.INDEX_OF));
         properties.method(Method.JOIN, ArrayPrototype::join);
         properties.method("keys", 0, ArrayPrototype::keys);
         properties.method("entries", 0, ArrayPrototype::entries);
         properties.method("values", 0, ArrayPrototype::values);
-        properties.method(Method.FOR_EACH, ArrayPrototype::forEach);
-        properties.method(Method.FILTER, ArrayPrototype::filter);
+        properties.traversing(Method.FOR_EACH, ArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH, false);
+        properties.traversing(Method.FILTER, ArrayPrototype::filter, BuiltinCode.Kind.FILTER, false);
         properties.method("flat", 0, ArrayPrototype::flat);
-        properties.method(Method.FLAT_MAP, ArrayPrototype::flatMap);
-        properties.method(Method.MAP, ArrayPrototype::map);
-        properties.method(Method.EVERY, ArrayPrototype::every);
-        properties.method(Method.SOME, ArrayPrototype::some);
-        properties.method(Method.REDUCE, ArrayPrototype::reduce);
-        properties.method(Method.REDUCE_RIGHT, ArrayPrototype::reduceRight);
+        properties.traversing(Method.FLAT_MAP, ArrayPrototype::flatMap, BuiltinCode.Kind.FLAT_MAP, false);
+        properties.traversing(Method.MAP, ArrayPrototype::map, BuiltinCode.Kind.MAP, false);
+        properties.traversing(Method.EVERY, ArrayPrototype::every, BuiltinCode.Kind.EVERY, false);
+        properties.traversing(Method.SOME, ArrayPrototype::some, BuiltinCode.Kind.SOME, false);
+        properties.traversing(Method.REDUCE, ArrayPrototype::reduce, BuiltinCode.Kind.REDUCE, false);
+        properties.traversing(Method.REDUCE_RIGHT, ArrayPrototype::reduceRight, BuiltinCode.Kind.REDUCE_RIGHT, false);
         properties.method(Method.TO_REVERSED, ArrayPrototype::toReversed);
         properties.method(Method.TO_SORTED, ArrayPrototype::toSorted);
         properties.method("toSpliced", 2, ArrayPrototype::toSpliced);
@@ -243,7 +249,7 @@ enum IntrinsicFunctions {
         properties.transparent();
     }),
     FUNCTION_PROTOTYPE(properties -> {
-        properties.method("apply", 2, FunctionPrototype::apply);
+        properties.method("apply", 2, FunctionPrototype.APPLY);
         properties.method("bind", 1, FunctionPrototype::bind);
         properties.method("call", 1, FunctionPrototype.CALL);
         properties.method("toString", 0, FunctionPrototype::toString);
@@ -407,7 +413,9 @@ enum IntrinsicFunctions {
         properties.method("getOwnPropertyDescriptors", 1, ObjectConstructor::getOwnPropertyDescriptors);
         properties.method("getOwnPropertyNames", 1, ObjectConstructor::getOwnPropertyNames);
         properties.method("getOwnPropertySymbols", 1, ObjectConstructor::getOwnPropertySymbols);
-        properties.method("hasOwn", 2, ObjectConstructor::hasOwn);
+        properties.method("hasOwn", 2, new JSNativeCallback.Query(ObjectConstructor::hasOwn,
+                (context, receiver, arity, first, second) -> ObjectPrototype.findOwnProperty(context, first, second),
+                JSNativeCallback.Contract.PURE));
         properties.method("is", 2, ObjectConstructor::is);
         properties.method(Method.PREVENT_EXTENSIONS, ObjectConstructor::preventExtensions);
         properties.method("seal", 1, ObjectConstructor::seal);
@@ -431,7 +439,9 @@ enum IntrinsicFunctions {
     OBJECT_PROTOTYPE(properties -> {
         properties.method("__defineGetter__", 2, ObjectPrototype::__defineGetter__);
         properties.method("__defineSetter__", 2, ObjectPrototype::__defineSetter__);
-        properties.method("hasOwnProperty", 1, ObjectPrototype::hasOwnProperty);
+        properties.method("hasOwnProperty", 1, new JSNativeCallback.Query(ObjectPrototype::hasOwnProperty,
+                (context, receiver, arity, first, second) -> ObjectPrototype.findOwnProperty(context, receiver, first),
+                JSNativeCallback.Contract.PURE));
         properties.method("__lookupGetter__", 1, ObjectPrototype::__lookupGetter__);
         properties.method("__lookupSetter__", 1, ObjectPrototype::__lookupSetter__);
         properties.method("isPrototypeOf", 1, ObjectPrototype::isPrototypeOf);
@@ -606,25 +616,27 @@ enum IntrinsicFunctions {
         properties.method("values", 0, TypedArrayPrototype::values);
         properties.method(Method.AT, TypedArrayPrototype::at);
         properties.method(Method.COPY_WITHIN, TypedArrayPrototype::copyWithin);
-        properties.method(Method.EVERY, TypedArrayPrototype::every);
+        properties.traversing(Method.EVERY, TypedArrayPrototype::every, BuiltinCode.Kind.EVERY, true);
         properties.method(Method.FILL, TypedArrayPrototype::fill);
         properties.method(Method.FILTER, TypedArrayPrototype::filter);
-        properties.method(Method.FIND, TypedArrayPrototype::find);
-        properties.method(Method.FIND_INDEX, TypedArrayPrototype::findIndex);
-        properties.method(Method.FIND_LAST, TypedArrayPrototype::findLast);
-        properties.method(Method.FIND_LAST_INDEX, TypedArrayPrototype::findLastIndex);
-        properties.method(Method.FOR_EACH, TypedArrayPrototype::forEach);
+        properties.traversing(Method.FIND, TypedArrayPrototype::find, BuiltinCode.Kind.FIND, true);
+        properties.traversing(Method.FIND_INDEX, TypedArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX, true);
+        properties.traversing(Method.FIND_LAST, TypedArrayPrototype::findLast, BuiltinCode.Kind.FIND_LAST, true);
+        properties.traversing(Method.FIND_LAST_INDEX, TypedArrayPrototype::findLastIndex,
+                BuiltinCode.Kind.FIND_LAST_INDEX, true);
+        properties.traversing(Method.FOR_EACH, TypedArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH, true);
         properties.method(Method.INCLUDES, TypedArrayPrototype::includes);
         properties.method(Method.INDEX_OF, TypedArrayPrototype::indexOf);
         properties.method(Method.JOIN, TypedArrayPrototype::join);
         properties.method(Method.LAST_INDEX_OF, TypedArrayPrototype::lastIndexOf);
         properties.method(Method.MAP, TypedArrayPrototype::map);
         properties.method(Method.REVERSE, TypedArrayPrototype::reverse);
-        properties.method(Method.REDUCE, TypedArrayPrototype::reduce);
-        properties.method(Method.REDUCE_RIGHT, TypedArrayPrototype::reduceRight);
+        properties.traversing(Method.REDUCE, TypedArrayPrototype::reduce, BuiltinCode.Kind.REDUCE, true);
+        properties.traversing(Method.REDUCE_RIGHT, TypedArrayPrototype::reduceRight, BuiltinCode.Kind.REDUCE_RIGHT,
+                true);
         properties.method("set", 1, TypedArrayPrototype::set);
         properties.method(Method.SLICE, TypedArrayPrototype::slice);
-        properties.method(Method.SOME, TypedArrayPrototype::some);
+        properties.traversing(Method.SOME, TypedArrayPrototype::some, BuiltinCode.Kind.SOME, true);
         properties.method(Method.SORT, TypedArrayPrototype::sort);
         properties.method("subarray", 2, TypedArrayPrototype::subarray);
         properties.method(Method.TO_REVERSED, TypedArrayPrototype::toReversed);

@@ -70,6 +70,11 @@ public final class LoopNest extends GeneralValueLoop {
     /** The steps that a pass through a header stands for when a loop has to show that it is worth generated code. */
     static final int STEPS_PER_PASS = 16;
 
+    /**
+     * Whether the stores take place at once, by way of an {@link UndoLog}. A loop in a function that the plan contains
+     * makes some of them, or a later step of the iteration has to find what they have changed.
+     */
+    public final boolean logs;
     /** How often a loop in a function that the plan contains has wasted a batch, less those that have done well. */
     private int longCalls;
     /** The loops inside, by the site of the step at their header. */
@@ -88,10 +93,11 @@ public final class LoopNest extends GeneralValueLoop {
 
     LoopNest(int stackSpace, int handlerCost, int calls, double[] numbers, JSValue[] literals, Input[] inputs,
             Step[] invariants, Step[] steps, ValueLoop.Output[] outputs, boolean iterates, Creation[] creations,
-            JSNativeCallback.Write[] writes, Loop[] loops) {
+            JSNativeCallback.Write[] writes, Loop[] loops, boolean logs) {
         super(null, stackSpace, handlerCost, calls, false, numbers, literals, inputs, invariants, steps, outputs,
                 iterates, creations, writes);
         this.loops = loops;
+        this.logs = logs;
     }
 
     /** The passes of the longest batch that ends before the host is due for a look at the script. */
@@ -176,9 +182,15 @@ public final class LoopNest extends GeneralValueLoop {
         batch.passes = limit;
         batch.reserve = limit < MAX_PASSES ? limit / RESERVE : reserve;
         boolean started = false;
+        if (logs) {
+            batch.log = new UndoLog();
+        }
         try {
             started = compiled.run(batch);
         } finally {
+            if (logs) {
+                batch.log.undo();
+            }
             batch.dropMatches();
             publish(frame, batch);
             virtualMachine.interruptCounter -= (limit - batch.passes) * cost;
@@ -454,12 +466,20 @@ public final class LoopNest extends GeneralValueLoop {
 
     /** A local whose value is in another register than the one that belongs to it. */
     static final class Output extends ValueLoop.Output {
-        Output(ValueLoop.Variable variable, int register, boolean number) {
+        /** Whether the iteration has declared the local, which is another variable than before then. */
+        private final boolean declared;
+
+        Output(ValueLoop.Variable variable, int register, boolean number, boolean declared) {
             super(variable, register, number);
+            this.declared = declared;
         }
 
         @Override
         void publish(StackFrame frame, double[] numbers, JSValue[] values) {
+            if (declared) {
+                // A closure can still have the variable of an earlier iteration.
+                frame.detachLocalVarRef(variable.index());
+            }
             frame.locals[variable.index()] = number ? JSNumber.of(numbers[register]) : values[register];
         }
     }
@@ -515,6 +535,7 @@ public final class LoopNest extends GeneralValueLoop {
 
         @Override
         void publish(StackFrame frame, double[] numbers, JSValue[] values) {
+            frame.detachLocalVarRef(register);
             frame.locals[register] = VirtualMachine.UNINITIALIZED_MARKER;
         }
     }

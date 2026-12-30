@@ -53,6 +53,11 @@ public record CachedLayout(Class<?> type, JSShape shape, int version, int offset
                 && PROPERTY_LAYOUT.prototype((JSObject) receiver) == prototype;
     }
 
+    /** Whether a receiver has the layout, and a prototype. Objects with and without one can have the same shape. */
+    public static boolean isHeir(JSValue receiver, Class<?> type, JSShape shape, int version) {
+        return matches(receiver, type, shape, version) && PROPERTY_LAYOUT.prototype((JSObject) receiver) != null;
+    }
+
     /** Whether a receiver has the layout. */
     public static boolean matches(JSValue receiver, Class<?> type, JSShape shape, int version) {
         return receiver.getClass() == type && matches((JSObject) receiver, shape, version);

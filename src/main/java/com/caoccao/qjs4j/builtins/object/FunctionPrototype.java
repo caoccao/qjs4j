@@ -22,6 +22,8 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of JavaScript Function.prototype methods. Based on ES2020 Function.prototype specification.
  */
 public final class FunctionPrototype {
+    /** The plan of a loop goes on with the function that this one calls. */
+    public static final JSNativeCallback APPLY = FunctionPrototype::apply;
     private static final JSString BOUND = new JSString("bound ");
     public static final JSNativeCallback CALL = (JSNativeCallback.Forward) FunctionPrototype::call;
 

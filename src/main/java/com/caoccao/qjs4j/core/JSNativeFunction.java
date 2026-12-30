@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
+import com.caoccao.qjs4j.vm.loop.BuiltinCode;
 
 /**
  * Represents a native (Java-implemented) JavaScript function.
@@ -29,6 +30,8 @@ public final class JSNativeFunction extends JSFunction {
     private final JSNativeCallback callback;
     /** Whether the functions this one calls report its caller as theirs; see {@link #isCallerTransparent()}. */
     private boolean callerTransparent;
+    /** What the function does as code for a plan, or null. */
+    private final BuiltinCode code;
     private final CallingConvention convention;
     private final boolean isConstructor;
     private final int length;
@@ -51,7 +54,13 @@ public final class JSNativeFunction extends JSFunction {
         super(context); // Initialize as JSObject
         this.name = name;
         this.length = length;
-        this.callback = callback;
+        if (callback instanceof JSNativeCallback.Traversing traversing) {
+            this.callback = traversing.callback();
+            code = traversing.code();
+        } else {
+            this.callback = callback;
+            code = null;
+        }
         convention = callback.convention();
         this.isConstructor = isConstructor;
         this.requiresNew = requiresNew;
@@ -143,6 +152,11 @@ public final class JSNativeFunction extends JSFunction {
 
     public CallingConvention getCallingConvention() {
         return convention;
+    }
+
+    /** What a call of the function does as code for a plan, or null. Check the live function on each entry. */
+    public BuiltinCode getCode(JSContext context) {
+        return code != null && canCallDirect(context) ? code : null;
     }
 
     /** Check the live function on each entry, even on a property cache hit. */

@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
+import com.caoccao.qjs4j.vm.loop.BuiltinCode;
 import java.util.function.DoubleSupplier;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
@@ -58,7 +59,12 @@ public interface JSNativeCallback {
          */
         READING,
         /** Put back the last match if the call does not happen; see {@link Recording}. */
-        RECORDING
+        RECORDING,
+        /**
+         * Make sure that no store into an array which comes before the call in the script is still to be made if the
+         * array can be the receiver. The result depends on its elements.
+         */
+        SCANNING
     }
 
     /**
@@ -282,6 +288,38 @@ public interface JSNativeCallback {
     }
 
     /**
+     * An ordinary callback that only looks at an object. It is pure whenever the answer comes from what the object
+     * itself has, so that no script can run.
+     *
+     * @param answer
+     *            gives the answer, or null to request the ordinary call
+     * @param contract
+     *            what the answer depends on
+     */
+    record Query(JSNativeCallback callback, Answer answer, Contract contract) implements Pure {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return callback.call(context, thisArg, args);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return answer.find(context, receiver, arity, first, second);
+        }
+
+        @Override
+        public JSValue sample(JSContext context, JSValue receiver, JSValue first, JSValue second) {
+            return first == null ? null : evaluate(context, receiver, 1, first, JSUndefined.INSTANCE);
+        }
+
+        /** The question that a {@link Query} answers. The operand of a missing argument is undefined. */
+        @FunctionalInterface
+        public interface Answer {
+            JSValue find(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second);
+        }
+    }
+
+    /**
      * A keyed read is side-effect-free and can be repeated. A predicate always returns a boolean. Missing arguments are
      * undefined and arguments after the key are ignored. The guarded implementation cannot throw or reenter the VM.
      */
@@ -393,6 +431,19 @@ public interface JSNativeCallback {
     @FunctionalInterface
     interface Store {
         JSValue put(JSContext context, JSValue receiver, JSValue first, JSValue second);
+    }
+
+    /**
+     * A built-in that calls a function of the script for each element of an array.
+     *
+     * @param code
+     *            what it does as code for the plan of a loop that calls it
+     */
+    record Traversing(JSNativeCallback callback, BuiltinCode code) implements JSNativeCallback {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return callback.call(context, thisArg, args);
+        }
     }
 
     /** A numeric unary call ignores its receiver and can pass its result directly to a numeric consumer. */

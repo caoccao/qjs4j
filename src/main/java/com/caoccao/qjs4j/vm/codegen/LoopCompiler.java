@@ -37,6 +37,7 @@ import com.caoccao.qjs4j.vm.loop.Creation;
 import com.caoccao.qjs4j.vm.loop.FunctionCheck;
 import com.caoccao.qjs4j.vm.loop.LoopNest;
 import com.caoccao.qjs4j.vm.loop.PrivateField;
+import com.caoccao.qjs4j.vm.loop.UndoLog;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
 import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
@@ -70,6 +71,10 @@ final class LoopCompiler implements StepOperands {
             "acceptsElement", boolean.class, JSValue.class, double.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member ACCEPTS_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "acceptsItem", boolean.class, JSNativeCallback.Write.class, JSValue.class, JSValue.class, JSObject.class);
+    private static final JvmClass.Member APPEND_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class, "append",
+            boolean.class, JSValue.class, double.class);
+    private static final JvmClass.Member APPEND_VALUE = JvmClass.Member.staticMethod(GeneralValueLoop.class, "append",
+            boolean.class, JSValue.class, JSValue.class);
     /** The slot of the parameter, behind the one of the instance. */
     private static final int BATCH = 1;
     private static final JvmClass.Member CALL = JvmClass.Member.method(JSNativeCallback.class, "call", JSValue.class,
@@ -172,6 +177,18 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member LIMIT = JvmClass.Member.field(ValueLoop.Batch.class, "limit", int.class);
     private static final JvmClass.Member LINK = JvmClass.Member.staticMethod(GeneralValueLoop.class, "link", void.class,
             JSValue.class, JSValue.class);
+    private static final JvmClass.Member LOG = JvmClass.Member.field(ValueLoop.Batch.class, "log", UndoLog.class);
+    private static final JvmClass.Member LOG_COMMIT = JvmClass.Member.method(UndoLog.class, "commit", void.class);
+    private static final JvmClass.Member LOG_ELEMENT = JvmClass.Member.method(UndoLog.class, "putElement",
+            boolean.class, JSValue.class, double.class, JSValue.class, JSObject.class);
+    private static final JvmClass.Member LOG_ITEM = JvmClass.Member.method(UndoLog.class, "putItem", boolean.class,
+            JSNativeCallback.Write.class, JSValue.class, JSValue.class, JSValue.class, JSObject.class);
+    private static final JvmClass.Member LOG_NAMED = JvmClass.Member.method(UndoLog.class, "putNamed", boolean.class,
+            JSValue.class, JSValue.class, JSValue.class, JSObject.class);
+    private static final JvmClass.Member LOG_NUMBER = JvmClass.Member.method(UndoLog.class, "putElement", boolean.class,
+            JSValue.class, double.class, double.class, JSObject.class);
+    private static final JvmClass.Member LOG_VALUE = JvmClass.Member.method(UndoLog.class, "replace", void.class,
+            JSValue.class, int.class, JSValue.class);
     /** HotSpot does not compile a method with more bytes than this. */
     private static final int MAX_CODE_SIZE = 8000;
     /**
@@ -289,6 +306,8 @@ final class LoopCompiler implements StepOperands {
     /** The slot with the passes that were left there, or -1 if they do not change until the next header. */
     private int kept;
     private int length;
+    /** The slot with the {@link UndoLog} of a nest, or -1 if its stores wait. */
+    private int log = UNUSED;
     /** Where a batch goes if a variable does not hold an integer. */
     private final JvmCode.Label mismatch = new JvmCode.Label();
     /** The nest that the plan is one of, or null. */
@@ -601,6 +620,10 @@ final class LoopCompiler implements StepOperands {
         BitSet possible = flow.possible(index);
         for (int i = possible.nextSetBit(0); i >= 0; i = possible.nextSetBit(i + 1)) {
             ValueLoop.Step store = steps[i];
+            if (log != UNUSED && store.opcode() != GeneralValueLoop.LINK) {
+                // The store has taken place.
+                continue;
+            }
             JvmCode.Label next = new JvmCode.Label();
             boolean value = store.opcode() == GeneralValueLoop.PUT_VALUE;
             if (!flow.certain(index).get(i)) {
@@ -638,6 +661,9 @@ final class LoopCompiler implements StepOperands {
             if (next.isUsed()) {
                 code.bind(next);
             }
+        }
+        if (log != UNUSED) {
+            code.load(UndoLog.class, log).invoke(LOG_COMMIT);
         }
         if (general().records) {
             code.load(ValueLoop.Batch.class, BATCH).invoke(KEEP_MATCHES);
@@ -778,7 +804,7 @@ final class LoopCompiler implements StepOperands {
             if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck) {
                 checked[i] = code.addLocal(JSValue.class);
             }
-            if (step.opcode() >= GeneralValueLoop.PUT_ELEMENT) {
+            if (step.opcode() >= GeneralValueLoop.PUT_ELEMENT && step.opcode() <= GeneralValueLoop.LINK) {
                 pending[i] = code.addLocal(int.class);
             }
         }
@@ -898,6 +924,9 @@ final class LoopCompiler implements StepOperands {
             code.push(0).store(int.class, header);
             keepPasses();
             code.emit(JvmCode.ACONST_NULL).store(Throwable.class, thrown);
+            if (log != UNUSED) {
+                code.load(ValueLoop.Batch.class, BATCH).get(LOG).store(UndoLog.class, log);
+            }
         }
         if (itemNumbers != UNUSED) {
             code.load(ValueLoop.Batch.class, BATCH).get(ITEM_NUMBERS).store(double[].class, itemNumbers);
@@ -1092,6 +1121,7 @@ final class LoopCompiler implements StepOperands {
             header = code.addLocal(int.class);
             kept = Arrays.stream(nest.loops).allMatch(loop -> loop.commits) ? UNUSED : code.addLocal(int.class);
             thrown = code.addLocal(Throwable.class);
+            log = nest.logs ? code.addLocal(UndoLog.class) : UNUSED;
         }
         boolean iterates = general && general().iterates;
         boolean iteratesNumbers = iterates && general().iteratesNumbers;
@@ -1719,12 +1749,40 @@ final class LoopCompiler implements StepOperands {
                         .emit(JvmCode.AALOAD);
                 keepResult(step, false);
             }
+            case GeneralValueLoop.APPEND -> {
+                value(step.left());
+                if (step.unboxed()) {
+                    number(step.right()).invoke(APPEND_NUMBER);
+                } else {
+                    value(step.right()).invoke(APPEND_VALUE);
+                }
+                code.jump(JvmCode.IFEQ, failure);
+            }
             case GeneralValueLoop.CREATE -> create(step);
             case GeneralValueLoop.DISTINCT -> {
                 value(step.left());
                 value(step.right()).invoke(step.expected() ? OVERLAPS : SHARES_ELEMENTS).jump(JvmCode.IFNE, failure);
             }
+            case GeneralValueLoop.PUT_COMPUTED -> {
+                code.load(UndoLog.class, log);
+                value(step.left());
+                value(step.right());
+                value(step.second()).load(JSObject.class, global).invoke(LOG_NAMED).jump(JvmCode.IFEQ, failure);
+            }
             case GeneralValueLoop.PUT_ELEMENT -> {
+                if (log != UNUSED) {
+                    code.load(UndoLog.class, log);
+                    value(step.left());
+                    number(step.right());
+                    if (step.unboxed()) {
+                        number(step.second());
+                    } else {
+                        value(step.second());
+                    }
+                    code.load(JSObject.class, source).invoke(step.unboxed() ? LOG_NUMBER : LOG_ELEMENT);
+                    code.jump(JvmCode.IFEQ, failure);
+                    return;
+                }
                 if (!flow.isAlone(index)) {
                     checkElement(step);
                 }
@@ -1739,6 +1797,14 @@ final class LoopCompiler implements StepOperands {
                     code.push(write, JSNativeCallback.Write.class);
                     value(step.left()).invoke(FINDS_STORE).jump(JvmCode.IFEQ, failure);
                 });
+                if (log != UNUSED) {
+                    code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
+                    code.load(UndoLog.class, log).push(write, JSNativeCallback.Write.class);
+                    value(step.left());
+                    value(step.right());
+                    value(step.second()).load(JSObject.class, source).invoke(LOG_ITEM).jump(JvmCode.IFEQ, failure);
+                    return;
+                }
                 if (!flow.isAlone(index)) {
                     code.push(write, JSNativeCallback.Write.class);
                     value(step.left());
@@ -1762,6 +1828,16 @@ final class LoopCompiler implements StepOperands {
                 }
                 code.load(int.class, pending[index]).jump(JvmCode.IFLT, failure);
                 bindUsed(found);
+                if (log != UNUSED) {
+                    code.load(UndoLog.class, log);
+                    value(step.left()).load(int.class, pending[index]);
+                    if (step.unboxed()) {
+                        box(step.right());
+                    } else {
+                        value(step.right());
+                    }
+                    code.invoke(LOG_VALUE);
+                }
             }
             case GeneralValueLoop.COMMIT -> commit(index);
             case LoopNest.HEADER -> startInnerLoop(index, step);

@@ -781,9 +781,10 @@ public final class Interpreter {
     private int runCountedLoop(StackFrame frame, int header, int jump, int sp) {
         boolean reload = false;
         while (true) {
-            int remaining = runHotLoop(frame, header, jump, sp);
+            int remaining = runPlan(frame, header, jump, sp);
             CallLoop calls = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getCallLoop(header, jump) : null;
             if (calls == null) {
+                remaining = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getPollWithoutPlan() : remaining;
                 if (reload && remaining > 0) {
                     savePosition(frame, sp, header);
                     return -remaining;
@@ -805,6 +806,12 @@ public final class Interpreter {
      * reload of the position, as for {@link #runCountedLoop}.
      */
     private int runHotLoop(StackFrame frame, int header, int jump, int sp) {
+        int remaining = runPlan(frame, header, jump, sp);
+        return remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getPollWithoutPlan() : remaining;
+    }
+
+    /** Run the plan of a loop, if there is one, as long as it completes whole intervals. */
+    private int runPlan(StackFrame frame, int header, int jump, int sp) {
         pollInterrupt(BACKWARD_JUMPS_PER_POLL);
         NumericLoop plan = frame.caches.sampleLoop(header, jump);
         if (plan == null) {

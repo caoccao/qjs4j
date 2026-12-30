@@ -74,6 +74,8 @@ final class ValueLoopGraph {
     private int inputsBefore;
     /** Whether each iteration takes a value from an iterator. */
     private final boolean iterates;
+    /** Whether the stores of a nest do not wait for the end of the iteration. */
+    boolean logs;
     /** The test and the step of a counted loop, or null when the operations include both. */
     private final NumericLoopDecoder.Header loop;
     private final ArrayList<Merge> merges = new ArrayList<>();
@@ -342,7 +344,7 @@ final class ValueLoopGraph {
                     false, false, false, null, null, operation.cost));
             return;
         }
-        if (operation.isStore()) {
+        if (operation.isStore() || operation.opcode == GeneralValueLoop.APPEND) {
             steps.add(emitStore(operation, undefined));
             return;
         }
@@ -442,7 +444,7 @@ final class ValueLoopGraph {
         return steps.toArray(ValueLoop.Step[]::new);
     }
 
-    /** The step that checks a store and has the end of the iteration make it. */
+    /** The step that checks a store and has the end of the iteration make it, or that makes it at once. */
     private ValueLoop.Step emitStore(Operation store, int undefined) {
         int[] arguments = store.arguments;
         int first = arguments.length > 0 ? arguments[0] : undefined;
@@ -625,6 +627,7 @@ final class ValueLoopGraph {
         JSPropertyKey name = read.opcode == ValueLoop.FIELD ? read.caches.getPropertyKey(read.atom) : null;
         for (Operation store : operations) {
             boolean stored = switch (store.opcode) {
+                case GeneralValueLoop.PUT_COMPUTED -> true;
                 case GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM -> name == null;
                 case GeneralValueLoop.PUT_VALUE -> store.atom != UNASSIGNED && (read.opcode == ValueLoop.COMPUTED
                         || name != null && name.equals(store.caches.getPropertyKey(store.atom)));
@@ -751,11 +754,12 @@ final class ValueLoopGraph {
         ValueLoop.Input[] loads = inputs.toArray(ValueLoop.Input[]::new);
         ValueLoop.Output[] results = outputs.toArray(ValueLoop.Output[]::new);
         boolean counterValue = loop != null && get(loop.counter()).value;
-        if (!innerLoops.isEmpty()) {
+        if (!innerLoops.isEmpty() || logs) {
             return new LoopNest(space, cost, calls, numbers, literals, loads, prologue.toArray(ValueLoop.Step[]::new),
                     steps, results, iterates, creations.toArray(Creation[]::new),
                     writes.toArray(JSNativeCallback.Write[]::new),
-                    innerLoops.stream().map(inner -> inner.toLoop(this, carried)).toArray(LoopNest.Loop[]::new));
+                    innerLoops.stream().map(inner -> inner.toLoop(this, carried, fresh)).toArray(LoopNest.Loop[]::new),
+                    logs);
         }
         if (general) {
             return new GeneralValueLoop(loop, space, cost, calls, counterValue, numbers, literals, loads,
@@ -882,6 +886,20 @@ final class ValueLoopGraph {
                     replaceAll(phi.register, value);
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /** Take back the operation that gives a register its value, unless another one reads it. */
+    boolean removeUnread(int register) {
+        if (operations.stream().anyMatch(operation -> operation.reads(register))) {
+            return false;
+        }
+        for (int i = operations.size() - 1; i >= operationsBefore; i--) {
+            if (operations.get(i).output == register) {
+                operations.remove(i);
+                return true;
             }
         }
         return false;
@@ -1077,8 +1095,8 @@ final class ValueLoopGraph {
      * <p>
      * In the function with the plan, each pass through the header is like the start of an iteration: the paths that
      * lead there commit what they have done, and the interpreter can take over there. A function that the plan contains
-     * has no frame, so the interpreter has to repeat all of a pass that comes to a loop in one. Such a loop stores
-     * nothing.
+     * has no frame, so the interpreter has to repeat all of a pass that comes to a loop in one. If such a loop stores
+     * into objects, the plan has a log to take that back.
      */
     static final class InnerLoop {
         /** What holds each variable at the header. */
@@ -1160,7 +1178,11 @@ final class ValueLoopGraph {
             return !skipped.get(home) && (bindings[home] != home || carried.get(home));
         }
 
-        private LoopNest.Loop toLoop(ValueLoopGraph graph, BitSet carried) {
+        /**
+         * @param fresh
+         *            the locals that each iteration of the outermost loop declares again
+         */
+        private LoopNest.Loop toLoop(ValueLoopGraph graph, BitSet carried, BitSet fresh) {
             ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
             for (int home = 0; commits && home < graph.homes.size(); home++) {
                 int register = bindings[home];
@@ -1177,7 +1199,7 @@ final class ValueLoopGraph {
                         ? new LoopNest.OuterOutput(variable, register, number, home, graph.find(variable).origin())
                         : variable.source() != ValueLoop.Source.LOCAL
                                 ? ValueLoop.Output.of(variable, register, number)
-                                : new LoopNest.Output(variable, register, number));
+                                : new LoopNest.Output(variable, register, number, fresh.get(home)));
             }
             LoopNest.StackItem[] items = new LoopNest.StackItem[stack.length];
             for (int i = 0; i < items.length; i++) {
@@ -1279,9 +1301,10 @@ final class ValueLoopGraph {
         private boolean canFail() {
             return switch (opcode) {
                 case ValueLoop.CALL, ValueLoop.COMPUTED, ValueLoop.ELEMENT, ValueLoop.FIELD, ValueLoop.LENGTH,
-                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX, GeneralValueLoop.CREATE,
-                        GeneralValueLoop.DISTINCT, GeneralValueLoop.NEXT, GeneralValueLoop.NEXT_SECOND,
-                        GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM, GeneralValueLoop.PUT_VALUE ->
+                        BranchingValueLoop.REQUIRE, BranchingValueLoop.UNBOX, GeneralValueLoop.APPEND,
+                        GeneralValueLoop.CREATE, GeneralValueLoop.DISTINCT, GeneralValueLoop.NEXT,
+                        GeneralValueLoop.NEXT_SECOND, GeneralValueLoop.PUT_COMPUTED, GeneralValueLoop.PUT_ELEMENT,
+                        GeneralValueLoop.PUT_ITEM, GeneralValueLoop.PUT_VALUE ->
                     true;
                 default -> isSettledLater();
             };
@@ -1307,10 +1330,11 @@ final class ValueLoopGraph {
             return test == BranchingValueLoop.SAME || test == BranchingValueLoop.TRUTHY;
         }
 
-        /** Whether the operation is a store into an object, which the end of the iteration makes. */
+        /** Whether the operation is a store into an object that has to be certain when the iteration ends. */
         private boolean isStore() {
-            return opcode == GeneralValueLoop.LINK || opcode == GeneralValueLoop.PUT_ELEMENT
-                    || opcode == GeneralValueLoop.PUT_ITEM || opcode == GeneralValueLoop.PUT_VALUE;
+            return opcode == GeneralValueLoop.LINK || opcode == GeneralValueLoop.PUT_COMPUTED
+                    || opcode == GeneralValueLoop.PUT_ELEMENT || opcode == GeneralValueLoop.PUT_ITEM
+                    || opcode == GeneralValueLoop.PUT_VALUE;
         }
 
         /** Take all arguments as numbers if that is possible and all of them are, and as references otherwise. */
@@ -1351,6 +1375,11 @@ final class ValueLoopGraph {
                     first.value = true;
                     graph.get(right).value = true;
                 }
+                case GeneralValueLoop.PUT_COMPUTED -> {
+                    first.value = true;
+                    graph.get(right).value = true;
+                    graph.get(arguments[0]).value = true;
+                }
                 case GeneralValueLoop.PUT_ELEMENT -> {
                     first.value = true;
                     graph.get(right).number = true;
@@ -1359,7 +1388,7 @@ final class ValueLoopGraph {
                     first.value = true;
                     markArguments(graph, false);
                 }
-                case GeneralValueLoop.PUT_VALUE -> first.value = true;
+                case GeneralValueLoop.APPEND, GeneralValueLoop.PUT_VALUE -> first.value = true;
                 case ValueLoop.FIELD, ValueLoop.LENGTH, BranchingValueLoop.NULLISH, BranchingValueLoop.TYPEOF,
                         BranchingValueLoop.UNBOX, BranchingValueLoop.UNDETECTABLE ->
                     first.value = true;
@@ -1464,8 +1493,8 @@ final class ValueLoopGraph {
          * Store or collect unboxed numbers where all of the values exist in that form anyway, and references otherwise.
          */
         private void settleValues(ValueLoopGraph graph) {
-            if (opcode == GeneralValueLoop.PUT_ELEMENT || opcode == GeneralValueLoop.PUT_VALUE
-                    || opcode == GeneralValueLoop.CREATE) {
+            if (opcode == GeneralValueLoop.APPEND || opcode == GeneralValueLoop.PUT_ELEMENT
+                    || opcode == GeneralValueLoop.PUT_VALUE || opcode == GeneralValueLoop.CREATE) {
                 boolean numbers = opcode != GeneralValueLoop.CREATE || creation.takesNumbers();
                 for (int argument : arguments) {
                     numbers &= graph.get(argument).isBetterAsNumber();

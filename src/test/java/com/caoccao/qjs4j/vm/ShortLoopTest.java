@@ -90,7 +90,7 @@ public class ShortLoopTest extends BaseJavetTest {
                 other.eval(
                         """
                                 var spin = (length) => { let total = 0; for (let i = 0; i < length; i++) total = (total + i * i) | 0; return total; };
-                                for (let i = 0; i < 40000; i++) [spin].forEach((f) => f(100));""");
+                                for (let i = 0; i < 40000; i++) Reflect.apply(spin, undefined, [100]);""");
                 JSBytecodeFunction spin = (JSBytecodeFunction) other.eval("spin");
                 assertThat(spin.getTemplate().caches.getFirstPoll()).isEqualTo(2);
                 VirtualMachine virtualMachine = other.getVirtualMachine();

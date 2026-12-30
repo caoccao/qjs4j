@@ -116,15 +116,24 @@ final class StatementCompiler {
     }
 
     /**
+     * Bind the name of a function in the current block scope. The binding is a new one on every entry, so a closure
+     * from an earlier pass through the block, in a loop, keeps its own function.
+     */
+    static void declareBlockFunctionName(CompilerContext compilerContext, String name) {
+        int index = compilerContext.scopeManager.currentScope().declareLocal(name);
+        compilerContext.emitter.emitIntOperand(Opcode.SET_LOC_UNINITIALIZED, index);
+    }
+
+    /**
      * Bind, in the current block scope, every function the statements declare, before the first of them is created: a
      * function can refer to one declared after it in the same block.
      */
-    static void declareBlockFunctionNames(CompilerContext compilerContext, List<Statement> statements) {
+    private static void declareBlockFunctionNames(CompilerContext compilerContext, List<Statement> statements) {
         CompilerScope scope = compilerContext.scopeManager.currentScope();
         for (Statement statement : statements) {
             FunctionDeclaration function = statement.unwrapLabeledFunctionDeclaration();
             if (function != null && scope.getLocal(function.getId().getName()) == null) {
-                scope.declareLocal(function.getId().getName());
+                declareBlockFunctionName(compilerContext, function.getId().getName());
             }
         }
     }
@@ -149,7 +158,8 @@ final class StatementCompiler {
         }
     }
 
-    private static void initializeLexicalBinding(CompilerContext compilerContext, String name, boolean immutable) {
+    /** Start a new binding in the current scope, which is in its temporal dead zone until something initializes it. */
+    static void initializeLexicalBinding(CompilerContext compilerContext, String name, boolean immutable) {
         var scope = compilerContext.scopeManager.currentScope();
         int index = scope.declareLocal(name);
         if (immutable) {

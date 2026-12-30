@@ -31,6 +31,7 @@ import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.LoopCode;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericCallback;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
@@ -55,6 +56,12 @@ public final class FunctionCaches {
      * it takes to start and to leave the inner one, and that does not depend on how long the inner one runs.
      */
     private static final int JUMPS_PER_LOOP = 4;
+    /**
+     * The jumps until the next poll if a function has several loops and no plan has run. A loop with others inside
+     * often makes the same number of jumps in each iteration. If that number divided this one, every poll would find
+     * the same loop, and the one with a plan for all of them would never have its turn. So this is a prime number.
+     */
+    private static final int JUMPS_WITHOUT_PLAN = 251;
     /**
      * How often the end of a loop lets the loop around it look for a plan, as long as that finds none. After that, it
      * does so once in {@link #CLIMB_INTERVAL} times.
@@ -92,6 +99,8 @@ public final class FunctionCaches {
     private int loopBalance;
     /** Whether the plan of a loop has done well in the last interval. */
     private boolean loopProgress;
+    /** The jumps between two polls without a plan, or 0 before the first one. */
+    private int pollWithoutPlan;
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
     private Object[] siteData;
@@ -386,6 +395,16 @@ public final class FunctionCaches {
             siteData()[pc] = bindings;
         }
         return bindings;
+    }
+
+    /** The backward jumps before the next poll after one that has run no plan. */
+    public int getPollWithoutPlan() {
+        if (pollWithoutPlan == 0) {
+            pollWithoutPlan = LoopCode.findLoops(bytecode, 0, bytecode.getLength(), -1).size() > 1
+                    ? JUMPS_WITHOUT_PLAN
+                    : Interpreter.BACKWARD_JUMPS_PER_POLL;
+        }
+        return pollWithoutPlan;
     }
 
     /**

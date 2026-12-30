@@ -90,12 +90,12 @@ interface StepOperands {
                 operands.readNumber(step.right());
                 argument(step, operands, step.second());
             }
-            case GeneralValueLoop.PUT_ITEM -> {
+            case GeneralValueLoop.PUT_COMPUTED, GeneralValueLoop.PUT_ITEM -> {
                 operands.readValue(step.left());
                 operands.readValue(step.right());
                 operands.readValue(step.second());
             }
-            case GeneralValueLoop.PUT_VALUE -> {
+            case GeneralValueLoop.APPEND, GeneralValueLoop.PUT_VALUE -> {
                 operands.readValue(step.left());
                 argument(step, operands, step.right());
             }

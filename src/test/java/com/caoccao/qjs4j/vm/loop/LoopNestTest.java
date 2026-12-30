@@ -45,12 +45,7 @@ public class LoopNestTest extends BaseJavetTest {
     private void assertNests(String... scripts) {
         assertStringWithJavet(scripts);
         for (String script : scripts) {
-            try (JSRuntime runtime = createRuntime(); JSContext context = runtime.createContext()) {
-                context.eval(script);
-                ValueLoop plan = LoopPlans.findLast((JSBytecodeFunction) context.eval("run"));
-                assertThat(plan).as(script).isInstanceOf(LoopNest.class);
-                assertThat(((LoopNest) plan).isUseful()).as(script).isTrue();
-            }
+            LoopPlans.requireNest(createRuntime(), script);
         }
     }
 
@@ -252,6 +247,220 @@ public class LoopNestTest extends BaseJavetTest {
                   return s;
                 };
                 [run(300, [1, 2]), run(1500, [1, 2]), run(1500, [1, 2])].join()
+                """);
+    }
+
+    /** Closures share a variable that holds another closure, whose own variable only some of the paths assign. */
+    @Test
+    public void testClosuresInVariables() {
+        assertStringWithJavet("""
+                const call = (i) => {
+                  let x = 0;
+                  const f = () => x;
+                  var held = f;
+                  const h = () => held();
+                  if (i & 1) x++;
+                  held = () => 100;
+                  return h();
+                };
+                const run = (n) => {
+                  let wrong = 0;
+                  for (let i = 0; i < n; i++) if (call(i) !== 100) wrong++;
+                  return wrong;
+                };
+                [run(300), run(1500), run(1500)].join()
+                """, """
+                const call = (i) => {
+                  var held = null, other = null;
+                  let x = 0;
+                  const f = () => x;
+                  held = f;
+                  other = () => held();
+                  const h = () => other() + held();
+                  if (i & 1) x++;
+                  const before = h();
+                  if (i & 2) held = () => 50;
+                  if (i & 4) other = f;
+                  return before * 1000 + h();
+                };
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s = (s * 3 + call(i)) & 65535;
+                  return s;
+                };
+                [run(300), run(1500), run(1500)].join()
+                """);
+    }
+
+    /** A closure of an earlier iteration keeps the variable that it has, wherever the interpreter takes over later. */
+    @Test
+    public void testClosuresOfEarlierIterations() {
+        assertNests("""
+                const run = (n) => {
+                  const kept = [];
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const v = i;
+                    for (let j = 0; j < 40; j++) s = (s + j * v) | 0;
+                    if (i % 100 === 0) {
+                      kept.push([i, () => v]);
+                      if (kept.length > 40) kept.splice(0, 10);
+                    }
+                  }
+                  return s + ':' + kept.filter(([k, f]) => f() !== k).length;
+                };
+                [run(300), run(1500), run(1500), run(9000)].join()
+                """, """
+                const run = (n) => {
+                  const kept = [];
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    let v = i;
+                    for (let j = 0; j < 3; j++) v += j;
+                    if (i % 50 === 49) kept.push(Object.assign(() => v, { wanted: v }));
+                  }
+                  return s + ':' + kept.filter((f) => f() !== f.wanted).length;
+                };
+                [run(300), run(1500), run(1500), run(9000)].join()
+                """, """
+                const run = (n) => {
+                  const kept = [];
+                  let s = 0, wrong = 0;
+                  for (let i = 0; i < n; i++) {
+                    const probe = i % 64 === 63 ? () => z : null;
+                    for (let j = 0; j < 3; j++) { s += j; if (j === 2 && i % 50 === 10) s += JSON.parse('[1]').length; }
+                    let z = i;
+                    if (probe) kept.push([i, probe]);
+                    for (let j = 0; j < 3; j++) s += z;
+                    if (kept.length > 5) {
+                      for (const [k, f] of kept) { try { if (f() !== k) wrong++; } catch { wrong += 1000; } }
+                      kept.length = 0;
+                    }
+                  }
+                  return s + ':' + wrong;
+                };
+                [run(300), run(1500), run(1500), run(9000)].join()
+                """, """
+                const run = (n) => {
+                  const kept = [];
+                  let v, s = 0;
+                  for (let i = 0; i < n; i++) {
+                    v = i;
+                    for (let j = 0; j < 3; j++) s = (s + v) | 0;
+                    if (i % 100 === 0) kept.push(() => v);
+                    if (i % 100 === 50 && kept[kept.length - 1]() !== i) s += 1000000;
+                  }
+                  return s + ':' + kept.filter((f) => f() !== n - 1).length;
+                };
+                [run(300), run(1500), run(1500), run(9000)].join()
+                """);
+    }
+
+    /** What a function assigns after a loop also changes for the closures that the loop has made. */
+    @Test
+    public void testClosuresThatOutliveALoop() {
+        assertStringWithJavet("""
+                let last;
+                const call = (count, x) => {
+                  const h = () => x;
+                  let g = null;
+                  for (let j = 0; j < count; j++) g = () => x;
+                  x = 99;
+                  last = [g];
+                  return h();
+                };
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    for (let j = 0; j < 2; j++) s += j;
+                    s += call(3 + (i & 1), 5);
+                  }
+                  return s + ':' + last[0]();
+                };
+                [run(300), run(1500), run(1500)].join()
+                """, """
+                let last;
+                const call = (count, x) => {
+                  let g = null;
+                  const h = () => x;
+                  for (let j = 0; j < count; j++) { g = [() => x, j]; x++; }
+                  last = g;
+                  x += 100;
+                  return h();
+                };
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    for (let j = 0; j < 2; j++) s += j;
+                    s += call(3 + (i & 1), 5);
+                    s += last[0]() - last[1];
+                  }
+                  return s + ':' + last[0]();
+                };
+                [run(300), run(1500), run(1500)].join()
+                """);
+    }
+
+    /**
+     * Closures with the same code and equal variables are different functions, and one with several names is the same.
+     */
+    @Test
+    public void testClosuresWithTheSameCode() {
+        assertStringWithJavet("""
+                const counter = () => { let c = 0; return () => ++c; };
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const p = counter(), q = counter();
+                    const f = i & 1 ? p : q;
+                    f();
+                    s += p() * 10 + q();
+                    for (let j = 0; j < 2; j++) s += j;
+                  }
+                  return s;
+                };
+                [run(300), run(1500), run(1500)].join()
+                """, """
+                const create = (v) => () => v;
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const p = create(1), q = create(1);
+                    let f = p;
+                    if (i & 1) f = q;
+                    if (f === p) s++;
+                    for (let j = 0; j < 2; j++) s += j;
+                  }
+                  return s;
+                };
+                [run(300), run(1500), run(1500)].join()
+                """, """
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    let x = 0;
+                    const f = () => x, g = f, list = [f, f];
+                    if (i & 1) x++;
+                    if (f === g) s++;
+                    if (list[0] === g && list[1] === f) s += 10;
+                    for (let j = 0; j < 2; j++) s += j;
+                    s += g();
+                  }
+                  return s;
+                };
+                [run(300), run(1500), run(1500)].join()
+                """, """
+                const run = (n) => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    let x = 0;
+                    const f = () => x, g = f;
+                    if (i & 1) x++;
+                    if (f === g) s++;
+                  }
+                  return s;
+                };
+                [run(300), run(1500), run(1500)].join()
                 """);
     }
 

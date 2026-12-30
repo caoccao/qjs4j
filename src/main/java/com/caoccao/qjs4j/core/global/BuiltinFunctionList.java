@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.vm.loop.BuiltinCode;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -114,6 +115,11 @@ final class BuiltinFunctionList {
             method(name, length, new JSNativeCallback.Primitive(callback, receiver));
         }
 
+        /** A callback that only looks at the elements of an array. */
+        void scanning(Method method, JSNativeCallback callback, JSNativeCallback.Query.Answer answer) {
+            method(method, new JSNativeCallback.Query(callback, answer, JSNativeCallback.Contract.SCANNING));
+        }
+
         /** Mark all functions of the list as {@linkplain JSNativeFunction#isCallerTransparent() transparent}. */
         void transparent() {
             entries.replaceAll(Entry::asTransparent);
@@ -123,6 +129,11 @@ final class BuiltinFunctionList {
         void transparent(String... names) {
             Set<String> marked = Set.of(names);
             entries.replaceAll(entry -> marked.contains(entry.name) ? entry.asTransparent() : entry);
+        }
+
+        /** A callback that calls a function of the script for each element of an array or a typed array. */
+        void traversing(Method method, JSNativeCallback callback, BuiltinCode.Kind kind, boolean typed) {
+            method(method, new JSNativeCallback.Traversing(callback, new BuiltinCode(kind, typed)));
         }
     }
 

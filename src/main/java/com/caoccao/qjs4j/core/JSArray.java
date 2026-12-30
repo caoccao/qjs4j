@@ -230,6 +230,27 @@ public final class JSArray extends JSObject {
         return index < length ? hasDenseValue(index) : index == length && canAppendDense();
     }
 
+    /**
+     * Append a number without boxing it.
+     *
+     * @return false, with nothing changed, when that takes more than a new element
+     */
+    public boolean appendDenseNumber(double value) {
+        double[] numbers = doubleArray;
+        int index = (int) length;
+        if (numbers == null || index >= numbers.length) {
+            return tryAppendDense(null, JSNumber.of(value)) != null;
+        }
+        int offset = fastElementLengthOffset();
+        if (offset < 0) {
+            return false;
+        }
+        numbers[index] = toStoredDouble(value);
+        length = index + 1L;
+        propertyValues[offset] = JSNumber.of(index + 1);
+        return true;
+    }
+
     /** Append one value or more to an array with fast elements. The caller updates the length property. */
     private void appendDenseValues(JSValue[] values, int count) {
         int start = (int) length;
@@ -782,6 +803,16 @@ public final class JSArray extends JSObject {
         return length;
     }
 
+    /**
+     * What an ordinary read gives for an index at which {@link #getDenseElement} has found nothing. Past the end of an
+     * array, that is undefined, unless something that it inherits from has the element.
+     *
+     * @return null for a hole or an accessor
+     */
+    public JSValue getMissingElement(int index) {
+        return index >= length && hasFastElements() ? JSUndefined.INSTANCE : null;
+    }
+
     @Override
     protected JSPropertyDescriptor getOwnPropertyDescriptorRaw(JSPropertyKey key) {
         JSPropertyDescriptor descriptor = super.getOwnPropertyDescriptorRaw(key);
@@ -1081,6 +1112,15 @@ public final class JSArray extends JSObject {
     /** Whether the array has only held numbers so far and keeps them unboxed. */
     public boolean hasUnboxedElements() {
         return doubleArray != null;
+    }
+
+    /** Whether the elements of an array that has none so far would be elements of this one, too. */
+    boolean inheritsFrom(JSArray other) {
+        JSObject prototypeObject = getPrototype();
+        while (prototypeObject != null && prototypeObject != other && !prototypeObject.mayHaveIndexedProperties()) {
+            prototypeObject = prototypeObject.getPrototype();
+        }
+        return prototypeObject == other;
     }
 
     /**

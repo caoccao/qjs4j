@@ -31,12 +31,19 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
     /** A new array with the receiver and the arguments as its elements. */
     CREATE,
     /**
+     * An empty array for the results that a method such as {@code map} has for the receiver. A receiver that asks for
+     * an object of another kind needs the interpreter. The argument is the number of elements to make room for.
+     */
+    CREATE_RESULT,
+    /**
      * What an array pattern gets from the receiver at an index. The plan has to make sure that iterating an array runs
      * no script; see {@link ValueLoop.Source#ARRAY_ITERATION}. A receiver that is not an ordinary array needs the
      * interpreter.
      */
     ITEM;
 
+    /** The most elements to make room for before there are any. */
+    private static final int MAX_CAPACITY = 1024;
     /** The most elements that {@link #CREATE} takes. */
     static final int MAX_ELEMENTS = 3;
 
@@ -61,6 +68,9 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
 
     @Override
     public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+        if (this == CREATE_RESULT) {
+            return createResult(context, receiver, first);
+        }
         return this != CREATE
                 ? checkOrRead(context, receiver, (int) first)
                 : JSNativeCallback.Pure.super.evaluate(context, receiver, arity, first, second);
@@ -71,6 +81,9 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
         if (this == CHECK) {
             return checkOrRead(context, receiver, 0);
         }
+        if (this == CREATE_RESULT) {
+            return createResult(context, receiver, first instanceof JSNumber capacity ? capacity.value() : 0);
+        }
         if (this != CREATE) {
             return first instanceof JSNumber index ? checkOrRead(context, receiver, (int) index.value()) : null;
         }
@@ -79,6 +92,12 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
             case 1 -> new JSValue[]{receiver, first};
             default -> new JSValue[]{receiver, first, second};
         }, true);
+    }
+
+    private static JSValue createResult(JSContext context, JSValue receiver, double capacity) {
+        return receiver instanceof JSArray array && context.hasIntrinsicSpecies(array)
+                ? context.createJSArray(0, (int) Math.min(capacity, MAX_CAPACITY))
+                : null;
     }
 
     /** Whether a value is an array whose iteration gives its elements without running script. */
