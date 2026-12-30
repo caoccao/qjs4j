@@ -239,6 +239,23 @@ public final class JSPropertyCache {
         return true;
     }
 
+    /**
+     * What some receivers so far have inherited, or null if the cache does not know any. A compiler takes it for an
+     * example.
+     */
+    public JSValue findInherited() {
+        for (Entry entry : entries) {
+            if (entry != null && entry.chain != null && entry.chain.length > 0 && entry.offset != ABSENT
+                    && entry.newShape == null) {
+                JSObject holder = entry.chain[entry.chain.length - 1].get();
+                if (holder != null && PROPERTY_LAYOUT.offset(holder, key) == entry.offset) {
+                    return PROPERTY_LAYOUT.read(holder, entry.offset);
+                }
+            }
+        }
+        return null;
+    }
+
     /** Bind a cached own read to one shared shape. An uncached GET_FIELD can still owe a handler poll. */
     public JSObject.OwnProperty findOwnData(JSContext context, JSObject receiver) {
         return get(context, receiver) != null ? JSObject.OwnProperty.find(context, receiver, key) : null;

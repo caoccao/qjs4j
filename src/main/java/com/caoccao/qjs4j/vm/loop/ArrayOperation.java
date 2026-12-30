@@ -40,7 +40,9 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
      * no script; see {@link ValueLoop.Source#ARRAY_ITERATION}. A receiver that is not an ordinary array needs the
      * interpreter.
      */
-    ITEM;
+    ITEM,
+    /** What {@link #CREATE_RESULT} has created is complete. The array gets the length that it has reached. */
+    PUBLISH_RESULT;
 
     /** The most elements to make room for before there are any. */
     private static final int MAX_CAPACITY = 1024;
@@ -83,6 +85,10 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
         }
         if (this == CREATE_RESULT) {
             return createResult(context, receiver, first instanceof JSNumber capacity ? capacity.value() : 0);
+        }
+        if (this == PUBLISH_RESULT) {
+            ((JSArray) receiver).publishLength();
+            return receiver;
         }
         if (this != CREATE) {
             return first instanceof JSNumber index ? checkOrRead(context, receiver, (int) index.value()) : null;

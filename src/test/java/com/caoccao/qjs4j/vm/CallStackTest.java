@@ -178,6 +178,8 @@ public class CallStackTest {
     public void testTheOperandStackCeilingIsARuntimeOption() {
         JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setMaxOperandStackSize(512));
         try (JSContext small = runtime.createContext()) {
+            // Generated code has its operands in the frames of the JVM.
+            small.getVirtualMachine().codeRealm = null;
             assertThat(runtime.getOptions().getMaxOperandStackSize()).isEqualTo(512);
             assertThat(small.eval("""
                     function deep(n) { return n === 0 ? 0 : 1 + deep(n - 1); }

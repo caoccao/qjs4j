@@ -389,7 +389,7 @@ public class InterpreterInterruptTest extends OpcodeTest {
         context.getGlobalObject().set("runNested",
                 new JSNativeFunction(context, "runNested", 0, (callerContext, thisArg, args) -> {
                     VirtualMachine virtualMachine = callerContext.getVirtualMachine();
-                    StackFrame caller = virtualMachine.getCurrentFrame();
+                    CallFrame caller = virtualMachine.getCurrentFrame();
                     int stackTop = virtualMachine.valueStack.getStackTop();
                     try {
                         assertThatThrownBy(() -> callerContext.eval("""

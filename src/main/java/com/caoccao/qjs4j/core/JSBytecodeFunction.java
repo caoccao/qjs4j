@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.AwaitReaction;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
@@ -52,6 +53,8 @@ public final class JSBytecodeFunction extends JSFunction {
     private boolean classConstructor;
     private IdentityHashMap<JSSymbol, JSSymbol> classPrivateSymbolRemap;
     private final JSValue[] closureVariables;
+    /** The realm in which generated code can run the function, or null as long as that is not known. */
+    private JSContext compiledRealm;
     private boolean derivedConstructor;
     private boolean directEvalCode;
     private StackFrame evalDynamicScopeFrame;
@@ -220,6 +223,17 @@ public final class JSBytecodeFunction extends JSFunction {
         return functionRealm.getVirtualMachine().execute(this, thisArg, args, argCount, getCallNewTarget());
     }
 
+    /**
+     * Whether generated code for the function can run a call of it. That code knows nothing about a binding of
+     * {@code this} that a derived constructor shares, or about names that eval code can have declared.
+     *
+     * @param context
+     *            the realm of the calling code
+     */
+    public boolean canRunCompiled(JSContext context) {
+        return compiledRealm == context || compiledRealm == null && findCompiledRealm(context);
+    }
+
     /** Create a function that belongs to no realm yet; see {@link #initializePrototypeChain}. */
     private JSBytecodeFunction copy(FunctionTemplate template, JSValue[] captures, VarRef[] variables) {
         return new JSBytecodeFunction(context, template, null, null, null, captures, variables);
@@ -327,15 +341,8 @@ public final class JSBytecodeFunction extends JSFunction {
      * The {@code arguments} of this function while it runs: as in V8, a new object each time, with the values that the
      * parameters have now. One that a closure or an arguments object shares has the value that the caller passed.
      */
-    private JSArguments createLegacyArguments(StackFrame frame) {
-        JSValue[] values = frame.getArguments().clone();
-        int parameterCount = Math.min(values.length, StackFrame.positionalParameterCount(this));
-        for (int i = 0; i < parameterCount; i++) {
-            if (!frame.isCaptured(i)) {
-                values[i] = frame.locals[i];
-            }
-        }
-        JSArguments legacyArguments = new JSArguments(context, values, false, this);
+    private JSArguments createLegacyArguments(CallFrame frame) {
+        JSArguments legacyArguments = new JSArguments(context, frame.copyLegacyArguments(), false, this);
         context.transferPrototype(legacyArguments, JSObject.NAME);
         return legacyArguments;
     }
@@ -350,6 +357,16 @@ public final class JSBytecodeFunction extends JSFunction {
 
     public boolean displaysAsArgumentsObjectInToString() {
         return template.displaysAsArgumentsObjectInToString;
+    }
+
+    private boolean findCompiledRealm(JSContext context) {
+        JSContext home = getHomeContext();
+        if (home != null && home != context || template.generator || template.async || template.isStaticInitializer()
+                || capturedDerivedThisRef != null || !resolvesFreeNamesGlobally()) {
+            return false;
+        }
+        compiledRealm = home;
+        return true;
     }
 
     /**
@@ -711,19 +728,19 @@ public final class JSBytecodeFunction extends JSFunction {
             String propertyName = key.asString();
             if (JSKeyword.ARGUMENTS.equals(propertyName)) {
                 JSContext propertyAccessContext = this.context;
-                StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
+                CallFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
                 return thisFrame == null ? JSNull.INSTANCE : createLegacyArguments(thisFrame);
             }
             if ("caller".equals(propertyName)) {
                 JSContext propertyAccessContext = this.context;
-                StackFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
+                CallFrame thisFrame = findInnermostFrameForFunction(propertyAccessContext, this);
                 if (thisFrame == null) {
                     return JSNull.INSTANCE;
                 }
                 // A function a native one called, [1].map(f) or Reflect.apply(f), has no caller, as in V8: the frame
                 // below it belongs to the code that called the native function.
                 boolean enteredThroughNative = thisFrame.isEnteredThroughNative();
-                StackFrame callerFrame = thisFrame.getCaller();
+                CallFrame callerFrame = thisFrame.getCaller();
                 while (callerFrame != null && shouldSkipLegacyCallerFrame(callerFrame)) {
                     enteredThroughNative |= callerFrame.isEnteredThroughNative();
                     callerFrame = callerFrame.getCaller();
@@ -937,9 +954,9 @@ public final class JSBytecodeFunction extends JSFunction {
         return JSValueType.FUNCTION;
     }
 
-    private static StackFrame findInnermostFrameForFunction(JSContext propertyAccessContext,
+    private static CallFrame findInnermostFrameForFunction(JSContext propertyAccessContext,
             JSFunction currentFunction) {
-        StackFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
+        CallFrame currentFrame = propertyAccessContext.getVirtualMachine().getCurrentFrame();
         while (currentFrame != null) {
             if (currentFrame.getFunction() == currentFunction) {
                 return currentFrame;
@@ -949,7 +966,7 @@ public final class JSBytecodeFunction extends JSFunction {
         return null;
     }
 
-    private static boolean shouldSkipLegacyCallerFrame(StackFrame stackFrame) {
+    private static boolean shouldSkipLegacyCallerFrame(CallFrame stackFrame) {
         JSFunction stackFunction = stackFrame.getFunction();
         if (stackFunction instanceof JSNativeFunction nativeFunction) {
             String functionName = nativeFunction.getName();

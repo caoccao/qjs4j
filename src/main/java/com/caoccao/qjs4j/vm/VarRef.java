@@ -36,7 +36,7 @@ public final class VarRef {
     /**
      * The slot index in {@link #storage}.
      */
-    private final int index;
+    private int index;
     /**
      * The shared slot array while the VarRef is open; null once it is closed.
      */
@@ -117,6 +117,17 @@ public final class VarRef {
     /** Whether a write through one VarRef shows in the other. */
     public boolean isSameBinding(VarRef other) {
         return this == other || storage != null && storage == other.storage && index == other.index;
+    }
+
+    /**
+     * Move the value into a slot of a storage array, so that the frame which owns the array shares the variable. This
+     * undoes {@link #close()}.
+     */
+    public void open(JSValue[] storage, int index) {
+        storage[index] = get();
+        this.storage = storage;
+        this.index = index;
+        value = null;
     }
 
     /**

@@ -116,6 +116,61 @@ public class ArrayDenseElementsTest extends BaseJavetTest {
                         JSON.stringify([error, a.length, a[4294967293], a[4294967294]])""");
     }
 
+    /** A script often fills an array whose length it knows. The elements can go into dense storage as they come. */
+    @Test
+    public void testAssignmentsBelowTheLength() {
+        assertStringWithJavet(
+                """
+                        const fill = (n, step, value) => {
+                          const list = new Array(n);
+                          for (let i = 0; i < n; i++) list[(i * step) % n] = value(i);
+                          return [list.length, Object.keys(list).length, list[0], list[n >> 1], list[n - 1], list.indexOf(undefined)].join('/');
+                        };
+                        [fill(1500, 1, (i) => i * 2), fill(1500, 1499, (i) => i / 4), fill(1500, 7, (i) => 's' + i), fill(1500, 1, (i) => i > 900 ? { i } : i), fill(1500, 2, (i) => i), fill(1500, 1, (i) => i % 100 ? i : undefined)].join()
+                        """,
+                """
+                        const list = new Array(1400);
+                        for (let i = 0; i < 1400; i += 3) list[i] = i;
+                        let seen = 0;
+                        for (let i = 0; i < 1400; i++) if (i in list) seen += list[i]; else if (list[i] !== undefined) seen = NaN;
+                        [seen, list.filter(() => true).length, list.length].join()
+                        """,
+                """
+                        const log = [];
+                        const fill = (list, n) => { let errors = 0; for (let i = 0; i < n; i++) { try { list[i] = i; } catch (e) { errors++; } } log.push([errors, list.length, Object.keys(list).length].join('/')); };
+                        const locked = (n) => { const list = new Array(n); list[3] = 1; return list; };
+                        for (const n of [10, 900]) {
+                          fill(Object.freeze(locked(n)), n); fill(Object.seal(locked(n)), n); fill(Object.preventExtensions(locked(n)), n);
+                          fill(Object.defineProperty(locked(n), 'length', { writable: false }), n + 2);
+                          let stored = 0;
+                          fill(Object.defineProperty(locked(n), 5, { set(v) { stored += v; }, configurable: true }), n);
+                          log.push(stored);
+                        }
+                        log.join()
+                        """,
+                """
+                        let log = '';
+                        const fill = (list) => { for (let i = 0; i < list.length; i++) list[i] = i; return list; };
+                        class Sub extends Array { }
+                        Object.defineProperty(Sub.prototype, 7, { set(v) { log += ' sub' + v; } });
+                        log += Object.keys(fill(new Sub(900))).length + '/' + Object.keys(fill(new Array(900))).length;
+                        Object.defineProperty(Array.prototype, 5, { set(v) { log += ' array' + v; }, get() { return 'inherited'; }, configurable: true });
+                        try { const list = fill(new Array(900)); log += Object.keys(list).length + '/' + list[5] + '/' + list[6]; } finally { delete Array.prototype[5]; }
+                        log + Object.keys(fill(new Array(900))).length
+                        """,
+                """
+                        const far = new Array(100000), huge = new Array(4000000000);
+                        for (let i = 99000; i < 100000; i++) far[i] = i;
+                        for (let i = 0; i < 1000; i++) huge[i] = i;
+                        huge[3999999999] = 'last';
+                        [far.length, Object.keys(far).length, far[99999], far.findIndex((x) => x > 0), Object.keys(huge).length, huge[999], huge[3999999999]].join()
+                        """);
+        JSArray filled = (JSArray) context
+                .eval("(() => { const a = new Array(3000); for (let i = 0; i < 3000; i++) a[i] = i; return a; })()");
+        assertThat(filled.hasUnboxedElements()).isTrue();
+        assertThat(filled.getLength()).isEqualTo(3000);
+    }
+
     @Test
     public void testDenseNumberStorageMatchesTheGenericAlgorithm() {
         assertStringWithJavet("""

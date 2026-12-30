@@ -39,7 +39,7 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.utils.unicode.UnicodePropertyResolver;
-import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.*;
@@ -937,6 +937,11 @@ public final class JSContext implements AutoCloseable {
      * @param inheritedStrictMode
      *            whether the code is strict without a directive of its own. It always is when the running function is.
      * @return the completion value
+     * @throws JSException
+     *             when the code fails, or when the running function cannot show its variables. That is only possible if
+     *             it has {@linkplain JSRuntimeOptions#setLoopCompilationThreshold generated code} and the host has not
+     *             been called by a call, but by a getter, a conversion or an iterator. The function runs without such
+     *             code from then on.
      */
     public JSValue evalDirect(String code, String filename, boolean inheritedStrictMode) {
         requireOpen();
@@ -980,7 +985,7 @@ public final class JSContext implements AutoCloseable {
      * @return the name, or null when there is none
      */
     public String getActiveFilename() {
-        StackFrame frame = virtualMachine.getCurrentFrame();
+        CallFrame frame = virtualMachine.getCurrentFrame();
         String filename = frame == null ? null : frame.getFunction().getImportMetaFilename();
         if (filename != null && !filename.isEmpty() && !filename.startsWith("<")) {
             return filename;

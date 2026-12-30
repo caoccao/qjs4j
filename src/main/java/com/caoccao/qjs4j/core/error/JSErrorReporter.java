@@ -41,7 +41,7 @@ import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.utils.JavaStack;
-import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.ArrayList;
@@ -166,7 +166,7 @@ public final class JSErrorReporter {
      * @return the origin, or null when no script frame is calling
      */
     public String describeEvalOrigin() {
-        StackFrame caller = context.getVirtualMachine().getCurrentFrame();
+        CallFrame caller = context.getVirtualMachine().getCurrentFrame();
         if (caller == null) {
             return null;
         }
@@ -231,7 +231,7 @@ public final class JSErrorReporter {
         List<TraceFrame> frames = null;
         boolean skipping = skipFunction != null;
         int count = 0;
-        for (StackFrame frame = virtualMachine.getCurrentFrame(); frame != null
+        for (CallFrame frame = virtualMachine.getCurrentFrame(); frame != null
                 && count < limit; frame = frame.getCaller()) {
             if (skipping) {
                 skipping = frame.getFunction() != skipFunction;
@@ -523,7 +523,7 @@ public final class JSErrorReporter {
      * call on an object, the function's name otherwise, {@code eval} for an eval body, and none for top-level code or
      * an anonymous function.
      */
-    private static String getStackFrameName(StackFrame frame, JSBytecodeFunction function, JSObject globalObject) {
+    private static String getStackFrameName(CallFrame frame, JSBytecodeFunction function, JSObject globalObject) {
         if (function.isProgram()) {
             return function.getEvalOrigin() != null ? "eval" : null;
         }

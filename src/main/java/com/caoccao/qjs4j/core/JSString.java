@@ -235,6 +235,11 @@ public final class JSString extends JSValue {
         return new JSString(left, right, length);
     }
 
+    /** Whether a value is a string with certain characters. */
+    public static boolean isSameText(JSValue value, JSString text) {
+        return value == text || value instanceof JSString string && string.hasSameText(text);
+    }
+
     /** The ordinary, non-interned primitive string for one UTF-16 code unit. */
     public static JSString of(char codeUnit) {
         return codeUnit < Ascii.STRINGS.length ? Ascii.STRINGS[codeUnit] : new JSString(String.valueOf(codeUnit));

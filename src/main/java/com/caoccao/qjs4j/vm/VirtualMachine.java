@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeOperands;
+import com.caoccao.qjs4j.vm.codegen.CompiledFunction;
 import com.caoccao.qjs4j.vm.codegen.CompiledLoop;
 import com.caoccao.qjs4j.vm.opcode.GeneratorOpcodes;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
@@ -74,11 +75,20 @@ public final class VirtualMachine {
      */
     static final int SMALL_ARGS_BUFFER_SIZE = 8;
     public static final JSValue UNINITIALIZED_MARKER = new JSSymbol("UninitializedMarker");
+
+    static {
+        // HotSpot compiles the interpreter as if all frames were of the only class that it has loaded so far. It would
+        // have to begin again with the first function that gets generated code.
+        Objects.requireNonNull(CompiledFrame.class);
+    }
+
     public JSGeneratorState activeGeneratorState;
     public boolean awaitSuspensionEnabled;
     public JSPromise awaitSuspensionPromise;
+    /** The realm in which functions can run in generated code, or null if they cannot. */
+    public JSContext codeRealm;
     public final JSContext context;
-    public StackFrame currentFrame;
+    public CallFrame currentFrame;
     /**
      * The {@link System#nanoTime()} reading at which {@link #checkExecutionInterrupt()} ends the evaluation, or
      * {@link #NO_EXECUTION_DEADLINE}.
@@ -99,7 +109,9 @@ public final class VirtualMachine {
      */
     public long loopCompilationThreshold;
     /** The frame whose script called the native function now running, or null; see {@link #enterNative}. */
-    public StackFrame nativeCallFrame;
+    public CallFrame nativeCallFrame;
+    /** The number that generated code has just returned; see {@link CompiledFunction}. */
+    public double number;
     public JSValue pendingException;
     final JSValue[] singleArgBuffer = new JSValue[1]; // Reusable 1-element args buffer
     public final JSValue[] smallArgsBuffer = new JSValue[SMALL_ARGS_BUFFER_SIZE]; // Reusable small args buffer
@@ -110,6 +122,7 @@ public final class VirtualMachine {
     public VirtualMachine(JSContext context) {
         this.valueStack = new CallStack(context.getRuntime().getOptions().getMaxOperandStackSize());
         this.context = context;
+        codeRealm = context;
         this.interpreter = new Interpreter(this);
         long threshold = context.getRuntime().getOptions().getLoopCompilationThreshold();
         this.loopCompilationThreshold = threshold < 0 ? Long.MAX_VALUE : threshold;
@@ -120,7 +133,7 @@ public final class VirtualMachine {
      * Begin an activation of a frame: set its program counter and operand stack, and, for a resumed generator, put back
      * the operands it was suspended with and deliver the value it is resumed with.
      */
-    void activateFrame(StackFrame frame, StackFrame caller, int frameStackBase, int restoreStackTop,
+    void activateFrame(StackFrame frame, CallFrame caller, int frameStackBase, int restoreStackTop,
             boolean savedStrictMode, JSGeneratorState generatorStateForExecution, boolean resumeGeneratorExecution) {
         frame.activate(this, caller, frameStackBase, restoreStackTop, savedStrictMode);
         if (resumeGeneratorExecution) {
@@ -180,6 +193,19 @@ public final class VirtualMachine {
             return throwMixedBigIntTypeError();
         }
         return JSNumber.of(((JSNumber) leftNumeric).value() + ((JSNumber) rightNumeric).value());
+    }
+
+    /**
+     * Take over an exception that the context has pending.
+     *
+     * @return whether there was one
+     */
+    public boolean adoptPendingException() {
+        if (context.hasPendingException()) {
+            pendingException = context.takePendingException();
+            return true;
+        }
+        return false;
     }
 
     /**
@@ -282,6 +308,23 @@ public final class VirtualMachine {
     }
 
     /**
+     * Give the script the RangeError for a call that has used up the Java stack.
+     *
+     * @param frame
+     *            the frame with the call
+     * @param handled
+     *            whether the script has a handler around the call
+     * @throws StackOverflowError
+     *             the same one if there is no room for the error in this frame either
+     */
+    public void captureStackOverflow(CallFrame frame, StackOverflowError overflow, boolean handled) {
+        enterFrame(frame);
+        context.getRuntime().setCurrentExecutingContext(context);
+        pendingException = context.throwStackOverflow(overflow, handled && !isRepeatedFurtherOut(frame));
+        context.clearPendingException();
+    }
+
+    /**
      * Give the script the RangeError for an opcode handler that has used up the Java stack. The activations that the
      * handler started have ended, but the last ones may not have had the stack to restore the state of their callers.
      *
@@ -293,15 +336,12 @@ public final class VirtualMachine {
      *             the same one if there is no room for the error in this frame either
      */
     public void captureStackOverflow(StackFrame frame, StackOverflowError overflow) {
-        restoreExecuteCallerState(Math.min(valueStack.stackTop, frame.sp), frame,
-                frame.isStrictCode() || ((JSBytecodeFunction) frame.getFunction()).isStrict());
-        context.getRuntime().setCurrentExecutingContext(context);
+        restoreExecuteCallerState(Math.min(valueStack.stackTop, frame.sp), frame, isStrict(frame));
         boolean handled = false;
         for (int i = frame.frameStackBase; i < valueStack.stackTop && !handled; i++) {
             handled = valueStack.stack[i] instanceof JSCatchOffset;
         }
-        pendingException = context.throwStackOverflow(overflow, handled && !isRepeatedFurtherOut(frame));
-        context.clearPendingException();
+        captureStackOverflow(frame, overflow, handled);
     }
 
     /**
@@ -370,8 +410,8 @@ public final class VirtualMachine {
      */
     void checkExecutionInterruptOfInterval() {
         checkExecutionInterrupt();
-        if (currentFrame != null) {
-            currentFrame.caches.tryEarlyPoll();
+        if (currentFrame instanceof StackFrame frame) {
+            frame.caches.tryEarlyPoll();
         }
     }
 
@@ -488,8 +528,24 @@ public final class VirtualMachine {
         return argumentsObject;
     }
 
+    /** The frame of an activation that generated code has started, as the interpreter needs it to go on. */
+    public StackFrame createFrame(JSBytecodeFunction function, JSValue thisArg, JSValue[] args, int argCount,
+            CallFrame caller, JSValue newTarget) {
+        int stackTop = valueStack.stackTop;
+        StackFrame frame = new StackFrame(function, thisArg, args, argCount, caller, newTarget, stackTop);
+        frame.virtualMachine = this;
+        frame.frameStackBase = stackTop;
+        frame.restoreStackTop = stackTop;
+        frame.sp = stackTop;
+        frame.savedStrictMode = isStrict(caller);
+        if (caller != null && caller == nativeCallFrame) {
+            frame.markEnteredThroughNative();
+        }
+        return frame;
+    }
+
     public JSObject createReferenceObject(Opcode makeRefOpcode, int refIndex, String atomName) {
-        StackFrame capturedFrame = currentFrame;
+        StackFrame capturedFrame = (StackFrame) currentFrame;
         JSObject referenceObject = new JSObject(context);
         JSPropertyKey key = JSPropertyKey.fromString(atomName);
 
@@ -616,6 +672,21 @@ public final class VirtualMachine {
     }
 
     /**
+     * Make the frame of generated code the current one, before something runs that can ask who is running. The code
+     * leaves that out for everything else.
+     */
+    public void enterFrame(CallFrame frame) {
+        if (currentFrame != frame) {
+            currentFrame = frame;
+            if (isStrict(frame)) {
+                context.enterStrictMode();
+            } else {
+                context.exitStrictMode();
+            }
+        }
+    }
+
+    /**
      * Note that the running script calls a native function. The functions that this one calls then have no caller for
      * the legacy {@code caller} accessor, and no call instruction names them in an error. A function that is
      * {@linkplain JSNativeFunction#isCallerTransparent() transparent} changes neither.
@@ -624,8 +695,8 @@ public final class VirtualMachine {
      *            the native function
      * @return the value of {@link #nativeCallFrame} to restore after the call
      */
-    public StackFrame enterNative(JSNativeFunction function) {
-        StackFrame saved = nativeCallFrame;
+    public CallFrame enterNative(JSNativeFunction function) {
+        CallFrame saved = nativeCallFrame;
         if (!function.isCallerTransparent()) {
             nativeCallFrame = currentFrame;
         }
@@ -691,6 +762,20 @@ public final class VirtualMachine {
                         }
                     }
                 }
+                CompiledFunction compiled = codeRealm == null || !function.canRunCompiled(codeRealm)
+                        ? null
+                        : function.getTemplate().compiled;
+                if (compiled == null) {
+                    compiled = function.getTemplate().caches.countActivation(this, function);
+                }
+                if (compiled != null && compiled.accepts(function, argCount)) {
+                    if (newTarget == function.getCallNewTarget()) {
+                        return runCompiled(compiled, function, thisArg, args, argCount);
+                    }
+                    if (compiled.canConstruct() && !function.isDerivedConstructor()) {
+                        return runCompiled(compiled, function, thisArg, args, ~argCount);
+                    }
+                }
                 // Save the current caller stack position so function exit can restore it.
                 int callerStackTop = valueStack.getStackTop();
                 // Always use callerStackTop as the frame's operand stack base.
@@ -734,7 +819,7 @@ public final class VirtualMachine {
                         frame.setDerivedThisRef(function.getCapturedDerivedThisRef());
                     }
                 }
-                StackFrame previousFrame = currentFrame;
+                CallFrame previousFrame = currentFrame;
                 currentFrame = frame;
 
                 try {
@@ -762,51 +847,8 @@ public final class VirtualMachine {
                         continue tailCallLoop;
                     }
                     return result;
-                } catch (JSVirtualMachineException | JSTerminationException e) {
-                    // Restore stack and strict mode on exception
-                    frame.closeVarRefsOnExit();
-                    frame.leave();
-                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    throw e;
-                } catch (JSException e) {
-                    // Preserve thrown JS values so callers can keep the original error type and realm.
-                    frame.closeVarRefsOnExit();
-                    frame.leave();
-                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    JSValue errorValue = e.getErrorValue();
-                    if (errorValue instanceof JSError jsError) {
-                        throw new JSVirtualMachineException(jsError);
-                    }
-                    throw new JSVirtualMachineException(e.getMessage(), errorValue);
-                } catch (StackOverflowError stackOverflow) {
-                    // An overflow outside an opcode handler, or one that left the handler no room for the error.
-                    frame.closeVarRefsOnExit();
-                    frame.leave();
-                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    JSError rangeError = context.throwStackOverflow(stackOverflow, false);
-                    context.clearPendingException();
-                    throw new JSVirtualMachineException(rangeError);
-                } catch (JSErrorException e) {
-                    // A spec-defined error raised outside an opcode handler (for example while
-                    // building the frame). Keep its type instead of flattening it to "VM error".
-                    frame.closeVarRefsOnExit();
-                    frame.leave();
-                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    JSValue errorValue = context.throwError(e);
-                    context.clearPendingException();
-                    throw new JSVirtualMachineException(e.getDetailedMessage(), errorValue);
-                } catch (RuntimeException e) {
-                    // Anything reaching here is an engine defect, not a guest-script error. The
-                    // previous "VM error: " + e.getMessage() flattened every NullPointerException,
-                    // ArrayIndexOutOfBoundsException and ClassCastException into one opaque
-                    // message that was frequently just "VM error: null". Say where it happened and
-                    // keep the cause. It is raised as a termination, not as a JSVirtualMachineException:
-                    // the caller frame's opcode handler turned that into a pending exception, so the
-                    // script could catch an engine bug and the Java cause was dropped.
-                    frame.closeVarRefsOnExit();
-                    frame.leave();
-                    restoreExecuteCallerState(restoreStackTop, previousFrame, savedStrictMode);
-                    throw new JSTerminationException(describeInternalFailure(function, frame, e), e);
+                } catch (RuntimeException | StackOverflowError | JSTerminationException e) {
+                    throw leaveFailed(function, frame, previousFrame, savedStrictMode, e);
                 }
             }
         } finally {
@@ -984,7 +1026,7 @@ public final class VirtualMachine {
     }
 
     public JSValue getArgumentValue(int index) {
-        return currentFrame.getArgument(index);
+        return ((StackFrame) currentFrame).getArgument(index);
     }
 
     public JSString getComputedNameString(JSValue keyValue) {
@@ -998,8 +1040,34 @@ public final class VirtualMachine {
         return new JSString(key.toPropertyString());
     }
 
-    public StackFrame getCurrentFrame() {
+    public CallFrame getCurrentFrame() {
         return currentFrame;
+    }
+
+    /**
+     * The frame of the running function for code that uses its variables by name, which is a direct eval. The functions
+     * of a script that have one run in the interpreter. A host can also evaluate code in any function that calls it. As
+     * that can declare more variables, the VM does without the generated code of functions from then on.
+     *
+     * @return the frame, or null if no function is running
+     * @throws JSException
+     *             when the function runs in generated code. The host has not been called by a call then, but by a
+     *             getter or something else that a function does without one. A second attempt succeeds.
+     */
+    public StackFrame getInterpretedFrame() {
+        if (currentFrame == null) {
+            return null;
+        }
+        if (currentFrame instanceof StackFrame frame && !frame.inGeneratedCode) {
+            Opcode opcode = Opcode.decode(frame.instructions[frame.pc]);
+            if (opcode != Opcode.EVAL && opcode != Opcode.APPLY_EVAL) {
+                codeRealm = null;
+            }
+            return frame;
+        }
+        codeRealm = null;
+        throw new JSException(context.throwError(
+                "Cannot evaluate code in a function that a getter, a conversion or an iterator has interrupted"));
     }
 
     public JSValue getLastConstructorThisArg() {
@@ -1051,6 +1119,50 @@ public final class VirtualMachine {
 
     public boolean isUninitialized(JSValue value) {
         return value == UNINITIALIZED_MARKER;
+    }
+
+    /**
+     * Leave an activation that has thrown, and restore the state of its caller.
+     *
+     * @param failure
+     *            what the activation has thrown
+     * @return the exception that the caller gets, unless it ends the evaluation
+     */
+    private RuntimeException leaveFailed(JSBytecodeFunction function, StackFrame frame, CallFrame previousFrame,
+            boolean savedStrictMode, Throwable failure) {
+        frame.closeVarRefsOnExit();
+        frame.leave();
+        restoreExecuteCallerState(frame.restoreStackTop, previousFrame, savedStrictMode);
+        if (failure instanceof JSTerminationException termination) {
+            throw termination;
+        }
+        if (failure instanceof JSVirtualMachineException exception) {
+            return exception;
+        }
+        if (failure instanceof JSException exception) {
+            // Preserve thrown JS values so callers can keep the original error type and realm.
+            JSValue errorValue = exception.getErrorValue();
+            return errorValue instanceof JSError jsError
+                    ? new JSVirtualMachineException(jsError)
+                    : new JSVirtualMachineException(exception.getMessage(), errorValue);
+        }
+        if (failure instanceof StackOverflowError overflow) {
+            // An overflow outside an opcode handler, or one that left the handler no room for the error.
+            JSError rangeError = context.throwStackOverflow(overflow, false);
+            context.clearPendingException();
+            return new JSVirtualMachineException(rangeError);
+        }
+        if (failure instanceof JSErrorException exception) {
+            // A spec-defined error raised outside an opcode handler (for example while building the frame). Keep its
+            // type instead of flattening it to an internal one.
+            JSValue errorValue = context.throwError(exception);
+            context.clearPendingException();
+            return new JSVirtualMachineException(exception.getDetailedMessage(), errorValue);
+        }
+        // Anything reaching here is an engine defect, not a guest-script error. Say where it happened and keep the
+        // cause. It is raised as a termination, not as a JSVirtualMachineException, which the opcode handler of the
+        // caller would turn into a pending exception that the script could catch.
+        throw new JSTerminationException(describeInternalFailure(function, frame, (RuntimeException) failure), failure);
     }
 
     public NumericPair numericPair(JSValue left, JSValue right) {
@@ -1127,7 +1239,7 @@ public final class VirtualMachine {
         singleArgBuffer[0] = null;
     }
 
-    void restoreExecuteCallerState(int restoreStackTop, StackFrame previousFrame, boolean savedStrictMode) {
+    void restoreExecuteCallerState(int restoreStackTop, CallFrame previousFrame, boolean savedStrictMode) {
         // setStackTop rather than a raw field write: it clears the frame's vacated operand slots so
         // the values they held stop pinning object graphs.
         valueStack.setStackTop(restoreStackTop);
@@ -1183,6 +1295,59 @@ public final class VirtualMachine {
     }
 
     /**
+     * Go on with an activation that generated code has started.
+     *
+     * @param frame
+     *            the frame, with its variables, operands and program counter
+     * @return the result of the activation
+     */
+    public JSValue resume(StackFrame frame) {
+        CallFrame caller = frame.getCaller();
+        enterFrame(frame);
+        try {
+            return interpreter.run(frame);
+        } catch (RuntimeException | StackOverflowError | JSTerminationException e) {
+            throw leaveFailed((JSBytecodeFunction) frame.getFunction(), frame, caller, frame.savedStrictMode, e);
+        }
+    }
+
+    /** Run the generated code of a function for something that has none itself. */
+    private JSValue runCompiled(CompiledFunction compiled, JSBytecodeFunction function, JSValue receiver,
+            JSValue[] args, int argCount) {
+        CallFrame caller = currentFrame;
+        boolean strict = context.isStrictMode();
+        int stackTop = valueStack.stackTop;
+        JSValue result;
+        try {
+            result = compiled.start(this, caller, function, receiver, args, argCount);
+        } catch (StackOverflowError overflow) {
+            restoreExecuteCallerState(stackTop, caller, strict);
+            JSError rangeError = context.throwStackOverflow(overflow, false);
+            context.clearPendingException();
+            throw new JSVirtualMachineException(rangeError);
+        } catch (JSVirtualMachineException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // The script gets its exceptions in another way, so this is a defect of the engine or the host.
+            JSBytecodeFunction running = currentFrame != null
+                    && currentFrame.getFunction() instanceof JSBytecodeFunction other ? other : function;
+            throw new JSTerminationException(describeInternalFailure(running, currentFrame, e), e);
+        } finally {
+            restoreExecuteCallerState(stackTop, caller, strict);
+        }
+        if (result == null) {
+            return JSNumber.of(number);
+        }
+        if (result == CompiledFunction.THROWN) {
+            JSValue exception = pendingException;
+            pendingException = null;
+            context.clearPendingException();
+            throw ExceptionUnwinder.describe(this, exception);
+        }
+        return result;
+    }
+
+    /**
      * Safely convert an exception object to a string without calling JavaScript methods. This is used when already in
      * an exception state to avoid cascading failures.
      * <p>
@@ -1234,7 +1399,7 @@ public final class VirtualMachine {
 
     public void setArgumentValue(int index, JSValue value) {
         // A write through PUT_ARG also updates its corresponding simple parameter binding, if any.
-        currentFrame.setArgument(index, value);
+        ((StackFrame) currentFrame).setArgument(index, value);
     }
 
     /**
@@ -1405,9 +1570,8 @@ public final class VirtualMachine {
         if (code.length != 1 + OpcodeCodes.SIZE_I32 + 1 || code[code.length - 1] != OpcodeCodes.RETURN) {
             return null;
         }
-        StackFrame caller = currentFrame;
         int top = valueStack.stackTop;
-        if (caller == null || pendingException != null || top >= valueStack.stack.length
+        if (!(currentFrame instanceof StackFrame caller) || pendingException != null || top >= valueStack.stack.length
                 || !function.isDirectlyCallable(context)) {
             return null;
         }
@@ -1471,10 +1635,10 @@ public final class VirtualMachine {
      *            the escaping exception
      * @return a message naming the function, the program counter and the failure type
      */
-    private static String describeInternalFailure(JSBytecodeFunction function, StackFrame frame,
+    private static String describeInternalFailure(JSBytecodeFunction function, CallFrame frame,
             RuntimeException failure) {
         StringBuilder message = new StringBuilder("Internal engine error");
-        message.append(" at pc=").append(frame.pc);
+        message.append(" at pc=").append(frame == null ? 0 : frame.pc);
         if (function != null) {
             String functionName = function.getName();
             message.append(" in ")
@@ -1504,15 +1668,21 @@ public final class VirtualMachine {
      * Whether a call further out is at the same place of the same code, which means inside the same handlers: in a
      * recursion, every call but the outermost one can leave an overflow to the next.
      */
-    private static boolean isRepeatedFurtherOut(StackFrame frame) {
-        StackFrame outer = frame.getCaller();
+    private static boolean isRepeatedFurtherOut(CallFrame frame) {
+        CallFrame outer = frame.getCaller();
         for (int i = 0; i < MAX_RECURSION_CYCLE && outer != null; i++) {
-            if (outer.bytecode == frame.bytecode && outer.pc == frame.pc) {
+            if (outer.getBytecode() == frame.getBytecode() && outer.pc == frame.pc) {
                 return true;
             }
             outer = outer.getCaller();
         }
         return false;
+    }
+
+    /** Whether the code of a frame is strict, which decides what a failed assignment does. */
+    private static boolean isStrict(CallFrame frame) {
+        return frame != null && (((JSBytecodeFunction) frame.getFunction()).isStrict()
+                || frame instanceof StackFrame activation && activation.isStrictCode());
     }
 
     /**

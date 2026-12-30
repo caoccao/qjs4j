@@ -26,7 +26,18 @@ import com.caoccao.qjs4j.vm.loop.BuiltinCode;
  * Represents a native (Java-implemented) JavaScript function.
  */
 public final class JSNativeFunction extends JSFunction {
+    /** Whether a class of callbacks belongs to the engine. A host can be in the same archive under other names. */
+    private static final ClassValue<Boolean> ENGINE_CALLBACKS = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            String packageName = JSNativeFunction.class.getPackageName();
+            return type.getProtectionDomain() == JSNativeFunction.class.getProtectionDomain()
+                    && type.getName().startsWith(packageName.substring(0, packageName.lastIndexOf('.') + 1));
+        }
+    };
     public static final String NAME = JSFunction.NAME;
+    /** The answer of {@link #belongsToHost()}, or null before the first question. */
+    private Boolean belongsToHost;
     private final JSNativeCallback callback;
     /** Whether the functions this one calls report its caller as theirs; see {@link #isCallerTransparent()}. */
     private boolean callerTransparent;
@@ -71,6 +82,14 @@ public final class JSNativeFunction extends JSFunction {
         if (isConstructor) {
             initializeConstructorPrototype(JSPropertyDescriptor.DataState.ConfigurableWritable);
         }
+    }
+
+    /** Whether the host has written the function. It can evaluate code with the variables of the caller. */
+    public boolean belongsToHost() {
+        if (belongsToHost == null) {
+            belongsToHost = !ENGINE_CALLBACKS.get(callback.getClass());
+        }
+        return belongsToHost;
     }
 
     /**
@@ -148,6 +167,11 @@ public final class JSNativeFunction extends JSFunction {
         } catch (StackOverflowError e) {
             return context.throwStackOverflow(e, false);
         }
+    }
+
+    /** What the function does. Code that calls it itself has to check with {@link #canCallDirect} first. */
+    public JSNativeCallback getCallback() {
+        return callback;
     }
 
     public CallingConvention getCallingConvention() {

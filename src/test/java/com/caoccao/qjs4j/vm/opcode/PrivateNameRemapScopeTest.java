@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm.opcode;
 import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.JSBoolean;
 import com.caoccao.qjs4j.core.JSNativeFunction;
+import com.caoccao.qjs4j.vm.StackFrame;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -36,7 +37,7 @@ public class PrivateNameRemapScopeTest extends BaseJavetTest {
     public void testOnlyAFrameDefiningAPrivateNameClassSearchesItsStack() {
         List<Boolean> searched = new ArrayList<>();
         context.getGlobalObject().set("probe", new JSNativeFunction(context, "probe", 0, (context, thisArg, args) -> {
-            searched.add(context.getVirtualMachine().currentFrame.isDefiningPrivateNameClass());
+            searched.add(((StackFrame) context.getVirtualMachine().currentFrame).isDefiningPrivateNameClass());
             return JSBoolean.TRUE;
         }));
         context.eval("""

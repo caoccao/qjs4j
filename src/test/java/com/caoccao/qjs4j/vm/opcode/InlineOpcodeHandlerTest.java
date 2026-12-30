@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.vm.opcode;
 
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -266,7 +267,7 @@ public class InlineOpcodeHandlerTest extends OpcodeTest {
         emitter.emitOpcode(Opcode.RETURN);
         JSString receiver = new JSString("receiver");
         VirtualMachine virtualMachine = context.getVirtualMachine();
-        StackFrame caller = virtualMachine.getCurrentFrame();
+        CallFrame caller = virtualMachine.getCurrentFrame();
         StackFrame frame = activate(emitter, 0, receiver);
         int base = frame.sp;
 

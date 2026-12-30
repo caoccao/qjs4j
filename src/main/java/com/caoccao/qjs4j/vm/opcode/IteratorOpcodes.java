@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.CallStack;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -221,7 +222,7 @@ public final class IteratorOpcodes {
         JSStackValue step = ITERATOR_DONE;
         if (next != ITERATOR_DONE) {
             try {
-                step = stepIterator(frame, (JSObject) stack.stack[marker - 2], (JSValue) next);
+                step = stepIterator(frame.virtualMachine, frame, (JSObject) stack.stack[marker - 2], (JSValue) next);
             } catch (RuntimeException exception) {
                 // A failed step never calls return() on this iterator. The interpreter unwinds the other records.
                 stack.stack[marker - 1] = ITERATOR_DONE;
@@ -405,8 +406,8 @@ public final class IteratorOpcodes {
     }
 
     /** Whether the code drops what FOR_OF_NEXT leaves: a hole in an array pattern, which reads no value. */
-    private static boolean isHole(StackFrame frame) {
-        byte[] code = frame.instructions;
+    private static boolean isHole(CallFrame frame) {
+        byte[] code = frame.getBytecode().getInstructions();
         int next = frame.pc + OpcodeCodes.SIZE_U8;
         return next + 1 < code.length && code[next] == OpcodeCodes.DROP && code[next + 1] == OpcodeCodes.DROP;
     }
@@ -543,8 +544,16 @@ public final class IteratorOpcodes {
                 async ? JSCatchOffset.ASYNC_ITERATOR_CLOSE_MARKER : JSCatchOffset.ITERATOR_CLOSE_MARKER);
     }
 
-    private static JSStackValue stepIterator(StackFrame frame, JSObject iterator, JSValue nextMethod) {
-        JSContext context = frame.virtualMachine.context;
+    /**
+     * Take the next value of an iterator.
+     *
+     * @param frame
+     *            the running frame, whose code tells whether it needs the value
+     * @return {@link #ITERATOR_DONE} at the end, or if the context has an exception pending afterwards
+     */
+    public static JSStackValue stepIterator(VirtualMachine virtualMachine, CallFrame frame, JSObject iterator,
+            JSValue nextMethod) {
+        JSContext context = virtualMachine.context;
         if (iterator instanceof JSIterator engineIterator
                 && context.isIteratorNextIntrinsicFor(nextMethod, engineIterator)) {
             return engineIterator.stepValue();

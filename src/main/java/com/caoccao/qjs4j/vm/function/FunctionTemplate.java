@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.BytecodeAnalysis;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
+import com.caoccao.qjs4j.vm.codegen.CompiledFunction;
 
 import java.util.Set;
 
@@ -44,6 +45,8 @@ public final class FunctionTemplate {
     public int[] captureSourceInfos;
     /** The private names that the class declares whose constructor this is, or null. */
     public Set<JSSymbol> classPrivateSymbols;
+    /** What generated code for the function does, or null as long as there is none. */
+    public CompiledFunction compiled;
     public final boolean constructor;
     private DirectEvalScope creationScope = DirectEvalScope.NONE;
     public boolean displaysAsArgumentsObjectInToString;

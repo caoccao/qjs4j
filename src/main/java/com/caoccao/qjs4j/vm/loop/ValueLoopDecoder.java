@@ -410,7 +410,8 @@ public final class ValueLoopDecoder {
             return false;
         }
         if (!spread && sp > 2 && stack[sp - 3] >= 0 && unshared.get(stack[sp - 3])) {
-            return hasValues(1) && appendAtOnce(stack[sp - 3], stack[--sp]);
+            return hasValues(1)
+                    && appendAtOnce(stack[sp - 3], stack[--sp], call != null && call.function.createsArray());
         }
         if (sp < 3 || !isLiteral(stack[sp - 3]) || stack[sp - 2] < 0
                 || !(graph.get(stack[sp - 2]).literal instanceof JSNumber index)) {
@@ -448,12 +449,19 @@ public final class ValueLoopDecoder {
         return defer(new Literal(all, false)) && push(position);
     }
 
-    /** Append an element to an array that the interpreter does not know of if it takes over. */
-    private boolean appendAtOnce(int array, int value) {
+    /**
+     * Append an element to an array that the interpreter does not know of if it takes over.
+     *
+     * @param hidden
+     *            whether nothing reads the array until its length is published
+     */
+    private boolean appendAtOnce(int array, int value, boolean hidden) {
         if (!separate(array)) {
             return false;
         }
-        store(GeneralValueLoop.APPEND, array, UNASSIGNED, value);
+        store(GeneralValueLoop.APPEND, array, UNASSIGNED, value).intrinsic = hidden
+                ? ArrayOperation.PUBLISH_RESULT
+                : null;
         JSValue element = sample(value);
         if (sample(array) instanceof JSArray sample && element != null && sample.getLength() == 0) {
             // Later steps find out what the array holds.
@@ -1793,8 +1801,14 @@ public final class ValueLoopDecoder {
                     leave(true);
                     return true;
                 }
-                return (opcode == Opcode.RETURN ? sp > call.depth : push(graph.literal(JSUndefined.INSTANCE)))
-                        && returnValue();
+                if (opcode == Opcode.RETURN ? sp <= call.depth : !push(graph.literal(JSUndefined.INSTANCE))) {
+                    return false;
+                }
+                if (call.function.createsArray()) {
+                    emitCall(stack[sp - 1], ValueLoopGraph.Kind.OTHER).intrinsic = ArrayOperation.PUBLISH_RESULT;
+                    sp--;
+                }
+                return returnValue();
             }
             case SWAP -> {
                 if (sp < 2 || !isMovable(stack[sp - 1]) || !isMovable(stack[sp - 2])) {
@@ -4158,7 +4172,7 @@ public final class ValueLoopDecoder {
         }
         if (unshared.get(method.receiver) && !write.keyed()) {
             sp = base;
-            return findsMethod(method, write) && appendAtOnce(method.receiver, arguments[0])
+            return findsMethod(method, write) && appendAtOnce(method.receiver, arguments[0], false)
                     && push(graph.literal(JSUndefined.INSTANCE));
         }
         if (!canStore()) {

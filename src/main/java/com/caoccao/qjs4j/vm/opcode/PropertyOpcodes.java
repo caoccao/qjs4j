@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.vm.CallStack;
 import com.caoccao.qjs4j.vm.Interpreter;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
@@ -61,10 +62,10 @@ public final class PropertyOpcodes {
     private static JSError createCannotReadPropertiesTypeError(JSContext context, JSValue value, JSValue keyValue) {
         String objectType = value instanceof JSNull ? "null" : "undefined";
         String keyDescription = describePropertyKeyForError(keyValue);
-        StackFrame frame = context.getVirtualMachine().getCurrentFrame();
+        CallFrame frame = context.getVirtualMachine().getCurrentFrame();
         String message = frame == null || keyDescription == null
                 ? null
-                : frame.bytecode.getMetadata().getCallSites().describeUnreadable(frame.pc, keyDescription, value);
+                : frame.getBytecode().getMetadata().getCallSites().describeUnreadable(frame.pc, keyDescription, value);
         if (message != null) {
             return context.throwTypeError(message);
         }
@@ -120,6 +121,24 @@ public final class PropertyOpcodes {
         }
         stack[sp - 1] = field;
         frame.pc = pc;
+    }
+
+    /**
+     * Read an element in the ordinary way.
+     *
+     * @return the value, or undefined if the VM has an exception pending afterwards
+     */
+    public static JSValue getElement(VirtualMachine virtualMachine, JSValue receiver, JSValue index) {
+        if (!(receiver instanceof JSObject object)) {
+            return getPrimitiveElement(virtualMachine, receiver, index);
+        }
+        try {
+            JSValue value = object.getComputedProperty(virtualMachine.context, index);
+            return virtualMachine.adoptPendingException() ? JSUndefined.INSTANCE : value;
+        } catch (JSVirtualMachineException e) {
+            virtualMachine.captureVMException(e);
+            return JSUndefined.INSTANCE;
+        }
     }
 
     private static void getIndexedValue(Opcode opcode, StackFrame frame, boolean preserveReceiver) {
@@ -180,30 +199,21 @@ public final class PropertyOpcodes {
             getObjectElement(frame, opcode, resultIndex, receiver, indexValue);
             return;
         }
-        JSObject object = virtualMachine.toObject(objectValue);
-        JSValue result = JSUndefined.INSTANCE;
-        if (object == null) {
-            frame.setErrorAsPending(
-                    createCannotReadPropertiesTypeError(virtualMachine.context, objectValue, indexValue));
-        } else {
-            try {
-                JSPropertyKey key = JSPropertyKey.fromValue(virtualMachine.context, indexValue);
-                // Primitive accessors receive the unboxed receiver.
-                JSValue value = object.get(key, objectValue);
-                if (!frame.capturePendingException()) {
-                    result = value;
-                }
-            } catch (JSVirtualMachineException e) {
-                virtualMachine.captureVMException(e);
-            }
-        }
         // A getter can replace the backing array.
-        frame.finishWithResult(opcode, resultIndex, result);
+        frame.finishWithResult(opcode, resultIndex, getPrimitiveElement(virtualMachine, objectValue, indexValue));
     }
 
-    private static JSValue getNamedProperty(StackFrame frame, JSValue value, JSPropertyKey key, String name,
-            JSValue receiver) {
-        VirtualMachine virtualMachine = frame.virtualMachine;
+    /**
+     * Read a property by its name in the ordinary way.
+     *
+     * @param frame
+     *            the running frame, whose instruction tells how to describe a failure
+     * @param receiver
+     *            what a getter runs on, or null for the object that the value becomes
+     * @return the value, or undefined if the VM has an exception pending afterwards
+     */
+    public static JSValue getNamedProperty(VirtualMachine virtualMachine, CallFrame frame, JSValue value,
+            JSPropertyKey key, String name, JSValue receiver) {
         // A primitive's wrapper has no own properties besides a string's length and indices, so a read starts at the
         // intrinsic prototype with the primitive as the receiver, without allocating the wrapper ToObject would make.
         // A string's length never gets here (GET_FIELD and GET_LENGTH answer it first); an index can, from a
@@ -211,18 +221,18 @@ public final class PropertyOpcodes {
         JSObject primitivePrototype = virtualMachine.context.getPrimitivePrototype(value);
         if (primitivePrototype != null && !(value instanceof JSString && key.toArrayIndex() >= 0)) {
             JSValue result = primitivePrototype.get(key, value);
-            return frame.capturePendingException() ? JSUndefined.INSTANCE : result;
+            return virtualMachine.adoptPendingException() ? JSUndefined.INSTANCE : result;
         }
         JSObject target = virtualMachine.toObject(value);
         if (target == null) {
-            String message = frame.bytecode.getMetadata().getCallSites().describeUnreadable(frame.pc, name, value);
+            String message = frame.getBytecode().getMetadata().getCallSites().describeUnreadable(frame.pc, name, value);
             virtualMachine.pendingException = virtualMachine.context.throwTypeError(
                     message != null ? message : "Cannot read properties of " + value + " (reading '" + name + "')");
             return JSUndefined.INSTANCE;
         }
         // GET_LENGTH uses the object's own get(key), including exotic overrides.
         JSValue result = receiver == null ? target.get(key) : target.get(key, receiver);
-        return frame.capturePendingException() ? JSUndefined.INSTANCE : result;
+        return virtualMachine.adoptPendingException() ? JSUndefined.INSTANCE : result;
     }
 
     /** Stack: object key -> [object] value. GET_ARRAY_EL2 retains the receiver below the value. */
@@ -240,6 +250,25 @@ public final class PropertyOpcodes {
             frame.virtualMachine.captureVMException(e);
         }
         frame.finishWithResult(opcode, resultIndex, JSUndefined.INSTANCE);
+    }
+
+    private static JSValue getPrimitiveElement(VirtualMachine virtualMachine, JSValue receiver, JSValue index) {
+        JSObject object = virtualMachine.toObject(receiver);
+        if (object == null) {
+            virtualMachine.pendingException = createCannotReadPropertiesTypeError(virtualMachine.context, receiver,
+                    index);
+            virtualMachine.context.clearPendingException();
+            return JSUndefined.INSTANCE;
+        }
+        try {
+            JSPropertyKey key = JSPropertyKey.fromValue(virtualMachine.context, index);
+            // Primitive accessors receive the unboxed receiver.
+            JSValue value = object.get(key, receiver);
+            return virtualMachine.adoptPendingException() ? JSUndefined.INSTANCE : value;
+        } catch (JSVirtualMachineException e) {
+            virtualMachine.captureVMException(e);
+            return JSUndefined.INSTANCE;
+        }
     }
 
     /**
@@ -379,8 +408,8 @@ public final class PropertyOpcodes {
             return;
         }
 
-        frame.push(
-                getNamedProperty(frame, objectValue, frame.caches.getPropertyKey(atomIndex), fieldName, objectValue));
+        frame.push(getNamedProperty(frame.virtualMachine, frame, objectValue, frame.caches.getPropertyKey(atomIndex),
+                fieldName, objectValue));
         frame.pc = pc + OpcodeCodes.SIZE_I32;
     }
 
@@ -397,8 +426,8 @@ public final class PropertyOpcodes {
             return;
         }
 
-        frame.push(
-                getNamedProperty(frame, objectValue, frame.caches.getPropertyKey(atomIndex), fieldName, objectValue));
+        frame.push(getNamedProperty(frame.virtualMachine, frame, objectValue, frame.caches.getPropertyKey(atomIndex),
+                fieldName, objectValue));
         frame.pc = pc + OpcodeCodes.SIZE_I32;
     }
 
@@ -410,7 +439,7 @@ public final class PropertyOpcodes {
             frame.pc = pc + opcode.getSize();
             return;
         }
-        frame.push(getNamedProperty(frame, objectValue, JSPropertyKey.LENGTH, "length", null));
+        frame.push(getNamedProperty(frame.virtualMachine, frame, objectValue, JSPropertyKey.LENGTH, "length", null));
         frame.pc = pc + opcode.getSize();
     }
 
@@ -437,7 +466,7 @@ public final class PropertyOpcodes {
                 return;
             }
         }
-        putProperty(frame, objectValue, null, null, indexValue, assignedValue);
+        putProperty(frame.virtualMachine, objectValue, null, null, indexValue, assignedValue);
         // A setter can replace the backing array.
         frame.finishWithResult(opcode, sp, assignedValue);
     }
@@ -450,7 +479,7 @@ public final class PropertyOpcodes {
         JSValue fieldValue = frame.peek(0);
         JSPropertyKey propertyKey = frame.caches.getPropertyKey(atomIndex);
 
-        putProperty(frame, objectValue, propertyKey, fieldName, null, fieldValue);
+        putProperty(frame.virtualMachine, objectValue, propertyKey, fieldName, null, fieldValue);
         frame.pc = pc + opcode.getSize();
     }
 
@@ -469,9 +498,8 @@ public final class PropertyOpcodes {
         return index >= 0 && index < values.length && values[index] instanceof JSNumber number ? number : null;
     }
 
-    private static void putPrimitiveProperty(StackFrame frame, JSValue receiver, JSPropertyKey key, String fieldName,
-            JSValue index, JSValue value) {
-        VirtualMachine virtualMachine = frame.virtualMachine;
+    private static void putPrimitiveProperty(VirtualMachine virtualMachine, JSValue receiver, JSPropertyKey key,
+            String fieldName, JSValue index, JSValue value) {
         if (JSTypeChecking.isNullish(receiver)) {
             // An object as the key is not converted, which would run script: the receiver fails first.
             String name = fieldName != null || index instanceof JSObject
@@ -493,7 +521,7 @@ public final class PropertyOpcodes {
             }
             // Inherited setters receive the original primitive.
             boolean success = target.setWithResult(key, value, receiver);
-            if (!frame.capturePendingException() && !success && virtualMachine.context.isStrictMode()) {
+            if (!virtualMachine.adoptPendingException() && !success && virtualMachine.context.isStrictMode()) {
                 boolean readOnly = receiver instanceof JSString && target.hasOwnProperty(key);
                 virtualMachine.context.throwTypeError((readOnly ? "Cannot assign to read only" : "Cannot create")
                         + " property '" + key.toPropertyString() + (readOnly ? "' of " : "' on ")
@@ -505,10 +533,17 @@ public final class PropertyOpcodes {
         }
     }
 
-    /** The indexed form coerces its key after boxing the receiver. Named stores already have a cached key. */
-    private static void putProperty(StackFrame frame, JSValue receiver, JSPropertyKey key, String fieldName,
+    /**
+     * Assign a property in the ordinary way. The indexed form coerces its key after boxing the receiver. Named stores
+     * already have a cached key.
+     *
+     * @param key
+     *            the key, or null for the indexed form
+     * @param fieldName
+     *            the name, or null for the indexed form
+     */
+    public static void putProperty(VirtualMachine virtualMachine, JSValue receiver, JSPropertyKey key, String fieldName,
             JSValue index, JSValue value) {
-        VirtualMachine virtualMachine = frame.virtualMachine;
         if (receiver instanceof JSObject object) {
             try {
                 if (index instanceof JSNumber number && object instanceof JSTypedArray array
@@ -526,7 +561,7 @@ public final class PropertyOpcodes {
             }
             return;
         }
-        putPrimitiveProperty(frame, receiver, key, fieldName, index, value);
+        putPrimitiveProperty(virtualMachine, receiver, key, fieldName, index, value);
     }
 
     /** Consume a following GET_FIELD only on a hit. Normal dispatch handles misses and reads that can run script. */

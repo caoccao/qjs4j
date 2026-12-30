@@ -41,6 +41,7 @@ public class ShortLoopTest extends BaseJavetTest {
 
     @Test
     public void testFirstPoll() {
+        disableCompiledFunctions();
         context.eval(
                 """
                         var sum = (values) => { let total = 0; for (let i = 0; i < values.length; i++) total += values[i]; return total; };
@@ -87,6 +88,7 @@ public class ShortLoopTest extends BaseJavetTest {
         for (long threshold : new long[]{0, -1}) {
             try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setLoopCompilationThreshold(threshold));
                     JSContext other = runtime.createContext()) {
+                other.getVirtualMachine().codeRealm = null;
                 other.eval(
                         """
                                 var spin = (length) => { let total = 0; for (let i = 0; i < length; i++) total = (total + i * i) | 0; return total; };

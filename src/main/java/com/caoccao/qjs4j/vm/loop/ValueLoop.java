@@ -101,7 +101,7 @@ public class ValueLoop {
      */
     final int handlerCost;
     public final Input[] inputs;
-    final JSValue[] literals;
+    public final JSValue[] literals;
     /** The test and the step of a counted loop, or null when the steps include both. */
     public final NumericLoopDecoder.Header loop;
     /**

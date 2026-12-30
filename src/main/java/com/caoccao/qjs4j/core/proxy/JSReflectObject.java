@@ -38,7 +38,7 @@ import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
-import com.caoccao.qjs4j.vm.StackFrame;
+import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 
 /**
@@ -195,7 +195,7 @@ public final class JSReflectObject {
         }
 
         VirtualMachine virtualMachine = context.getVirtualMachine();
-        StackFrame caller = virtualMachine.nativeCallFrame;
+        CallFrame caller = virtualMachine.nativeCallFrame;
         if (constructorType.hidesCaller()) {
             virtualMachine.nativeCallFrame = virtualMachine.getCurrentFrame();
         }

@@ -69,6 +69,36 @@ public final class OpcodeHandler {
     }
 
     /**
+     * Create a closure for generated code, which has the captured variables already. This is for a function that
+     * {@linkplain #createsClosureAlone needs} nothing else of the frame.
+     *
+     * @param code
+     *            the constant with the code of the closure
+     * @param variables
+     *            the variables that the closure captures, or null
+     */
+    public static JSBytecodeFunction createClosure(JSContext context, JSBytecodeFunction creator, JSValue thisArg,
+            JSValue newTarget, JSBytecodeFunction code, VarRef[] variables) {
+        JSBytecodeFunction closure = code.createClosure(context, creator, thisArg, newTarget, null, JSValue.NO_ARGS,
+                variables);
+        int self = code.getSelfCaptureIndex();
+        if (self >= 0 && variables != null && self < variables.length) {
+            variables[self].set(closure);
+        }
+        nameSource(context, closure);
+        return closure;
+    }
+
+    /** Whether a function creates a closure from nothing but its variables. */
+    public static boolean createsClosureAlone(JSBytecodeFunction creator, JSBytecodeFunction code) {
+        IdentityHashMap<JSSymbol, JSSymbol> names = creator.getClassPrivateSymbolRemap();
+        Set<JSSymbol> ownNames = code.getClassPrivateSymbols();
+        return (names == null || names.isEmpty()) && (ownNames == null || ownNames.isEmpty())
+                && !code.getTemplate().getAnalysis().hasDirectEvalCall()
+                && (code.getCaptureSourceInfos() != null || code.getClosureVariables().length == 0);
+    }
+
+    /**
      * Create VarRef array from capture source info during FCLOSURE. For LOCAL sources, creates/reuses a VarRef pointing
      * to the parent's local slot. For VAR_REF sources, shares the parent's existing VarRef.
      */
@@ -764,13 +794,7 @@ public final class OpcodeHandler {
             closure.setEvalDynamicScopeFrame(frame);
             frame.retainForEvalDynamicScope();
         }
-        String importMetaFilename = closure.getImportMetaFilename();
-        if (importMetaFilename == null || importMetaFilename.isEmpty()) {
-            JSStackFrame currentStackFrame = frame.virtualMachine.context.getCurrentStackFrame();
-            if (currentStackFrame != null) {
-                closure.setImportMetaFilename(currentStackFrame.filename());
-            }
-        }
+        nameSource(frame.virtualMachine.context, closure);
     }
 
     /**
@@ -834,6 +858,17 @@ public final class OpcodeHandler {
 
     static void jumpI8(Opcode opcode, StackFrame frame) {
         frame.pc += 2 + frame.instructions[frame.pc + 1];
+    }
+
+    /** Give a closure that the code of a script or a module creates the name of that. */
+    private static void nameSource(JSContext context, JSBytecodeFunction closure) {
+        String importMetaFilename = closure.getImportMetaFilename();
+        if (importMetaFilename == null || importMetaFilename.isEmpty()) {
+            JSStackFrame currentStackFrame = context.getCurrentStackFrame();
+            if (currentStackFrame != null) {
+                closure.setImportMetaFilename(currentStackFrame.filename());
+            }
+        }
     }
 
     private static void pushClosure(Opcode opcode, StackFrame frame, int functionIndex, boolean bindSelf) {

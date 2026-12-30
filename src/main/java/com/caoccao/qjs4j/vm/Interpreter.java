@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import com.caoccao.qjs4j.vm.loop.CallLoop;
+import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericRecursion;
 import com.caoccao.qjs4j.vm.numeric.YieldLoop;
@@ -257,6 +258,19 @@ public final class Interpreter {
             return null;
         }
         return cache.get(context);
+    }
+
+    /** Whether generated code has only paused at the header of its loop. */
+    private boolean isAt(StackFrame frame, int header, int sp) {
+        return frame.pc == header && frame.sp == sp && virtualMachine.pendingException == null
+                && frame.caches.getProfile().isPaused();
+    }
+
+    /** The budget with which to go on where generated code has ended. It is negative to request a reload. */
+    private int leaveRegion(StackFrame frame) {
+        return frame.caches.getProfile().isPaused() && virtualMachine.pendingException == null
+                ? frame.pollAfter(1, 0) - BACKWARD_JUMPS_PER_POLL
+                : -BACKWARD_JUMPS_PER_POLL;
     }
 
     private void pollInterrupt(int count) {
@@ -783,7 +797,19 @@ public final class Interpreter {
         while (true) {
             int remaining = runPlan(frame, header, jump, sp);
             CallLoop calls = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getCallLoop(header, jump) : null;
-            if (calls == null) {
+            if (calls != null) {
+                int budget = calls.execute(frame, sp);
+                if (budget != 0 && (!isStuck(budget) || frame.pc != header || frame.sp != sp)) {
+                    // The plan has gone on, or it has left the loop somewhere else than at its header.
+                    return -budget;
+                }
+                reload = true;
+                if (budget == 0) {
+                    // Reconsider unboxed execution at the same polls as the interpreter.
+                    continue;
+                }
+            }
+            if (!isStuck(remaining) || !runRegion(frame, header, sp)) {
                 remaining = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getPollWithoutPlan() : remaining;
                 if (reload && remaining > 0) {
                     savePosition(frame, sp, header);
@@ -791,12 +817,10 @@ public final class Interpreter {
                 }
                 return remaining;
             }
-            int budget = calls.execute(frame, sp);
-            if (budget != 0) {
-                return -budget;
-            }
-            // Reconsider unboxed execution at the same polls as the interpreter.
             reload = true;
+            if (!isAt(frame, header, sp)) {
+                return leaveRegion(frame);
+            }
         }
     }
 
@@ -806,8 +830,22 @@ public final class Interpreter {
      * reload of the position, as for {@link #runCountedLoop}.
      */
     private int runHotLoop(StackFrame frame, int header, int jump, int sp) {
-        int remaining = runPlan(frame, header, jump, sp);
-        return remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getPollWithoutPlan() : remaining;
+        boolean reload = false;
+        while (true) {
+            int remaining = runPlan(frame, header, jump, sp);
+            if (!isStuck(remaining) || !runRegion(frame, header, sp)) {
+                remaining = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getPollWithoutPlan() : remaining;
+                if (reload && remaining > 0) {
+                    savePosition(frame, sp, header);
+                    return -remaining;
+                }
+                return remaining;
+            }
+            reload = true;
+            if (!isAt(frame, header, sp)) {
+                return leaveRegion(frame);
+            }
+        }
     }
 
     /** Run the plan of a loop, if there is one, as long as it completes whole intervals. */
@@ -835,6 +873,12 @@ public final class Interpreter {
             }
         }
         return BACKWARD_JUMPS_PER_POLL;
+    }
+
+    /** Go on with a loop that has no plan in the generated code of its function. Return false if there is none. */
+    private boolean runRegion(StackFrame frame, int header, int sp) {
+        savePosition(frame, sp, header);
+        return frame.caches.runRegion(frame);
     }
 
     private void savePosition(StackFrame frame, int sp, int pc) {
@@ -1284,6 +1328,11 @@ public final class Interpreter {
     private static boolean isStringCase(byte[] code, int pc) {
         return pc <= code.length - (2 * OpcodeCodes.SIZE_I32 + 1) && ByteArrayAccess.read16(code,
                 pc + OpcodeCodes.SIZE_I32) == (OpcodeCodes.STRICT_EQ | (OpcodeCodes.IF_FALSE << 8));
+    }
+
+    /** Whether a plan has left more to do than it is worth, by the jumps until the next poll. */
+    private static boolean isStuck(int remaining) {
+        return remaining > BACKWARD_JUMPS_PER_POLL - ValueLoop.MIN_PROGRESS;
     }
 
     /** The target of the jump at {@code pc}, from its 32-bit offset relative to the next instruction. */

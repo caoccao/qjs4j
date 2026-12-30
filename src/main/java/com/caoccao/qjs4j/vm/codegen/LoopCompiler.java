@@ -77,12 +77,18 @@ final class LoopCompiler implements StepOperands {
             boolean.class, JSValue.class, JSValue.class);
     /** The slot of the parameter, behind the one of the instance. */
     private static final int BATCH = 1;
+    private static final JvmClass.Member BITS_OF_DOUBLE = JvmClass.Member.staticMethod(Double.class,
+            "doubleToRawLongBits", long.class, double.class);
     private static final JvmClass.Member CALL = JvmClass.Member.method(JSNativeCallback.class, "call", JSValue.class,
             JSContext.class, JSValue.class, JSValue[].class);
     private static final JvmClass.Member CHECK_INTERRUPT = JvmClass.Member.method(VirtualMachine.class,
             "checkExecutionInterrupt", void.class);
     private static final JvmClass.Member CLEAR_PENDING_EXCEPTION = JvmClass.Member.method(JSContext.class,
             "clearPendingException", void.class);
+    private static final JvmClass.Member COLLECT_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class,
+            "collect", boolean.class, JSValue.class, double.class);
+    private static final JvmClass.Member COLLECT_VALUE = JvmClass.Member.staticMethod(GeneralValueLoop.class, "collect",
+            boolean.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member COMPUTED = JvmClass.Member.staticMethod(ValueLoop.class, "computed",
             JSValue.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member CONTEXT = JvmClass.Member.field(VirtualMachine.class, "context",
@@ -140,8 +146,6 @@ final class LoopCompiler implements StepOperands {
             double.class);
     private static final JvmClass.Member INTERRUPT_COUNTER = JvmClass.Member.field(VirtualMachine.class,
             "interruptCounter", int.class);
-    private static final JvmClass.Member IS_DENSE_NUMBER = JvmClass.Member.staticMethod(JSArray.class, "isDenseNumber",
-            boolean.class, double.class);
     private static final JvmClass.Member IS_EMPTY = JvmClass.Member.staticMethod(CopyLayout.class, "isEmpty",
             boolean.class, JSValue.class);
     private static final JvmClass.Member IS_INT32 = JvmClass.Member.staticMethod(ValueLoop.class, "isInt32",
@@ -152,6 +156,8 @@ final class LoopCompiler implements StepOperands {
             "isNonzero", boolean.class, double.class);
     private static final JvmClass.Member IS_NULLISH = JvmClass.Member.staticMethod(JSTypeChecking.class, "isNullish",
             boolean.class, JSValue.class);
+    private static final JvmClass.Member IS_SAME_TEXT = JvmClass.Member.staticMethod(JSString.class, "isSameText",
+            boolean.class, JSValue.class, JSString.class);
     private static final JvmClass.Member IS_TRUTHY = JvmClass.Member.staticMethod(Interpreter.class, "truthy",
             boolean.class, JSStackValue.class);
     private static final JvmClass.Member IS_UNDETECTABLE = JvmClass.Member.staticMethod(BranchingValueLoop.class,
@@ -434,6 +440,13 @@ final class LoopCompiler implements StepOperands {
                     case BranchingValueLoop.NULLISH -> value(left).invoke(IS_NULLISH);
                     case BranchingValueLoop.UNDETECTABLE -> value(left).invoke(IS_UNDETECTABLE);
                     case BranchingValueLoop.SAME -> {
+                        JSString text = constantText(right);
+                        if (text != null || constantText(left) != null) {
+                            value(text != null ? left : right)
+                                    .push(text != null ? text : constantText(left), JSString.class)
+                                    .invoke(IS_SAME_TEXT);
+                            break;
+                        }
                         value(left);
                         value(right).invoke(RUNS_HOST_CODE).jump(JvmCode.IFNE, failure);
                         value(left);
@@ -715,6 +728,11 @@ final class LoopCompiler implements StepOperands {
         return true;
     }
 
+    /** The string that a register always has, or null. */
+    private JSString constantText(int register) {
+        return forms.isConstant(register) && plan.literals[register] instanceof JSString text ? text : null;
+    }
+
     private void create(ValueLoop.Step step) {
         Creation creation = general().creations[step.site()];
         int[] sources = creation.sources();
@@ -880,7 +898,8 @@ final class LoopCompiler implements StepOperands {
                 code.bind(found);
                 return;
             }
-            code.load(double.class, number).invoke(IS_DENSE_NUMBER).jump(JvmCode.IFNE, found);
+            code.load(double.class, number);
+            jumpIfNumber(code, true, found);
         }
         bindUsed(general);
         boolean integer = forms.typeOf(step.right()) == int.class;
@@ -888,7 +907,8 @@ final class LoopCompiler implements StepOperands {
         number(step.right(), integer ? int.class : double.class);
         if (numeric) {
             code.invoke(integer ? ELEMENT_NUMBER_AT : ELEMENT_NUMBER).store(double.class, number);
-            code.load(double.class, number).invoke(IS_DENSE_NUMBER).jump(JvmCode.IFEQ, failure);
+            code.load(double.class, number);
+            jumpIfNumber(code, false, failure);
             bindUsed(found);
             code.load(double.class, number);
             store(double.class, step.output());
@@ -1207,7 +1227,8 @@ final class LoopCompiler implements StepOperands {
         if (inexact.isUsed()) {
             code.bind(inexact);
             // A hole says nothing about the numbers of an array.
-            code.load(double.class, number).invoke(IS_DENSE_NUMBER).jump(JvmCode.IFEQ, failure);
+            code.load(double.class, number);
+            jumpIfNumber(code, false, failure);
             code.load(ValueLoop.Batch.class, BATCH).push(1).put(INEXACT).jump(JvmCode.GOTO, failure);
         }
         if (scriptError.isUsed()) {
@@ -1378,8 +1399,8 @@ final class LoopCompiler implements StepOperands {
 
     /** Check the number on the operand stack that a step has read from an array, and store it. */
     private void keepNumber(ValueLoop.Step step) {
-        code.store(double.class, number).load(double.class, number).invoke(IS_DENSE_NUMBER);
-        code.jump(JvmCode.IFEQ, failure);
+        code.store(double.class, number).load(double.class, number);
+        jumpIfNumber(code, false, failure);
         code.load(double.class, number);
         store(double.class, step.output());
     }
@@ -1750,11 +1771,12 @@ final class LoopCompiler implements StepOperands {
                 keepResult(step, false);
             }
             case GeneralValueLoop.APPEND -> {
+                boolean hidden = step.intrinsic() == ArrayOperation.PUBLISH_RESULT;
                 value(step.left());
                 if (step.unboxed()) {
-                    number(step.right()).invoke(APPEND_NUMBER);
+                    number(step.right()).invoke(hidden ? COLLECT_NUMBER : APPEND_NUMBER);
                 } else {
-                    value(step.right()).invoke(APPEND_VALUE);
+                    value(step.right()).invoke(hidden ? COLLECT_VALUE : APPEND_VALUE);
                 }
                 code.jump(JvmCode.IFEQ, failure);
             }
@@ -1967,6 +1989,15 @@ final class LoopCompiler implements StepOperands {
     /** Whether only the number that a step gives has readers, so that the step need not create an object for it. */
     private static boolean isNumeric(ValueLoop.Step step) {
         return step.toNumber() && !step.toValue();
+    }
+
+    /**
+     * Jump if the operand stack has a number, or if it has what stands for the lack of one. This is
+     * {@link JSArray#isDenseNumber}, whose branch HotSpot would only profile once for all loops.
+     */
+    static void jumpIfNumber(JvmCode code, boolean expected, JvmCode.Label target) {
+        code.invoke(BITS_OF_DOUBLE).push(JSArray.HOLE_BITS).emit(JvmCode.LCMP)
+                .jump(expected ? JvmCode.IFNE : JvmCode.IFEQ, target);
     }
 
     /** The method that computes the functions of a form. */

@@ -75,7 +75,7 @@ final class EvalCode {
         this.filename = filename;
         this.kind = kind;
         compiler = new Compiler(source, filename).setContext(context);
-        callerFrame = kind == Kind.DIRECT_EVAL ? context.getVirtualMachine().getCurrentFrame() : null;
+        callerFrame = kind == Kind.DIRECT_EVAL ? context.getVirtualMachine().getInterpretedFrame() : null;
         boolean newTarget = false;
         boolean superCall = false;
         boolean superProperty = false;

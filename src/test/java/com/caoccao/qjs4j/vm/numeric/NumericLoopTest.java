@@ -448,6 +448,7 @@ public class NumericLoopTest extends BaseJavetTest {
                   };
                 })()
                 """);
+        disableCompiledFunctions();
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(160000)), -160000);
         checkBudget(loop, -1);
     }
@@ -1635,7 +1636,7 @@ public class NumericLoopTest extends BaseJavetTest {
             frame.activate(virtualMachine, null, 0, 0, false);
             int first = 3 * interval;
             frame.locals[2] = JSNumber.of(first);
-            array.delete(JSPropertyKey.fromIndex(first + 19), true);
+            array.setLength(first + 19);
             virtualMachine.interruptCounter = interval;
             assertThat(plan.execute(frame, 0)).isZero();
             virtualMachine.interruptCounter++;
@@ -1643,15 +1644,14 @@ public class NumericLoopTest extends BaseJavetTest {
             assertNumberValue(array.get(first), -1);
             assertThat(plan.execute(frame, frame.stack().length - 3)).isEqualTo(19);
             assertNumberValue(array.get(first + 18), first + 18);
-            assertThat(array.hasElement(first + 19)).isFalse();
-            assertNumberValue(array.get(first + 20), -1);
+            assertThat(array.getLength()).isEqualTo(first + 19);
             assertNumberValue(frame.locals[2], first + 19);
             assertThat(virtualMachine.interruptCounter).isEqualTo(interval + 1 - 19);
             virtualMachine.interruptCounter = interval + 1;
-            frame.locals[2] = JSNumber.of(first + 20);
+            frame.locals[2] = JSNumber.of(first + 1);
             assertThat(array.freeze()).isTrue();
             assertThat(plan.execute(frame, 0)).isEqualTo(-1);
-            assertNumberValue(array.get(first + 20), -1);
+            assertNumberValue(array.get(first + 1), first + 1);
             assertThat(virtualMachine.interruptCounter).isEqualTo(interval + 1);
         } finally {
             context.getRuntime().clearInterrupt();

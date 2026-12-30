@@ -106,7 +106,8 @@ public final class CallLoop {
             }
         }
         // The rest of the interval starts at the loop header, where a register plan leaves an unfinished iteration.
-        if (body == null || frame.stack().length - base < space) {
+        if (body == null || frame.stack().length - base < space || frame.caches.hasCode(frame.virtualMachine)) {
+            // The generated code of the function does better than the decoded one below.
             return resume(frame, header, base, remaining);
         }
         JSValue[] locals = frame.locals;

@@ -112,6 +112,18 @@ final class ExceptionUnwinder {
         return continuation;
     }
 
+    /** The Java exception with which a call ends that has thrown something in the script. */
+    static JSVirtualMachineException describe(VirtualMachine virtualMachine, JSValue exception) {
+        if (exception instanceof JSError jsError) {
+            String vmMessage = jsError.getVmMessage();
+            return vmMessage != null && !vmMessage.isEmpty()
+                    ? new JSVirtualMachineException(vmMessage, jsError)
+                    : new JSVirtualMachineException(jsError);
+        }
+        return new JSVirtualMachineException("Unhandled exception: " + virtualMachine.safeExceptionToString(exception),
+                exception);
+    }
+
     static PendingExceptionAction unwind(StackFrame frame) {
         VirtualMachine virtualMachine = frame.virtualMachine;
         if (virtualMachine.pendingException == null) {
@@ -194,14 +206,6 @@ final class ExceptionUnwinder {
         }
 
         virtualMachine.finalizeExecuteReturn(frame);
-        if (exception instanceof JSError jsError) {
-            String vmMessage = jsError.getVmMessage();
-            if (vmMessage != null && !vmMessage.isEmpty()) {
-                throw new JSVirtualMachineException(vmMessage, jsError);
-            }
-            throw new JSVirtualMachineException(jsError);
-        }
-        String exceptionMessage = frame.virtualMachine.safeExceptionToString(exception);
-        throw new JSVirtualMachineException("Unhandled exception: " + exceptionMessage, exception);
+        throw describe(virtualMachine, exception);
     }
 }

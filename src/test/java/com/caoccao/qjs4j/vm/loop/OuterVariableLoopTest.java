@@ -342,6 +342,7 @@ public class OuterVariableLoopTest extends BaseJavetTest {
 
     @Test
     public void testHandlerCost() {
+        disableCompiledFunctions();
         for (String source : new String[]{"""
                 var g = 0;
                 (n => { for (let i = 0; i < n; i++) { g = (g + i) | 0; } })
