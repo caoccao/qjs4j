@@ -106,6 +106,24 @@ public final class AndroidSmoke {
                       return sum(text, 1024) === expected;
                     })();
                     """);
+            check(context, "interpreted nested loops and property enumeration", """
+                    (() => {
+                      const own = {a: 1, b: 2, c: 4};
+                      const inherited = Object.create({d: 8});
+                      inherited.a = 1;
+                      let total = 0;
+                      for (let i = 0; i < 1024; i++) {
+                        for (const row of [own, inherited]) {
+                          for (const key in row) {
+                            if (key === 'b') continue;
+                            if (key === 'c') break;
+                            total += row[key];
+                          }
+                        }
+                      }
+                      return total === 10240;
+                    })();
+                    """);
             check(context, "numeric loop switches direct call targets", """
                     (() => {
                       function run(f, n) {

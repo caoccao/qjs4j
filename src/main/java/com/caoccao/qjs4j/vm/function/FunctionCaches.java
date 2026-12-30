@@ -47,8 +47,21 @@ import java.util.BitSet;
  * instruction executes.
  */
 public final class FunctionCaches {
+    private static final int CLIMB_INTERVAL = 256;
     /** The backward jumps after which an activation polls that expects to go on in a plan. */
     private static final int EARLY_JUMPS = 2;
+    /**
+     * The jumps of the interpreter that a loop in a plan of its own counts as. A plan for the loop around it saves what
+     * it takes to start and to leave the inner one, and that does not depend on how long the inner one runs.
+     */
+    private static final int JUMPS_PER_LOOP = 4;
+    /**
+     * How often the end of a loop lets the loop around it look for a plan, as long as that finds none. After that, it
+     * does so once in {@link #CLIMB_INTERVAL} times.
+     */
+    private static final int MAX_CLIMBS = 32;
+    /** More than any loop needs to be worth a plan. */
+    private static final int MAX_INNER_JUMPS = 1 << 24;
     private static final int MAX_LOOP_BALANCE = 8;
     /** DUP, GET_FIELD name, PUT_LOC local. */
     public static final int OBJECT_BINDING_SIZE = 1 + OpcodeCodes.SIZE_I32 + OpcodeCodes.SIZE_U16;
@@ -57,6 +70,10 @@ public final class FunctionCaches {
     private final Bytecode bytecode;
     /** The loops of built-ins that call a function with this code, or null. */
     private CallbackLoop callbackLoops;
+    /** Whether the interpreter polls for the loop around one that has ended. */
+    private boolean climbing;
+    /** How often the end of a loop still lets the loop around it look for a plan. */
+    private int climbs = MAX_CLIMBS;
     private int concatenationCount;
     /** The additions that have concatenated strings, by instruction position, or null before the first one. */
     private BitSet concatenations;
@@ -69,6 +86,8 @@ public final class FunctionCaches {
     private GeneralLoop generalLoops;
     private JSPropertyCache[] getFieldCaches;
     private GlobalVariableCache[] globalVariableCaches;
+    /** What the loops that have ended in their plans since a loop around them last asked count as. */
+    private int innerJumps;
     /** Positive as long as the plans of the loops do well. */
     private int loopBalance;
     /** Whether the plan of a loop has done well in the last interval. */
@@ -76,9 +95,32 @@ public final class FunctionCaches {
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
     private Object[] siteData;
+    /** The ends of loops since {@link #climbs} has run out. */
+    private int unclimbed;
 
     FunctionCaches(Bytecode bytecode) {
         this.bytecode = bytecode;
+    }
+
+    /** Whether a loop around one that has ended is likely to have a plan for both. */
+    public boolean canClimb() {
+        return climbs > 0;
+    }
+
+    /**
+     * Whether the interpreter should poll at the next jump, because a loop has ended in its plan. That jump belongs to
+     * the loop around it if there is one. V8 also goes on to optimize an outer loop once the inner one is hot.
+     */
+    public boolean climb() {
+        innerJumps = Math.min(innerJumps + JUMPS_PER_LOOP, MAX_INNER_JUMPS);
+        if (climbs > 0) {
+            climbs--;
+        } else if (++unclimbed < CLIMB_INTERVAL) {
+            return false;
+        }
+        unclimbed = 0;
+        climbing = true;
+        return true;
     }
 
     /** The number of additions that have concatenated strings. A plan decoded with fewer can assume too much. */
@@ -186,7 +228,7 @@ public final class FunctionCaches {
             feedback.calls = CallLoop.decode(bytecode, header, jump, this, new ValueLoop.Doubts());
             feedback.decodedCalls = true;
         }
-        return feedback.calls == null || feedback.calls.waits() ? null : feedback.calls;
+        return feedback.calls == null || feedback.calls.waits(this) ? null : feedback.calls;
     }
 
     /**
@@ -395,6 +437,16 @@ public final class FunctionCaches {
         return concatenations != null && concatenations.get(pc);
     }
 
+    /** Whether the interpreter polls for the loop around one that has ended. */
+    public boolean isClimbing() {
+        return climbing;
+    }
+
+    /** Note that a loop with others inside runs in a plan, or is going to. It is worth letting it have its turn. */
+    public void keepClimbing() {
+        climbs = MAX_CLIMBS;
+    }
+
     /**
      * Note how far a plan has gone, which tells whether the next activation should start one soon. That is good for
      * generated code and for loops that are shorter than a poll interval. A longer loop in another plan gains little
@@ -407,8 +459,9 @@ public final class FunctionCaches {
      *            whether the plan has generated code
      */
     public void observeLoop(int count, boolean generated) {
-        if (count == 0 && loopProgress) {
-            // The loop has ended where an interval did, which says nothing about the plan.
+        if (count == 0 && loopProgress || count < -1) {
+            // The loop has ended where an interval did, which says nothing about the plan, or the plan has told
+            // already.
             loopProgress = false;
             return;
         }
@@ -487,6 +540,20 @@ public final class FunctionCaches {
             siteData = new Object[bytecode.getLength()];
         }
         return siteData;
+    }
+
+    /** Whether the interpreter has polled for the loop around one that has ended. The next loop asks for itself. */
+    public boolean takeClimb() {
+        boolean climbed = climbing;
+        climbing = false;
+        return climbed;
+    }
+
+    /** What the loops that have ended in their plans since the last call count as. */
+    public int takeInnerJumps() {
+        int jumps = innerJumps;
+        innerJumps = 0;
+        return jumps;
     }
 
     /**

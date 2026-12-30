@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.bytecode.DirectEvalScope;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import com.caoccao.qjs4j.vm.function.FunctionTemplate;
+import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.Arrays;
@@ -394,6 +395,17 @@ public final class StackFrame {
         }
     }
 
+    /**
+     * Decide how to go on after a loop has ended in a plan.
+     *
+     * @return the iterations to count since the last poll. That is more than there have been if the interpreter is to
+     *         poll soon; see {@link #pollAfterLoop}. It does not if the loop has been short, unless it is part of
+     *         another one that could have a plan for both.
+     */
+    public int endLoop(int completed, int count) {
+        return completed >= ValueLoop.MIN_PROGRESS || caches.canClimb() ? pollAfterLoop(count) : count;
+    }
+
     public void failStackTypeError(Opcode opcode, String message) {
         raiseTypeError(message);
         virtualMachine.valueStack.push(JSUndefined.INSTANCE);
@@ -752,6 +764,17 @@ public final class StackFrame {
             unspentJumps = (byte) (completed - count);
         }
         return completed;
+    }
+
+    /**
+     * Have the interpreter poll soon after a loop has ended in a plan. A loop around it can have a plan for both, which
+     * starts at its own jump. Otherwise that loop is likely to start the inner one again right after this jump.
+     *
+     * @param count
+     *            the iterations of the loop to charge; see {@link #pollAfter}
+     */
+    public int pollAfterLoop(int count) {
+        return pollAfter(caches.climb() ? 1 : 2, count);
     }
 
     public JSValue pop() {

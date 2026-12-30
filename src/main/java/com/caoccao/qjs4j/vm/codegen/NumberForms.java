@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.LoopNest;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 
 import java.util.Arrays;
@@ -69,18 +70,30 @@ final class NumberForms implements StepOperands {
      * most 2 to the power of 40, and those of a whole batch 2 to the power of 50. A double holds each such integer.
      */
     private static final int SUM = 52;
-
     /** The additions and subtractions of an iteration. */
     private int additions;
     /** The magnitude of the integers in each register, or {@link #ANY}. No integer is a negative zero. */
     private final int[] bits;
-    /** The registers whose value from before the loop has to be an integer, which the steps do not show. */
+
+    /**
+     * The registers whose value from before the loop has to be an integer, which the steps do not show, and those that
+     * change from one iteration of a loop inside to the next.
+     */
     private final BitSet checked = new BitSet();
     private final BitSet constants = new BitSet();
+    /** The bits of the magnitude that a counter can have at the start of a batch. At the end it has one more. */
+    private final int counterBits;
+    /** The variables that no batch can take further than that. */
+    private final BitSet counters = new BitSet();
     /** The steps that read a number which has to be a 32-bit integer. They take a negative zero for a zero. */
     private final BitSet exact = new BitSet();
+    /** The registers that only a loop inside changes. They have no value at the start of a batch. */
+    private final BitSet inner = new BitSet();
     /** The largest magnitude that a variable can have at the start of a batch. */
     private final double[] limits;
+    /** The passes of a batch, each of which makes every addition at most once, and the additions that this allows. */
+    private final int maxAdditions;
+    private final int maxPasses;
     private final ValueLoop plan;
     /** How many operands read the number of each register. */
     private final int[] readers;
@@ -105,6 +118,10 @@ final class NumberForms implements StepOperands {
         readers = new int[bits.length];
         writers = new int[bits.length];
         limits = new double[bits.length];
+        maxPasses = plan instanceof LoopNest ? LoopNest.MAX_PASSES : ValueLoop.MAX_BATCH;
+        // An index such as j + 1 fits into an int as well then.
+        counterBits = plan instanceof LoopNest ? COUNTER - 1 : COUNTER;
+        maxAdditions = MAX_ADDITIONS / (maxPasses / ValueLoop.MAX_BATCH);
         findConstants();
         for (ValueLoop.Step step : steps) {
             StepOperands.visit(plan, step, this);
@@ -169,7 +186,7 @@ final class NumberForms implements StepOperands {
 
     /** The bits of the sum of two numbers with these bits. A {@link #SUM} stays one if the other number is small. */
     private int bitsOfSum(int most, int least) {
-        return most != SUM ? limit(most + 1) : least <= LENGTH && additions <= MAX_ADDITIONS ? SUM : ANY;
+        return most != SUM ? limit(most + 1) : least <= LENGTH && additions <= maxAdditions ? SUM : ANY;
     }
 
     /**
@@ -362,6 +379,26 @@ final class NumberForms implements StepOperands {
                 : NO_GROWTH;
     }
 
+    /**
+     * Note what a step or a move writes into a register.
+     *
+     * @param starts
+     *            how far a value can be from any start of the counter that a register has without depending on it
+     * @param count
+     *            the bits of what the register gets
+     */
+    private void follow(long[] growth, long[] starts, int register, long distance, int count) {
+        if (distance == INDEPENDENT) {
+            // A counter that starts over has to stay as small as it can be at the start of a batch.
+            distance = count <= counterBits ? 0 : NO_GROWTH;
+            if (growth[register] == INDEPENDENT) {
+                starts[register] = farthest(starts[register], distance);
+                return;
+            }
+        }
+        growth[register] = farthest(farthest(growth[register], distance), starts[register]);
+    }
+
     /** What computes a step: the function of the step, or the one for integers if the operands are. */
     NumberFunction functionOf(ValueLoop.Step step) {
         NumberFunction function = step.intrinsic().numberFunction();
@@ -376,14 +413,14 @@ final class NumberForms implements StepOperands {
      * @return the magnitude, or 0 when the register can hold any number
      */
     double getLimit(int register) {
-        return checked.get(register) && !constants.get(register) && typeOf(register) != double.class
-                ? limits[register]
-                : 0;
+        return checked.get(register) && !inner.get(register) && !constants.get(register)
+                && typeOf(register) != double.class ? limits[register] : 0;
     }
 
     /** Begin with the smallest forms, which {@link #settle} widens. */
     private void initialize(boolean integers) {
         checked.clear();
+        counters.clear();
         for (int i = 0; i < bits.length; i++) {
             bits[i] = constants.get(i) ? bitsOf(plan.numbers[i]) : 0;
         }
@@ -401,6 +438,15 @@ final class NumberForms implements StepOperands {
         for (ValueLoop.Output output : plan.outputs) {
             bits[output.register] = integers ? Math.max(bits[output.register], INT) : ANY;
             checked.set(output.register);
+        }
+        if (plan instanceof LoopNest nest) {
+            // These begin with what the way into the loop gives them, but change with every iteration like the others.
+            for (LoopNest.Loop loop : nest.loops) {
+                for (int parameter : loop.parameters) {
+                    checked.set(parameter);
+                    inner.set(parameter);
+                }
+            }
         }
         Arrays.fill(limits, Integer.MAX_VALUE);
         if (plan.loop != null) {
@@ -482,7 +528,11 @@ final class NumberForms implements StepOperands {
     }
 
     private boolean widen(int register, int count) {
-        int target = checked.get(register) && count > INT ? widenVariable(register, count) : count;
+        if (counters.get(register) && count <= Integer.SIZE) {
+            // The addition that would need another bit is the one that the limit allows for.
+            return false;
+        }
+        int target = checked.get(register) && count > counterBits + 1 ? widenVariable(register, count) : count;
         if (target <= bits[register]) {
             return false;
         }
@@ -500,10 +550,15 @@ final class NumberForms implements StepOperands {
         }
         if (bits[register] <= INT) {
             long growth = findGrowth(register);
-            if (growth >= 0 && growth < (1L << COUNTER) / ValueLoop.MAX_BATCH) {
-                limits[register] = 1L << COUNTER;
-                return INT;
+            if (growth >= 0 && growth < (1L << counterBits) / maxPasses) {
+                limits[register] = 1L << counterBits;
+                counters.set(register);
+                return counterBits + 1;
             }
+        }
+        counters.clear(register);
+        if (count <= INT) {
+            return count;
         }
         limits[register] = 1L << SUM - 1;
         return SUM;
@@ -516,26 +571,6 @@ final class NumberForms implements StepOperands {
 
     private static long farthest(long first, long second) {
         return first == NO_GROWTH || second == NO_GROWTH ? NO_GROWTH : Math.max(first, second);
-    }
-
-    /**
-     * Note what a step or a move writes into a register.
-     *
-     * @param starts
-     *            how far a value can be from any start of the counter that a register has without depending on it
-     * @param count
-     *            the bits of what the register gets
-     */
-    private static void follow(long[] growth, long[] starts, int register, long distance, int count) {
-        if (distance == INDEPENDENT) {
-            // A counter that starts over has to stay as small as it can be at the start of a batch.
-            distance = count <= COUNTER ? 0 : NO_GROWTH;
-            if (growth[register] == INDEPENDENT) {
-                starts[register] = farthest(starts[register], distance);
-                return;
-            }
-        }
-        growth[register] = farthest(farthest(growth[register], distance), starts[register]);
     }
 
     private static boolean holdsIntegers(double[] numbers) {

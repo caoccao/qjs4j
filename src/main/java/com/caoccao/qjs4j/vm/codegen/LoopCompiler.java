@@ -35,6 +35,7 @@ import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
 import com.caoccao.qjs4j.vm.loop.CopyCreation;
 import com.caoccao.qjs4j.vm.loop.Creation;
 import com.caoccao.qjs4j.vm.loop.FunctionCheck;
+import com.caoccao.qjs4j.vm.loop.LoopNest;
 import com.caoccao.qjs4j.vm.loop.PrivateField;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.numeric.NumericLoopDecoder;
@@ -100,6 +101,7 @@ final class LoopCompiler implements StepOperands {
             "evaluate", JSValue.class, JSContext.class, JSValue.class, int.class, double.class, double.class);
     private static final JvmClass.Member EVALUATE_VALUES = JvmClass.Member.method(JSNativeCallback.Pure.class,
             "evaluate", JSValue.class, JSContext.class, JSValue.class, int.class, JSValue.class, JSValue.class);
+    private static final JvmClass.Member FAILED = JvmClass.Member.field(ValueLoop.Batch.class, "failed", boolean.class);
     private static final JvmClass.Member FIND_PRIVATE_SLOT = JvmClass.Member.method(PrivateField.class, "findSlot",
             int.class, JSValue.class);
     private static final JvmClass.Member FIND_SLOT = JvmClass.Member.staticMethod(GeneralValueLoop.class, "findSlot",
@@ -193,6 +195,8 @@ final class LoopCompiler implements StepOperands {
             double[].class);
     private static final JvmClass.Member OVERLAPS = JvmClass.Member.staticMethod(JSTypedArray.class, "overlaps",
             boolean.class, JSValue.class, JSValue.class);
+    private static final JvmClass.Member PASSES = JvmClass.Member.field(ValueLoop.Batch.class, "passes", int.class);
+    private static final JvmClass.Member PLACE = JvmClass.Member.field(ValueLoop.Batch.class, "place", int.class);
     private static final JvmClass.Member POSITION = JvmClass.Member.field(ValueLoop.Batch.class, "position", int.class);
     private static final JvmClass.Member PUT_ELEMENT = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "putElement", void.class, JSValue.class, double.class, JSValue.class);
@@ -204,8 +208,10 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, JSValue.class, int.class);
     private static final JvmClass.Member REMAINDER = JvmClass.Member.staticMethod(LoopCompiler.class, "remainder",
             double.class, double.class, double.class);
+    private static final JvmClass.Member REPEATS = JvmClass.Member.field(ValueLoop.Batch.class, "repeats", int.class);
     private static final JvmClass.Member REPLACE = JvmClass.Member.staticMethod(GeneralValueLoop.class, "replace",
             void.class, JSValue.class, int.class, JSValue.class);
+    private static final JvmClass.Member RESERVE = JvmClass.Member.field(ValueLoop.Batch.class, "reserve", int.class);
     private static final JvmClass.Member RESOLVE_CALLEE = JvmClass.Member.staticMethod(LoopCompiler.class, "resolve",
             JSNativeCallback.Pure.class, JSContext.class, JSValue.class);
     private static final JvmClass.Member RESOLVE_METHOD = JvmClass.Member.staticMethod(LoopCompiler.class, "resolve",
@@ -257,6 +263,8 @@ final class LoopCompiler implements StepOperands {
     private int count;
     /** The sums that the operation which reads them computes, by their register. */
     private final Map<Integer, ValueLoop.Step> deferred = new HashMap<>();
+    /** Where a nest goes when no pass is left. */
+    private final JvmCode.Label exhausted = new JvmCode.Label();
     /** Where an iteration goes that the interpreter has to repeat. */
     private final JvmCode.Label failure = new JvmCode.Label();
     private final Flow flow;
@@ -266,6 +274,10 @@ final class LoopCompiler implements StepOperands {
     private int generatorFirst;
     private int generatorSecond;
     private int global;
+    /**
+     * The slot with the last header of a nest that the batch has come to, as {@link ValueLoop.Batch#place} has it.
+     */
+    private int header;
     /** The slot for the index of an element. */
     private int index;
     /** Where an iteration goes in which a number is not the integer that it has to be. */
@@ -274,9 +286,13 @@ final class LoopCompiler implements StepOperands {
     private int items;
     /** The registers that hold an array which this iteration has checked for {@link #ITEM}. */
     private final BitSet iterable = new BitSet();
+    /** The slot with the passes that were left there, or -1 if they do not change until the next header. */
+    private int kept;
     private int length;
     /** Where a batch goes if a variable does not hold an integer. */
     private final JvmCode.Label mismatch = new JvmCode.Label();
+    /** The nest that the plan is one of, or null. */
+    private final LoopNest nest;
     private int number;
     /** The slot with the number of each register, or -1. */
     private final int[] numbers;
@@ -285,16 +301,22 @@ final class LoopCompiler implements StepOperands {
     private final List<Runnable> outside = new ArrayList<>();
     /** Where the loop ends to go on with one of them. */
     private final List<JvmCode.Label> outsideLabels = new ArrayList<>();
+    /** The slot with the passes through the headers of a nest that are left. */
+    private int passes;
     /** The slot that tells whether a store waits to be made, or -1. For a property, it holds where it is. */
     private final int[] pending;
     private int place;
     private final ValueLoop plan;
+    /** Whether a step can charge the interrupt counter, which has to be as before if an iteration fails. */
+    private final boolean polls;
     private int position;
     private final PropertySites properties;
     /** The slot that tells whether the batch has looked for the targets that stay the same. */
     private final JSContext realm;
     private int resolved;
     private int result;
+    /** Where a nest goes on after each of them. */
+    private final List<JvmCode.Label> returns = new ArrayList<>();
     /** What the registers held when the plan became hot. It only tells which way to do something is worth trying. */
     private final JSValue[] samples;
     /** Where a call of a function that has set an exception jumps to. */
@@ -309,6 +331,8 @@ final class LoopCompiler implements StepOperands {
     private JvmCode.Label targets;
     /** A slot for each term of a sum. */
     private final int[] terms = newSlots(NumberForms.MAX_TERMS);
+    /** The slot with what has ended the batch of a nest. */
+    private int thrown;
     /** The handler of the exceptions that such a call throws for the script. */
     private final JvmCode.Label thrownError = new JvmCode.Label();
     private final JvmClass type = new JvmClass(NAME, CompiledLoop.class);
@@ -319,13 +343,16 @@ final class LoopCompiler implements StepOperands {
     /** The registers whose reference the steps of an iteration set. */
     private final BitSet written = new BitSet();
 
-    private LoopCompiler(ValueLoop plan, ValueLoop.Batch batch, boolean integers, boolean compact) {
+    private LoopCompiler(ValueLoop plan, ValueLoop.Batch batch, JSValue[] samples, boolean integers, boolean compact) {
         this.plan = plan;
         this.compact = compact;
-        samples = batch.values;
+        this.samples = samples;
         realm = batch.virtualMachine.context;
         steps = plan.steps;
         generator = plan instanceof GeneralValueLoop loop ? loop.generator : null;
+        nest = plan instanceof LoopNest loop ? loop : null;
+        polls = nest == null || Arrays.stream(steps).anyMatch(step -> step.opcode() == GeneralValueLoop.PUT_ITEM
+                || step.opcode() == ValueLoop.CALL && step.intrinsic() == null);
         code = new JvmCode(type);
         flow = new Flow(steps);
         forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers);
@@ -335,7 +362,7 @@ final class LoopCompiler implements StepOperands {
         checked = newSlots(steps.length);
         pending = newSlots(steps.length);
         sums = newSlots(plan.numbers.length);
-        properties = new PropertySites(code, steps, compact, this::outside);
+        properties = new PropertySites(code, steps, compact, this::jumpOutside);
     }
 
     private void bindUsed(JvmCode.Label label) {
@@ -444,8 +471,8 @@ final class LoopCompiler implements StepOperands {
             evaluate(step);
         }
         code.load(JSValue.class, result).jump(JvmCode.IFNULL, failure);
-        if (step.intrinsic() == null) {
-            // The interpreter polls when it calls a native function.
+        if (step.intrinsic() == null && !(nest != null && findKnown(step) instanceof JSNativeCallback.Primitive)) {
+            // The interpreter polls when it calls a native function. A batch of a nest is short enough for the others.
             code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
         }
         keepResult(step, true);
@@ -531,8 +558,9 @@ final class LoopCompiler implements StepOperands {
             value(step.left()).invoke(EVALUATE_VALUES).jump(JvmCode.IFNULL, failure);
             value(step.left()).store(JSValue.class, checked[index]);
         };
-        if (!compact) {
-            code.load(JSValue.class, checked[index]).jump(JvmCode.IFNULL, outside(check));
+        if (!compact && nest == null) {
+            code.load(JSValue.class, checked[index]);
+            jumpOutside(JvmCode.IFNULL, check);
         }
         check.run();
         code.bind(passed);
@@ -602,6 +630,10 @@ final class LoopCompiler implements StepOperands {
                 value(store.left());
                 value(store.right());
                 value(store.second()).invoke(PUT_ITEM);
+            }
+            if (nest != null && flow.isOptional(i)) {
+                // The iteration can come to another header, or to this one again, without the store.
+                code.push(value ? UNUSED : 0).store(int.class, pending[i]);
             }
             if (next.isUsed()) {
                 code.bind(next);
@@ -861,6 +893,12 @@ final class LoopCompiler implements StepOperands {
         if (generator != null) {
             keepGenerator();
         }
+        if (nest != null) {
+            code.load(ValueLoop.Batch.class, BATCH).get(PASSES).store(int.class, passes);
+            code.push(0).store(int.class, header);
+            keepPasses();
+            code.emit(JvmCode.ACONST_NULL).store(Throwable.class, thrown);
+        }
         if (itemNumbers != UNUSED) {
             code.load(ValueLoop.Batch.class, BATCH).get(ITEM_NUMBERS).store(double[].class, itemNumbers);
         }
@@ -997,13 +1035,18 @@ final class LoopCompiler implements StepOperands {
         } else if (isFixed(step)) {
             JvmCode.Label known = new JvmCode.Label();
             code.load(JSNativeCallback.Pure.class, callees[index]).jump(JvmCode.IFNONNULL, known);
-            code.load(int.class, resolved).jump(JvmCode.IFNE, failure);
-            targets = targets == null ? outside(this::resolveTargets) : targets;
-            code.jump(JvmCode.GOTO, targets);
+            if (nest == null) {
+                code.load(int.class, resolved).jump(JvmCode.IFNE, failure);
+                targets = targets == null ? outside(this::resolveTargets) : targets;
+                code.jump(JvmCode.GOTO, targets);
+            } else {
+                // The start of the method has looked for it.
+                code.jump(JvmCode.GOTO, failure);
+            }
             code.bind(known);
         } else {
             code.load(JSNativeCallback.Pure.class, callees[index]);
-            code.jump(JvmCode.IFNULL, outside(() -> resolve(step, callees[index])));
+            jumpOutside(JvmCode.IFNULL, () -> resolve(step, callees[index]));
         }
         code.load(JSNativeCallback.Pure.class, callees[index]).store(JSNativeCallback.Pure.class, target);
         if (!step.stable()) {
@@ -1044,6 +1087,12 @@ final class LoopCompiler implements StepOperands {
             generatorFirst = code.addLocal(long.class);
             generatorSecond = code.addLocal(long.class);
         }
+        if (nest != null) {
+            passes = code.addLocal(int.class);
+            header = code.addLocal(int.class);
+            kept = Arrays.stream(nest.loops).allMatch(loop -> loop.commits) ? UNUSED : code.addLocal(int.class);
+            thrown = code.addLocal(Throwable.class);
+        }
         boolean iterates = general && general().iterates;
         boolean iteratesNumbers = iterates && general().iteratesNumbers;
         itemNumbers = iteratesNumbers ? code.addLocal(double[].class) : UNUSED;
@@ -1054,6 +1103,9 @@ final class LoopCompiler implements StepOperands {
         JvmCode.Label restart = new JvmCode.Label();
         code.bind(restart);
         load();
+        if (nest != null) {
+            resolveTargets();
+        }
         generateLoop(restart);
         if (code.size() > MAX_CODE_SIZE) {
             return null;
@@ -1070,12 +1122,20 @@ final class LoopCompiler implements StepOperands {
         JvmCode.Label start = new JvmCode.Label();
         JvmCode.Label end = new JvmCode.Label();
         code.bind(start);
+        if (nest != null) {
+            code.push(0).store(int.class, header);
+        }
         // C2 optimizes a loop whose limit does not change in special ways. That is good for arithmetic and bad
         // for a body with calls. Reading the limit again tells the two apart, because a call could have changed
         // it.
         code.load(int.class, count).load(ValueLoop.Batch.class, BATCH).get(LIMIT).jump(JvmCode.IF_ICMPGE, end);
         NumericLoopDecoder.Header loop = plan.loop;
-        code.load(VirtualMachine.class, virtualMachine).get(INTERRUPT_COUNTER).store(int.class, budget);
+        if (nest != null) {
+            code.load(int.class, passes).load(ValueLoop.Batch.class, BATCH).get(RESERVE).jump(JvmCode.IF_ICMPLE, end);
+            code.increment(passes, -1);
+            keepPasses();
+        }
+        keepBudget();
         for (int i = 0; i < steps.length; i++) {
             if (pending[i] != UNUSED && flow.isOptional(i)) {
                 code.push(steps[i].opcode() == GeneralValueLoop.PUT_VALUE ? UNUSED : 0).store(int.class, pending[i]);
@@ -1128,12 +1188,20 @@ final class LoopCompiler implements StepOperands {
         }
         if (failure.isUsed()) {
             code.bind(failure);
-            code.load(VirtualMachine.class, virtualMachine).load(int.class, budget).put(INTERRUPT_COUNTER);
+            if (polls) {
+                code.load(VirtualMachine.class, virtualMachine).load(int.class, budget).put(INTERRUPT_COUNTER);
+            }
+            if (nest != null) {
+                code.load(ValueLoop.Batch.class, BATCH).push(1).put(FAILED);
+            }
         }
         code.bind(end);
+        bindUsed(exhausted);
         leave();
         code.push(1).emit(JvmCode.IRETURN);
+        JvmCode.Label outsideStart = code.here();
         generateOutside(restart);
+        JvmCode.Label outsideEnd = code.here();
         code.bind(mismatch);
         while (code.size() <= MAX_INLINED_SIZE) {
             code.emit(JvmCode.NOP);
@@ -1142,8 +1210,18 @@ final class LoopCompiler implements StepOperands {
         // The completed iterations count, whatever has stopped the next one.
         JvmCode.Label handler = new JvmCode.Label();
         code.guard(start, end, handler, Throwable.class);
+        if (nest != null && !outside.isEmpty()) {
+            code.guard(outsideStart, outsideEnd, handler, Throwable.class);
+        }
         code.bindHandler(handler);
+        if (nest != null) {
+            // The jumps to what each header needs take place with an empty operand stack.
+            code.store(Throwable.class, thrown);
+        }
         leave();
+        if (nest != null) {
+            code.load(Throwable.class, thrown);
+        }
         code.emit(JvmCode.ATHROW);
     }
 
@@ -1153,6 +1231,14 @@ final class LoopCompiler implements StepOperands {
      */
     private void generateOutside(JvmCode.Label restart) {
         if (outside.isEmpty()) {
+            return;
+        }
+        if (nest != null) {
+            for (int i = 0; i < outside.size(); i++) {
+                code.bind(outsideLabels.get(i));
+                outside.get(i).run();
+                code.jump(JvmCode.GOTO, returns.get(i));
+            }
             return;
         }
         JvmCode.Label[] bodies = new JvmCode.Label[outside.size()];
@@ -1220,6 +1306,26 @@ final class LoopCompiler implements StepOperands {
     }
 
     /**
+     * Jump to code that a batch runs only once in this place. A nest goes on after the jump, because it cannot start
+     * again in the middle.
+     */
+    private void jumpOutside(int condition, Runnable body) {
+        code.jump(condition, outside(body));
+        if (nest != null) {
+            JvmCode.Label next = new JvmCode.Label();
+            code.bind(next);
+            returns.add(next);
+        }
+    }
+
+    /** Note what the interrupt counter is before an iteration. */
+    private void keepBudget() {
+        if (polls) {
+            code.load(VirtualMachine.class, virtualMachine).get(INTERRUPT_COUNTER).store(int.class, budget);
+        }
+    }
+
+    /**
      * Note the state of the generator of random numbers after an iteration. It goes back there when the next one does
      * not complete, because the interpreter draws the numbers of that iteration again.
      */
@@ -1248,6 +1354,13 @@ final class LoopCompiler implements StepOperands {
         store(double.class, step.output());
     }
 
+    /** Note the passes that are left at a header where the interpreter can take over. */
+    private void keepPasses() {
+        if (kept != UNUSED) {
+            code.load(int.class, passes).store(int.class, kept);
+        }
+    }
+
     /** Check what a step gives, and store it in the forms that other steps read. */
     private void keepResult(ValueLoop.Step step, boolean present) {
         if (!present) {
@@ -1268,8 +1381,12 @@ final class LoopCompiler implements StepOperands {
 
     /** Write back what a later iteration reads, and how far the batch has come. */
     private void leave() {
-        for (ValueLoop.Output output : plan.outputs) {
-            leave(output.register);
+        if (nest != null) {
+            leaveNest();
+        } else {
+            for (ValueLoop.Output output : plan.outputs) {
+                leave(output.register);
+            }
         }
         if (plan.loop != null) {
             leave(plan.loop.counter());
@@ -1290,6 +1407,33 @@ final class LoopCompiler implements StepOperands {
         if (values[register] != UNUSED) {
             code.load(JSValue[].class, valuesArray).push(register).load(JSValue.class, values[register])
                     .emit(JvmCode.AASTORE);
+        }
+    }
+
+    /** Write back what the interpreter needs at the last header. */
+    private void leaveNest() {
+        JvmCode.Label[] places = new JvmCode.Label[nest.loops.length + 1];
+        JvmCode.Label end = new JvmCode.Label();
+        Arrays.setAll(places, i -> new JvmCode.Label());
+        code.load(int.class, header).tableSwitch(places, places[0]);
+        for (int i = 0; i < places.length; i++) {
+            code.bind(places[i]);
+            BitSet registers = new BitSet();
+            for (ValueLoop.Output output : i == 0 ? plan.outputs : nest.loops[i - 1].outputs) {
+                registers.set(output.register);
+            }
+            if (i > 0) {
+                Arrays.stream(nest.loops[i - 1].getStackRegisters()).forEach(registers::set);
+            }
+            registers.stream().forEach(this::leave);
+            code.jump(JvmCode.GOTO, end);
+        }
+        code.bind(end);
+        code.load(ValueLoop.Batch.class, BATCH).load(int.class, passes).put(PASSES);
+        code.load(ValueLoop.Batch.class, BATCH).load(int.class, header).put(PLACE);
+        if (kept != UNUSED) {
+            code.load(ValueLoop.Batch.class, BATCH).load(int.class, kept).load(int.class, passes).emit(JvmCode.ISUB)
+                    .put(REPEATS);
         }
     }
 
@@ -1433,6 +1577,27 @@ final class LoopCompiler implements StepOperands {
             code.bind(next);
         }
         code.push(1).store(int.class, resolved);
+    }
+
+    /** Begin an iteration of a loop inside. */
+    private void startInnerLoop(int index, ValueLoop.Step step) {
+        LoopNest.Loop loop = nest.loops[step.site()];
+        if (loop.commits) {
+            code.push(step.site() + 1).store(int.class, header);
+            if (generator != null) {
+                keepGenerator();
+            }
+            code.increment(passes, -1).load(int.class, passes).jump(JvmCode.IFLT, exhausted);
+            keepPasses();
+            keepBudget();
+        } else {
+            // The interpreter has to repeat what has led here if no pass is left.
+            JvmCode.Label next = new JvmCode.Label();
+            code.increment(passes, -1).load(int.class, passes).jump(JvmCode.IFGE, next);
+            mark(index);
+            code.jump(JvmCode.GOTO, failure);
+            code.bind(next);
+        }
     }
 
     private void step(int index) {
@@ -1599,6 +1764,7 @@ final class LoopCompiler implements StepOperands {
                 bindUsed(found);
             }
             case GeneralValueLoop.COMMIT -> commit(index);
+            case LoopNest.HEADER -> startInnerLoop(index, step);
             default -> throw new AssertionError(opcode);
         }
     }
@@ -1699,9 +1865,10 @@ final class LoopCompiler implements StepOperands {
      *
      * @return null when HotSpot would not compile the code
      */
-    static CompiledLoop compile(ValueLoop plan, ValueLoop.Batch batch, boolean integers) throws IllegalAccessException {
-        CompiledLoop loop = new LoopCompiler(plan, batch, integers, false).generate();
-        return loop != null ? loop : new LoopCompiler(plan, batch, integers, true).generate();
+    static CompiledLoop compile(ValueLoop plan, ValueLoop.Batch batch, JSValue[] samples, boolean integers)
+            throws IllegalAccessException {
+        CompiledLoop loop = new LoopCompiler(plan, batch, samples, integers, false).generate();
+        return loop != null ? loop : new LoopCompiler(plan, batch, samples, integers, true).generate();
     }
 
     /** Convert the number on the operand stack to a form that can hold it, or to a 32-bit integer. */
@@ -1772,7 +1939,8 @@ final class LoopCompiler implements StepOperands {
     }
 
     /**
-     * What can happen before each step of an iteration. All jumps lead forward, so one pass finds out.
+     * What can happen before each step of an iteration. A jump back leads to the header of a loop inside, where no
+     * store waits that did not on the way into the loop. So one pass finds out.
      */
     static final class Flow {
         /** The stores that wait for the end of the iteration on every path to a step. */
@@ -1800,7 +1968,9 @@ final class LoopCompiler implements StepOperands {
                     if (labels[target] == null) {
                         labels[target] = new JvmCode.Label();
                     }
-                    reach(target, certain, possible);
+                    if (target > i) {
+                        reach(target, certain, possible);
+                    }
                 }
                 switch (steps[i].opcode()) {
                     case BranchingValueLoop.EXIT, BranchingValueLoop.JUMP -> {
@@ -1830,7 +2000,8 @@ final class LoopCompiler implements StepOperands {
 
         /** Whether a step can continue somewhere else than at the next one. */
         boolean endsBlock(int index) {
-            return steps[index].opcode() == BranchingValueLoop.EXIT || isJump(steps[index]);
+            return steps[index].opcode() == BranchingValueLoop.EXIT || steps[index].opcode() == LoopNest.HEADER
+                    || isJump(steps[index]);
         }
 
         /**

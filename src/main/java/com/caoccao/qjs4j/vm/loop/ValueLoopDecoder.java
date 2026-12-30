@@ -97,6 +97,11 @@ import java.util.stream.IntStream;
  * list of registers. A condition on constants is settled here, and with it a loop over arguments, which only repeats
  * its body.
  * <p>
+ * A loop inside of the loop is a part of the plan of a {@link LoopNest}. Its header is a merge into which the jumps
+ * back lead as well, with a register for each variable that the loop assigns. The steps of the iterator of a
+ * {@code for...of} loop over an array are a test and a read, and those of a {@code for...in} loop go through the names
+ * that its object has at the start.
+ * <p>
  * A {@code try} block needs no work of its own. No step throws. One that would fails its guard instead, so no path of
  * the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the interpreter
  * runs the iterations that get there.
@@ -104,6 +109,8 @@ import java.util.stream.IntStream;
 public final class ValueLoopDecoder {
     /** Stands for the condition that the objects in {@link #fieldNames} are other ones. */
     private static final ValueLoop.Variable APART = new ValueLoop.Variable(ValueLoop.Source.PROPERTIES, 0);
+    /** In place of what a variable holds: it depends on the path, and the plan does not know any more. */
+    private static final int LOST = ~1;
     private static final int MAX_ARGUMENTS = 2;
     /** Captures and globals that only inlined functions assign. Each of them takes another attempt to decode. */
     private static final int MAX_ASSIGNED_BY_CALLS = 8;
@@ -118,6 +125,8 @@ public final class ValueLoopDecoder {
     private static final int MAX_FIELDS = 8;
     /** Jumps to follow from one instruction. An empty endless loop leads back to itself. */
     private static final int MAX_HOPS = 16;
+    /** Things that an attempt to decode a nest of loops can find out for the next one. */
+    private static final int MAX_LESSONS = 32;
     /**
      * Every way into a finally block and every call of a function decodes the code again. Nested ones could multiply
      * without a limit.
@@ -127,6 +136,8 @@ public final class ValueLoopDecoder {
     private static final int MAX_REPEATS = 32;
     private static final int UNASSIGNED = ValueLoopGraph.UNASSIGNED;
 
+    /** The loops around this point, the innermost one at the end. */
+    private final ArrayList<ActiveLoop> activeLoops = new ArrayList<>();
     /** The registers of the captures, globals and properties that a path of the plan assigns. */
     private final BitSet assigned = new BitSet();
     /** The names of the globals that the plan assigns, each of which can be a property of an object it reads. */
@@ -167,7 +178,12 @@ public final class ValueLoopDecoder {
     private final BitSet declared = new BitSet();
     /** What the operand stack holds besides registers. A negative stack slot names one. */
     private final ArrayList<Object> deferred = new ArrayList<>();
+    private final ValueLoop.Doubts doubts;
     private int end;
+    /** The header of the loop that the code has just come to, or -1. */
+    private int entered = UNASSIGNED;
+    /** The names of properties that a {@code for...in} loop has given, by their register. */
+    private final HashMap<Integer, Name> enumerated = new HashMap<>();
     /** The properties that get no register, because the plan needs them where they are. */
     private final Set<ValueLoop.Variable> excludedFields;
     /** Whether the plan only assumes that some value is a number, which the function that takes it does not need. */
@@ -199,9 +215,13 @@ public final class ValueLoopDecoder {
     private final ArrayList<ValueLoop.Variable> homes = new ArrayList<>();
     /** The literals that stand for those of the paths to the current merge. */
     private final HashMap<List<Integer>, Integer> joined = new HashMap<>();
+    /** What earlier attempts have found out about the loops inside, or null if the plan cannot contain any. */
+    private final Lessons lessons;
     private int locals;
     /** The names that a batch can look up once for all of its iterations, except for {@link #methods}. */
     private final Set<String> looked = new HashSet<>();
+    /** The headers of the loops in the code that is being decoded, each with the end of its last jump back. */
+    private TreeMap<Integer, Integer> loops;
     /** The registers that only hold objects which this iteration has created. */
     private final BitSet made = new BitSet();
     private TreeMap<Integer, ValueLoopGraph.Merge> merges = new TreeMap<>();
@@ -260,11 +280,15 @@ public final class ValueLoopDecoder {
      *            whether the plan may assign properties, or leaves the paths that do to the interpreter
      * @param general
      *            whether the plan may create objects and store into them
+     * @param lessons
+     *            what earlier attempts have found out about the loops inside, or null if the plan cannot contain any
      */
     private ValueLoopDecoder(StackFrame frame, NumericLoopDecoder.Header loop, Values values, JSIterator.Ahead next,
             int body, int end, ValueLoop.Doubts doubts, List<Assignment> assignments,
-            Set<ValueLoop.Variable> excludedFields, boolean storesValues, boolean general) {
+            Set<ValueLoop.Variable> excludedFields, boolean storesValues, boolean general, Lessons lessons) {
         this.frame = frame;
+        this.lessons = lessons;
+        this.doubts = doubts;
         this.excludedFields = excludedFields;
         findsFields = assignments.stream().filter(Assignment::isField).count() < MAX_FIELDS;
         this.values = values;
@@ -282,6 +306,11 @@ public final class ValueLoopDecoder {
             homes.add(new ValueLoop.Variable(ValueLoop.Source.LOCAL, i));
         }
         findAssignments(doubts);
+        loops = LoopCode.findLoops(code, body, end, counted ? UNASSIGNED : body);
+        if (lessons != null) {
+            fresh.or(findScopedLocals(body, end));
+            fresh.andNot(declared);
+        }
         HashSet<ValueLoop.Variable> others = new HashSet<>();
         for (Assignment assignment : assignments) {
             ValueLoop.Variable variable = assignment.variable;
@@ -300,6 +329,7 @@ public final class ValueLoopDecoder {
         graph = new ValueLoopGraph(loop, general, values != null, homes, others, doubts);
         // The first number would stand for an unassigned binding.
         deferred.add(null);
+        deferred.add(Marker.LOST);
         // No instruction pushes more than two values for each of its bytes. An increment pushes its literal above the
         // operand.
         stack = new int[2 * (end - pc) + 2];
@@ -480,7 +510,8 @@ public final class ValueLoopDecoder {
             return false;
         }
         for (int i = 0; i < sp; i++) {
-            if (stack[i] != top) {
+            // What a loop is about to get exists only on the path that goes on with it.
+            if (stack[i] != top && !isPending(stack[i])) {
                 materialize(i);
             }
         }
@@ -503,6 +534,14 @@ public final class ValueLoopDecoder {
         certain = false;
         beginBlock();
         return true;
+    }
+
+    /**
+     * Whether an iteration can store into something here. A loop of an inlined function cannot, because the interpreter
+     * would have to repeat all of it.
+     */
+    private boolean canStore() {
+        return activeLoops.stream().allMatch(loop -> loop.loop.commits);
     }
 
     /**
@@ -532,6 +571,23 @@ public final class ValueLoopDecoder {
         return false;
     }
 
+    /** Finish the loops that end before a position in the code that is being decoded. */
+    private void closeLoops(int position) {
+        while (!activeLoops.isEmpty()) {
+            ActiveLoop loop = activeLoops.get(activeLoops.size() - 1);
+            if (loop.call != call || position < loop.end) {
+                return;
+            }
+            activeLoops.remove(activeLoops.size() - 1);
+            for (ValueLoopGraph.Edge edge : loop.loop.merge.edges.subList(1, loop.loop.merge.edges.size())) {
+                if (!connect(loop, edge)) {
+                    edge.leave();
+                    loop.loop.leaves = true;
+                }
+            }
+        }
+    }
+
     /** Stack: empty -> array, with the arguments of the inlined call from one on. */
     private boolean collectArguments(int start, boolean object) {
         int[] elements = start >= call.argumentCount
@@ -549,6 +605,56 @@ public final class ValueLoopDecoder {
         return outcome == null
                 ? defer(new Condition(test, left, right, expected))
                 : push(graph.literal(JSBoolean.valueOf(outcome == expected)));
+    }
+
+    /**
+     * Give the variables of a loop what a jump back leaves in them.
+     *
+     * @return false when the next iteration would find something that the plan does not expect there
+     */
+    private boolean connect(ActiveLoop loop, ValueLoopGraph.Edge edge) {
+        edge.arguments = loop.loop.parameters.clone();
+        if (edge.stack.length != loop.stack.length) {
+            return false;
+        }
+        for (int i = 0; i < edge.arguments.length; i++) {
+            int binding = loop.changing[i];
+            if (binding < 0) {
+                int slot = ~binding;
+                Object item = edge.stack[slot] < 0 ? deferred.get(~edge.stack[slot]) : null;
+                int index = item instanceof Cursor cursor
+                        ? cursor.index
+                        : item instanceof Enumerator enumerator ? enumerator.index : UNASSIGNED;
+                if (index < 0) {
+                    return false;
+                }
+                edge.arguments[i] = index;
+                continue;
+            }
+            if (isVirtual(edge.bindings[binding]) && !createOnPath(edge, edge.bindings[binding])) {
+                return false;
+            }
+            if (edge.bindings[binding] < 0) {
+                return false;
+            }
+            edge.arguments[i] = edge.bindings[binding];
+        }
+        for (int i = 0; i < edge.stack.length; i++) {
+            if (edge.stack[i] != loop.stack[i] && !loop.changes(~i)) {
+                return false;
+            }
+        }
+        boolean same = true;
+        for (int i = 0; i < edge.bindings.length; i++) {
+            if (edge.bindings[i] != loop.loop.bindings[i] && !loop.changes(i) && !loop.skipped.get(i)) {
+                if (i < homes.size()) {
+                    // A function that the loop calls assigns the variable, or something in the loop needs the object.
+                    learn(new Lesson(code, loop.loop.header, homes.get(i)));
+                }
+                same = false;
+            }
+        }
+        return same;
     }
 
     /**
@@ -798,6 +904,14 @@ public final class ValueLoopDecoder {
         }
     }
 
+    /** Create the object of a literal wherever the plan has it. */
+    private boolean createHeld(int literal) {
+        push(literal);
+        boolean exists = create(sp - 1);
+        sp--;
+        return exists;
+    }
+
     /**
      * Create the object on top of the stack if a copy can have given it a property that the plan does not know.
      *
@@ -859,6 +973,7 @@ public final class ValueLoopDecoder {
         if (reachable) {
             jump(end);
         }
+        closeLoops(Integer.MAX_VALUE);
         if (!Collections.disjoint(looked, stored.keySet()) || !separateMethods()) {
             conflicts = true;
             return null;
@@ -902,6 +1017,9 @@ public final class ValueLoopDecoder {
         ValueLoop plan = graph.link(assigned, fresh, space, callCount);
         if (plan != null) {
             plan.expectsNumbers = expectsNumbers;
+        }
+        if (plan instanceof LoopNest nest) {
+            nest.keepSamples(samples);
         }
         return plan;
     }
@@ -981,6 +1099,10 @@ public final class ValueLoopDecoder {
         if (direct instanceof JSNativeCallback.Pure pure && decodeNumberFunction(pure, method, base, arguments)) {
             return true;
         }
+        if (lessons != null && direct == null && callee instanceof JSNativeFunction) {
+            // A loop around the call is not worth a plan that never gets to its end.
+            return false;
+        }
         if (count > MAX_ARGUMENTS || direct instanceof JSNativeCallback.Pure pure
                 && pure.contract() == JSNativeCallback.Contract.DRAWING) {
             // Only the step of a number function draws random numbers.
@@ -1001,6 +1123,9 @@ public final class ValueLoopDecoder {
             } else if (contract != JSNativeCallback.Contract.PURE) {
                 if (!general) {
                     return needGeneralPlan();
+                }
+                if (contract == JSNativeCallback.Contract.LINKING && !canStore()) {
+                    return false;
                 }
                 // The function can look these up in the prototype. A store there would come too late, because it waits
                 // for the end of the iteration. The plan has none into the regular expression or the promise itself.
@@ -1057,6 +1182,10 @@ public final class ValueLoopDecoder {
             int source = sources[i];
             cells[i] = UNASSIGNED;
             if (source >= 0 ? call != null || declared.get(source) : ownsCapture(-(source + 1))) {
+                if (!activeLoops.isEmpty() && (source < 0 || !isScoped(firstLocal + source))) {
+                    // The next iteration of the loop has the same variable, and the closure would have to follow it.
+                    return false;
+                }
                 cells[i] = source >= 0 ? capture(source) : findCell(-(source + 1));
                 if (cells[i] == UNASSIGNED) {
                     return false;
@@ -1259,6 +1388,8 @@ public final class ValueLoopDecoder {
         end = callee.getLength();
         firstLocal = size;
         locals = callee.getLocalCount();
+        loops = LoopCode.findLoops(callee, 0, end, UNASSIGNED);
+        entered = UNASSIGNED;
         settledBeforeRepeat = settled;
         bindings = Arrays.copyOf(bindings, size + locals + count + 3);
         bindings[call.closure()] = closure;
@@ -1276,6 +1407,7 @@ public final class ValueLoopDecoder {
         sp = base;
         first = pc = 0;
         decodeUntil(end);
+        closeLoops(Integer.MAX_VALUE);
         ValueLoopGraph.Merge result = call.result;
         restore(outer);
         if (reachable) {
@@ -1585,6 +1717,12 @@ public final class ValueLoopDecoder {
                 return compare(BranchingValueLoop.SAME, stack[--sp], graph.literal(JSUndefined.INSTANCE), true);
             }
             case IS_UNDEFINED_OR_NULL -> {
+                if (sp > 0 && stack[sp - 1] < 0 && deferred.get(~stack[sp - 1]) instanceof Name name) {
+                    // A for...in loop ends with undefined in place of a name.
+                    cost++;
+                    sp--;
+                    return compare(BranchingValueLoop.LESS, name.index, name.count, false);
+                }
                 if (sp > 0 && isVirtual(stack[sp - 1])) {
                     cost++;
                     stack[sp - 1] = graph.literal(JSBoolean.FALSE);
@@ -1625,7 +1763,7 @@ public final class ValueLoopDecoder {
             }
             case CATCH -> {
                 cost++;
-                return defer(Marker.HANDLER);
+                return defer(new Handler(operand - 1));
             }
             case NIP_CATCH -> {
                 // Stack: handler value... result -> result.
@@ -1637,7 +1775,7 @@ public final class ValueLoopDecoder {
                 while (sp > 0 && stack[sp - 1] >= 0) {
                     sp--;
                 }
-                if (sp == 0 || deferred.get(~stack[sp - 1]) != Marker.HANDLER) {
+                if (sp == 0 || !(deferred.get(~stack[sp - 1]) instanceof Handler)) {
                     return false;
                 }
                 stack[sp - 1] = result;
@@ -1854,6 +1992,12 @@ public final class ValueLoopDecoder {
                 emitCheck(stack[--sp], null);
                 return true;
             }
+            case FOR_IN_START -> {
+                return startEnumeration();
+            }
+            case FOR_IN_NEXT -> {
+                return takeName();
+            }
             case FOR_OF_START -> {
                 return startPattern();
             }
@@ -1869,15 +2013,15 @@ public final class ValueLoopDecoder {
                 // Stack: iterator next close -> empty. An array iterator has no method to call here. A pattern without
                 // a step has not found out whether its source is an array.
                 sp -= NumericLoop.Iteration.RECORD_SIZE;
-                return isPattern(sp) && deferred.get(~stack[sp]) instanceof Pattern pattern
-                        && (isLiteral(pattern.source) || pattern.index != 0);
+                return isPattern(sp) && (!(deferred.get(~stack[sp]) instanceof Pattern pattern)
+                        || isLiteral(pattern.source) || pattern.index != 0);
             }
             case DUP -> {
                 return sp > 0 && isCopyable(stack[sp - 1]) && push(stack[sp - 1]);
             }
             case DROP -> {
-                return sp > 0 && (isCopyable(stack[sp - 1]) || deferred.get(~stack[sp - 1]) == Marker.DONE)
-                        && --sp >= 0;
+                return sp > 0 && (isCopyable(stack[sp - 1]) || deferred.get(~stack[sp - 1]) == Marker.DONE
+                        || deferred.get(~stack[sp - 1]) instanceof Enumerator) && --sp >= 0;
             }
             default -> {
                 return false;
@@ -1997,6 +2141,7 @@ public final class ValueLoopDecoder {
     /** Decode until every path has reached an instruction or left the plan. */
     private void decodeUntil(int stop) {
         while (true) {
+            closeLoops(pc);
             ValueLoopGraph.Merge merge = merges.get(pc);
             if (merge != null) {
                 if (reachable) {
@@ -2016,6 +2161,13 @@ public final class ValueLoopDecoder {
             }
             if (pc == stop) {
                 return;
+            }
+            if (pc != entered && loops.containsKey(pc)) {
+                entered = pc;
+                if (!enterLoop()) {
+                    leave(false);
+                    continue;
+                }
             }
             int operand = pc + 1;
             Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
@@ -2090,6 +2242,33 @@ public final class ValueLoopDecoder {
         return push(graph.literal(JSBoolean.TRUE));
     }
 
+    /** What the interpreter needs on its operand stack to go on here, or null if the plan does not know it. */
+    private LoopNest.StackItem[] describeStack() {
+        ArrayList<LoopNest.StackItem> items = new ArrayList<>();
+        for (int i = 0; i < sp; i++) {
+            Object item = stack[i] < 0 ? deferred.get(~stack[i]) : null;
+            if (stack[i] >= 0) {
+                items.add(new LoopNest.StackValue(stack[i], false));
+            } else if (item instanceof Handler handler) {
+                items.add(new LoopNest.Handler(handler.position));
+            } else if (item instanceof Enumerator enumerator && enumerator.index >= 0) {
+                items.add(new LoopNest.NamePosition(enumerator.object, enumerator.index));
+            } else if (isPattern(i)) {
+                boolean literal = item instanceof Pattern;
+                int array = literal ? ((Pattern) item).source : ((Cursor) item).array;
+                int index = literal ? ((Pattern) item).index : ((Cursor) item).index;
+                if (array < 0 || index < 0) {
+                    return null;
+                }
+                items.add(new LoopNest.ArrayPosition(array, literal ? graph.literal(JSNumber.of(index)) : index));
+                i += NumericLoop.Iteration.RECORD_SIZE - 1;
+            } else {
+                return null;
+            }
+        }
+        return items.toArray(LoopNest.StackItem[]::new);
+    }
+
     /** Let a local go on without the closures that have captured it. */
     private void detach(int local) {
         int binding = firstLocal + local;
@@ -2113,6 +2292,9 @@ public final class ValueLoopDecoder {
             if (target == body && !counted) {
                 // An iteration ends where the next one begins with the loop test.
                 target = end;
+                break;
+            }
+            if (lessons != null && loops.containsKey(target)) {
                 break;
             }
             Opcode opcode = Opcode.decode(code.getInstructions()[target]);
@@ -2146,7 +2328,10 @@ public final class ValueLoopDecoder {
             target = value == (opcode == Opcode.IF_TRUE) ? next + code.readI32(target + 1) : next;
         }
         ValueLoopGraph.Merge merge = null;
-        if (target == end) {
+        ActiveLoop loop = findActiveLoop(target);
+        if (loop != null) {
+            merge = loop.loop.merge;
+        } else if (target == end) {
             merge = depth == 0 && call == null && !leavesCells() ? graph.end() : null;
         } else if (target >= pc && target < end) {
             merge = merges.computeIfAbsent(target, key -> graph.merge());
@@ -2255,6 +2440,129 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * Come to the header of a loop inside of the loop, or of one in an inlined function. Every variable that the loop
+     * assigns gets a register that each way to the header gives a value. The others keep what they have.
+     *
+     * @return false when the plan cannot contain the loop
+     */
+    private boolean enterLoop() {
+        boolean commits = call == null;
+        if (lessons == null) {
+            if (commits || isEndless()) {
+                doubts.noteInnerLoop();
+            }
+            // The iterations that do not repeat the loop can have a plan nevertheless.
+            return true;
+        }
+        if (!commits && !isEndless()) {
+            return true;
+        }
+        int last = loops.get(pc);
+        BitSet skipped = new BitSet();
+        findScopedLocals(pc, last).stream().forEach(local -> skipped.set(firstLocal + local));
+        BitSet changing = findChanging(last);
+        changing.andNot(skipped);
+        if (!settleState(commits, changing, skipped)) {
+            return false;
+        }
+        int[] outerBindings = bindings.clone();
+        ArrayList<Integer> places = new ArrayList<>();
+        ArrayList<Integer> parameters = new ArrayList<>();
+        ArrayList<Integer> arguments = new ArrayList<>();
+        for (int i = changing.nextSetBit(0); i >= 0; i = changing.nextSetBit(i + 1)) {
+            int value = i >= homes.size() ? bindings[i] : findValue(i);
+            if (value < 0) {
+                if (commits && (bindings[i] == UNASSIGNED || isReadLater(i))) {
+                    return false;
+                }
+                skipped.set(i);
+                continue;
+            }
+            JSValue sample = sample(value);
+            boolean number = graph.get(value).isNumeric() && mayBeNumber(sample);
+            places.add(i);
+            arguments.add(value);
+            parameters.add(graph.add(new ValueLoopGraph.Register(
+                    number ? ValueLoopGraph.Kind.EXPECTED : ValueLoopGraph.Kind.ANY, null, UNASSIGNED)));
+            setSample(parameters.get(parameters.size() - 1), sample);
+        }
+        for (int i = 0; i < places.size(); i++) {
+            bindings[places.get(i)] = parameters.get(i);
+        }
+        for (int i = 0; commits && i < bindings.length; i++) {
+            if (bindings[i] == LOST && !skipped.get(i)) {
+                if (isReadLater(i)) {
+                    return false;
+                }
+                skipped.set(i);
+            }
+        }
+        int[] outerStack = Arrays.copyOf(stack, sp);
+        int opcode = code.readOpcode(pc);
+        int cursor = opcode == Opcode.FOR_IN_NEXT.getCode()
+                ? sp - 1
+                : opcode == OpcodeCodes.FOR_OF_NEXT ? sp - NumericLoop.Iteration.RECORD_SIZE : UNASSIGNED;
+        if (cursor >= 0) {
+            int index = graph.add(new ValueLoopGraph.Register(ValueLoopGraph.Kind.NUMBER, null, UNASSIGNED));
+            Object item = stack[cursor] < 0 ? deferred.get(~stack[cursor]) : null;
+            if (item instanceof Pattern pattern && pattern.index >= 0) {
+                JSValue known = sample(pattern.source);
+                if (known != null && !ArrayOperation.hasIntrinsicIteration(frame.virtualMachine.context, known)) {
+                    return false;
+                }
+                if (!made.get(pattern.source)) {
+                    // Nothing that the loop does can change what the array inherits.
+                    emitCall(pattern.source, ValueLoopGraph.Kind.OTHER).intrinsic = ArrayOperation.CHECK;
+                    sp--;
+                }
+                arguments.add(graph.literal(JSNumber.of(pattern.index)));
+                deferred.add(new Cursor(pattern.source, index));
+            } else if (item instanceof Enumerator enumerator) {
+                arguments.add(enumerator.index);
+                deferred.add(new Enumerator(enumerator.object, enumerator.names, index));
+            } else {
+                return false;
+            }
+            setSample(index, JSNumber.of(0));
+            stack[cursor] = ~(deferred.size() - 1);
+            places.add(~cursor);
+            parameters.add(index);
+        }
+        LoopNest.StackItem[] items = commits ? describeStack() : new LoopNest.StackItem[0];
+        if (items == null) {
+            return false;
+        }
+        ValueLoopGraph.InnerLoop loop = new ValueLoopGraph.InnerLoop(pc,
+                parameters.stream().mapToInt(Integer::intValue).toArray(), bindings.clone(), items, skipped, commits);
+        int site = graph.add(loop);
+        ValueLoopGraph.Operation jump = new ValueLoopGraph.Operation(BranchingValueLoop.JUMP, UNASSIGNED, UNASSIGNED,
+                UNASSIGNED, block, cost);
+        jump.edge = new ValueLoopGraph.Edge(loop.merge, false, false, outerStack, outerBindings, stores, block, cost);
+        jump.edge.arguments = arguments.stream().mapToInt(Integer::intValue).toArray();
+        loop.merge.edges.add(jump.edge);
+        graph.add(jump);
+        block = ++blockCount;
+        cost = 0;
+        guards.clear();
+        if (commits) {
+            // The objects can change from here on, and the closures share what the loop assigns.
+            stores = ValueLoopGraph.Stores.NONE;
+            objects.clear();
+            created.clear();
+        }
+        ValueLoopGraph.Operation label = new ValueLoopGraph.Operation(ValueLoopGraph.Operation.LABEL, UNASSIGNED,
+                UNASSIGNED, UNASSIGNED, block, cost);
+        label.merge = loop.merge;
+        graph.add(label);
+        graph.add(new ValueLoopGraph.Operation(LoopNest.HEADER, UNASSIGNED, UNASSIGNED, UNASSIGNED, block,
+                cost)).site = site;
+        beginBlock();
+        activeLoops.add(new ActiveLoop(loop, call, last, places.stream().mapToInt(Integer::intValue).toArray(),
+                Arrays.copyOf(stack, sp), skipped));
+        return true;
+    }
+
+    /**
      * Stack: empty -> result. Compute the number function of a callback.
      *
      * @param operands
@@ -2350,6 +2658,17 @@ public final class ValueLoopDecoder {
         return new ValueLoop.Input(variable, UNASSIGNED, false, false, true, false, origin).find(frame, samples);
     }
 
+    /** The loop around this point that begins at an instruction, or null. */
+    private ActiveLoop findActiveLoop(int header) {
+        for (int i = activeLoops.size() - 1; i >= 0; i--) {
+            ActiveLoop loop = activeLoops.get(i);
+            if (loop.call == call && loop.loop.header == header) {
+                return loop;
+            }
+        }
+        return null;
+    }
+
     /**
      * Give each capture and global that the body assigns a register of its own before the first path splits. One that
      * has rejected an assignment gets none, and the plan leaves the paths that assign it to the interpreter. Note which
@@ -2393,6 +2712,30 @@ public final class ValueLoopDecoder {
             closure = created.getOrDefault(closure, UNASSIGNED);
         }
         return closure == UNASSIGNED ? UNASSIGNED : ((Closure) deferred.get(~closure)).cells[capture];
+    }
+
+    /** The variables that the loop at this point assigns, as far as its code and earlier attempts tell. */
+    private BitSet findChanging(int last) {
+        BitSet changing = new BitSet();
+        lessons.of(code).findAssignedLocals(pc, last).stream().forEach(local -> changing.set(firstLocal + local));
+        if (call != null) {
+            lessons.of(code).findAssignedArguments(pc, last).stream().forEach(argument -> {
+                if (argument < call.argumentCount) {
+                    changing.set(call.firstArgument + argument);
+                }
+                if (argument < call.parameters) {
+                    changing.set(firstLocal + argument);
+                }
+            });
+        }
+        // Few variables of other functions and properties have a register, and most of them because of a loop.
+        changing.set(ownLocals, homes.size());
+        for (int i = 0; i < ownLocals; i++) {
+            if (lessons.facts.contains(new Lesson(code, pc, homes.get(i)))) {
+                changing.set(i);
+            }
+        }
+        return changing;
     }
 
     /**
@@ -2492,6 +2835,34 @@ public final class ValueLoopDecoder {
         return -1;
     }
 
+    /**
+     * The locals that every run of a part of the code starts again. That leaves out the ones that others can read at
+     * any time: the variables that a module exports, and the parameters, which the arguments object shows if the caller
+     * of the function has passed them.
+     */
+    private BitSet findScopedLocals(int start, int end) {
+        BitSet scoped = lessons.of(code).findScopedLocals(start, end);
+        if (call == null) {
+            if (frame.getFunction() instanceof JSBytecodeFunction function) {
+                scoped.clear(0, StackFrame.positionalParameterCount(function));
+            }
+            for (int local = scoped.nextSetBit(0); local >= 0; local = scoped.nextSetBit(local + 1)) {
+                if (frame.isCaptured(local)) {
+                    scoped.clear(local);
+                }
+            }
+        }
+        return scoped;
+    }
+
+    /** The register with the value of a variable of the function with the loop, or -1. */
+    private int findValue(int home) {
+        if (home < ownLocals && bindings[home] == home) {
+            return fresh.get(home) ? UNASSIGNED : input(home);
+        }
+        return isKnown(bindings[home]) ? bindings[home] : UNASSIGNED;
+    }
+
     /** A function like the one that the closure is going to be. */
     private JSBytecodeFunction getModel(Closure closure) {
         return (JSBytecodeFunction) sample(closure.model);
@@ -2555,6 +2926,12 @@ public final class ValueLoopDecoder {
         }
         int home = homes.subList(ownLocals, homes.size()).indexOf(variable);
         return home < 0 ? UNASSIGNED : ownLocals + home;
+    }
+
+    /** The register of the next larger integer. */
+    private int increment(int index) {
+        emit(ValueLoop.ADD, index, graph.literal(JSNumber.of(1)), ValueLoopGraph.Kind.NUMBER);
+        return stack[--sp];
     }
 
     /**
@@ -2672,7 +3049,20 @@ public final class ValueLoopDecoder {
 
     /** Whether a stack slot holds something that can be there twice, or not at all. */
     private boolean isCopyable(int slot) {
-        return slot >= 0 || deferred.get(~slot) instanceof Condition || isVirtual(slot);
+        return slot >= 0 || deferred.get(~slot) instanceof Condition || isVirtual(slot) || isPending(slot);
+    }
+
+    /**
+     * Whether the loop at this point of an inlined function has to be a loop of the plan. Any other one repeats its
+     * body as long as its test has a certain outcome.
+     */
+    private boolean isEndless() {
+        int opcode = code.readOpcode(pc);
+        return lessons != null && lessons.facts.contains(new Lesson(call.target.getTemplate(), pc, null))
+                || opcode == Opcode.FOR_IN_NEXT.getCode()
+                || opcode == OpcodeCodes.FOR_OF_NEXT && isPattern(sp - NumericLoop.Iteration.RECORD_SIZE)
+                        && !(deferred.get(~stack[sp - NumericLoop.Iteration.RECORD_SIZE]) instanceof Pattern pattern
+                                && isLiteral(pattern.source));
     }
 
     /**
@@ -2748,9 +3138,15 @@ public final class ValueLoopDecoder {
 
     /** Whether the record of an array pattern starts at a stack slot. */
     private boolean isPattern(int slot) {
-        return slot >= 0 && stack[slot] < 0 && deferred.get(~stack[slot]) instanceof Pattern && stack[slot + 1] < 0
-                && deferred.get(~stack[slot + 1]) == Marker.RECORD && stack[slot + 2] < 0
+        return slot >= 0 && stack[slot] < 0
+                && (deferred.get(~stack[slot]) instanceof Pattern || deferred.get(~stack[slot]) instanceof Cursor)
+                && stack[slot + 1] < 0 && deferred.get(~stack[slot + 1]) == Marker.RECORD && stack[slot + 2] < 0
                 && deferred.get(~stack[slot + 2]) == Marker.RECORD;
+    }
+
+    /** Whether a stack slot holds what a loop is about to get. Nothing has read it yet. */
+    private boolean isPending(int slot) {
+        return slot < UNASSIGNED && (deferred.get(~slot) instanceof Item || deferred.get(~slot) instanceof Name);
     }
 
     /**
@@ -2760,6 +3156,11 @@ public final class ValueLoopDecoder {
     private boolean isRead(int binding, int[] sources) {
         if (binding < homes.size() && fresh.get(binding) && contains(sources, binding)) {
             return false;
+        }
+        for (ActiveLoop loop : activeLoops) {
+            if (loop.changes(binding)) {
+                return true;
+            }
         }
         int local = binding - firstLocal;
         if (local < 0 || local >= locals) {
@@ -2785,7 +3186,7 @@ public final class ValueLoopDecoder {
                 }
                 case GOTO, IF_FALSE, IF_TRUE -> {
                     int destination = next + code.readI32(target + 1);
-                    if (destination < start && call != null) {
+                    if (destination < start && (call != null || lessons != null && destination > body)) {
                         // A loop repeats what comes before.
                         start = Math.max(0, destination);
                         next = start;
@@ -2802,8 +3203,18 @@ public final class ValueLoopDecoder {
 
     /** Whether a local has a value here. A slot that belongs to an inner scope has none outside of it. */
     private boolean isReadable(int local) {
-        return local < locals && bindings[firstLocal + local] != UNASSIGNED
+        return local < locals && isKnown(bindings[firstLocal + local])
                 && (call != null || !fresh.get(local) || bindings[local] != local);
+    }
+
+    /**
+     * Whether something that follows the header of an inner loop can read a variable before it is declared again. That
+     * includes what comes before the header in the loops around it.
+     */
+    private boolean isReadLater(int variable) {
+        LoopCode instructions = lessons.of(code);
+        return variable >= ownLocals || instructions.isReadLater(pc, end, variable)
+                || activeLoops.stream().anyMatch(loop -> instructions.isReadLater(loop.loop.header, pc, variable));
     }
 
     /** Whether a slot below the top of the stack holds the reference of a global. */
@@ -2819,6 +3230,12 @@ public final class ValueLoopDecoder {
             }
         }
         return frame.caches == template.caches;
+    }
+
+    /** Whether the innermost loop declares a variable of the code that is being decoded again in each iteration. */
+    private boolean isScoped(int binding) {
+        ActiveLoop loop = activeLoops.get(activeLoops.size() - 1);
+        return loop.call != call || loop.skipped.get(binding);
     }
 
     /** Whether a register holds a variable from outside that the plan takes for one that no iteration assigns. */
@@ -2872,18 +3289,20 @@ public final class ValueLoopDecoder {
             if (sources != null) {
                 int home = i < homes.size() ? i : UNASSIGNED;
                 if (Arrays.stream(sources).anyMatch(this::isCell)) {
-                    bindings[i] = joinCells(merge, home, sources);
+                    int cell = joinCells(merge, home, sources);
+                    bindings[i] = cell == UNASSIGNED && home != UNASSIGNED ? LOST : cell;
                     continue;
                 }
                 // A path that has not entered the scope of a binding leaves it with the slot's old value. A literal has
                 // no register in common with anything else.
                 if (Arrays.stream(sources).allMatch(this::isVirtual)) {
-                    bindings[i] = joinLiterals(merge, sources);
+                    int literal = joinLiterals(merge, sources);
+                    bindings[i] = literal == UNASSIGNED && home != UNASSIGNED ? LOST : literal;
                     continue;
                 }
                 boolean unknown = Arrays.stream(sources).anyMatch(source -> source < 0)
                         || home != UNASSIGNED && fresh.get(home) && contains(sources, home);
-                bindings[i] = unknown ? UNASSIGNED : join(merge, home, sources);
+                bindings[i] = unknown ? home == UNASSIGNED ? UNASSIGNED : LOST : join(merge, home, sources);
             }
         }
     }
@@ -2940,8 +3359,20 @@ public final class ValueLoopDecoder {
         return literal;
     }
 
-    /** Several paths out of a loop over an array literal only close its iterator, wherever they left it. */
+    /** Several paths out of a loop only close its iterator, wherever they left it. */
     private boolean joinPatterns(int slot, int[] sources) {
+        Object first = sources[0] < 0 ? deferred.get(~sources[0]) : null;
+        if (first instanceof Cursor || first instanceof Enumerator) {
+            Object ended = withoutNext(first);
+            for (int source : sources) {
+                if (source >= 0 || !ended.equals(withoutNext(deferred.get(~source)))) {
+                    return false;
+                }
+            }
+            deferred.add(ended);
+            stack[slot] = ~(deferred.size() - 1);
+            return true;
+        }
         for (int source : sources) {
             if (source >= 0 || !(deferred.get(~source) instanceof Pattern pattern) || !isLiteral(pattern.source)) {
                 return false;
@@ -2974,7 +3405,7 @@ public final class ValueLoopDecoder {
     }
 
     private void jump(int target) {
-        if (repeats(target)) {
+        if (findActiveLoop(target) == null && repeats(target)) {
             return;
         }
         for (int i = 0; i < sp; i++) {
@@ -3000,6 +3431,15 @@ public final class ValueLoopDecoder {
         return true;
     }
 
+    /** Remember something for the next attempt to decode the plan. */
+    private void learn(Lesson lesson) {
+        if (lessons == null) {
+            doubts.noteInnerLoop();
+        } else if (lessons.facts.add(lesson)) {
+            lessons.news = true;
+        }
+    }
+
     /**
      * End this path at an instruction the plan does not cover.
      *
@@ -3014,6 +3454,9 @@ public final class ValueLoopDecoder {
                 UNASSIGNED, block, cost);
         exit.edge = new ValueLoopGraph.Edge(null, ends, false, new int[0], bindings, stores, block, cost);
         graph.add(exit);
+        for (ActiveLoop loop : activeLoops) {
+            loop.loop.leaves |= !ends;
+        }
         reachable = false;
     }
 
@@ -3028,12 +3471,18 @@ public final class ValueLoopDecoder {
     }
 
     private void materialize(int slot) {
-        if (stack[slot] < 0 && deferred.get(~stack[slot]) instanceof Condition condition) {
-            int output = store(condition, ValueLoopGraph.Kind.OTHER);
-            int pending = stack[slot];
-            for (int i = 0; i < sp; i++) {
-                stack[i] = stack[i] == pending ? output : stack[i];
-            }
+        int pending = stack[slot];
+        int output;
+        if (pending < 0 && deferred.get(~pending) instanceof Condition condition) {
+            output = store(condition, ValueLoopGraph.Kind.OTHER);
+        } else if (isPending(pending)) {
+            readPending(deferred.get(~pending));
+            output = stack[--sp];
+        } else {
+            return;
+        }
+        for (int i = 0; i < sp; i++) {
+            stack[i] = stack[i] == pending ? output : stack[i];
         }
     }
 
@@ -3136,6 +3585,9 @@ public final class ValueLoopDecoder {
         if (!general) {
             return needGeneralPlan();
         }
+        if (!canStore()) {
+            return false;
+        }
         // The next instruction drops the length.
         if (!write.keyed() && (arguments.length != 1 || pc >= end || code.readOpcode(pc) != OpcodeCodes.DROP)) {
             return false;
@@ -3165,7 +3617,7 @@ public final class ValueLoopDecoder {
             // One of the paths that have met here can have left out the test.
             input(outer.variable, home, outer.origin);
         }
-        return bindings[home];
+        return isKnown(bindings[home]) ? bindings[home] : UNASSIGNED;
     }
 
     /** What holds an argument of the inlined call. One that the caller has not passed is undefined. */
@@ -3185,6 +3637,10 @@ public final class ValueLoopDecoder {
 
     /** Stack: empty -> value. A key that is not a number can be the name of a property. */
     private boolean readElement(int receiver, int key) {
+        Name name = enumerated.get(key);
+        if (name != null && name.object == receiver && stores.values().isEmpty()) {
+            return separateFields(receiver, null, null) && readNamed(name);
+        }
         boolean indexed = graph.get(key).unboxed;
         if (!indexed && stores.values().isEmpty() && !(sample(key) instanceof JSNumber)) {
             if (!separateFields(receiver, null, null)) {
@@ -3269,7 +3725,7 @@ public final class ValueLoopDecoder {
             return UNASSIGNED;
         }
         input(field.variable, home, field.origin);
-        return bindings[home];
+        return isKnown(bindings[home]) ? bindings[home] : UNASSIGNED;
     }
 
     /** Stack: empty -> value. What an instance has from its class under a name. A getter needs the interpreter. */
@@ -3285,6 +3741,29 @@ public final class ValueLoopDecoder {
         }
         int slot = getValue(bindings[firstLocal + local]);
         return call == null && slot == local ? input(local) : slot;
+    }
+
+    /** Stack: empty -> value. The property of an object under a name that a {@code for...in} loop over it has given. */
+    private boolean readNamed(Name name) {
+        ValueLoopGraph.Operation read = emitCall(name.object, ValueLoopGraph.Kind.ANY, name.index);
+        read.intrinsic = Enumeration.VALUE;
+        JSValue object = sample(name.object);
+        setSample(stack[sp - 1],
+                object == null ? null : Enumeration.VALUE.evaluate(frame.virtualMachine.context, object, 1, 0, 0));
+        return assignedGlobals.isEmpty() || excludeGlobalObject(read, UNASSIGNED);
+    }
+
+    /** Stack: empty -> value. Get the element or the name that a loop goes on with. */
+    private void readPending(Object pending) {
+        if (pending instanceof Item item) {
+            emit(ValueLoop.ELEMENT, item.array, item.index, ValueLoopGraph.Kind.ANY);
+            sampleElement(item.array, item.index);
+            return;
+        }
+        Name name = (Name) pending;
+        emit(ValueLoop.ELEMENT, name.names, name.index, ValueLoopGraph.Kind.STRING);
+        sampleElement(name.names, name.index);
+        enumerated.put(stack[sp - 1], name);
     }
 
     /** Stack: empty -> value. */
@@ -3340,8 +3819,8 @@ public final class ValueLoopDecoder {
     }
 
     private Region region() {
-        return new Region(call, code, caches, merges, certainEntry, first, body, end, firstLocal, locals,
-                settledBeforeRepeat, pc);
+        return new Region(call, code, caches, merges, certainEntry, first, body, end, firstLocal, locals, loops,
+                entered, settledBeforeRepeat, pc);
     }
 
     /**
@@ -3350,8 +3829,12 @@ public final class ValueLoopDecoder {
      * times.
      */
     private boolean repeats(int target) {
-        if (call == null || target < first || target >= pc || settled == settledBeforeRepeat || repeats == MAX_REPEATS
-                || graph.size() > MAX_OPERATIONS) {
+        if (call == null || target < first || target >= pc) {
+            return false;
+        }
+        if (settled == settledBeforeRepeat || repeats == MAX_REPEATS || graph.size() > MAX_OPERATIONS) {
+            // The next attempt has a plan with this loop.
+            learn(new Lesson(call.target.getTemplate(), target, null));
             return false;
         }
         repeats++;
@@ -3496,6 +3979,8 @@ public final class ValueLoopDecoder {
         end = region.end;
         firstLocal = region.firstLocal;
         locals = region.locals;
+        loops = region.loops;
+        entered = region.entered;
         settledBeforeRepeat = region.settledBeforeRepeat;
         pc = region.pc;
     }
@@ -3560,6 +4045,8 @@ public final class ValueLoopDecoder {
     /** Any element is as good as the one that the iteration reads. */
     private void sampleElement(int receiver, int key) {
         JSValue object = sample(receiver);
+        graph.get(stack[sp - 1]).prefersNumber = object instanceof JSArray array && array.hasUnboxedElements()
+                || object instanceof JSTypedArray typed && !typed.hasBigIntElements();
         JSValue index = sample(key);
         JSValue element = object == null || index == null ? null : ValueLoop.computed(object, index);
         setSample(stack[sp - 1], element != null || object == null ? element : ValueLoop.element(object, 0));
@@ -3710,6 +4197,40 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * Prepare the operand stack and the variables for the header of a loop. What the plan has not computed or created
+     * so far has to exist, unless the loop leaves it alone and belongs to an inlined function.
+     *
+     * @return false when some of it cannot
+     */
+    private boolean settleState(boolean commits, BitSet changing, BitSet skipped) {
+        for (int i = 0; i < sp; i++) {
+            materialize(i);
+            if (commits && isVirtual(stack[i]) && !create(i)) {
+                return false;
+            }
+            if (commits && stack[i] < 0 && deferred.get(~stack[i]) instanceof Pattern pattern
+                    && isVirtual(pattern.source) && !createHeld(pattern.source)) {
+                return false;
+            }
+        }
+        for (int i = 0; i < bindings.length; i++) {
+            if (skipped.get(i) || !commits && !changing.get(i)) {
+                continue;
+            }
+            if (isVirtual(bindings[i]) && !createHeld(bindings[i])) {
+                return false;
+            }
+        }
+        for (int i = 0; i < bindings.length; i++) {
+            if (!skipped.get(i) && isCell(bindings[i]) && (commits || changing.get(i))) {
+                // The closures that share the variable would have to follow it.
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * Make sure that a read of all values of an object does not depend on a store that waits for the end of the
      * iteration, or on a global that the plan holds in a register. Iterations in which it does need the interpreter.
      */
@@ -3751,6 +4272,30 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * Stack: object -> enumerator. A loop goes through the names of an ordinary object, which nothing in a plan can add
+     * to or take from.
+     */
+    private boolean startEnumeration() {
+        cost++;
+        if (lessons == null) {
+            doubts.noteInnerLoop();
+        }
+        if (lessons == null || !hasValues(1)) {
+            return false;
+        }
+        int object = stack[--sp];
+        JSValue known = sample(object);
+        JSValue list = known == null ? null : Enumeration.NAMES.evaluate(frame.virtualMachine.context, known, 0, 0, 0);
+        if (list == null) {
+            return false;
+        }
+        emitCall(object, ValueLoopGraph.Kind.OTHER).intrinsic = Enumeration.NAMES;
+        int names = stack[--sp];
+        setSample(names, list);
+        return defer(new Enumerator(object, names, graph.literal(JSNumber.of(0))));
+    }
+
+    /**
      * Stack: array -> iterator next close. Nothing can tell that there is no iterator as long as iterating an array
      * runs no script, which a batch checks once.
      */
@@ -3758,6 +4303,9 @@ public final class ValueLoopDecoder {
         cost++;
         if (sp == 0) {
             return false;
+        }
+        if (isPending(stack[sp - 1])) {
+            materialize(sp - 1);
         }
         int source = stack[--sp];
         if (source < 0 && (!isLiteral(source) || ((Literal) deferred.get(~source)).arguments)) {
@@ -3791,6 +4339,9 @@ public final class ValueLoopDecoder {
     private boolean storeElement() {
         if (!general) {
             return needGeneralPlan();
+        }
+        if (!canStore()) {
+            return false;
         }
         int value = stack[sp - 1];
         int key = number(stack[sp - 2]);
@@ -3834,7 +4385,7 @@ public final class ValueLoopDecoder {
         if (!general) {
             return needGeneralPlan();
         }
-        if (made.get(object) && !((JSObject) sample(object)).hasOwnPrivatePropertyDirect(key)) {
+        if (!canStore() || made.get(object) && !((JSObject) sample(object)).hasOwnPrivatePropertyDirect(key)) {
             // The end of the iteration only replaces what a property holds.
             return false;
         }
@@ -3870,11 +4421,29 @@ public final class ValueLoopDecoder {
         return true;
     }
 
+    /** Stack: iterator next close [operands] -> iterator next close [operands] value done, for a loop over an array. */
+    private boolean takeElement(int slot, Cursor cursor) {
+        if (cursor.index < 0 || !separate(cursor.array)) {
+            return false;
+        }
+        cost++;
+        // The array can grow while the loop goes through it.
+        emit(ValueLoop.LENGTH, cursor.array, UNASSIGNED, ValueLoopGraph.Kind.NUMBER);
+        int length = stack[--sp];
+        deferred.add(new Cursor(cursor.array, increment(cursor.index)));
+        stack[slot] = ~(deferred.size() - 1);
+        return defer(new Item(cursor.array, cursor.index))
+                && compare(BranchingValueLoop.LESS, cursor.index, length, false);
+    }
+
     /** Stack: iterator next close [operands] -> iterator next close [operands] value done, for an array pattern. */
     private boolean takeItem(int depth) {
         int slot = sp - depth - NumericLoop.Iteration.RECORD_SIZE;
         if (!isPattern(slot)) {
             return false;
+        }
+        if (deferred.get(~stack[slot]) instanceof Cursor cursor) {
+            return takeElement(slot, cursor);
         }
         Pattern pattern = (Pattern) deferred.get(~stack[slot]);
         int index = pattern.index;
@@ -3896,6 +4465,20 @@ public final class ValueLoopDecoder {
         emitCall(pattern.source, ValueLoopGraph.Kind.ANY, key).intrinsic = ArrayOperation.ITEM;
         sampleElement(pattern.source, key);
         return defer(Marker.DONE);
+    }
+
+    /** Stack: enumerator -> enumerator name, where undefined takes the place of a name at the end. */
+    private boolean takeName() {
+        cost++;
+        if (sp == 0 || stack[sp - 1] >= 0 || !(deferred.get(~stack[sp - 1]) instanceof Enumerator enumerator)
+                || enumerator.index < 0) {
+            return false;
+        }
+        emit(ValueLoop.LENGTH, enumerator.names, UNASSIGNED, ValueLoopGraph.Kind.NUMBER);
+        int count = stack[--sp];
+        deferred.add(new Enumerator(enumerator.object, enumerator.names, increment(enumerator.index)));
+        stack[sp - 1] = ~(deferred.size() - 1);
+        return defer(new Name(enumerator.object, enumerator.names, enumerator.index, count));
     }
 
     /** Stack: empty -> value done, above the iterator of the loop. An iteration only starts when there is a value. */
@@ -4017,14 +4600,23 @@ public final class ValueLoopDecoder {
 
     private static ValueLoop decode(StackFrame frame, NumericLoopDecoder.Header loop, Values values,
             JSIterator.Ahead next, int body, int end, ValueLoop.Doubts doubts, boolean general) {
+        return decode(frame, loop, values, next, body, end, doubts, general, null);
+    }
+
+    private static ValueLoop decode(StackFrame frame, NumericLoopDecoder.Header loop, Values values,
+            JSIterator.Ahead next, int body, int end, ValueLoop.Doubts doubts, boolean general, Lessons lessons) {
         ArrayList<Assignment> assignments = new ArrayList<>();
         HashSet<ValueLoop.Variable> excludedFields = new HashSet<>();
         boolean complete = general;
         boolean storesValues = true;
         while (true) {
             ValueLoopDecoder decoder = new ValueLoopDecoder(frame, loop, values, next, body, end, doubts, assignments,
-                    excludedFields, storesValues, general);
+                    excludedFields, storesValues, general, lessons);
             ValueLoop plan = decoder.decode(doubts);
+            if (lessons != null && lessons.news && lessons.facts.size() < MAX_LESSONS) {
+                lessons.news = false;
+                continue;
+            }
             if (assignments.removeIf(assignment -> excludedFields.contains(assignment.variable))) {
                 continue;
             }
@@ -4088,6 +4680,36 @@ public final class ValueLoopDecoder {
                 true);
     }
 
+    /**
+     * Decode a loop with other loops inside, whose steps become a part of the plan.
+     *
+     * @param header
+     *            where an iteration begins
+     * @param end
+     *            the last jump back to the header
+     * @param pairs
+     *            whether the iterator of a {@code for...of} loop gives entries
+     * @param next
+     *            the next value of the iterator, if there is one, or null for another loop
+     * @return null when there is no loop inside, or when the plan could not contain it
+     */
+    public static LoopNest decodeNest(StackFrame frame, int header, int end, ValueLoop.Doubts doubts, boolean pairs,
+            JSIterator.Ahead next) {
+        if (frame.virtualMachine.loopCompilationThreshold == Long.MAX_VALUE) {
+            // Only generated code runs such a plan.
+            return null;
+        }
+        Values values = next == null ? null : pairs ? Values.PAIRS : Values.SINGLE;
+        return decode(frame, null, values, next, header, end, doubts, true, new Lessons()) instanceof LoopNest nest
+                ? nest
+                : null;
+    }
+
+    /** Whether the plan knows what a variable holds. */
+    private static boolean isKnown(int binding) {
+        return binding != UNASSIGNED && binding != LOST;
+    }
+
     private static boolean isPrivate(JSPropertyKey key) {
         return key.isSymbol() && key.asSymbol().isPrivateName();
     }
@@ -4106,6 +4728,38 @@ public final class ValueLoopDecoder {
             same &= sources[i] == sources[0];
         }
         return same ? null : sources;
+    }
+
+    /** The iterator or the enumerator of a loop after its last step, or anything else as it is. */
+    private static Object withoutNext(Object item) {
+        if (item instanceof Cursor cursor) {
+            return new Cursor(cursor.array, UNASSIGNED);
+        }
+        return item instanceof Enumerator enumerator
+                ? new Enumerator(enumerator.object, enumerator.names, UNASSIGNED)
+                : item;
+    }
+
+    /**
+     * A loop inside of the loop whose code is being decoded.
+     *
+     * @param call
+     *            the call that the loop belongs to, or null
+     * @param end
+     *            the end of the last jump back to the header
+     * @param changing
+     *            for each parameter of the loop, the binding that has it, or the complement of a stack slot
+     * @param stack
+     *            the operand stack at the header
+     * @param skipped
+     *            the bindings that have no value at the header
+     */
+    private record ActiveLoop(ValueLoopGraph.InnerLoop loop, Call call, int end, int[] changing, int[] stack,
+            BitSet skipped) {
+        /** Whether an iteration can give a binding, or the complement of a stack slot, another value. */
+        boolean changes(int place) {
+            return contains(changing, place);
+        }
     }
 
     /**
@@ -4235,6 +4889,30 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * The iterator of a loop over an array.
+     *
+     * @param array
+     *            the register that holds the array
+     * @param index
+     *            the register with the index of the next element, or -1 when there is no next step
+     */
+    private record Cursor(int array, int index) {
+    }
+
+    /**
+     * The enumerator of a {@code for...in} loop.
+     *
+     * @param object
+     *            the register that holds the object
+     * @param names
+     *            the register with a list of its names
+     * @param index
+     *            the register with the index of the next name, or -1 when there is no next step
+     */
+    private record Enumerator(int object, int names, int index) {
+    }
+
+    /**
      * An object that the plan uses under the same property name as one that it assigns this property of.
      *
      * @param holder
@@ -4249,6 +4927,38 @@ public final class ValueLoopDecoder {
 
     /** A guard that later instructions of the same path can share, and the register that has passed it. */
     private record Guard(int source, int output) {
+    }
+
+    /** What a {@code try} block has on the stack, and the instruction that has put it there. */
+    private record Handler(int position) {
+    }
+
+    /** An element that a loop goes on with if there is one. */
+    private record Item(int array, int index) {
+    }
+
+    /**
+     * Something about a loop inside that an attempt to decode the plan has found out too late.
+     *
+     * @param code
+     *            the function that the loop belongs to
+     * @param variable
+     *            a variable that the loop changes, or null if it is not one that repeats its body a certain number of
+     *            times
+     */
+    private record Lesson(Object code, int header, ValueLoop.Variable variable) {
+    }
+
+    /** What the attempts to decode a nest of loops have found out. */
+    private static final class Lessons {
+        private final IdentityHashMap<Bytecode, LoopCode> codes = new IdentityHashMap<>();
+        final Set<Lesson> facts = new HashSet<>();
+        /** Whether the last attempt has found out something new. */
+        boolean news;
+
+        LoopCode of(Bytecode code) {
+            return codes.computeIfAbsent(code, LoopCode::new);
+        }
     }
 
     /**
@@ -4268,10 +4978,20 @@ public final class ValueLoopDecoder {
     private enum Marker {
         /** Whether a pattern has run out of values, which it only drops. */
         DONE,
-        HANDLER,
+        /** In place of what a variable holds; see {@link ValueLoopDecoder#LOST}. */
+        LOST,
         /** The rest of the iterator record of a pattern. */
         RECORD,
         RETURN
+    }
+
+    /**
+     * The name of a property that a {@code for...in} loop goes on with if there is one.
+     *
+     * @param count
+     *            the register with the number of names
+     */
+    private record Name(int object, int names, int index, int count) {
     }
 
     /**
@@ -4364,7 +5084,7 @@ public final class ValueLoopDecoder {
     /** What the fields of the decoder say about the code around the block or the call that is being decoded. */
     private record Region(Call call, Bytecode code, FunctionCaches caches,
             TreeMap<Integer, ValueLoopGraph.Merge> merges, boolean certainEntry, int first, int body, int end,
-            int firstLocal, int locals, int settledBeforeRepeat, int pc) {
+            int firstLocal, int locals, TreeMap<Integer, Integer> loops, int entered, int settledBeforeRepeat, int pc) {
     }
 
     /** What an iterator gives. */

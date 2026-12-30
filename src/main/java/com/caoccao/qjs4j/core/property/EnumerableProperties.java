@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core.property;
 
+import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
@@ -49,6 +51,8 @@ public final class EnumerableProperties {
     /** The keys of the properties, or null until something needs them. */
     private JSPropertyKey[] keys;
     private final int nameCount;
+    /** The names in an array for the engine, or null until something needs it. */
+    private JSArray nameList;
     /** The names of the properties as values, or null until something needs them. */
     private JSValue[] names;
     private final int[] offsets;
@@ -120,6 +124,16 @@ public final class EnumerableProperties {
 
     public int getNameCount() {
         return nameCount;
+    }
+
+    /** The keys that are strings, as an array that no script may see. */
+    public JSArray getNameList(JSContext context) {
+        JSArray known = nameList;
+        if (known == null) {
+            known = context.createJSArray(getNames().clone(), true);
+            nameList = known;
+        }
+        return known;
     }
 
     /** The keys that are strings, as values. */

@@ -416,6 +416,13 @@ public final class Interpreter {
                             int target = jumpTarget(code, pc);
                             if (target <= pc && --backwardJumps == 0) {
                                 backwardJumps = runHotLoop(frame, target, pc, sp);
+                                if (backwardJumps < 0) {
+                                    backwardJumps = -backwardJumps;
+                                    sp = frame.sp;
+                                    pc = frame.pc;
+                                    stack = valueStack.stack;
+                                    continue activation;
+                                }
                             }
                             pc = target;
                             continue;
@@ -777,7 +784,7 @@ public final class Interpreter {
             int remaining = runHotLoop(frame, header, jump, sp);
             CallLoop calls = remaining == BACKWARD_JUMPS_PER_POLL ? frame.caches.getCallLoop(header, jump) : null;
             if (calls == null) {
-                if (reload) {
+                if (reload && remaining > 0) {
                     savePosition(frame, sp, header);
                     return -remaining;
                 }
@@ -794,7 +801,8 @@ public final class Interpreter {
 
     /**
      * Sample loops only when the back edge already owes a poll. A decoded loop returns to its header, with the same
-     * jump budget as if the interpreter had executed each of the completed iterations.
+     * jump budget as if the interpreter had executed each of the completed iterations. A negative budget requests a
+     * reload of the position, as for {@link #runCountedLoop}.
      */
     private int runHotLoop(StackFrame frame, int header, int jump, int sp) {
         pollInterrupt(BACKWARD_JUMPS_PER_POLL);
@@ -806,6 +814,10 @@ public final class Interpreter {
                 int completed = plan.execute(frame, sp);
                 frame.caches.observeLoop(completed, plan.hasGeneratedCode());
                 if (completed < 0) {
+                    if (completed < -1) {
+                        // The frame has the position where the plan has left a nest of loops.
+                        return completed + 1;
+                    }
                     frame.caches.deferLoop(jump);
                     break;
                 }

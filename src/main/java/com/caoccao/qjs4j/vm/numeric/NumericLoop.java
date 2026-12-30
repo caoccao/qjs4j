@@ -30,6 +30,7 @@ import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import com.caoccao.qjs4j.vm.function.FunctionTemplate;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.LoopNest;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.loop.ValueLoopDecoder;
 import com.caoccao.qjs4j.vm.opcode.IteratorOpcodes;
@@ -127,8 +128,10 @@ public abstract sealed class NumericLoop {
 
     /**
      * Execute at most one poll interval. Return the number of back edges to charge, or -1 on a failed guard before any
-     * visible change. A plan can count extra jumps to schedule an early poll (see {@link StackFrame#pollAfter}). The
-     * interpreter resumes at the loop header with the published locals.
+     * visible change. Below that, the frame has the position where the interpreter goes on, and {@code -2} means to
+     * poll at the next jump, {@code -3} at the one after it, and so on. A plan can count extra jumps to schedule an
+     * early poll (see {@link StackFrame#pollAfter}). The interpreter resumes at the loop header with the published
+     * locals.
      */
     public final int execute(StackFrame frame, int sp) {
         LoopPromotion promotion = this.promotion;
@@ -146,7 +149,7 @@ public abstract sealed class NumericLoop {
         // The same bytecode can call different functions across activations. Try another implementation only
         // before any visible effect, with its own stack and interrupt guards.
         int count = executeBatch(frame, sp);
-        return count < 0 && alternate != null ? alternate.execute(frame, sp) : count;
+        return count == -1 && alternate != null ? alternate.execute(frame, sp) : count;
     }
 
     /** The register plan that has taken over the loop, or null as long as this plan runs all of it. */
@@ -1083,6 +1086,7 @@ public abstract sealed class NumericLoop {
      * registers of a {@link GeneralValueLoop}, which leaves its unfinished iteration at the loop test.
      */
     public static sealed class General extends NumericLoop {
+        private static final int NO_NEST = Integer.MIN_VALUE;
         private static final Result NOTHING = new Result(0, false);
         /** Whether {@link #values} is up to date. The first batch finds out which functions the loop calls. */
         private boolean decoded;
@@ -1100,7 +1104,8 @@ public abstract sealed class NumericLoop {
         }
 
         GeneralValueLoop decodeValues(StackFrame frame, int sp, ValueLoop.Doubts doubts) {
-            return ValueLoopDecoder.decodeGeneral(frame, header, end, doubts);
+            return (GeneralValueLoop) LoopNest.decode(frame, header, end, doubts, false, null,
+                    () -> ValueLoopDecoder.decodeGeneral(frame, header, end, doubts));
         }
 
         /**
@@ -1109,6 +1114,12 @@ public abstract sealed class NumericLoop {
          */
         @Override
         int executeBatch(StackFrame frame, int sp) {
+            if (!decoded || doubts.hasInnerLoop()) {
+                int count = executeNest(frame, sp);
+                if (count != NO_NEST) {
+                    return count;
+                }
+            }
             frame.refundJumps();
             GeneralValueLoop values = this.values;
             if (!decoded || doubts.addFrom(values)) {
@@ -1130,11 +1141,40 @@ public abstract sealed class NumericLoop {
                 // One iteration needs the interpreter.
                 return frame.pollAfter(1, count);
             }
-            if (values.isFinished() && recent >= ValueLoop.MIN_PROGRESS) {
-                // An outer loop is likely to start this one again, right after a jump of its own.
-                return frame.pollAfter(2, count);
+            return values.isFinished() ? frame.endLoop(recent, count) : count;
+        }
+
+        /**
+         * Do what only a loop with others inside needs. This has a method of its own, because HotSpot decides about the
+         * one for all loops by its size.
+         *
+         * @return {@link #NO_NEST} if the loop can go on like any other one
+         */
+        private int executeNest(StackFrame frame, int sp) {
+            boolean early = frame.caches.takeClimb();
+            boolean waits = decoded
+                    ? doubts.waitsForNest(frame, early) && values == null
+                    : LoopNest.waits(frame, header, end, doubts, early);
+            if (!waits) {
+                if (!decoded || doubts.addFrom(values)) {
+                    values = decodeValues(frame, sp, doubts);
+                    decoded = true;
+                }
+                if (values instanceof LoopNest nest) {
+                    int jumps = nest.run(frame, sp, header, doubts, early);
+                    return jumps == LoopNest.READY ? Interpreter.BACKWARD_JUMPS_PER_POLL : -1 - jumps;
+                }
+                if (!early || values != null && values.skip == 0) {
+                    return NO_NEST;
+                }
+                doubts.observe(false);
             }
-            return count;
+            if (!early) {
+                return 0;
+            }
+            // The loop inside can go on in its plan at the next jump.
+            frame.refundJumps();
+            return frame.pollAfter(1, 0);
         }
 
         @Override
@@ -1679,7 +1719,8 @@ public abstract sealed class NumericLoop {
                 return -1;
             }
             int count = super.executeBatch(frame, sp);
-            return values == null ? -1 : count;
+            // Without a plan, one for entries can apply, unless the interpreter is to poll early.
+            return values == null && count == 0 ? -1 : count;
         }
 
         /** Whether the loop steps an iterator whose values the plan can read without calling anything. */
@@ -1693,13 +1734,15 @@ public abstract sealed class NumericLoop {
 
         private static GeneralValueLoop decode(StackFrame frame, int sp, int header, int end, ValueLoop.Doubts doubts,
                 boolean pairs) {
-            JSIterator iterator = (JSIterator) frame.stack()[sp - RECORD_SIZE];
-            return ValueLoopDecoder.decodeIteration(frame, header, end, doubts, pairs, iterator.peek(1));
+            JSIterator.Ahead next = ((JSIterator) frame.stack()[sp - RECORD_SIZE]).peek(1);
+            return (GeneralValueLoop) LoopNest.decode(frame, header, end, doubts, pairs, next,
+                    () -> ValueLoopDecoder.decodeIteration(frame, header, end, doubts, pairs, next));
         }
 
         /** Decode a loop over single values, whose iterator is on top of the stack. */
         static GeneralValueLoop decodeSingle(StackFrame frame, int sp, int header, int end, ValueLoop.Doubts doubts) {
-            return decode(frame, sp, header, end, doubts, false);
+            JSIterator iterator = (JSIterator) frame.stack()[sp - RECORD_SIZE];
+            return ValueLoopDecoder.decodeIteration(frame, header, end, doubts, false, iterator.peek(1));
         }
 
         public static NumericLoop of(Bytecode code, int header, int jump) {

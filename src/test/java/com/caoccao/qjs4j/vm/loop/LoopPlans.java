@@ -35,21 +35,33 @@ public final class LoopPlans {
      * @return null when the loop has none
      */
     public static ValueLoop find(JSBytecodeFunction function) {
+        return find(function, false);
+    }
+
+    private static ValueLoop find(JSBytecodeFunction function, boolean last) {
         Bytecode code = function.getBytecode();
-        for (int pc = 0; pc < code.getLength(); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
+        int jump = -1;
+        for (int pc = 0; pc < code.getLength()
+                && (last || jump < 0); pc += Opcode.decode(code.getInstructions()[pc]).getSize()) {
             if (code.readOpcode(pc) == OpcodeCodes.GOTO && code.readI32(pc + 1) < 0) {
-                int header = pc + OpcodeCodes.SIZE_I32 + code.readI32(pc + 1);
-                FunctionCaches caches = function.getTemplate().getCaches();
-                CallLoop calls = caches.getCallLoop(header, pc);
-                if (calls != null && calls.values != null) {
-                    return calls.values;
-                }
-                NumericLoop loop = caches.sampleLoop(header, pc);
-                return loop instanceof NumericLoop.General general
-                        ? general.values
-                        : loop == null ? null : loop.getPromoted();
+                jump = pc;
             }
         }
-        throw new AssertionError("No loop");
+        if (jump < 0) {
+            throw new AssertionError("No loop");
+        }
+        int header = jump + OpcodeCodes.SIZE_I32 + code.readI32(jump + 1);
+        FunctionCaches caches = function.getTemplate().getCaches();
+        CallLoop calls = caches.getCallLoop(header, jump);
+        if (calls != null && calls.values != null) {
+            return calls.values;
+        }
+        NumericLoop loop = caches.sampleLoop(header, jump);
+        return loop instanceof NumericLoop.General general ? general.values : loop == null ? null : loop.getPromoted();
+    }
+
+    /** The same for the last loop in a function, which can have others inside. */
+    public static ValueLoop findLast(JSBytecodeFunction function) {
+        return find(function, true);
     }
 }

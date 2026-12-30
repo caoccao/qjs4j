@@ -612,6 +612,8 @@ public class ValueLoop {
     public static final class Batch {
         /** The completed iterations. */
         public int count;
+        /** Whether a guard or the end of the loop has ended the batch of a {@link LoopNest}, and not its length. */
+        public boolean failed;
         /** Whether a number that had to be an integer has been another one. */
         public boolean inexact;
         /** The values that an iterator gives if the plan only uses them as numbers, or null. */
@@ -626,8 +628,19 @@ public class ValueLoop {
         /** Where the realm keeps its last match, or null if no step replaces it. */
         private RegExpLegacyStatics matches;
         public final double[] numbers;
+        /** The passes through the headers of a {@link LoopNest} that are left. */
+        public int passes;
+        /**
+         * The last header of a {@link LoopNest} that the batch has come to: 0 for that of the outermost loop, or 1 more
+         * than the site of an inner one.
+         */
+        public int place;
         /** The step whose call has thrown, or the exit that has ended the batch. It means nothing after another end. */
         public int position;
+        /** The passes through the headers of loops in functions that the interpreter has to repeat. */
+        public int repeats;
+        /** The passes that the outermost loop of a {@link LoopNest} leaves over. */
+        public int reserve;
         /** The collection of the iterator, or null. */
         public JSObject source;
         public final JSValue[] values;
@@ -661,6 +674,7 @@ public class ValueLoop {
 
     /** The variables that a loop cannot count on, as the plans it had so far have shown. */
     public static final class Doubts {
+        private static final int MAX_NEST_FAILURES = 20;
         private static final int MAX_PATIENCE = 1 << 20;
         private static final int MIN_PATIENCE = 16;
         /** Intervals since the last one in which the plan made no progress. */
@@ -673,9 +687,21 @@ public class ValueLoop {
         private Set<Variable> doubtful = Set.of();
         /** The caches of the functions whose code the plan contains. */
         private List<FunctionCaches> functions = List.of();
+        /** The passes after which it is time for a plan with the loops inside. */
+        private long hotPasses = Long.MAX_VALUE;
         /** Intervals since the last one in which the plan made progress. */
         private int idle;
+        /** Whether the loop has another one inside, or calls a function with one. */
+        private boolean innerLoop;
         private final int minPatience;
+        /** Whether there has been an attempt to have such a plan since the loop has last changed. */
+        private boolean nested;
+        /**
+         * The plans with loops inside, one after the other, that have got generated code and gained nothing from it.
+         */
+        private int nestFailures;
+        /** The passes through the loop and the ones inside since the last attempt to have a plan for all of them. */
+        private long passes;
         /** The intervals without progress after which a new plan is worth its cost. */
         private int patience;
         /** Variables that did not exist or could not change when the body was about to assign them. */
@@ -703,8 +729,15 @@ public class ValueLoop {
          * makes no assumption about it and loads it where a path reads it.
          */
         public boolean addFrom(ValueLoop plan) {
+            if (isNestDue()) {
+                return true;
+            }
             if (stale && plan != null) {
                 cautious = plan.expectsNumbers;
+                if (plan instanceof LoopNest nest) {
+                    nestFailures = nest.isUseful() ? 0 : Math.min(nestFailures + 1, MAX_NEST_FAILURES);
+                }
+                nested = false;
             }
             if (stale || concatenations != countConcatenations()) {
                 stale = false;
@@ -735,12 +768,22 @@ public class ValueLoop {
             return true;
         }
 
+        /** Whether the loop still has to show that a plan with the loops inside is worth its cost. */
+        boolean awaitsNest() {
+            return innerLoop && !nested;
+        }
+
         private int countConcatenations() {
             int count = 0;
             for (FunctionCaches caches : functions) {
                 count += caches.countConcatenations();
             }
             return count;
+        }
+
+        /** Whether the loop has another one inside, or calls a function with one. */
+        public boolean hasInnerLoop() {
+            return innerLoop;
         }
 
         /**
@@ -755,9 +798,30 @@ public class ValueLoop {
             return doubtful.contains(variable) || rejecting.contains(variable);
         }
 
+        /** Whether it is time for a plan with the loops inside. */
+        boolean isNestDue() {
+            return awaitsNest() && passes >= hotPasses;
+        }
+
+        /** Whether the loop has run long enough for a plan with the loops inside, which can have to be made again. */
+        boolean isNested() {
+            return innerLoop && nested;
+        }
+
         /** Whether an assignment to the variable needs the interpreter. */
         boolean isRejecting(Variable variable) {
             return rejecting.contains(variable);
+        }
+
+        /** Note that a plan leaves out what happens in a loop. */
+        void noteInnerLoop() {
+            innerLoop = true;
+        }
+
+        /** Note that there has been an attempt to have a plan with the loops inside. */
+        void noteNest() {
+            nested = true;
+            passes = 0;
         }
 
         /**
@@ -786,6 +850,30 @@ public class ValueLoop {
         void observe(List<FunctionCaches> functions) {
             this.functions = functions;
             concatenations = countConcatenations();
+        }
+
+        /**
+         * Count the passes through a loop with others inside. A plan for all of them has to wait until they have done
+         * enough work.
+         *
+         * @param early
+         *            whether the interpreter has polled for this loop, because one inside has ended
+         * @return whether the loop still waits
+         */
+        public boolean waitsForNest(StackFrame frame, boolean early) {
+            if (!awaitsNest()) {
+                return false;
+            }
+            long threshold = frame.virtualMachine.loopCompilationThreshold;
+            if (threshold == Long.MAX_VALUE) {
+                // Only generated code runs such a plan.
+                innerLoop = false;
+                return false;
+            }
+            hotPasses = threshold / LoopNest.STEPS_PER_PASS << nestFailures;
+            passes += frame.caches.takeInnerJumps() + (early ? 1 : Interpreter.BACKWARD_JUMPS_PER_POLL);
+            frame.caches.keepClimbing();
+            return passes < hotPasses;
         }
     }
 

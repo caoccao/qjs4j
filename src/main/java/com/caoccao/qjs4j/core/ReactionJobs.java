@@ -165,7 +165,13 @@ final class ReactionJobs extends JSObject implements CallbackLoop.Jobs, JSNative
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
             ReactionJobs jobs = (ReactionJobs) receiver;
             JSBytecodeFunction handler = jobs.getNextHandler();
-            return this == ARGUMENT && handler != null ? ((HandlerReaction) jobs.queue.peek()).getArgument() : handler;
+            if (handler == null) {
+                return null;
+            }
+            return switch (this) {
+                case ARGUMENT -> ((HandlerReaction) jobs.queue.peek()).getArgument();
+                case HANDLER -> handler;
+            };
         }
 
         @Override
