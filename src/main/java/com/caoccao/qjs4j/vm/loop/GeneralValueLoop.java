@@ -42,7 +42,7 @@ import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
  * The other operations are the ones of a {@link BranchingValueLoop}. They have a loop of their own here, because C2
  * compiles such a loop for all the plans that run in it.
  */
-public final class GeneralValueLoop extends ValueLoop {
+public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     /** Make the stores of the iteration, whose guards have all passed, and keep its matches. */
     public static final int COMMIT = 37;
     /** Create an object, an array or a function; see {@link Creation}. */
@@ -78,7 +78,7 @@ public final class GeneralValueLoop extends ValueLoop {
     /** The most stores that an iteration makes. */
     private final int stores;
     /** The values to read ahead. A loop that keeps leaving the plan would read most of them again. */
-    private int window = Interpreter.BACKWARD_JUMPS_PER_POLL;
+    int window = Interpreter.BACKWARD_JUMPS_PER_POLL;
     public final JSNativeCallback.Write[] writes;
 
     GeneralValueLoop(NumericLoopDecoder.Header loop, int stackSpace, int handlerCost, int calls, boolean counterValue,

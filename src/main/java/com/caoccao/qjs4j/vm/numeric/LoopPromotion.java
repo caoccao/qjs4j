@@ -107,8 +107,7 @@ final class LoopPromotion {
             return chargeRest(frame, count);
         }
         if (values.isFinished()) {
-            // An outer loop is likely to start this one again, right after a jump of its own.
-            return recent >= ValueLoop.MIN_PROGRESS ? frame.pollAfter(2, count) : count;
+            return frame.endLoop(recent, count);
         }
         int rest = plan.executeNumbers(frame, sp);
         if (rest < 0) {

@@ -31,7 +31,7 @@ import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Function;
+import java.util.function.BiConsumer;
 
 /**
  * The steps of a loop that look up a property by its name. The caches of the plan know the receivers so far. Their
@@ -55,8 +55,8 @@ final class PropertySites {
             boolean.class, JSValue.class, JSShape.class, int.class, JSObject.class);
 
     private final JvmCode code;
-    /** Gives the place of code that belongs outside of the loop. */
-    private final Function<Runnable, JvmCode.Label> outside;
+    /** Jumps to code that belongs outside of the loop. */
+    private final BiConsumer<Integer, Runnable> outside;
     /** The sites by the position of the step, or null for a step without one. */
     private final Site[] sites;
 
@@ -64,7 +64,7 @@ final class PropertySites {
      * @param compact
      *            whether to leave out the layouts, so that all receivers go to the caches
      */
-    PropertySites(JvmCode code, ValueLoop.Step[] steps, boolean compact, Function<Runnable, JvmCode.Label> outside) {
+    PropertySites(JvmCode code, ValueLoop.Step[] steps, boolean compact, BiConsumer<Integer, Runnable> outside) {
         this.code = code;
         this.outside = outside;
         sites = new Site[steps.length];
@@ -168,13 +168,14 @@ final class PropertySites {
                 JvmCode.Label next = new JvmCode.Label();
                 code.load(JSObject.class, prototype).jump(JvmCode.IFNONNULL, next);
                 pushLayout(receiver, site.layouts[i]);
-                code.invoke(MATCHES).jump(JvmCode.IFNE, outside.apply(() -> {
+                code.invoke(MATCHES);
+                outside.accept(JvmCode.IFNE, () -> {
                     search.run();
                     code.load(JSValue.class, receiver).invoke(PROTOTYPE_OF).store(JSObject.class, prototype);
                     if (site.type != null) {
                         code.load(site.type, result).store(site.type, inherited);
                     }
-                }));
+                });
                 code.bind(next);
             }
         }

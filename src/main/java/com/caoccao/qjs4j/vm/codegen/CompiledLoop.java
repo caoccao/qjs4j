@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm.codegen;
 
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
@@ -30,9 +31,12 @@ public abstract class CompiledLoop {
     private static final int C1_CALLS = 256;
     /** The iterations of these calls. HotSpot counts both the calls and the jumps back. */
     private static final int C1_ITERATIONS = 4;
+    /** The same for a nest of loops. The interpreter gains little by running a part of them. */
+    private static final int C1_PASSES = 32;
     /** The calls after which C2 has. */
     private static final int C2_CALLS = 1024;
     private static final int C2_ITERATIONS = 32;
+    private static final int C2_PASSES = 128;
     /** The calls after which the code has run enough batches of full length to be worth longer ones. */
     private static final int LONG_CALLS = C2_CALLS + 256;
 
@@ -77,6 +81,14 @@ public abstract class CompiledLoop {
         return Math.min(limit, calls++ < C1_CALLS ? C1_ITERATIONS : C2_ITERATIONS);
     }
 
+    /** The passes up to the limit of a batch that the next call runs through a nest of loops. */
+    public final int sharePasses(int limit) {
+        if (calls >= C2_CALLS) {
+            return limit;
+        }
+        return Math.min(limit, calls++ < C1_CALLS ? C1_PASSES : C2_PASSES);
+    }
+
     /**
      * Generate the code of a plan. It is never worth an error: a host may not be able to define classes or may have no
      * room for them, and a script can be near the end of its stack. The steps of the plan do the same.
@@ -89,11 +101,21 @@ public abstract class CompiledLoop {
      * @return null when the plan has to do without generated code
      */
     public static CompiledLoop of(ValueLoop plan, ValueLoop.Batch batch, boolean integers) {
+        return of(plan, batch, batch.values, integers);
+    }
+
+    /**
+     * Generate the code of a plan before the batch has run.
+     *
+     * @param samples
+     *            what the registers can hold in an iteration, as far as it is known
+     */
+    public static CompiledLoop of(ValueLoop plan, ValueLoop.Batch batch, JSValue[] samples, boolean integers) {
         VirtualMachine virtualMachine = batch.virtualMachine;
         CompiledLoop loop;
         try {
             JavaStack.reserve();
-            loop = LoopCompiler.compile(plan, batch, integers);
+            loop = LoopCompiler.compile(plan, batch, samples, integers);
         } catch (IllegalAccessException | Error e) {
             // Tests have to notice a mistake in the compiler and code that the JVM rejects.
             assert !(e instanceof AssertionError || e instanceof ClassFormatError || e instanceof VerifyError) : e;

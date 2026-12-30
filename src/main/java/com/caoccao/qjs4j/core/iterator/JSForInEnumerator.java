@@ -43,7 +43,7 @@ public class JSForInEnumerator {
     private JSValue[] names;
     private final JSObject rootObject;
     /** The shape of the object if all of the names are those of its own properties, or null. */
-    private JSShape shape;
+    private final JSShape shape;
     private int version;
 
     /** Collect the keys of a value; what script that this runs throws is left pending in the context. */
@@ -52,7 +52,11 @@ public class JSForInEnumerator {
         this.names = JSValue.NO_ARGS;
         this.index = 0;
         this.rootObject = object instanceof JSObject jsObject ? jsObject : null;
-        if (rootObject != null && !findOwnNames()) {
+        shape = rootObject == null ? null : findOwnNames(rootObject);
+        if (shape != null) {
+            names = shape.getEnumerableProperties().getNames();
+            version = shape.getVersion();
+        } else if (rootObject != null) {
             collectKeys();
         }
     }
@@ -99,31 +103,6 @@ public class JSForInEnumerator {
     }
 
     /**
-     * Take the names from the shape of the object if nothing on its prototype chain has a property to add. V8 has an
-     * enum cache for this case, which is by far the most common one.
-     *
-     * @return false when the names have to be collected
-     */
-    private boolean findOwnNames() {
-        JSShape own = rootObject.getPlainShape();
-        if (own == null) {
-            return false;
-        }
-        JSObject object = rootObject.getPrototype();
-        for (int i = 0; object != null; i++) {
-            JSShape inherited = object.getPlainShape();
-            if (i == MAX_PROTOTYPES || inherited == null || inherited.getEnumerableProperties().getNameCount() != 0) {
-                return false;
-            }
-            object = object.getPrototype();
-        }
-        names = own.getEnumerableProperties().getNames();
-        shape = own;
-        version = own.getVersion();
-        return true;
-    }
-
-    /**
      * Get the next property key, or null if iteration is complete.
      */
     public JSValue next() {
@@ -137,5 +116,32 @@ public class JSForInEnumerator {
             }
         }
         return JSUndefined.INSTANCE;
+    }
+
+    /** Take a number of names that the object still has. */
+    public void skip(int count) {
+        index += count;
+    }
+
+    /**
+     * Find the shape of an object whose names are all that a loop over it goes through, because nothing on its
+     * prototype chain has a property to add. V8 has an enum cache for this case, which is by far the most common one.
+     *
+     * @return null when the names have to be collected
+     */
+    public static JSShape findOwnNames(JSObject root) {
+        JSShape own = root.getPlainShape();
+        if (own == null) {
+            return null;
+        }
+        JSObject object = root.getPrototype();
+        for (int i = 0; object != null; i++) {
+            JSShape inherited = object.getPlainShape();
+            if (i == MAX_PROTOTYPES || inherited == null || inherited.getEnumerableProperties().getNameCount() != 0) {
+                return null;
+            }
+            object = object.getPrototype();
+        }
+        return own;
     }
 }

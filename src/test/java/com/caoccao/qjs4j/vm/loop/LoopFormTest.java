@@ -263,14 +263,16 @@ public class LoopFormTest extends BaseJavetTest {
             for (int batch = 0; batch < 4; batch++) {
                 assertThat(inner.execute(frame, 0)).isEqualTo(INTERVAL);
             }
-            // Nothing is left to run. Two jumps remain until the next poll, which charges a whole interval.
-            assertThat(inner.execute(frame, 0)).isEqualTo(INTERVAL - 2);
+            // Nothing is left to run. The loop around this one polls with its next jump, which charges a whole
+            // interval.
+            assertThat(inner.execute(frame, 0)).isEqualTo(INTERVAL - 1);
             assertThat(virtualMachine.interruptCounter).isEqualTo(100000);
-            assertThat(Byte.toUnsignedInt(frame.unspentJumps)).isEqualTo(INTERVAL - 2);
-            // The plan returns what the loop did not use. A loop that is over at once needs no early poll.
-            assertThat(inner.execute(frame, 0)).isZero();
-            assertThat(virtualMachine.interruptCounter).isEqualTo(100000 + INTERVAL - 2);
-            assertThat(frame.unspentJumps).isZero();
+            assertThat(Byte.toUnsignedInt(frame.unspentJumps)).isEqualTo(INTERVAL - 1);
+            // The plan returns what the loop did not use. The loop around it also polls after one that is over at once,
+            // because it may be worth a plan for both.
+            assertThat(inner.execute(frame, 0)).isEqualTo(INTERVAL - 1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(100000 + INTERVAL - 1);
+            assertThat(Byte.toUnsignedInt(frame.unspentJumps)).isEqualTo(INTERVAL - 1);
         } finally {
             virtualMachine.interruptCounter = saved;
         }

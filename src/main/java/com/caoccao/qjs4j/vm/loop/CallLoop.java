@@ -64,11 +64,21 @@ public final class CallLoop {
     /** Execute through the next back-edge poll, or leave the frame at the exact instruction where dispatch resumes. */
     public int execute(StackFrame frame, int base) {
         int remaining = Interpreter.BACKWARD_JUMPS_PER_POLL;
+        boolean early = frame.caches.takeClimb();
+        int header = loop.body() - NumericLoopDecoder.HEADER_SIZE;
+        if (!decoded && body == null && LoopNest.waits(frame, header, stepPc + OpcodeCodes.SIZE_U8, doubts, early)) {
+            return early ? resumeEarly(frame, header, base) : resume(frame, header, base, remaining);
+        }
         if (!decoded) {
-            values = ValueLoopDecoder.decode(frame, loop, stepPc, doubts);
+            values = LoopNest.decode(frame, header, stepPc + OpcodeCodes.SIZE_U8, doubts, false, null,
+                    () -> ValueLoopDecoder.decode(frame, loop, stepPc, doubts));
             decoded = true;
         }
         ValueLoop values = this.values;
+        doubts.waitsForNest(frame, early);
+        if (values instanceof LoopNest nest) {
+            return nest.run(frame, base, header, doubts, early);
+        }
         if (values != null) {
             values.pollEarly(frame.virtualMachine);
             boolean waits = values.skip > 0;
@@ -80,18 +90,24 @@ public final class CallLoop {
             if (remaining == 0) {
                 return 0;
             }
+            if (count == 0 && early && body == null) {
+                return resumeEarly(frame, header, base);
+            }
             if (values.returnsSoon()) {
                 // One iteration needs the interpreter. Poll again right after it and refund the jumps not made.
                 frame.virtualMachine.interruptCounter += remaining - 1;
                 remaining = 1;
-                return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
+                return resume(frame, header, base, remaining);
             }
         } else {
             doubts.observe(false);
+            if (early && body == null) {
+                return resumeEarly(frame, header, base);
+            }
         }
         // The rest of the interval starts at the loop header, where a register plan leaves an unfinished iteration.
         if (body == null || frame.stack().length - base < space) {
-            return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
+            return resume(frame, header, base, remaining);
         }
         JSValue[] locals = frame.locals;
         VirtualMachine virtualMachine = frame.virtualMachine;
@@ -99,7 +115,7 @@ public final class CallLoop {
             if (!(locals[loop.counter()] instanceof JSNumber counter)
                     || !(locals[loop.limit()] instanceof JSNumber limit)
                     || !Interpreter.compare(loop.comparison(), counter.value(), limit.value())) {
-                return resume(frame, loop.body() - NumericLoopDecoder.HEADER_SIZE, base, remaining);
+                return resume(frame, header, base, remaining);
             }
             JSStackValue[] stack = frame.stack();
             for (int i = 0; i < body.length; i++) {
@@ -223,12 +239,15 @@ public final class CallLoop {
     /**
      * Whether this interval runs in the interpreter alone, because no plan covers the loop or because one that failed
      * waits for its next attempt.
+     *
+     * @param caches
+     *            the caches of the function with the loop
      */
-    public boolean waits() {
+    public boolean waits(FunctionCaches caches) {
         if (doubts.addFrom(values)) {
             decoded = false;
         }
-        if (body != null || !decoded) {
+        if (body != null || !decoded || caches.isClimbing() || doubts.awaitsNest()) {
             return false;
         }
         if (values != null) {
@@ -382,6 +401,12 @@ public final class CallLoop {
         frame.pc = pc;
         frame.virtualMachine.valueStack.stackTop = frame.sp = sp;
         return remaining;
+    }
+
+    /** Leave a loop to the interpreter up to the next jump, where the loop inside can go on in its plan. */
+    private static int resumeEarly(StackFrame frame, int header, int base) {
+        frame.refundJumps();
+        return resume(frame, header, base, Interpreter.BACKWARD_JUMPS_PER_POLL - frame.pollAfter(1, 0));
     }
 
     private record Step(int pc, int depth, Opcode opcode, int index, JSValue literal, GlobalVariableCache global,

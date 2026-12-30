@@ -56,6 +56,22 @@ class JSModuleEnvironmentTest extends ModuleJavetTest {
     }
 
     @Test
+    void exportedVariablesHaveWhatTheLastIterationAssigned() throws IOException {
+        Files.writeString(moduleDirectory.resolve("dep.mjs"), """
+                export var last;
+                export let sum = 0;
+                for (let i = 0; i < 100000; i++) {
+                    last = i;
+                    for (let j = 0; j < 3; j++) sum += last & j;
+                }
+                """);
+        assertModuleWithJavet("""
+                import {last, sum} from './dep.mjs';
+                globalThis.read=()=>JSON.stringify([last, sum]);
+                """, "read()");
+    }
+
+    @Test
     void functionsCalledFromEvalKeepTheirOwnImports() throws IOException {
         Files.writeString(moduleDirectory.resolve("dep.mjs"), "export const x=10;");
         assertModuleWithJavet("""
