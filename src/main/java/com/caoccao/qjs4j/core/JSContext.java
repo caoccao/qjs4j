@@ -1483,6 +1483,11 @@ public final class JSContext implements AutoCloseable {
         return realmIntrinsics.hasIntrinsicConstructor(promise);
     }
 
+    /** Whether the {@code length} of a typed array gives the number of its elements, and no script runs to find out. */
+    public boolean hasIntrinsicLength(JSTypedArray array) {
+        return realmIntrinsics.hasIntrinsicLength(array);
+    }
+
     /** Whether a match of the regular expression would run this realm's original RegExp.prototype.exec. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
         return realmIntrinsics.hasIntrinsicRegExpExec(regexp);

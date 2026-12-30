@@ -108,6 +108,9 @@ public abstract class ObjectLayout {
 
     protected abstract boolean ordinary(JSObject object);
 
+    /** Whether an object finds a property in the ordinary way, although it can have others that it does not. */
+    protected abstract boolean ordinary(JSObject object, JSPropertyKey key);
+
     /** The shape of a plain object, if it has all own properties of the object, or null. */
     public abstract JSShape plainShape(JSObject object);
 

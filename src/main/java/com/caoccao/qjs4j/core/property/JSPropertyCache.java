@@ -23,6 +23,7 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 
@@ -62,10 +63,13 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * Only objects whose named properties are ordinary are cached ({@link JSObject#hasOrdinaryNamedProperties()}): plain
  * objects, arrays, maps, sets, functions, dates, regular expressions and the primitive wrappers, for a name that is not
  * an array index, {@code length}, {@code caller} or {@code arguments}, each of which some of them answer for
- * themselves. Only data properties are cached; a read that would run a getter, or anything else the cache does not
- * know, goes to the interpreter's general path.
+ * themselves. A read of a property that does not exist is cached as well, as long as there is room for it. Reads also
+ * cache typed arrays, unless the name is one of a number such as {@code Infinity}. Only data properties are cached; a
+ * read that would run a getter, or anything else the cache does not know, goes to the interpreter's general path.
  */
 public final class JSPropertyCache {
+    /** In place of an offset: neither the receiver nor anything that it inherits from has the property. */
+    private static final int ABSENT = -1;
     /**
      * The lookups a megamorphic cache leaves to the general path before it starts over, empty, to learn the shapes the
      * site meets now.
@@ -133,6 +137,15 @@ public final class JSPropertyCache {
 
     private void addEntry(Entry entry) {
         unrecordedMisses = 0;
+        if (entries[nextEntry] != null) {
+            for (int i = 0; i < MAX_ENTRIES; i++) {
+                if (entries[i].offset == ABSENT) {
+                    // A property that exists is worth more than the knowledge that there is none.
+                    entries[i] = entry;
+                    return;
+                }
+            }
+        }
         if (entries[nextEntry] != null && ++evictions >= MAX_EVICTIONS) {
             megamorphic = true;
         }
@@ -289,7 +302,12 @@ public final class JSPropertyCache {
                     && (shape == null ? entry.realm == context : shape.getVersion() == entry.version)) {
                 JSObject holder = entry.validChainEnd(start);
                 if (holder != null) {
-                    return PROPERTY_LAYOUT.read(holder, entry.offset);
+                    if (entry.offset != ABSENT) {
+                        return PROPERTY_LAYOUT.read(holder, entry.offset);
+                    }
+                    if (PROPERTY_LAYOUT.prototype(holder) == null) {
+                        return JSUndefined.INSTANCE;
+                    }
                 }
             }
         }
@@ -301,15 +319,17 @@ public final class JSPropertyCache {
     }
 
     /**
-     * The receivers that the cache knows now, except for primitives and for those that an assignment adds the property
-     * to.
+     * The receivers that the cache knows now, except for primitives, for those that an assignment adds the property to
+     * and for those without a prototype that do not have the property.
      *
      * @return the layouts, none of which is certain to stay in the cache
      */
     public List<CachedLayout> getLayouts() {
         ArrayList<CachedLayout> layouts = new ArrayList<>();
         for (Entry entry : megamorphic ? NO_ENTRIES : entries) {
-            if (entry != null && entry.shape != null && entry.newShape == null) {
+            // Generated code tells receivers that inherit something by their prototype, which some do not have.
+            if (entry != null && entry.shape != null && entry.newShape == null
+                    && (entry.chain == null || entry.chain.length > 0)) {
                 layouts.add(new CachedLayout(entry.type, entry.shape,
                         entry.shape.isShared() ? CachedLayout.FIXED : entry.version, entry.offset,
                         entry.chain != null));
@@ -384,7 +404,7 @@ public final class JSPropertyCache {
             depth = 1;
         }
         while (true) {
-            if (!PROPERTY_LAYOUT.ordinary(holder)) {
+            if (!PROPERTY_LAYOUT.ordinary(holder, key)) {
                 return null;
             }
             int offset = PROPERTY_LAYOUT.offset(holder, key);
@@ -396,24 +416,19 @@ public final class JSPropertyCache {
                     record(null);
                     return PROPERTY_LAYOUT.read(holder, offset);
                 }
-                JSObject[] chain = null;
-                if (depth > 0) {
-                    // The prototypes from the first the receiver reads through to the holder.
-                    chain = new JSObject[depth];
-                    JSObject link = receiverShape == null
-                            ? context.getPrimitivePrototype(receiver)
-                            : PROPERTY_LAYOUT.prototype((JSObject) receiver);
-                    for (int i = 0; i < depth; i++) {
-                        chain[i] = link;
-                        link = PROPERTY_LAYOUT.prototype(link);
-                    }
-                }
+                JSObject[] chain = depth > 0 ? findChain(context, receiver, depth) : null;
                 // A primitive reads through its realm's intrinsic prototype, so its entry is the realm's.
                 addEntry(new Entry(type, receiverShape, receiverVersion, chain, depth, offset, null,
                         receiverShape == null ? context : null));
                 return PROPERTY_LAYOUT.read(holder, offset);
             }
             JSObject prototype = PROPERTY_LAYOUT.prototype(holder);
+            if (prototype == null && receiverShape != null && receiverShape.isShared() && !megamorphic
+                    && entries[nextEntry] == null) {
+                addEntry(new Entry(type, receiverShape, receiverVersion, findChain(context, receiver, depth), depth,
+                        ABSENT, null, null));
+                return JSUndefined.INSTANCE;
+            }
             if (prototype == null || depth == MAX_CHAIN_LENGTH) {
                 return null;
             }
@@ -539,6 +554,19 @@ public final class JSPropertyCache {
             megamorphic = false;
         }
         return unrecordedMisses < MAX_UNRECORDED_MISSES || (++skippedLookups & (LOOKUPS_PER_RETRY - 1)) == 0;
+    }
+
+    /** The prototypes from the first one that a receiver reads through on. */
+    private static JSObject[] findChain(JSContext context, JSValue receiver, int length) {
+        JSObject[] chain = new JSObject[length];
+        JSObject link = receiver instanceof JSObject object
+                ? PROPERTY_LAYOUT.prototype(object)
+                : context.getPrimitivePrototype(receiver);
+        for (int i = 0; i < length; i++) {
+            chain[i] = link;
+            link = PROPERTY_LAYOUT.prototype(link);
+        }
+        return chain;
     }
 
     /**

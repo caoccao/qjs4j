@@ -45,7 +45,7 @@ import java.util.function.BiConsumer;
 final class PropertySites {
     private static final JvmClass.Member INHERITS = JvmClass.Member.staticMethod(CachedLayout.class, "inherits",
             boolean.class, JSValue.class, Class.class, JSShape.class, int.class, JSObject.class);
-    private static final JvmClass.Member MATCHES = JvmClass.Member.staticMethod(CachedLayout.class, "matches",
+    private static final JvmClass.Member IS_HEIR = JvmClass.Member.staticMethod(CachedLayout.class, "isHeir",
             boolean.class, JSValue.class, Class.class, JSShape.class, int.class);
     private static final JvmClass.Member PROTOTYPE_OF = JvmClass.Member.staticMethod(CachedLayout.class, "prototypeOf",
             JSObject.class, JSValue.class);
@@ -69,7 +69,9 @@ final class PropertySites {
         this.outside = outside;
         sites = new Site[steps.length];
         Set<JSPropertyKey> stored = new HashSet<>();
+        boolean storesAny = false;
         for (ValueLoop.Step step : steps) {
+            storesAny |= step.opcode() == GeneralValueLoop.PUT_COMPUTED;
             if (step.opcode() == GeneralValueLoop.PUT_VALUE && step.field() != null) {
                 stored.add(step.field().getKey());
             }
@@ -84,7 +86,7 @@ final class PropertySites {
                     || step.opcode() == ValueLoop.CALL && step.field() != null && !step.stable();
             if (finds || step.opcode() == GeneralValueLoop.PUT_VALUE && step.field() != null) {
                 // A store can change what a prototype has under this name.
-                boolean inherits = finds && !stored.contains(step.field().getKey());
+                boolean inherits = finds && !storesAny && !stored.contains(step.field().getKey());
                 boolean own = step.opcode() == ValueLoop.FIELD || step.opcode() == GeneralValueLoop.PUT_VALUE;
                 List<CachedLayout> layouts = step.field().getLayouts();
                 layouts.removeIf(layout -> compact || (layout.inherited() ? !inherits : !own));
@@ -168,7 +170,7 @@ final class PropertySites {
                 JvmCode.Label next = new JvmCode.Label();
                 code.load(JSObject.class, prototype).jump(JvmCode.IFNONNULL, next);
                 pushLayout(receiver, site.layouts[i]);
-                code.invoke(MATCHES);
+                code.invoke(IS_HEIR);
                 outside.accept(JvmCode.IFNE, () -> {
                     search.run();
                     code.load(JSValue.class, receiver).invoke(PROTOTYPE_OF).store(JSObject.class, prototype);

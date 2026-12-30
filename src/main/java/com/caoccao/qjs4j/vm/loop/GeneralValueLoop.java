@@ -43,6 +43,11 @@ import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
  * compiles such a loop for all the plans that run in it.
  */
 public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
+    /**
+     * Append an element to an array that the plan has created since the interpreter could last take over. That happens
+     * at once, unlike the stores that wait for the end of the iteration.
+     */
+    public static final int APPEND = 45;
     /** Make the stores of the iteration, whose guards have all passed, and keep its matches. */
     public static final int COMMIT = 37;
     /** Create an object, an array or a function; see {@link Creation}. */
@@ -58,6 +63,8 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     public static final int NEXT = 35;
     /** The second element of a pair. */
     public static final int NEXT_SECOND = 36;
+    /** Store the value of a property whose name is a string that the script computes. Only a nest has such a step. */
+    public static final int PUT_COMPUTED = 46;
     /** Store an element of an array or a typed array. */
     public static final int PUT_ELEMENT = 40;
     /** Store into a collection with a built-in method. */
@@ -104,7 +111,7 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
                     && step.intrinsic().numberFunction().operation() instanceof RandomNumbers randomNumbers) {
                 generator = randomNumbers;
             }
-            stores += step.opcode() >= PUT_ELEMENT ? 1 : 0;
+            stores += step.opcode() >= PUT_ELEMENT && step.opcode() <= LINK ? 1 : 0;
         }
         iteratesNumbers = numeric;
         this.generator = generator;
@@ -577,6 +584,15 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     /** Whether a collection takes an item. The one that the loop iterates must not change. */
     public static boolean acceptsItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSObject source) {
         return receiver != source && write.accepts(receiver, first);
+    }
+
+    /** Append an element for {@link #APPEND}. Return false if the array does not take it. */
+    public static boolean append(JSValue receiver, double number) {
+        return ((JSArray) receiver).appendDenseNumber(number);
+    }
+
+    public static boolean append(JSValue receiver, JSValue value) {
+        return ((JSArray) receiver).tryAppendDense(null, value) != null;
     }
 
     /** Where an object has the property that a store replaces, or -1. A global can have a register. */

@@ -20,11 +20,8 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
 /**
- * A block-scoped binding declared inside a loop body is a new binding on every iteration.
- * <p>
- * Only a loop head's bindings were renewed between iterations, so every {@code let}, {@code const}, class or catch
- * parameter in a loop body was one binding for the whole loop, and closures created on different iterations shared it:
- * {@code for (let i = 0; i < 3; i++) { const k = i; fs.push(() => k) }} returned 2, 2, 2.
+ * A block-scoped binding declared in the head or the body of a loop is a new one on every iteration and each time that
+ * the loop starts, so closures that different iterations create do not share it.
  */
 public class LoopBodyBindingTest extends BaseJavetTest {
     @Test
@@ -79,6 +76,138 @@ public class LoopBodyBindingTest extends BaseJavetTest {
                             try { throw {} } catch ({ a = typeof b, b }) { return a }
                           } catch (e) { return e.name + ': ' + e.message }
                         })()""");
+    }
+
+    /** A loop that a jump has left starts with new variables the next time. The closures from before keep theirs. */
+    @Test
+    public void testHeadsAfterJumps() {
+        assertStringWithJavet("""
+                (() => {
+                  const kept = [];
+                  for (let k = 0; k < 3; k++) {
+                    for (let j = 0; j < 9; j++) { j = k + 4; kept.push(() => j); break; }
+                  }
+                  return kept.map((f) => f()).join();
+                })()
+                """, """
+                (() => {
+                  const kept = [];
+                  outer: for (let k = 0; k < 3; k++) {
+                    for (let j = k * 10; ; j++) { kept.push(() => j); if (j & 1) continue outer; }
+                  }
+                  return kept.map((f) => f()).join();
+                })()
+                """, """
+                (() => {
+                  const kept = [];
+                  for (let k = 0; k < 3; k++) {
+                    try {
+                      for (let j = k * 10; ; j++) { kept.push(() => j); if (j & 1) throw j; }
+                    } catch { }
+                  }
+                  return kept.map((f) => f()).join();
+                })()
+                """, """
+                (() => {
+                  const kept = [];
+                  const add = (k) => { for (let j = k; ; j++) { kept.push(() => j); if (j & 1) return; } };
+                  add(0); add(2); add(4);
+                  return kept.map((f) => f()).join();
+                })()
+                """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) {
+                            for (let j = k, m = 1, get = () => j + ':' + m; ; j++, m++) { kept.push(get, () => j + m); j += 10; if (m > k) break; }
+                          }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) {
+                            for (let [a, { b }] = [k, { b: k * 2 }]; a < 9; a++) { kept.push(() => a + ':' + b); if (a > k) break; }
+                          }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) {
+                            for (let j; ;) { kept.push(() => j); j = k; break; }
+                            for (const c = { k }; ;) { kept.push(() => c.k); break; }
+                          }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """, """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) {
+                            for (let j = k * 10; ; j++) { kept.push(eval('() => j')); if (j & 1) break; }
+                          }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """, """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) {
+                            for (let j = 0; ; j++) { kept.push([() => j, () => { j += 100; }]); if (j === 1) break; }
+                          }
+                          kept[1][1]();
+                          kept[4][1]();
+                          return kept.map(([get]) => get()).join();
+                        })()
+                        """, """
+                        (() => {
+                          const kept = [];
+                          let s = 0;
+                          for (let i = 0; i < 9000; i++) {
+                            for (let j = i; j < i + 4; j++) {
+                              s = (s + j) | 0;
+                              if (i % 100 === 50 && j === i + 2) { kept.push([j, () => j]); break; }
+                            }
+                          }
+                          return s + ':' + kept.filter(([j, get]) => get() !== j).length;
+                        })()
+                        """);
+    }
+
+    /**
+     * An initializer in the head of a loop cannot read a variable that has none yet, whatever an earlier pass has left.
+     */
+    @Test
+    public void testHeadsInTheirDeadZone() {
+        assertStringWithJavet("""
+                (() => {
+                  let r = '';
+                  for (let k = 0; k < 3; k++) {
+                    try { for (let j = k === 1 ? j : 5; ;) { r += j; break; } } catch (e) { r += e.name; }
+                  }
+                  return r;
+                })()
+                """, """
+                (() => {
+                  const heads = [
+                    () => { for (let a = b, b = 1; ;) return a; },
+                    () => { for (let [a = b, b] = [1, 2]; ;) return a + b; },
+                    () => { for (let [a = b, b] = []; ;) return a; },
+                    () => { for (let a = 1, b = a + 1; ;) return b; },
+                    () => { for (let a = typeof a; ;) return a; },
+                    () => { for (let a = (a = 5); ;) return a; },
+                    () => { for (let a = eval('a'); ;) return a; },
+                    () => { for (let a = (() => a)(); ;) return a; },
+                    () => { for (let f = () => typeof f; ;) return f(); },
+                    () => { for (const { a, b = a } = { a: 3 }; ;) return b; },
+                    () => { for (const a = 1; ; a++) { } },
+                    () => { let a = 5; for (let a = a; ;) return a; },
+                    () => { let a = 5; for (let i = a, b = 2; ;) return i + a + b; },
+                  ];
+                  return heads.map((f) => { try { return f(); } catch (e) { return e.name; } }).join();
+                })()
+                """);
     }
 
     @Test

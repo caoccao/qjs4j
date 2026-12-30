@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.TreeMap;
 
 /** What the instructions of a function tell about its loops and locals before {@link ValueLoopDecoder} follows them. */
-final class LoopCode {
+public final class LoopCode {
     /** In place of a local: the instruction can use any of them. */
     private static final int UNKNOWN = -2;
 
@@ -106,20 +106,26 @@ final class LoopCode {
         return locals;
     }
 
+    /** The locals that a part of the code declares, which then are other variables than before. */
+    BitSet findDeclaredLocals(int start, int end) {
+        BitSet locals = new BitSet();
+        for (int pc = start; pc < end;) {
+            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
+            if (opcode == Opcode.SET_LOC_UNINITIALIZED) {
+                locals.set(code.readU16(pc + 1));
+            }
+            pc += opcode.getSize();
+        }
+        return locals;
+    }
+
     /**
      * The locals that every run of a part of the code starts again, so that nobody can ask for the value from the last
      * one: those that it declares, and those that belong to it alone and get a value before anything reads them, like
      * the counter of an inner loop.
      */
     BitSet findScopedLocals(int start, int end) {
-        BitSet scoped = new BitSet();
-        for (int pc = start; pc < end;) {
-            Opcode opcode = Opcode.decode(code.getInstructions()[pc]);
-            if (opcode == Opcode.SET_LOC_UNINITIALIZED) {
-                scoped.set(code.readU16(pc + 1));
-            }
-            pc += opcode.getSize();
-        }
+        BitSet scoped = findDeclaredLocals(start, end);
         for (int local = 0; !hidden && local < first.length; local++) {
             if (last[local] > 0 && first[local] >= start && last[local] <= end && !used.get(local)
                     && !captured.get(local) && isEnteredAtStart(first[local], last[local], end)) {
@@ -173,7 +179,7 @@ final class LoopCode {
      * @param outer
      *            the header of a loop to leave out, or -1
      */
-    static TreeMap<Integer, Integer> findLoops(Bytecode code, int start, int end, int outer) {
+    public static TreeMap<Integer, Integer> findLoops(Bytecode code, int start, int end, int outer) {
         TreeMap<Integer, Integer> loops = new TreeMap<>();
         for (int pc = start; pc < end;) {
             Opcode opcode = Opcode.decode(code.getInstructions()[pc]);

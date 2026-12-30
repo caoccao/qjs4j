@@ -38,6 +38,8 @@ import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSStringObject;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.core.JSSymbolObject;
+import com.caoccao.qjs4j.core.JSTypedArray;
+import com.caoccao.qjs4j.core.JSUint8Array;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
@@ -160,9 +162,10 @@ public final class RealmIntrinsics {
     private JSValue regExpPrototypeExec;
     private JSObject stringPrototype;
     private JSObject symbolPrototype;
-
     // The %ThrowTypeError% intrinsic (shared across Function.prototype and strict arguments)
     private JSNativeFunction throwTypeErrorIntrinsic;
+
+    private PropertyGuard typedArrayLength;
 
     public RealmIntrinsics(JSContext context) {
         this.context = context;
@@ -220,6 +223,8 @@ public final class RealmIntrinsics {
         arraySpecies = new SpeciesGuard(intrinsicGlobals.get(JSArray.NAME), cachedArrayPrototype);
         promiseSpecies = new SpeciesGuard(cachedPromiseConstructor, cachedPromisePrototype);
         promiseThen = PropertyGuard.ofData(cachedPromisePrototype, JSPropertyKey.THEN);
+        typedArrayLength = PropertyGuard.ofGetter(intrinsicPrototypes.get(JSUint8Array.NAME).getPrototype(),
+                JSPropertyKey.LENGTH);
     }
 
     private void cacheIntrinsics(JSObject holder, String prefix) {
@@ -517,6 +522,11 @@ public final class RealmIntrinsics {
     /** Whether a promise finds {@code %Promise%} under the name {@code constructor}, without running script. */
     public boolean hasIntrinsicConstructor(JSPromise promise) {
         return promiseSpecies != null && promiseSpecies.inheritsConstructor(promise);
+    }
+
+    /** Whether the {@code length} of a typed array is the getter of the realm, which gives the number of elements. */
+    public boolean hasIntrinsicLength(JSTypedArray array) {
+        return typedArrayLength != null && typedArrayLength.isInheritedThrough(array);
     }
 
     /** Whether RegExpExec would call this realm's original exec. Finding out runs no getter and no proxy trap. */

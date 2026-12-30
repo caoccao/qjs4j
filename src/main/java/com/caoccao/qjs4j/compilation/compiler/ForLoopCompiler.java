@@ -22,6 +22,11 @@ import com.caoccao.qjs4j.exceptions.JSCompilerException;
 import com.caoccao.qjs4j.vm.bytecode.CallSites;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+
 final class ForLoopCompiler {
     /** The variable that V8 passes the elements through, unless the target is an expression. */
     private static final CallSite ELEMENT = new CallSite(".for", CallSites.Kind.ITERATION);
@@ -122,10 +127,8 @@ final class ForLoopCompiler {
         if (!initializerCompiled && forStatement.getInitializer() != null) {
             if (forStatement.getInitializer() instanceof VariableDeclaration variableDeclaration) {
                 compilerContext.pushState();
-                if (compilerContext.inGlobalScope && variableDeclaration.getKind() != VariableKind.VAR) {
-                    compilerContext.inGlobalScope = false;
-                }
-                VariableDeclarationCompiler.compile(compilerContext, variableDeclaration);
+                compilerContext.inGlobalScope = false;
+                compileHead(compilerContext, variableDeclaration);
                 compilerContext.popState();
             } else if (forStatement.getInitializer() instanceof ExpressionStatement expressionStatement) {
                 compilerContext.emitter.emitSourcePosition(expressionStatement.getLocation());
@@ -368,6 +371,23 @@ final class ForLoopCompiler {
             UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
         }
         compilerContext.scopeManager.exitScope();
+    }
+
+    /**
+     * Declare the lexical variables of a {@code for} loop. They are new ones each time the loop starts, because the
+     * last iteration of an earlier pass can have ended with a jump out of the loop, and its closures keep the variables
+     * that they have. Only the initializers can find them in their temporal dead zone.
+     */
+    private static void compileHead(CompilerContext compilerContext, VariableDeclaration declaration) {
+        Set<String> names = new LinkedHashSet<>();
+        declaration.getDeclarations().forEach(declarator -> names.addAll(declarator.getId().getBoundNames()));
+        List<String> added = names.stream().filter(name -> !compilerContext.tdzLocals.contains(name))
+                .collect(Collectors.toList());
+        for (String name : names) {
+            StatementCompiler.initializeLexicalBinding(compilerContext, name, declaration.getKind().isImmutable());
+        }
+        VariableDeclarationCompiler.compile(compilerContext, declaration);
+        added.forEach(compilerContext.tdzLocals::remove);
     }
 
     private static LoopContext enterForLoop(CompilerContext compilerContext, int startOffset) {

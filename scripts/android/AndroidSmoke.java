@@ -106,6 +106,19 @@ public final class AndroidSmoke {
                       return sum(text, 1024) === expected;
                     })();
                     """);
+            check(context, "loop bindings after early exits", """
+                    (() => {
+                      const readers = [];
+                      outer: for (let pass = 0; pass < 4; pass++) {
+                        for (let value = pass * 10; ; value++) {
+                          readers.push(() => value);
+                          if (pass % 2) continue outer;
+                          break;
+                        }
+                      }
+                      return readers.map(read => read()).join(',') === '0,10,20,30';
+                    })();
+                    """);
             check(context, "interpreted nested loops and property enumeration", """
                     (() => {
                       const own = {a: 1, b: 2, c: 4};

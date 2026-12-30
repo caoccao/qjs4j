@@ -50,6 +50,16 @@ public final class ArrayPrototype {
             JSPropertyKey.fromString("toSorted"), JSPropertyKey.fromString("toSpliced"),
             JSPropertyKey.fromString("values")};
 
+    /** What a search finds in an array whose elements are all its own, given a start that needs no conversion. */
+    public static JSNativeCallback.Query.Answer answer(ElementSearch search) {
+        return (context, receiver, arity, first,
+                second) -> receiver instanceof JSArray array && array.hasFastElements() && !(first instanceof JSBigInt)
+                        && (arity < 2 || second instanceof JSNumber)
+                                ? search(context, receiver,
+                                        arity < 2 ? new JSValue[]{first} : new JSValue[]{first, second}, search)
+                                : null;
+    }
+
     /**
      * Array.prototype.at(index) ES2022 23.1.3.1 Returns the element at the specified index, supporting negative
      * indices. Generic: works on any object with a length property (per spec uses ToObject + LengthOfArrayLike).
@@ -139,6 +149,21 @@ public final class ArrayPrototype {
      */
     public static JSValue find(JSContext context, JSValue thisArg, JSValue[] args) {
         return ArrayIteration.FIND.onArray(context, thisArg, args);
+    }
+
+    /** The answer of {@link #at} for an integer and an array that has the element itself, or null. */
+    public static JSValue findElement(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+        if (!(receiver instanceof JSArray array) || !(first instanceof JSNumber number)) {
+            return null;
+        }
+        int index = (int) number.value();
+        if (index != number.value()) {
+            return null;
+        }
+        long position = index < 0 ? array.getLength() + index : index;
+        return position < 0 || position >= array.getLength()
+                ? JSUndefined.INSTANCE
+                : array.getDenseElement((int) position);
     }
 
     /**

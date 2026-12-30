@@ -412,6 +412,16 @@ public sealed abstract class JSTypedArray extends JSObject
         return kind == JSTypedArrayKind.BIGINT64 || kind == JSTypedArrayKind.BIGUINT64;
     }
 
+    /** Whether the {@code length} property gives the number of elements, and no script runs to find out. */
+    public final boolean hasIntrinsicLength() {
+        return context.hasIntrinsicLength(this);
+    }
+
+    /** Whether a property has a name that is not the one of a number, which could only be an element. */
+    final boolean hasOrdinaryProperty(JSPropertyKey key) {
+        return resolveCanonicalNumericIndex(key) == CANONICAL_NUMERIC_INDEX_NOT_CANONICAL;
+    }
+
     /** A validated absolute access needs a sliced view only to translate a nonzero byte offset. */
     private JSByteBuffer indexedView(long currentLength) {
         JSByteBuffer backing = buffer.getBuffer();
@@ -912,11 +922,13 @@ public sealed abstract class JSTypedArray extends JSObject
     }
 
     /**
-     * Whether two values are the same object, or views that can have elements in common. A store into one can then
-     * change what a read from the other gives.
+     * Whether two values are the same object, or views that can have elements in common. A store into the second one
+     * can then change what a read from the first one gives. The same goes for the first element of an array from which
+     * the other one inherits.
      */
     public static boolean sharesElements(JSValue first, JSValue second) {
-        return first == second || overlaps(first, second);
+        return first == second || overlaps(first, second) || second instanceof JSArray prototype
+                && prototype.getLength() == 0 && first instanceof JSArray array && array.inheritsFrom(prototype);
     }
 
     protected static long toArrayLikeLength(JSContext context, JSValue value) {

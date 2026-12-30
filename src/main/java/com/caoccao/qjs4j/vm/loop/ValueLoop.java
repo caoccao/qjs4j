@@ -560,7 +560,8 @@ public class ValueLoop {
             return null;
         }
         if (receiver instanceof JSArray array) {
-            return array.getDenseElement(index);
+            JSValue element = array.getDenseElement(index);
+            return element != null ? element : array.getMissingElement(index);
         }
         if (receiver instanceof JSString string) {
             return index < string.length() ? JSString.of(string.value().charAt(index)) : null;
@@ -595,12 +596,15 @@ public class ValueLoop {
         return length >= 0 ? JSNumber.of(length) : null;
     }
 
-    /** The length of a string or an array, or -1. */
+    /** The length of a string, an array or a typed array, or -1. */
     public static long lengthOf(JSValue receiver) {
         if (receiver instanceof JSString string) {
             return string.length();
         }
-        return receiver instanceof JSArray array ? array.getLength() : -1;
+        if (receiver instanceof JSArray array) {
+            return array.getLength();
+        }
+        return receiver instanceof JSTypedArray array && array.hasIntrinsicLength() ? array.getLength() : -1;
     }
 
     /** The operator {@code >>>}. */
@@ -623,6 +627,8 @@ public class ValueLoop {
         JSIterator iterator;
         /** The most iterations to complete. */
         public int limit;
+        /** Makes the stores of a {@link LoopNest} that do not wait, or null. */
+        public UndoLog log;
         /** The last match of an iteration that is certain to complete, or null after {@link JSContext#close()}. */
         private RegExpLegacyStatics.Match match;
         /** Where the realm keeps its last match, or null if no step replaces it. */
@@ -694,6 +700,10 @@ public class ValueLoop {
         /** Whether the loop has another one inside, or calls a function with one. */
         private boolean innerLoop;
         private final int minPatience;
+        /** Whether the plan leaves out what only a plan with an {@link UndoLog} can do. */
+        private boolean missesLog;
+        /** Whether that is why the loop has no plan that does well. */
+        private boolean needsLog;
         /** Whether there has been an attempt to have such a plan since the loop has last changed. */
         private boolean nested;
         /**
@@ -731,6 +741,11 @@ public class ValueLoop {
         public boolean addFrom(ValueLoop plan) {
             if (isNestDue()) {
                 return true;
+            }
+            if (stale && missesLog) {
+                // Without a log, a plan with the loops inside may do as well.
+                needsLog |= nested || !innerLoop;
+                innerLoop = true;
             }
             if (stale && plan != null) {
                 cautious = plan.expectsNumbers;
@@ -813,9 +828,27 @@ public class ValueLoop {
             return rejecting.contains(variable);
         }
 
+        /** Whether the next plan with the loops inside needs an {@link UndoLog}. */
+        boolean needsLog() {
+            return needsLog;
+        }
+
         /** Note that a plan leaves out what happens in a loop. */
         void noteInnerLoop() {
             innerLoop = true;
+        }
+
+        /**
+         * Note that a plan leaves out what only one with an {@link UndoLog} can do, such as a read of an array right
+         * after a store into another element.
+         *
+         * @param always
+         *            whether every iteration does it. Otherwise the plan has to show that it does badly.
+         */
+        void noteMissingLog(boolean always) {
+            missesLog = true;
+            needsLog |= always;
+            innerLoop |= always;
         }
 
         /** Note that there has been an attempt to have a plan with the loops inside. */
@@ -1080,6 +1113,8 @@ public class ValueLoop {
     enum Source {
         /** No value, but the condition that an array pattern on an array runs no script. */
         ARRAY_ITERATION,
+        /** What a bound function calls, or what it calls that with. */
+        BOUND,
         /** No value, but the condition that a call finds the built-in function that the plan computes. */
         BUILTIN,
         CAPTURE,
@@ -1109,7 +1144,8 @@ public class ValueLoop {
 
         /** Whether the value depends on functions rather than on a variable. */
         boolean isCall() {
-            return this == CLOSURE || this == CLOSURES || this == FUNCTION || this == METHOD || this == PROTOTYPE;
+            return this == BOUND || this == CLOSURE || this == CLOSURES || this == FUNCTION || this == METHOD
+                    || this == PROTOTYPE;
         }
     }
 

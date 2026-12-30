@@ -65,6 +65,19 @@ public final class PropertyGuard {
         return (own.getPropertyCount() == 0 || own.getPropertyOffset(key) < 0) && isIntact();
     }
 
+    /**
+     * Whether an object finds the property of the realm by way of its own prototype, which inherits from the holder.
+     *
+     * @param object
+     *            an object that finds its named properties in the ordinary way, and so does its prototype
+     */
+    public boolean isInheritedThrough(JSObject object) {
+        JSObject prototype = PROPERTY_LAYOUT.prototype(object);
+        JSShape own = PROPERTY_LAYOUT.shape(object);
+        return prototype != null && (own.getPropertyCount() == 0 || own.getPropertyOffset(key) < 0)
+                && PROPERTY_LAYOUT.ordinary(prototype) && isInheritedBy(prototype);
+    }
+
     /** Whether the property is the one of the realm. */
     public boolean isIntact() {
         JSShape current = PROPERTY_LAYOUT.shape(holder);

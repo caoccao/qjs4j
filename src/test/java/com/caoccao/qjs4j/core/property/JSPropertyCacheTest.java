@@ -26,6 +26,7 @@ import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import org.junit.jupiter.api.Test;
 
@@ -348,6 +349,52 @@ public class JSPropertyCacheTest extends BaseJavetTest {
         assertThat(cache.get(context, plain).toJavaObject()).isEqualTo(3.0);
     }
 
+    /** A cache remembers that there is no property, until one appears on an object or on what it inherits from. */
+    @Test
+    public void testMissingProperties() {
+        JSPropertyCache cache = new JSPropertyCache(JSPropertyKey.fromString("late"), JSPropertyCache.Operation.GET);
+        context.eval("var parent = { a: 1 }, child = Object.create(parent), orphan = Object.create(null)");
+        JSObject child = (JSObject) context.eval("child");
+        JSObject orphan = (JSObject) context.eval("orphan");
+        assertThat(cache.get(context, child)).isNull();
+        assertThat(cache.recordGet(context, child)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(cache.get(context, child)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(cache.get(context, orphan)).isNull();
+        assertThat(cache.recordGet(context, orphan)).isSameAs(JSUndefined.INSTANCE);
+        assertThat(cache.get(context, orphan)).isSameAs(JSUndefined.INSTANCE);
+        context.eval("parent.late = 5; Object.setPrototypeOf(orphan, parent)");
+        assertThat(cache.get(context, child)).isNull();
+        assertThat(cache.recordGet(context, child).toJavaObject()).isEqualTo(5.0);
+        assertThat(cache.get(context, child).toJavaObject()).isEqualTo(5.0);
+        assertThat(cache.get(context, orphan).toJavaObject()).isEqualTo(5.0);
+        context.eval("delete parent.late; Object.prototype.late = 6");
+        assertThat(cache.get(context, child)).isNull();
+        assertThat(cache.recordGet(context, child).toJavaObject()).isEqualTo(6.0);
+        context.eval("delete Object.prototype.late");
+        // All objects have the layouts again for which the cache knows that there is no such property.
+        assertThat(cache.get(context, child)).isSameAs(JSUndefined.INSTANCE);
+        assertStringWithJavet("""
+                const list = [{ a: { b: 1 } }, {}, { a: null }, Object.create({ a: { b: 5 } }), Object.create(null)];
+                const run = (n) => { let s = 0; for (let i = 0; i < n; i++) s += list[i % 5].a?.b ?? 100; return s; };
+                const first = [run(3000), run(3000)];
+                Object.prototype.a = { b: 7 };
+                const second = run(3000);
+                delete Object.prototype.a;
+                Object.setPrototypeOf(list[4], { a: { b: 9 } });
+                list[1].a = { b: 11 };
+                [first, second, run(3000)].join()
+                """,
+                """
+                        const run = (o, n) => { let s = 0; for (let i = 0; i < n; i++) s += o.flag === undefined ? 1 : 100; return s; };
+                        const proxy = Object.create(new Proxy({}, { get: (target, key) => key === 'flag' ? 1 : undefined }));
+                        const getter = { get flag() { return undefined; } };
+                        class Options { read(n) { return run(this, n); } }
+                        const options = new Options(), first = options.read(3000);
+                        Options.prototype.flag = true;
+                        [run({}, 3000), run(proxy, 3000), run(getter, 3000), first, options.read(3000), run(run, 3000), run([], 3000)].join()
+                        """);
+    }
+
     @Test
     public void testPrimitiveAndObjectReadCache() {
         JSPropertyCache cache = new JSPropertyCache(JSPropertyKey.TO_STRING, JSPropertyCache.Operation.GET);
@@ -405,5 +452,33 @@ public class JSPropertyCacheTest extends BaseJavetTest {
                   results.push(read({ value: 'plain' }));
                   return results.slice(-3).join();
                 })()""");
+    }
+
+    /** Typed arrays have ordinary properties, unless the name is that of a number. */
+    @Test
+    public void testTypedArrays() {
+        assertStringWithJavet(
+                """
+                        const bytes = new Uint8Array([1, 2, 3]);
+                        bytes.label = 5;
+                        Uint8Array.prototype.Infinity = 9;
+                        Uint8Array.prototype.extra = 4;
+                        const run = (n) => {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) {
+                            s += bytes.label + bytes.extra + bytes.BYTES_PER_ELEMENT + bytes.indexOf(2);
+                            s += (bytes.Infinity === undefined ? 1 : 1000) + (bytes.NaN === undefined ? 1 : 1000) + (bytes.none === undefined ? 1 : 1000);
+                          }
+                          return s;
+                        };
+                        const first = [run(300), run(3000)];
+                        bytes.label = 6;
+                        Uint8Array.prototype.indexOf = () => 50;
+                        const second = run(3000);
+                        delete Uint8Array.prototype.indexOf;
+                        delete Uint8Array.prototype.Infinity;
+                        delete Uint8Array.prototype.extra;
+                        [first, second, run(300)].join()
+                        """);
     }
 }

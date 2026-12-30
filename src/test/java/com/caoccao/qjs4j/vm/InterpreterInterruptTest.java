@@ -186,12 +186,12 @@ public class InterpreterInterruptTest extends OpcodeTest {
             assertNumberValue(read.call(context, JSUndefined.INSTANCE, JSNumber.of(8)), 17);
             assertThat(virtualMachine.interruptCounter).isEqualTo(2);
 
-            // A missing property also runs the GET_FIELD handler.
+            // The cache knows as well that the other object has no such property.
             virtualMachine.interruptCounter = entry + 4;
             assertThat(read.call(context, JSUndefined.INSTANCE, JSNumber.of(9))).isSameAs(JSUndefined.INSTANCE);
-            assertThat(virtualMachine.interruptCounter).isEqualTo(1);
+            assertThat(virtualMachine.interruptCounter).isEqualTo(2);
 
-            for (int untilPoll = 1; untilPoll <= 3; untilPoll++) {
+            for (int untilPoll = 1; untilPoll <= 2; untilPoll++) {
                 virtualMachine.interruptCounter = entry + untilPoll;
                 context.getRuntime().requestInterrupt();
                 try {

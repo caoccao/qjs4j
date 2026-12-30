@@ -43,6 +43,8 @@ import java.util.BitSet;
  * of another closure.
  */
 final class InlinedFunction implements ValueLoop.Origin {
+    /** The code in place of a built-in, or null for a script function. */
+    private final BuiltinCode builtin;
     /** Whether the loop creates an object with the function, by {@code new} or as the parent of such a constructor. */
     private final boolean constructs;
     /** The functions that run at the same time, up to and including this one, besides the one with the loop. */
@@ -53,8 +55,9 @@ final class InlinedFunction implements ValueLoop.Origin {
     /** The register that holds the function. */
     private final int register;
 
-    InlinedFunction(Key key, int register, boolean constructs, boolean dynamic, int depth) {
+    InlinedFunction(Key key, BuiltinCode builtin, int register, boolean constructs, boolean dynamic, int depth) {
         this.key = key;
+        this.builtin = builtin;
         this.register = register;
         this.constructs = constructs;
         this.dynamic = dynamic;
@@ -77,11 +80,18 @@ final class InlinedFunction implements ValueLoop.Origin {
     @Override
     public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
         JSContext context = frame.virtualMachine.context;
+        return frame.getFrameDepth() + depth <= context.getMaxCallDepth() && (dynamic || runs(values, context))
+                ? JSUndefined.INSTANCE
+                : null;
+    }
+
+    /** Whether a call of the function in the register does what its code in the plan does. */
+    private boolean runs(JSValue[] values, JSContext context) {
+        if (builtin != null) {
+            return values[register] instanceof JSNativeFunction function && function.getCode(context) == builtin;
+        }
         JSBytecodeFunction function = find(values);
-        return frame.getFrameDepth() + depth <= context.getMaxCallDepth()
-                && (dynamic || function != null && canInline(function, constructs, context))
-                        ? JSUndefined.INSTANCE
-                        : null;
+        return function != null && canInline(function, constructs, context);
     }
 
     @Override
@@ -104,18 +114,69 @@ final class InlinedFunction implements ValueLoop.Origin {
     }
 
     /**
-     * The condition that a call still finds a built-in function whose {@link NumberFunction} the plan computes itself.
+     * A part of a bound function that stays the same for a batch.
      *
      * @param register
      *            the register that holds the function
      */
-    record Builtin(int register, JSNativeCallback.Pure callback) implements ValueLoop.Origin {
+    record Bound(int register, BoundPart part) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return part.find(values[register]);
+        }
+
+        @Override
+        public int source() {
+            return register;
+        }
+    }
+
+    /**
+     * Takes apart a bound function in an iteration, in the form of a pure callback. A call of it is one of its target.
+     *
+     * @param index
+     *            the index of an argument, or one of the constants
+     * @param count
+     *            the number of arguments that the function has to have
+     */
+    record BoundPart(int index, int count) implements JSNativeCallback.Pure {
+        static final int RECEIVER = -1;
+        static final int TARGET = -2;
+
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return find(thisArg);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return find(receiver);
+        }
+
+        JSValue find(JSValue value) {
+            if (!(value instanceof JSBoundFunction function) || function.getBoundArgumentCount() != count) {
+                return null;
+            }
+            return switch (index) {
+                case RECEIVER -> function.getBoundThis();
+                case TARGET -> function.getTarget();
+                default -> function.getBoundArgument(index);
+            };
+        }
+    }
+
+    /**
+     * The condition that a call still finds a built-in function whose part the plan takes, because it computes its
+     * {@link NumberFunction} or calls what the function would call.
+     *
+     * @param register
+     *            the register that holds the function
+     */
+    record Builtin(int register, JSNativeCallback callback) implements ValueLoop.Origin {
         @Override
         public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
             return values[register] instanceof JSNativeFunction function
-                    && function.getPureCallback(frame.virtualMachine.context, callback.contract()) == callback
-                            ? JSUndefined.INSTANCE
-                            : null;
+                    && function.canCallDirect(frame.virtualMachine.context, callback) ? JSUndefined.INSTANCE : null;
         }
 
         @Override
@@ -354,7 +415,10 @@ final class InlinedFunction implements ValueLoop.Origin {
     /** Checks in an iteration, in the form of a pure callback, what kind of object a value is. */
     enum ValueCheck implements JSNativeCallback.Pure {
         ARRAY,
-        OBJECT;
+        FUNCTION,
+        OBJECT,
+        /** A typed array that still has its elements. */
+        TYPED_ARRAY;
 
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
@@ -363,7 +427,13 @@ final class InlinedFunction implements ValueLoop.Origin {
 
         @Override
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-            return (this == ARRAY ? receiver instanceof JSArray : receiver instanceof JSObject) ? receiver : null;
+            boolean passes = switch (this) {
+                case ARRAY -> receiver instanceof JSArray;
+                case FUNCTION -> receiver instanceof JSFunction;
+                case OBJECT -> receiver instanceof JSObject;
+                case TYPED_ARRAY -> receiver instanceof JSTypedArray array && !array.isOutOfBounds();
+            };
+            return passes ? receiver : null;
         }
     }
 }

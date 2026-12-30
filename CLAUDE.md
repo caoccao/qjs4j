@@ -125,6 +125,7 @@ com.caoccao.qjs4j/
 │   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers. LoopPromotion takes a hot loop to loop/
 │   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects.
 │   │                      LoopNest: one plan for a loop with all loops inside, which only generated code runs.
+│   │                      BuiltinCode: what `find`, `map` and the like are in the plan of a loop that calls them.
 │   │                      CallbackLoop: the loops of built-ins that take a callback, such as `reduce`, and runs of
 │   │                      promise jobs with the same handler
 │   └── codegen/           JVM bytecode generated for register plans (LoopCompiler)

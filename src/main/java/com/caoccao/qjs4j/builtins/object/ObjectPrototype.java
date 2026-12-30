@@ -253,6 +253,14 @@ public final class ObjectPrototype {
         return context.createJSArray(elements, true);
     }
 
+    /** Whether a plain object has a property, given a name that needs no conversion, or null for anything else. */
+    public static JSValue findOwnProperty(JSContext context, JSValue target, JSValue name) {
+        return target instanceof JSObject object && object.getClass() == JSObject.class
+                && (name instanceof JSString || name instanceof JSSymbol)
+                        ? JSBoolean.valueOf(object.hasOwnProperty(JSPropertyKey.fromValue(context, name)))
+                        : null;
+    }
+
     /**
      * Object.freeze(obj) ES2020 19.1.2.6 Freezes an object, preventing new properties and making existing properties
      * non-configurable.

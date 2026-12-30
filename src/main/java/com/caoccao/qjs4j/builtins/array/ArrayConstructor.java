@@ -32,6 +32,13 @@ public final class ArrayConstructor {
         return JSArray.create(context, args);
     }
 
+    /** The answer of {@link #isArray}, or null for a proxy. */
+    public static JSValue findArray(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+        return first instanceof JSProxy
+                ? null
+                : JSBoolean.valueOf(first instanceof JSObject object && object.isArrayObject());
+    }
+
     /**
      * Array.from(items, mapFn, thisArg) ES2024 23.1.2.1 Creates a new Array instance from an array-like or iterable
      * object.

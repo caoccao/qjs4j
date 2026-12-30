@@ -24,6 +24,93 @@ import org.junit.jupiter.api.Test;
  * has the name (ECMAScript B.3.2.1).
  */
 public class BlockFunctionHoistingTest extends BaseJavetTest {
+    /**
+     * A try block has its functions from the start, also those behind a label. The var gets each one where it is
+     * declared.
+     */
+    @Test
+    public void testFunctionsInTryBlocks() {
+        assertStringWithJavet(
+                """
+                        Function(`
+                          let r = '';
+                          try { r += typeof l + l(); x: y: function l() { return 1; } } catch (e) { r += e.name; }
+                          try { throw 2; } catch (e) { r += typeof m + m(); x: function m() { return e; } } finally { r += typeof n; x: function n() { } }
+                          return r;
+                        `)()
+                        """,
+                """
+                        Function(`
+                          const r = [typeof f];
+                          try { r.push(typeof f); throw 1; function f() { } } catch { r.push(typeof f); }
+                          try { x: function f() { } } catch { }
+                          return [...r, typeof f].join();
+                        `)()
+                        """, """
+                        (0, eval)(`
+                          try { typeof l + l(); x: function l() { return 1; } } catch (e) { e.name; } finally { }
+                        `)
+                        """, """
+                        [
+                          (0, eval)('try { 5; function a() { } } finally { }'),
+                          (0, eval)('try { 6; x: function a() { } } finally { }'),
+                          (0, eval)('try { x: function a() { } } finally { }'),
+                        ].join()
+                        """);
+    }
+
+    /** A block has new functions each time that it is entered. The closures from before keep theirs. */
+    @Test
+    public void testFunctionsOfEarlierPasses() {
+        assertStringWithJavet("""
+                (() => {
+                  const kept = [];
+                  for (let k = 0; k < 4; k++) { function f() { return k; } kept.push(() => f()); if (k & 1) continue; }
+                  return kept.map((f) => f()).join();
+                })()
+                """,
+                """
+                        (() => {
+                          const kept = [];
+                          'use strict';
+                          for (let k = 0; k < 4; k++) { { function f() { return 'f' + k; } kept.push(() => f()); if (k & 1) f = () => 'new' + k; } }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) { function f(d) { return d ? k + f(d - 1) : 'end' + k; } kept.push(() => f(2)); }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 4; k++) { if (k !== 1) function f() { kept.push(() => f === me); return k; } const me = f; me(); }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 4; k++) {
+                            try { function f() { return 'f' + k; } kept.push(() => f()); if (k & 1) throw k; }
+                            catch (e) { function g() { return 'g' + e; } kept.push(() => g()); }
+                            finally { function h() { return 'h' + k; } kept.push(() => h()); }
+                          }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """,
+                """
+                        (() => {
+                          const kept = [];
+                          for (let k = 0; k < 3; k++) { with ({ q: k }) { function f() { return q + ':' + k; } kept.push(() => f()); } }
+                          return kept.map((f) => f()).join();
+                        })()
+                        """);
+    }
+
     @Test
     public void testNamesInPatterns() {
         assertStringWithJavet("""

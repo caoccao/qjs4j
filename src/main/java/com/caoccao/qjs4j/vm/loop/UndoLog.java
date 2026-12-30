@@ -1,0 +1,218 @@
+/*
+ * Copyright (c) 2025-2027. caoccao.com Sam Cao
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.caoccao.qjs4j.vm.loop;
+
+import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSFunction;
+import com.caoccao.qjs4j.core.JSMap;
+import com.caoccao.qjs4j.core.JSNativeCallback;
+import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSObject;
+import com.caoccao.qjs4j.core.JSSet;
+import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSTypedArray;
+import com.caoccao.qjs4j.core.JSValue;
+
+import java.util.Arrays;
+
+import static com.caoccao.qjs4j.core.JSObject.PROPERTY_LAYOUT;
+
+/**
+ * Makes the stores of a {@link LoopNest} at once, and takes them back if the interpreter has to repeat them.
+ * <p>
+ * The stores of a plan usually wait for the end of the iteration, after its last guard. A loop in a function that the
+ * plan contains can make any number of them, and the interpreter cannot take over inside of it. So these stores take
+ * place in the order of the script, and the log keeps what was there before. No script runs until the iteration is
+ * certain to complete, which empties the log, or until all of its stores have been taken back. That includes an
+ * iteration that ends with an exception of the host.
+ */
+public final class UndoLog {
+    private static final byte APPENDED = 0;
+    private static final byte ELEMENT = 1;
+    private static final byte ENTRY = 2;
+    private static final int INITIAL_CAPACITY = 16;
+    private static final byte NEW_ENTRY = 3;
+    private static final byte NUMBER = 4;
+    private static final byte PROPERTY = 5;
+
+    private int count;
+    /** The keys of the entries of a map or a set. */
+    private JSValue[] keys = JSValue.NO_ARGS;
+    private byte[] kinds = new byte[0];
+    private double[] numbers = new double[0];
+    private JSObject[] objects = new JSObject[0];
+    /** The index of an element or the slot of a property. */
+    private int[] places = new int[0];
+    private JSValue[] values = JSValue.NO_ARGS;
+
+    /** Keep the stores so far. */
+    public void commit() {
+        count = 0;
+    }
+
+    private void grow() {
+        int capacity = Math.max(2 * count, INITIAL_CAPACITY);
+        keys = Arrays.copyOf(keys, capacity);
+        kinds = Arrays.copyOf(kinds, capacity);
+        numbers = Arrays.copyOf(numbers, capacity);
+        objects = Arrays.copyOf(objects, capacity);
+        places = Arrays.copyOf(places, capacity);
+        values = Arrays.copyOf(values, capacity);
+    }
+
+    /**
+     * Note a store that is about to take place. Return the number under which the log keeps what else it needs. That is
+     * only known afterwards, and so are the arrays that keep it, because the log can grow.
+     */
+    private int note(JSObject object, byte kind, int place) {
+        if (count == kinds.length) {
+            grow();
+        }
+        objects[count] = object;
+        kinds[count] = kind;
+        places[count] = place;
+        return count++;
+    }
+
+    /**
+     * Store an element of an array or a typed array.
+     *
+     * @param source
+     *            the collection that the loop iterates, which must not change
+     * @return false, with nothing changed, when that takes more than a store
+     */
+    public boolean putElement(JSValue receiver, double key, double number, JSObject source) {
+        int index = (int) key;
+        if (receiver instanceof JSArray array && index == key && array != source) {
+            double before = array.getDenseNumber(index);
+            if (JSArray.isDenseNumber(before) && array.setDenseNumber(index, number)) {
+                int entry = note(array, NUMBER, index);
+                numbers[entry] = before;
+                return true;
+            }
+        } else if (GeneralValueLoop.acceptsElement(receiver, key, null, source)
+                && receiver instanceof JSTypedArray array) {
+            int entry = note(array, NUMBER, index);
+            numbers[entry] = JSTypedArray.getNumber(array, array.getClass(), index);
+            array.setElement(index, number);
+            return true;
+        }
+        return putElement(receiver, key, JSNumber.of(number), source);
+    }
+
+    /** The same for any value. */
+    public boolean putElement(JSValue receiver, double key, JSValue value, JSObject source) {
+        if (!GeneralValueLoop.acceptsElement(receiver, key, value, source)) {
+            return false;
+        }
+        int index = (int) key;
+        if (receiver instanceof JSTypedArray array) {
+            return putElement(array, key, ((JSNumber) value).value(), source);
+        }
+        JSArray array = (JSArray) receiver;
+        if (index == array.getLength()) {
+            note(array, APPENDED, index);
+        } else {
+            int entry = note(array, ELEMENT, index);
+            values[entry] = array.getDenseElement(index);
+        }
+        GeneralValueLoop.putElement(array, key, value);
+        return true;
+    }
+
+    /** Store into a collection as one of its methods does. */
+    public boolean putItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSValue second,
+            JSObject source) {
+        if (!GeneralValueLoop.acceptsItem(write, receiver, first, source)) {
+            return false;
+        }
+        if (receiver instanceof JSArray array) {
+            note(array, APPENDED, 0);
+        } else if (receiver instanceof JSMap map) {
+            JSValue before = map.mapGet(first);
+            int entry = note(map, map.mapHas(first) ? ENTRY : NEW_ENTRY, 0);
+            keys[entry] = first;
+            values[entry] = before;
+        } else if (receiver instanceof JSSet set) {
+            if (set.setHas(first)) {
+                return true;
+            }
+            int entry = note(set, NEW_ENTRY, 0);
+            keys[entry] = first;
+        } else {
+            return false;
+        }
+        GeneralValueLoop.putItem(((JSObject) receiver).getContext(), write, receiver, first, second);
+        return true;
+    }
+
+    /**
+     * Store the value of a property whose name is a string that the script computes. A plan looks up functions only
+     * once for a batch, so the property must not hold one.
+     *
+     * @param global
+     *            the global object, whose properties can have registers
+     * @return false, with nothing changed, unless a plain object has the property
+     */
+    public boolean putNamed(JSValue receiver, JSValue key, JSValue value, JSObject global) {
+        if (!(receiver instanceof JSObject object) || object == global || !(key instanceof JSString name)) {
+            return false;
+        }
+        int slot = PROPERTY_LAYOUT.findWritable(object, name.value());
+        if (slot < 0 || PROPERTY_LAYOUT.read(object, slot) instanceof JSFunction) {
+            return false;
+        }
+        replace(object, slot, value);
+        return true;
+    }
+
+    /** Store the value of a property that an object has. */
+    public void replace(JSValue receiver, int slot, JSValue value) {
+        JSObject object = (JSObject) receiver;
+        int entry = note(object, PROPERTY, slot);
+        values[entry] = PROPERTY_LAYOUT.read(object, slot);
+        PROPERTY_LAYOUT.replace(object, slot, value);
+    }
+
+    /** Take back the stores since the last {@link #commit}, the last one first. */
+    void undo() {
+        while (count > 0) {
+            int last = --count;
+            JSObject object = objects[last];
+            switch (kinds[last]) {
+                case APPENDED -> ((JSArray) object).popDense();
+                case ELEMENT -> ((JSArray) object).setDenseElement(places[last], values[last]);
+                case ENTRY -> ((JSMap) object).mapSet(keys[last], values[last]);
+                case NEW_ENTRY -> {
+                    if (object instanceof JSMap map) {
+                        map.mapDelete(keys[last]);
+                    } else {
+                        ((JSSet) object).setDelete(keys[last]);
+                    }
+                }
+                case NUMBER -> {
+                    if (object instanceof JSTypedArray array) {
+                        array.setElement(places[last], numbers[last]);
+                    } else {
+                        GeneralValueLoop.putElement(object, places[last], numbers[last]);
+                    }
+                }
+                default -> PROPERTY_LAYOUT.replace(object, places[last], values[last]);
+            }
+        }
+    }
+}

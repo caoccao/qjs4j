@@ -19,19 +19,21 @@ package com.caoccao.qjs4j.vm.loop;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNativeCallback;
+import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.vm.function.FunctionTemplate;
 
 /**
- * Checks in an iteration, in the form of a pure callback, that a call finds a function whose code the plan contains. It
- * returns the function, or null to leave the iteration to the interpreter. A function that has passed once does so for
- * the rest of the batch.
+ * Checks in an iteration, in the form of a pure callback, that a call finds a function that does what the plan has in
+ * place of the call. It returns the function, or null to leave the iteration to the interpreter. A function that has
+ * passed once does so for the rest of the batch.
  *
- * @param template
- *            the code that the function must have
+ * @param code
+ *            the {@link FunctionTemplate} of a script function, or the {@link BuiltinCode} or the
+ *            {@link JSNativeCallback} of a built-in
  */
-public record FunctionCheck(FunctionTemplate template) implements JSNativeCallback.Pure {
+public record FunctionCheck(Object code) implements JSNativeCallback.Pure {
     @Override
     public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
         return evaluate(context, thisArg, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
@@ -39,7 +41,15 @@ public record FunctionCheck(FunctionTemplate template) implements JSNativeCallba
 
     @Override
     public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-        return receiver instanceof JSBytecodeFunction function && function.getTemplate() == template
-                && InlinedFunction.canInline(function, false, context) ? receiver : null;
+        return passes(context, receiver) ? receiver : null;
+    }
+
+    private boolean passes(JSContext context, JSValue callee) {
+        if (callee instanceof JSBytecodeFunction function) {
+            return function.getTemplate() == code && InlinedFunction.canInline(function, false, context);
+        }
+        return callee instanceof JSNativeFunction function && (code instanceof JSNativeCallback callback
+                ? function.canCallDirect(context, callback)
+                : code instanceof BuiltinCode && function.getCode(context) == code);
     }
 }

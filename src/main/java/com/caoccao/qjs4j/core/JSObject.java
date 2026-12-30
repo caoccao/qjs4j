@@ -118,6 +118,12 @@ public non-sealed class JSObject extends JSValue {
         }
 
         @Override
+        protected boolean ordinary(JSObject object, JSPropertyKey key) {
+            return object.hasOrdinaryNamedProperties()
+                    || object instanceof JSTypedArray array && array.hasOrdinaryProperty(key);
+        }
+
+        @Override
         public JSShape plainShape(JSObject object) {
             return object.getPlainShape();
         }

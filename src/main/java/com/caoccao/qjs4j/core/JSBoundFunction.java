@@ -77,7 +77,16 @@ public final class JSBoundFunction extends JSFunction {
         return JSCall.callThroughTargets(context, this, thisArg, args);
     }
 
-    JSValue getBoundThis() {
+    /** An argument that comes before those of the call. */
+    public JSValue getBoundArgument(int index) {
+        return boundArgs[index];
+    }
+
+    public int getBoundArgumentCount() {
+        return boundArgs.length;
+    }
+
+    public JSValue getBoundThis() {
         return boundThis;
     }
 

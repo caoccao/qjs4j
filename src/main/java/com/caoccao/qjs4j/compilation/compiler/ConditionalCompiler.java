@@ -98,7 +98,7 @@ final class ConditionalCompiler {
             // Per ES2024 B.3.3, function declarations in if-statement positions
             // are treated as if wrapped in a block scope.
             compilerContext.scopeManager.enterScope();
-            compilerContext.scopeManager.currentScope().declareLocal(functionDeclaration.getId().getName());
+            StatementCompiler.declareBlockFunctionName(compilerContext, functionDeclaration.getId().getName());
             FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
             UsingScopeCompiler.emitCurrentScopeUsingDisposal(compilerContext);
             compilerContext.scopeManager.exitScope();

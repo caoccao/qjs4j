@@ -158,13 +158,10 @@ final class TryStatementCompiler {
         // Phase 1: pre-declare lexical bindings for TDZ.
         boolean blockHasUsing = StatementCompiler.predeclareLexicalBindings(compilerContext, body, false);
 
-        // Phase 2: hoist function declarations.
-        StatementCompiler.declareBlockFunctionNames(compilerContext, body);
-        for (Statement statement : body) {
-            if (statement instanceof FunctionDeclaration functionDeclaration) {
-                FunctionDeclarationCompiler.compile(compilerContext, functionDeclaration);
-            }
-        }
+        // Phase 2: hoist function declarations. The Annex B var store belongs to their source position.
+        compilerContext.suppressAnnexBVarStore = true;
+        StatementCompiler.hoistBlockFunctions(compilerContext, body);
+        compilerContext.suppressAnnexBVarStore = false;
 
         // Set up CATCH for exception-safe using disposal
         int usingCatchJump = UsingScopeCompiler.beginUsingScope(compilerContext, blockHasUsing);
@@ -175,7 +172,10 @@ final class TryStatementCompiler {
             // is another try. A missing result here would make NIP_CATCH corrupt the handler stack.
             emitter.emitUndefinedLocal(compilerContext.evalReturnLocalIndex);
             for (Statement statement : body) {
-                if (!(statement instanceof FunctionDeclaration)) {
+                FunctionDeclaration function = statement.unwrapLabeledFunctionDeclaration();
+                if (function != null) {
+                    IdentifierCompiler.emitDeferredAnnexBVarStore(compilerContext, function);
+                } else {
                     compilerContext.compileStatement(statement);
                 }
             }
@@ -184,7 +184,7 @@ final class TryStatementCompiler {
             // Phase 3: compile non-function statements and preserve block completion value.
             int effectiveLastIndex = -1;
             for (int index = body.size() - 1; index >= 0; index--) {
-                if (!(body.get(index) instanceof FunctionDeclaration)) {
+                if (body.get(index).unwrapLabeledFunctionDeclaration() == null) {
                     effectiveLastIndex = index;
                     break;
                 }
@@ -192,7 +192,9 @@ final class TryStatementCompiler {
 
             for (int index = 0; index < body.size(); index++) {
                 Statement statement = body.get(index);
-                if (statement instanceof FunctionDeclaration) {
+                FunctionDeclaration function = statement.unwrapLabeledFunctionDeclaration();
+                if (function != null) {
+                    IdentifierCompiler.emitDeferredAnnexBVarStore(compilerContext, function);
                     continue;
                 }
                 boolean isLast = index == effectiveLastIndex;

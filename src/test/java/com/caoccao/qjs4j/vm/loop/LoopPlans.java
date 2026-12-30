@@ -17,11 +17,15 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
+import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import com.caoccao.qjs4j.vm.numeric.NumericLoop;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
+
+import static org.assertj.core.api.Assertions.assertThat;
 
 /** Finds the plans of loops that have run, for tests that look at them. */
 public final class LoopPlans {
@@ -63,5 +67,18 @@ public final class LoopPlans {
     /** The same for the last loop in a function, which can have others inside. */
     public static ValueLoop findLast(JSBytecodeFunction function) {
         return find(function, true);
+    }
+
+    /**
+     * Run a script, and make sure that the last loop of its function {@code run} has a plan for the loops inside, too,
+     * which has completed batches.
+     */
+    static void requireNest(JSRuntime owned, String script) {
+        try (JSRuntime runtime = owned; JSContext context = runtime.createContext()) {
+            context.eval(script);
+            ValueLoop plan = findLast((JSBytecodeFunction) context.eval("run"));
+            assertThat(plan).as(script).isInstanceOf(LoopNest.class);
+            assertThat(((LoopNest) plan).isUseful()).as(script).isTrue();
+        }
     }
 }
