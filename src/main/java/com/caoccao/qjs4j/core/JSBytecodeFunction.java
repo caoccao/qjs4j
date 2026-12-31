@@ -1026,9 +1026,7 @@ public final class JSBytecodeFunction extends JSFunction {
         private void resume() {
             try {
                 JSValue result = context.getVirtualMachine().executeAsyncFunction(state);
-                JSPromise awaitedPromise = context.getVirtualMachine().consumeAwaitSuspensionPromise();
-                if (awaitedPromise != null) {
-                    awaitedPromise.addReaction(this);
+                if (context.getVirtualMachine().attachAwaitReaction(this)) {
                     return;
                 }
                 state.clearSuspendedExecutionState();
@@ -1048,8 +1046,7 @@ public final class JSBytecodeFunction extends JSFunction {
 
         @Override
         protected void resume(boolean rejected, JSValue argument) {
-            state.setPendingResumeRecord(
-                    rejected ? JSGeneratorState.ResumeKind.THROW : JSGeneratorState.ResumeKind.NEXT, argument);
+            state.resumeAwait(rejected, argument);
             resume();
         }
 

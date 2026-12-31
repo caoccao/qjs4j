@@ -29,7 +29,9 @@ import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Loops that call {@code then}, and runs of jobs with the same handler. Both get generated code at once here. */
+/**
+ * Loops with awaits, calls of {@code then} and runs of jobs with the same handler. Compile at the first opportunity.
+ */
 public class PromiseLoopTest extends BaseJavetTest {
     @Override
     protected JSRuntime createRuntime() {
@@ -39,6 +41,128 @@ public class PromiseLoopTest extends BaseJavetTest {
     private CallbackLoop getLoop(String handler, CallbackLoop.Form form) {
         var template = ((JSBytecodeFunction) context.eval(handler)).getTemplate();
         return template.caches.getCallbackLoop(form, false, false, false, template);
+    }
+
+    /** An object can turn up among primitives even when the result is discarded. Its then getter runs exactly once. */
+    @Test
+    public void testAwaitFallback() {
+        assertStringWithJavet("""
+                (async () => {
+                  const log = [], inputs = Array(5000).fill(1);
+                  async function read(a) {
+                    let sum = 0;
+                    for (let i = 0; i < 5000; i++) sum = (sum + (await a[i])) | 0;
+                    return sum;
+                  }
+                  log.push(await read(inputs));
+                  inputs[2711] = { get then() {
+                    log.push('get');
+                    return resolve => { inputs[2712] = 21; resolve(13); };
+                  }};
+                  inputs[4001] = Promise.resolve(7);
+                  log.push(await read(inputs));
+                  return log.join();
+                })()""", """
+                (async () => {
+                  const log = [], values = Array(5000).fill(false);
+                  values[3071] = { get then() { log.push('get'); throw 'stop'; } };
+                  let i = 0;
+                  try { for (; i < 5000; i++) await values[i]; }
+                  catch (e) { log.push(i, e); }
+                  finally { log.push(await 'end'); }
+                  return log.join();
+                })()""", """
+                (async () => {
+                  const values = [0, -0, NaN, true, 'x', null, undefined, Symbol(), 1n];
+                  for (const x of values) {
+                    if (!Object.is(x, await x)) return 'changed';
+                  }
+                  return 'same';
+                })()""", """
+                (async () => {
+                  const log = [], p = Promise.resolve(7);
+                  await 0;
+                  Object.defineProperty(p, 'constructor', { get() {
+                    Promise.resolve().then(() => log.push('before promise'));
+                    return Promise;
+                  }});
+                  log.push(await p);
+                  const o = { get then() {
+                    Promise.resolve().then(() => log.push('before object'));
+                    return 0;
+                  }};
+                  log.push((await o) === o);
+                  try { await Promise.reject('rejected'); }
+                  catch (e) { log.push(e, await Promise.resolve('ok')); }
+                  return log.join();
+                })()""");
+    }
+
+    @Test
+    public void testAwaitInterrupt() {
+        context.getGlobalObject().set("stop", new JSNativeFunction(context, "stop", 0, (child, thisArg, args) -> {
+            child.getRuntime().requestInterrupt();
+            return JSUndefined.INSTANCE;
+        }));
+        try {
+            assertThatThrownBy(() -> context.eval("""
+                    var completed = false;
+                    (async () => { await 0; stop(); await 1; completed = true; })()"""))
+                    .isInstanceOf(JSTerminationException.class);
+        } finally {
+            context.getRuntime().clearInterrupt();
+        }
+        assertThat(context.getMicrotaskQueue().isProcessing()).isFalse();
+        assertThat(context.eval("completed").toString()).isEqualTo("false");
+    }
+
+    /** A job can start another async function, or add work in front of its own next continuation. */
+    @Test
+    public void testAwaitOrder() {
+        assertStringWithJavet("""
+                (async () => {
+                  const log = [];
+                  async function run(n, start) {
+                    let sum = 0;
+                    for (let i = 0; i < n; i++) {
+                      if (i >= start) sum += await (i & 7);
+                    }
+                    log.push(sum);
+                  }
+                  await run(5000, 0);
+                  const later = run(5000, 4000);
+                  log.push('caller');
+                  await later;
+                  return log.join();
+                })()""", """
+                (async () => {
+                  const log = [];
+                  await 0;
+                  const other = (async () => {
+                    for (let i = 0; i < 6; i++) { log.push('a' + i); await null; }
+                  })();
+                  for (let i = 0; i < 6; i++) { log.push('b' + i); await undefined; }
+                  await other;
+                  for (let i = 0; i < 300; i++) {
+                    Promise.resolve().then(() => log.push('job' + i));
+                    log.push(await i);
+                  }
+                  return log.join();
+                })()""");
+    }
+
+    @Test
+    public void testAwaitPlan() {
+        assertStringWithJavet("""
+                async function run(n) {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) sum = (sum ^ (await (i * 3))) + (await 1);
+                  return String(sum);
+                }
+                run(10000)""");
+        ValueLoop plan = LoopPlans.find((JSBytecodeFunction) context.eval("run"));
+        assertThat(plan).isNotNull();
+        assertThat(plan.compiled).isNotNull();
     }
 
     /** A handler can change what the promises of the next iterations and jobs inherit. */

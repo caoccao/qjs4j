@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.vm;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
+import com.caoccao.qjs4j.core.promise.AwaitReaction;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSEngineInvariantException;
@@ -83,8 +84,9 @@ public final class VirtualMachine {
     }
 
     public JSGeneratorState activeGeneratorState;
+    /** The promise or primitive at which execution suspended, or null until the next suspension. */
+    private JSValue awaited;
     public boolean awaitSuspensionEnabled;
-    public JSPromise awaitSuspensionPromise;
     /** The realm in which functions can run in generated code, or null if they cannot. */
     public JSContext codeRealm;
     public final JSContext context;
@@ -211,6 +213,24 @@ public final class VirtualMachine {
     }
 
     /**
+     * Take the suspension, if any, and schedule the continuation. PromiseResolve on a primitive always gives a new
+     * fulfilled promise that only the reaction could see, so enqueue its job directly.
+     */
+    public boolean attachAwaitReaction(AwaitReaction reaction) {
+        JSValue value = awaited;
+        if (value == null) {
+            return false;
+        }
+        awaited = null;
+        if (value instanceof JSPromise promise) {
+            promise.addReaction(reaction);
+        } else {
+            reaction.enqueue(false, value);
+        }
+        return true;
+    }
+
+    /**
      * Return a reusable args buffer for the given argument count. For 0 args, returns JSValue.NO_ARGS (shared empty).
      * For 1-8 args, returns smallArgsBuffer (caller fills it). For &gt;8 args, allocates a new array.
      * <p>
@@ -241,6 +261,20 @@ public final class VirtualMachine {
             return JSValue.NO_ARGS;
         }
         return JSCall.argumentsFromArrayLike(context, argsArrayValue);
+    }
+
+    /**
+     * Whether the reaction for a fulfilled await would be the very next job, with the same frame and realm. The first
+     * await must return to the caller, even inside another job. Check the queue at each await, including the volatile
+     * flag for arrivals from other threads. A later arrival would follow this reaction in FIFO order. Leave deadlines,
+     * interrupts and the lifetime of a module evaluation to the ordinary suspension path.
+     */
+    public boolean canContinueAwait() {
+        JSGeneratorState state = activeGeneratorState;
+        return state != null && state.isResumedFromAwait() && state.getSuspendedFrame() == currentFrame
+                && executionDeadlineNanoTime == NO_EXECUTION_DEADLINE && !context.getRuntime().shouldInterrupt()
+                && context.getRuntime().getPendingEvaluation() == null && !context.hasPendingException()
+                && !context.getMicrotaskQueue().hasPendingMicrotasks();
     }
 
     /**
@@ -422,12 +456,6 @@ public final class VirtualMachine {
      */
     public void clearPendingException() {
         this.pendingException = null;
-    }
-
-    public JSPromise consumeAwaitSuspensionPromise() {
-        JSPromise promise = awaitSuspensionPromise;
-        awaitSuspensionPromise = null;
-        return promise;
     }
 
     public void copyDataProperties(JSValue targetValue, JSValue sourceValue, JSValue excludeListValue) {
@@ -874,7 +902,7 @@ public final class VirtualMachine {
 
     public JSValue executeAsyncFunction(JSGeneratorState state) {
         yieldResult = null;
-        awaitSuspensionPromise = null;
+        awaited = null;
         JSGeneratorState previousActiveGeneratorState = activeGeneratorState;
         boolean previousAwaitSuspensionEnabled = awaitSuspensionEnabled;
         activeGeneratorState = state;
@@ -986,7 +1014,7 @@ public final class VirtualMachine {
                 state.setLastYieldResult(currentYieldResult);
             }
             return result;
-        } else if (awaitSuspensionPromise != null) {
+        } else if (awaited != null) {
             state.setAwaitSuspended(true);
             state.setState(JSGeneratorState.State.SUSPENDED_YIELD);
             // An await resumes with its value alone, whatever the last yield was.
@@ -1232,7 +1260,7 @@ public final class VirtualMachine {
         generatorResumeRecords = List.of();
         generatorResumeIndex = 0;
         pendingException = null;
-        awaitSuspensionPromise = null;
+        awaited = null;
         yieldResult = null;
         lastConstructorThisArg = null;
         tailCallPending = null;
@@ -1481,6 +1509,14 @@ public final class VirtualMachine {
     public JSValue[] singleArg(JSValue value) {
         singleArgBuffer[0] = value;
         return singleArgBuffer;
+    }
+
+    /** Suspend on a primitive or on the promise that PromiseResolve gave for an object. */
+    public void suspendAwait(StackFrame frame, JSValue value) {
+        assert !(value instanceof JSObject) || value instanceof JSPromise;
+        awaited = value;
+        saveActiveGeneratorSuspendedExecutionState(frame, frame.pc, valueStack.stack, frame.sp, frame.frameStackBase);
+        requestOpcodeReturnFromExecute(frame, JSUndefined.INSTANCE);
     }
 
     /** The frame below a tail activation, or the VM itself at top level. Null means no driver is active. */

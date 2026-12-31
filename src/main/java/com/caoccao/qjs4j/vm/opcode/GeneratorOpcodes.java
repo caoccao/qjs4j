@@ -75,30 +75,36 @@ public final class GeneratorOpcodes {
         VirtualMachine virtualMachine = frame.virtualMachine;
         CallStack operandStack = frame.beginStackOpcode();
         JSValue value = operandStack.pop();
-
-        // PromiseResolve(%Promise%, value): reading `constructor` can throw, and only a promise of the intrinsic
-        // %Promise% is waited on as it is; anything else, a promise subclass included, is adopted through its `then`.
-        JSPromise promise = JSPromise.promiseResolve(virtualMachine.context, value);
-        if (promise == null) {
-            virtualMachine.pendingException = virtualMachine.context.getPendingException();
-            frame.finishStackOpcode(opcode);
+        boolean suspends = virtualMachine.awaitSuspensionEnabled && virtualMachine.activeGeneratorState != null;
+        if (suspends && !(value instanceof JSObject)) {
+            // Stack: value -> value. A primitive cannot be a thenable. If this job also owns the next turn,
+            // keep the operands and the frame in place.
+            if (virtualMachine.canContinueAwait()) {
+                operandStack.push(value);
+                frame.finishStackOpcode(opcode);
+            } else {
+                frame.finishStackOpcode(opcode);
+                virtualMachine.suspendAwait(frame, value);
+            }
             return;
         }
 
-        // Per ES2024 spec (25.5.5.3 Await), await always takes exactly 1 microtask tick.
-        // When running in suspension mode (inside an async function), always suspend and let
-        // the reaction callbacks in resumeAsyncFunctionExecution handle resumption via microtask.
-        if (virtualMachine.awaitSuspensionEnabled && virtualMachine.activeGeneratorState != null) {
-            virtualMachine.awaitSuspensionPromise = promise;
+        // PromiseResolve(%Promise%, value): reading `constructor` can throw, and only a promise of the intrinsic
+        // %Promise% is waited on as it is. Anything else, a promise subclass included, is adopted through its `then`.
+        JSPromise promise = JSPromise.promiseResolve(virtualMachine.context, value);
+        if (promise == null) {
+            virtualMachine.pendingException = virtualMachine.context.getPendingException();
+        } else if (suspends
+                && (promise.getState() != JSPromise.PromiseState.FULFILLED || !virtualMachine.canContinueAwait())) {
+            frame.finishStackOpcode(opcode);
+            virtualMachine.suspendAwait(frame, promise);
+            return;
         } else {
-            // Fallback for non-suspension mode: always process microtasks to ensure
-            // pending reactions (e.g., Promise.resolve().then(cb)) run before code after await.
-            // ES2024 25.5.5.3: await always takes at least 1 microtask tick.
-            virtualMachine.context.processMicrotasks();
-            // Awaiting handles the promise's rejection, exactly as attaching a reaction would.
+            // Check the queue only after PromiseResolve. A constructor or then getter can add a job.
+            if (!suspends) {
+                virtualMachine.context.processMicrotasks();
+            }
             promise.markHandled();
-
-            // Now the promise should be settled, push the resolved value
             if (promise.getState() == JSPromise.PromiseState.FULFILLED) {
                 operandStack.push(promise.getResult());
             } else if (promise.getState() == JSPromise.PromiseState.REJECTED) {
@@ -106,14 +112,10 @@ public final class GeneratorOpcodes {
                 virtualMachine.pendingException = result;
                 virtualMachine.context.setPendingException(result);
             } else {
-                // Promise is still pending - this shouldn't happen
                 throw new JSEngineInvariantException("Promise did not settle after processing microtasks");
             }
         }
         frame.finishStackOpcode(opcode);
-        if (virtualMachine.awaitSuspensionPromise != null) {
-            suspendGenerator(frame, JSUndefined.INSTANCE);
-        }
     }
 
     static void handleInitialYield(Opcode opcode, StackFrame frame) {

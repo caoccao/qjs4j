@@ -1995,6 +1995,18 @@ public final class ValueLoopDecoder {
                 cost++;
                 return call != null && collectArguments(code.readU16(operand), false);
             }
+            case AWAIT -> {
+                // Stack: value -> value. A plan with deferred effects could still have a promise reaction to link.
+                // Keep the operand in its register and guard the turn at the point of the await, even for a constant.
+                if (general || call != null || !hasValues(1)) {
+                    return false;
+                }
+                cost++;
+                emitCall(graph.literal(JSUndefined.INSTANCE), ValueLoopGraph.Kind.OTHER,
+                        stack[sp - 1]).intrinsic = InlinedFunction.Await.PRIMITIVE;
+                sp--;
+                return true;
+            }
             case SPECIAL_OBJECT -> {
                 cost++;
                 if (code.readU8(operand) == BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE) {

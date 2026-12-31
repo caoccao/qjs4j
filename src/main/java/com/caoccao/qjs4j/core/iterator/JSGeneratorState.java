@@ -48,6 +48,7 @@ public final class JSGeneratorState {
     private JSValue lastYieldValue;
     private ResumeKind pendingResumeKind;
     private JSValue pendingResumeValue;
+    private boolean resumedFromAwait;
     private final List<ResumeRecord> resumeRecords;
     private JSValue returnCompletionValue;
     private State state;
@@ -73,6 +74,7 @@ public final class JSGeneratorState {
     }
 
     public void clearSuspendedExecutionState() {
+        this.resumedFromAwait = false;
         this.suspendedFrame = null;
         this.suspendedProgramCounter = 0;
         this.suspendedStackValues = null;
@@ -85,6 +87,10 @@ public final class JSGeneratorState {
         ResumeRecord resumeRecord = new ResumeRecord(pendingResumeKind, pendingResumeValue);
         pendingResumeKind = null;
         pendingResumeValue = null;
+        if (resumedFromAwait) {
+            // The VM has restored the operands. Many awaits can follow without replacing this snapshot.
+            suspendedStackValues = null;
+        }
         return resumeRecord;
     }
 
@@ -164,8 +170,18 @@ public final class JSGeneratorState {
         return isCompleted;
     }
 
+    /** Whether an await reaction has taken over this activation from its synchronous caller. */
+    public boolean isResumedFromAwait() {
+        return resumedFromAwait;
+    }
+
     public void recordResume(ResumeKind kind, JSValue value) {
         resumeRecords.add(new ResumeRecord(kind, value));
+    }
+
+    public void resumeAwait(boolean rejected, JSValue value) {
+        resumedFromAwait = true;
+        setPendingResumeRecord(rejected ? ResumeKind.THROW : ResumeKind.NEXT, value);
     }
 
     public void saveSuspendedExecutionState(StackFrame frame, int programCounter, JSStackValue[] stackValues) {
