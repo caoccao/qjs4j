@@ -19,9 +19,11 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import java.math.BigInteger;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** Compares what the methods of Temporal reject, and with which errors, with V8. */
 public class TemporalErrorTest extends BaseJavetTest {
@@ -60,6 +62,18 @@ public class TemporalErrorTest extends BaseJavetTest {
                           }
                         }
                         lines.join('\\n');""");
+    }
+
+    @Test
+    public void testExactLongBounds() {
+        BigInteger min = BigInteger.valueOf(Long.MIN_VALUE);
+        BigInteger max = BigInteger.valueOf(Long.MAX_VALUE);
+        assertThat(TemporalUtils.longValueExact(min)).isEqualTo(Long.MIN_VALUE);
+        assertThat(TemporalUtils.longValueExact(max)).isEqualTo(Long.MAX_VALUE);
+        assertThatThrownBy(() -> TemporalUtils.longValueExact(min.subtract(BigInteger.ONE)))
+                .isInstanceOf(ArithmeticException.class);
+        assertThatThrownBy(() -> TemporalUtils.longValueExact(max.add(BigInteger.ONE)))
+                .isInstanceOf(ArithmeticException.class);
     }
 
     @Test

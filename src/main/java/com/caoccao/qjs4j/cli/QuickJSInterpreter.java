@@ -20,8 +20,10 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.exceptions.JSException;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -191,7 +193,8 @@ public final class QuickJSInterpreter {
         } else {
             sourceName = filename;
             try {
-                source = Files.readString(Path.of(filename));
+                byte[] bytes = Files.readAllBytes(Paths.get(filename));
+                source = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
             } catch (IOException | RuntimeException e) {
                 System.err.println("qjs4j: cannot read " + filename + ": " + e.getClass().getSimpleName()
                         + (e.getMessage() == null ? "" : " (" + e.getMessage() + ")"));

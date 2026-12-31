@@ -115,7 +115,7 @@ public final class ConsoleFormatter {
             }
         }
         for (int i = nextArgument; i < args.length; i++) {
-            if (!line.isEmpty() || i > 0) {
+            if (line.length() > 0 || i > 0) {
                 line.append(' ');
             }
             line.append(formatArgument(args[i]));

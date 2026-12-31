@@ -307,7 +307,7 @@ public final class DtoaConverter {
             result.append('-');
         }
         result.append(integerDigits.reverse());
-        if (!fractionDigits.isEmpty()) {
+        if (fractionDigits.length() > 0) {
             result.append('.').append(fractionDigits);
         }
         return result.toString();

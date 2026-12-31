@@ -2,6 +2,8 @@ import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSRuntime;
 import com.caoccao.qjs4j.core.JSRuntimeOptions;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.console.ConsoleFormatter;
 import com.caoccao.qjs4j.utils.ByteArrayAccess;
 
 public final class AndroidSmoke {
@@ -541,6 +543,9 @@ public final class AndroidSmoke {
                       return errors === 4;
                     })();
                     """);
+            check(context, "RegExp literal detection without captures", """
+                    /abc/.test('xabc') && !/abc/.test('ab') && /^abc$/.test('abc');
+                    """);
             check(context, "hot RegExp captures", """
                     (() => {
                       const pattern = /^([a-z]+)([0-9]+)$/;
@@ -566,6 +571,10 @@ public final class AndroidSmoke {
                     \u03A9 === '\u03A9';
                     """);
             check(context, "Intl.PluralRules", "new Intl.PluralRules('en').select(1) === 'one'");
+            check(context, "Intl.Segmenter word dictionary", """
+                    Array.from(new Intl.Segmenter('zh', {granularity: 'word'}).segment('\u4e2d\u56fd'),
+                      part => part.segment).join('|') === '\u4e2d\u56fd';
+                    """);
             check(context, "CLDR collation and date range parts", """
                     (() => {
                       const collator = new Intl.Collator('sv');
@@ -613,6 +622,13 @@ public final class AndroidSmoke {
                     })();
                     """);
         }
+        try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setTemporalEnabled(true));
+             JSContext context = runtime.createContext()) {
+            check(context, "Temporal exact integer conversions", """
+                    Temporal.Duration.from('PT1H').total('seconds') === 3600 &&
+                      new Temporal.Instant(-1n).toZonedDateTimeISO('UTC').year === 1969;
+                    """);
+        }
         try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setJavaInteropEnabled(true));
              JSContext context = runtime.createContext()) {
             check(context, "Java.type class lookup and overloaded method calls", """
@@ -632,6 +648,11 @@ public final class AndroidSmoke {
     }
 
     private static void checkAndroid10RuntimeApis(JSContext context) {
+        check(context, "fractional radix conversion", "(10.5).toString(2) === '1010.1'");
+        JSValue[] arguments = {context.eval("'value'"), context.eval("42")};
+        if (!"value 42".equals(new ConsoleFormatter(context).formatArguments(arguments))) {
+            throw new AssertionError("Console argument formatting failed");
+        }
         Object object = context.eval("({ answer: 42 })").toJavaObject();
         Object array = context.eval("[1, 2, 3]").toJavaObject();
         if (!(object instanceof java.util.Map<?, ?> values) || !Double.valueOf(42).equals(values.get("answer"))

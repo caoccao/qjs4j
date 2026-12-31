@@ -54,6 +54,11 @@ java -cp "$compiler" com.android.tools.r8.D8 \
   --desugared-lib-pg-conf-output "$out/desugar-rules.pro" \
   --output "$out/qjs4j-smoke.jar" "$engine_jar" "$out/smoke-classes.jar"
 
+# D8 emits bytecode only. Include the segmentation resources normally packaged by the Android Gradle plugin.
+dict_path=com/caoccao/qjs4j/utils/unicode/segmentation
+unzip -oq "$engine_jar" "$dict_path/*.dict" "$dict_path/*.rules" -d "$out/resources"
+jar --update --file "$out/qjs4j-smoke.jar" -C "$out/resources" "$dict_path"
+
 # The configuration JAR also supplies the conversion classes used by rewritten calls.
 java -cp "$compiler" com.android.tools.r8.L8 \
   --release --min-api "$min_api" --lib "$android_jar" \

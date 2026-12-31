@@ -116,7 +116,7 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
             literal.append(unit);
             position += RegExpOpcode.CHAR.getLength();
         }
-        return !literal.isEmpty() && instructions[position] == RegExpOpcodeCodes.SAVE_END
+        return literal.length() > 0 && instructions[position] == RegExpOpcodeCodes.SAVE_END
                 && instructions[position + RegExpOpcode.SAVE_END.getLength()] == RegExpOpcodeCodes.MATCH
                         ? literal.toString()
                         : null;
