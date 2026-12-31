@@ -16,6 +16,10 @@
 package com.caoccao.qjs4j.core.json;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.JSString;
+import com.caoccao.qjs4j.core.JSUndefined;
+import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -24,6 +28,47 @@ import static org.assertj.core.api.Assertions.*;
 
 @Timeout(120)
 public class JSONStringifierTest extends BaseJavetTest {
+    @Test
+    public void testChangesDuringEnumeration() {
+        assertStringWithJavet("""
+                const calls = [];
+                const object = { id: 1, name: 'before', first: { toJSON(key) {
+                    calls.push(key);
+                    delete object.next;
+                    object.added = 42;
+                    object.last = 'changed';
+                    return 1;
+                } }, next: 2, last: 3 };
+                Object.setPrototypeOf(object, { get next() { calls.push('inherited'); return 4; } });
+                JSON.stringify(object) + '|' + calls.join()
+                """, """
+                const data = { a: 1, b: undefined, c: null, d: Symbol(), e: false };
+                JSON.stringify([data, { a: 1, b: undefined }, { a: 1, b: {}, c: 2 }])
+                """, """
+                const object = { first: 1 };
+                for (let i = 0; i < 80; i++) object['k' + i] = i;
+                let calls = 0;
+                const result = JSON.stringify(object, function(key, value) {
+                    if (key === 'first') {
+                        Object.defineProperty(this, 'k4', { get() { calls++; return 'new'; } });
+                        for (let i = 5; i < 55; i++) delete this['k' + i];
+                        this.extra = 'later';
+                    }
+                    return value;
+                });
+                result + '|' + calls
+                """, """
+                const array = [{ toJSON(key) {
+                    delete array[1];
+                    Object.defineProperty(array, 2, { get() { return 'accessor'; } });
+                    array.push('outside');
+                    return key;
+                } }, 1, 2, undefined, Symbol()];
+                Object.setPrototypeOf(array, { get 1() { return 'prototype'; }, push: Array.prototype.push });
+                JSON.stringify(array)
+                """);
+    }
+
     @Test
     public void testCircularStructure() {
         assertErrorWithJavet("""
@@ -77,6 +122,23 @@ public class JSONStringifierTest extends BaseJavetTest {
                         const object = Object.create(Object.defineProperty({}, 'constructor', { get() { throw new Error('called'); } }));
                         object.self = new Proxy({ object }, {});
                         JSON.stringify(object)""");
+    }
+
+    @Test
+    public void testInterruptAcrossSurrogatePairs() {
+        var vm = context.getVirtualMachine();
+        int saved = vm.interruptCounter;
+        var json = context.getJSGlobalObject().getJSONObject();
+        JSValue[] args = {new JSString("😀".repeat(8192))};
+        try {
+            vm.interruptCounter = 1;
+            context.getRuntime().requestInterrupt();
+            assertThatThrownBy(() -> json.stringify(JSUndefined.INSTANCE, args))
+                    .isInstanceOf(JSTerminationException.class);
+        } finally {
+            context.getRuntime().clearInterrupt();
+            vm.interruptCounter = saved;
+        }
     }
 
     @Test
@@ -146,6 +208,25 @@ public class JSONStringifierTest extends BaseJavetTest {
                 "JSON.stringify({ '\\ud83d\\ude00z': 1, 'k\"': 2, '': 3 })",
                 "[15, 16, 17, 1023, 1024, 5000].map(n => JSON.stringify('x'.repeat(n) + '\"\\ud83d\\ude00' + 'é'.repeat(n))).join()",
                 "JSON.stringify('\\ud83d\\ude00'.repeat(3000) + '\\ud83d').length + ''");
+    }
+
+    @Test
+    public void testRepeatedLayouts() {
+        assertStringWithJavet("""
+                const make = i => ({ a: i, 11: i + 1, [Symbol()]: 3, 2: i - 1, 'a"b': 'x', b: [i, null] });
+                const values = Array.from({ length: 10 }, (_, i) => make(i));
+                const text = JSON.stringify(values);
+                values[0].a = 100;
+                values[0].b[1] = 'updated';
+                text + '|' + JSON.stringify(values[0])
+                """, """
+                const parent = {};
+                const obj = Object.assign(Object.create(parent), { x: 1 });
+                const results = [JSON.stringify(obj), JSON.stringify(obj)];
+                Object.defineProperty(parent, 'toJSON', { get() { return key => key + ':custom'; } });
+                results.push(JSON.stringify({ obj }));
+                results.join('|')
+                """);
     }
 
     @Test

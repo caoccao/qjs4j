@@ -31,7 +31,7 @@ public final class JSONStringifier {
     /** How many objects of a long cycle an error names after the one it starts with, and before the last key. */
     private static final int CYCLE_PREFIX = 2;
     private static final int CYCLE_SUFFIX = 1;
-    private static final int INTERRUPT_CHECK_MASK = 0xFFF;
+    private static final int INTERRUPT_CHECK_INTERVAL = 4096;
     private static final int LONG_STRING = 1024;
     private static final long MAX_ARRAY_LENGTH = 0xFFFF_FFFFL;
     /**
@@ -63,46 +63,28 @@ public final class JSONStringifier {
         this.json = json;
     }
 
-    private void appendIndent() {
-        if (indent != null) {
-            builder.append('\n').append(indent);
-        }
-    }
-
-    /**
-     * Escape a string for JSON output. Based on QuickJS JS_ToQuotedString. Escapes lone surrogates (0xD800-0xDFFF) as
-     * unicode escape sequences.
-     */
-    private void appendQuotedString(String string) {
+    /** Copy runs between escapes, starting at the first character that has not already been written. */
+    private void appendEscapedString(String string, int start) {
         int length = string.length();
         if (length >= LONG_STRING) {
             checkLength(length);
             // Without room for what comes after a long string, the buffer would become twice as large as necessary.
             builder.ensureCapacity(builder.length() + length + LONG_STRING);
         }
-        builder.append('"');
-        // Characters that stand for themselves are copied together, unless they are few.
-        boolean single = length < SHORT_STRING;
-        int start = 0;
-        for (int i = 0; i < length; i++) {
-            if ((i & INTERRUPT_CHECK_MASK) == INTERRUPT_CHECK_MASK) {
+        // A surrogate pair can take the scan past a polling boundary in one step.
+        int nextCheck = INTERRUPT_CHECK_INTERVAL - 1;
+        for (int i = start; i < length; i++) {
+            if (i >= nextCheck) {
                 context.checkExecutionInterrupt();
+                nextCheck += INTERRUPT_CHECK_INTERVAL;
             }
             char character = string.charAt(i);
-            if (character >= ' ' && character != '"' && character != '\\' && !Character.isSurrogate(character)) {
-                if (single) {
-                    builder.append(character);
-                    start = i + 1;
-                }
+            if (!needsEscape(character)) {
                 continue;
             }
             if (Character.isHighSurrogate(character) && i + 1 < length
                     && Character.isLowSurrogate(string.charAt(i + 1))) {
                 i++;
-                if (single) {
-                    builder.append(character).append(string.charAt(i));
-                    start = i + 1;
-                }
                 continue;
             }
             builder.append(string, start, i);
@@ -119,7 +101,61 @@ public final class JSONStringifier {
         } else if (start < length) {
             builder.append(string, start, length);
         }
+    }
+
+    private void appendIndent() {
+        if (indent != null) {
+            builder.append('\n').append(indent);
+        }
+    }
+
+    /** Keep the primitive writes independent of the handling of nested objects and wrappers. */
+    private void appendPrimitive(JSValue value) {
+        if (value instanceof JSString string) {
+            appendQuotedString(string.value());
+        } else if (value instanceof JSNumber number) {
+            double doubleValue = number.value();
+            if (!Double.isFinite(doubleValue)) {
+                builder.append("null");
+            } else if (doubleValue == Math.floor(doubleValue) && Math.abs(doubleValue) < (1L << 53)) {
+                builder.append((long) doubleValue);
+            } else {
+                builder.append(number);
+            }
+        } else {
+            builder.append(value instanceof JSBoolean jsBoolean ? String.valueOf(jsBoolean.value()) : "null");
+        }
+    }
+
+    /**
+     * Escape a string for JSON output. Based on QuickJS JS_ToQuotedString. Escapes lone surrogates (0xD800-0xDFFF) as
+     * unicode escape sequences.
+     */
+    private void appendQuotedString(String string) {
+        int length = string.length();
         builder.append('"');
+        if (length < SHORT_STRING) {
+            for (int i = 0; i < length; i++) {
+                char c = string.charAt(i);
+                if (needsEscape(c)) {
+                    appendEscapedString(string, i);
+                    break;
+                }
+                builder.append(c);
+            }
+        } else {
+            appendEscapedString(string, 0);
+        }
+        builder.append('"');
+    }
+
+    private Level arrayLevel(JSObject object) {
+        long length = object instanceof JSArray array ? array.getLength() : JSONObject.arrayLength(context, object);
+        if (length > MAX_ARRAY_LENGTH) {
+            // Only a proxy has so many elements, and their text would be too long.
+            throw new JSException(context.throwRangeError("Invalid string length"));
+        }
+        return new Level(innermost, object, null, null, length);
     }
 
     /**
@@ -204,7 +240,7 @@ public final class JSONStringifier {
         if (value instanceof JSObject || value instanceof JSBigInt) {
             JSValue toJSON;
             if (value instanceof JSObject object) {
-                toJSON = object.get(TO_JSON);
+                toJSON = JSObject.PROPERTY_LAYOUT.lacks(object, TO_JSON) ? JSUndefined.INSTANCE : object.get(TO_JSON);
             } else {
                 // Use the primitive BigInt as receiver for an inherited getter.
                 JSObject boxed = JSTypeConversions.toObject(context, value);
@@ -237,51 +273,62 @@ public final class JSONStringifier {
             }
             return value;
         }
-        if (value instanceof JSString || value instanceof JSNumber || value instanceof JSBoolean
-                || value instanceof JSNull) {
-            return value;
+        // A BigInt still has to raise a TypeError. Symbols and undefined are omitted.
+        return isJSONPrimitive(value) || value instanceof JSBigInt ? value : JSUndefined.INSTANCE;
+    }
+
+    /** Return the continuation for the remaining properties, or null if the whole object was written. */
+    private Level objectLevel(JSObject object) {
+        JSShape shape = propertyList == null ? object.getPlainShape() : null;
+        if (shape == null) {
+            List<JSPropertyKey> keys = propertyList != null ? propertyList : enumerableKeys(context, object);
+            return new Level(innermost, object, keys, null, keys.size());
         }
-        if (value instanceof JSBigInt) {
-            return value;
+        EnumerableProperties properties = shape.getEnumerableProperties();
+        context.checkExecutionInterrupt();
+        int count = properties.getNameCount();
+        int written = 0;
+        if (replacerFunction == null && indent == null && !properties.hasAccessors()) {
+            written = writeDataProperties(object, properties);
+            if (written == count) {
+                builder.append('}');
+                return null;
+            }
         }
-        // Symbols, undefined, etc. become undefined
-        return JSUndefined.INSTANCE;
+        Level level = new Level(innermost, object, null, properties, count);
+        level.position = written;
+        level.hasContent = written != 0;
+        return level;
     }
 
     /**
-     * Start an object or an array: write the bracket and add a level for what is inside.
+     * Start an object or array and keep a level only while there is more to write.
+     *
+     * @return true if the value is complete
      */
-    private void openLevel(JSObject object) {
+    private boolean openLevel(JSObject object) {
         Level start = findLevel(object);
         if (start != null) {
             context.throwTypeError(describeCycle(start));
-            return;
+            return false;
         }
         if (innermost != null && innermost.depth >= MAX_PRODUCED_LEVELS && !isPlainData(object)) {
             context.throwStackOverflow();
-            return;
+            return false;
         }
         int isArray = JSTypeChecking.isArray(context, object);
         if (isArray < 0) {
-            return;
+            return false;
         }
         builder.append(isArray == 1 ? '[' : '{');
-        List<JSPropertyKey> keys = null;
-        long length;
-        if (isArray == 1) {
-            length = JSONObject.arrayLength(context, object);
-            if (length > MAX_ARRAY_LENGTH) {
-                // Only a proxy has so many elements, and their text would be too long. V8 does not even start, either.
-                throw new JSException(context.throwRangeError("Invalid string length"));
-            }
-        } else {
-            keys = propertyList != null ? propertyList : enumerableKeys(context, object);
-            length = keys.size();
-        }
+        Level next = isArray == 1 ? arrayLevel(object) : objectLevel(object);
         if (context.hasPendingException()) {
-            return;
+            return false;
         }
-        innermost = new Level(innermost, object, keys, length);
+        if (next == null) {
+            return true;
+        }
+        innermost = next;
         if (levelsByObject != null) {
             levelsByObject.put(object, innermost);
         } else if (innermost.depth > SEARCHED_LEVELS) {
@@ -293,17 +340,22 @@ public final class JSONStringifier {
         if (indent != null) {
             indent.append(gap);
         }
+        return false;
     }
 
     /**
-     * The value to write for a property.
+     * Finish processing a property, including any calls to toJSON and the replacer.
      *
+     * @param value
+     *            the value read directly, or null if an ordinary lookup is needed
      * @return the value; null with an exception pending
      */
-    private JSValue readProperty(JSObject holder, JSPropertyKey key) {
-        JSValue value = holder.get(key);
-        if (context.hasPendingException()) {
-            return null;
+    private JSValue readProperty(JSObject holder, JSPropertyKey key, JSValue value) {
+        if (value == null) {
+            value = holder.get(key);
+            if (context.hasPendingException()) {
+                return null;
+            }
         }
         value = jsonCheck(holder, value == null ? JSUndefined.INSTANCE : value, key);
         return context.hasPendingException() ? null : value;
@@ -374,7 +426,7 @@ public final class JSONStringifier {
             return JSUndefined.INSTANCE;
         }
 
-        builder = new StringBuilder();
+        builder = new StringBuilder(initialCapacity(processedValue));
         if (!writeValue(processedValue)) {
             writeLevels();
         }
@@ -396,6 +448,31 @@ public final class JSONStringifier {
     }
 
     /**
+     * Write the leading fields that cannot call script. One shape check covers all of them. Only an object that needs
+     * further processing has to allocate a level, and the general walk resumes at the first unread field.
+     */
+    private int writeDataProperties(JSObject object, EnumerableProperties properties) {
+        int count = properties.getNameCount();
+        int[] offsets = properties.getOffsets();
+        JSPropertyKey[] names = properties.getKeys();
+        for (int i = 0; i < count; i++) {
+            JSValue value = JSObject.PROPERTY_LAYOUT.read(object, offsets[i]);
+            if (!isJSONPrimitive(value)) {
+                return i;
+            }
+            context.checkExecutionInterrupt();
+            checkLength(0);
+            if (i != 0) {
+                builder.append(',');
+            }
+            appendQuotedString(names[i].toPropertyString());
+            builder.append(':');
+            appendPrimitive(value);
+        }
+        return count;
+    }
+
+    /**
      * Write the elements of an array from its position on, up to one that is a level of its own.
      *
      * @return whether that was all of them; false as well with an exception pending
@@ -409,7 +486,12 @@ public final class JSONStringifier {
                 builder.append(',');
             }
             appendIndent();
-            JSValue value = readProperty(level.object, JSPropertyKey.fromIndex(index));
+            JSValue value = level.object instanceof JSArray array && index <= Integer.MAX_VALUE
+                    ? array.getDenseElement((int) index)
+                    : null;
+            if (replacerFunction != null || !isJSONPrimitive(value)) {
+                value = readProperty(level.object, JSPropertyKey.fromIndex(index), value);
+            }
             if (value == null) {
                 return false;
             }
@@ -426,7 +508,7 @@ public final class JSONStringifier {
     private void writeLevels() {
         while (innermost != null && !context.hasPendingException()) {
             Level level = innermost;
-            boolean array = level.keys == null;
+            boolean array = level.isArray();
             if (array ? writeElements(level) : writeProperties(level)) {
                 innermost = level.parent;
                 if (levelsByObject != null) {
@@ -452,8 +534,12 @@ public final class JSONStringifier {
         while (level.position < level.length) {
             context.checkExecutionInterrupt();
             checkLength(0);
-            JSPropertyKey key = level.keys.get((int) level.position++);
-            JSValue value = readProperty(level.object, key);
+            int index = (int) level.position++;
+            JSPropertyKey key = level.keyAt(index);
+            JSValue value = level.properties == null ? null : level.properties.readDataProperty(level.object, index);
+            if (replacerFunction != null || !isJSONPrimitive(value)) {
+                value = readProperty(level.object, key, value);
+            }
             if (value == null) {
                 return false;
             }
@@ -466,7 +552,10 @@ public final class JSONStringifier {
             level.hasContent = true;
             appendIndent();
             appendQuotedString(key.toPropertyString());
-            builder.append(indent == null ? ":" : ": ");
+            builder.append(':');
+            if (indent != null) {
+                builder.append(' ');
+            }
             if (!writeValue(value)) {
                 return false;
             }
@@ -497,29 +586,13 @@ public final class JSONStringifier {
                 builder.append(raw.value());
                 return true;
             }
-            openLevel(object);
-            return false;
-        }
-        if (value instanceof JSString string) {
-            appendQuotedString(string.value());
-            return true;
-        }
-        if (value instanceof JSNumber number) {
-            double doubleValue = number.value();
-            if (Double.isNaN(doubleValue) || Double.isInfinite(doubleValue)) {
-                builder.append("null");
-            } else if (doubleValue == Math.floor(doubleValue) && Math.abs(doubleValue) < (1L << 53)) {
-                builder.append((long) doubleValue);
-            } else {
-                builder.append(number);
-            }
-            return true;
+            return openLevel(object);
         }
         if (value instanceof JSBigInt) {
             context.throwTypeError("Do not know how to serialize a BigInt");
             return false;
         }
-        builder.append(value instanceof JSBoolean jsBoolean ? String.valueOf(jsBoolean.value()) : "null");
+        appendPrimitive(value);
         return true;
     }
 
@@ -549,25 +622,56 @@ public final class JSONStringifier {
         return keys;
     }
 
+    /** Reserve a little space per field or element, bounded even for sparse arrays and objects with many omissions. */
+    private static int initialCapacity(JSValue value) {
+        if (value instanceof JSArray array) {
+            return Math.max(16, 4 * (int) Math.min(array.getLength(), 64));
+        }
+        if (value instanceof JSObject object) {
+            JSShape shape = object.getPlainShape();
+            if (shape != null) {
+                return 16 * Math.max(1, Math.min(shape.getPropertyCount(), 8));
+            }
+        }
+        return 16;
+    }
+
+    /** The values that can be written as stored when there is no replacer function. */
+    private static boolean isJSONPrimitive(JSValue value) {
+        return value instanceof JSString || value instanceof JSNumber || value instanceof JSBoolean
+                || value instanceof JSNull;
+    }
+
+    private static boolean needsEscape(char c) {
+        return c < ' ' || c == '"' || c == '\\' || Character.isSurrogate(c);
+    }
+
     /** An object or an array that is being written. */
     private static final class Level {
         /** The number of levels up to this one. */
         final int depth;
         /** Whether a property has been written. */
         boolean hasContent;
-        /** The names of the properties to write; null for an array. */
+        /** Replacer keys or keys obtained by ordinary enumeration without a shape. */
         final List<JSPropertyKey> keys;
         final long length;
+        /** The keys of a plain object. Only the first length entries are strings. */
+        final JSPropertyKey[] names;
         final JSObject object;
         final Level parent;
         /** The number of elements or properties that have been started. */
         long position;
+        /** The keys and offsets of a plain object without a replacer list. */
+        final EnumerableProperties properties;
 
-        Level(Level parent, JSObject object, List<JSPropertyKey> keys, long length) {
+        Level(Level parent, JSObject object, List<JSPropertyKey> keys, EnumerableProperties properties, long length) {
             this.parent = parent;
             this.depth = parent == null ? 1 : parent.depth + 1;
             this.object = object;
             this.keys = keys;
+            this.properties = properties;
+            // Snapshot the keys before a child can change an owned shape in place.
+            names = properties == null ? null : properties.getKeys();
             this.length = length;
         }
 
@@ -577,11 +681,15 @@ public final class JSONStringifier {
 
         /** What the element or property that has been started last is called in an error. */
         String describeKey() {
-            if (keys == null) {
+            if (isArray()) {
                 return "index " + (position - 1);
             }
-            String key = keys.get((int) position - 1).toPropertyString();
+            String key = keyAt((int) position - 1).toPropertyString();
             return key.isEmpty() ? "<anonymous>" : "property '" + key + "'";
+        }
+
+        boolean isArray() {
+            return keys == null && properties == null;
         }
 
         /**
@@ -591,9 +699,13 @@ public final class JSONStringifier {
             if (object.isProxy()) {
                 return false;
             }
-            JSPropertyKey key = keys == null ? JSPropertyKey.fromIndex(position - 1) : keys.get((int) position - 1);
+            JSPropertyKey key = isArray() ? JSPropertyKey.fromIndex(position - 1) : keyAt((int) position - 1);
             JSPropertyDescriptor descriptor = object.getOwnPropertyDescriptor(key);
             return descriptor != null && descriptor.isDataDescriptor() && descriptor.getValue() == value;
+        }
+
+        JSPropertyKey keyAt(int index) {
+            return names == null ? keys.get(index) : names[index];
         }
     }
 }

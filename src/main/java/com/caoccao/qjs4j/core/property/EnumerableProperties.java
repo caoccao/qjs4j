@@ -62,9 +62,11 @@ public final class EnumerableProperties {
      */
     private final boolean ordinary;
     private final JSShape shape;
+    private final int version;
 
     private EnumerableProperties(JSShape shape, int[] offsets, int nameCount, boolean accessors, boolean ordinary) {
         this.shape = shape;
+        version = shape.getVersion();
         this.offsets = offsets;
         this.nameCount = nameCount;
         this.accessors = accessors;
@@ -172,6 +174,23 @@ public final class EnumerableProperties {
         }
         additions = builder.build();
         return true;
+    }
+
+    /**
+     * Read a data property by its position in this enumeration. The names are a snapshot, but the values must be read
+     * one at a time because processing an earlier value can run script. An owned shape can change in place.
+     *
+     * @return the current value, or null when the caller must look up the original key
+     */
+    public JSValue readDataProperty(JSObject object, int index) {
+        if (object.getPlainShape() != shape || shape.getVersion() != version) {
+            return null;
+        }
+        int offset = offsets[index];
+        if (accessors && (shape.getFlagsAt(offset) & JSShape.ACCESSOR) != 0) {
+            return null;
+        }
+        return JSObject.PROPERTY_LAYOUT.read(object, offset);
     }
 
     /** The shape of a copy that has the properties at these offsets, which are its own. */
