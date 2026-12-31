@@ -24,15 +24,30 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of DataView.prototype methods. Based on QuickJS DataView semantics.
  */
 public final class DataViewPrototype {
+    public static final JSNativeCallback GET_BIGINT64 = new DataViewElement.Getter(DataViewElement.BIGINT64);
+    public static final JSNativeCallback GET_BIGUINT64 = new DataViewElement.Getter(DataViewElement.BIGUINT64);
+    public static final JSNativeCallback GET_FLOAT16 = new DataViewElement.Getter(DataViewElement.FLOAT16);
+    public static final JSNativeCallback GET_FLOAT32 = new DataViewElement.Getter(DataViewElement.FLOAT32);
+    public static final JSNativeCallback GET_FLOAT64 = new DataViewElement.Getter(DataViewElement.FLOAT64);
+    public static final JSNativeCallback GET_INT16 = new DataViewElement.Getter(DataViewElement.INT16);
+    public static final JSNativeCallback GET_INT32 = new DataViewElement.Getter(DataViewElement.INT32);
+    public static final JSNativeCallback GET_INT8 = new DataViewElement.Getter(DataViewElement.INT8);
+    public static final JSNativeCallback GET_UINT16 = new DataViewElement.Getter(DataViewElement.UINT16);
+    public static final JSNativeCallback GET_UINT32 = new DataViewElement.Getter(DataViewElement.UINT32);
+    public static final JSNativeCallback GET_UINT8 = new DataViewElement.Getter(DataViewElement.UINT8);
+    public static final JSNativeCallback SET_BIGINT64 = new DataViewElement.Setter(DataViewElement.BIGINT64);
+    public static final JSNativeCallback SET_BIGUINT64 = new DataViewElement.Setter(DataViewElement.BIGUINT64);
+    public static final JSNativeCallback SET_FLOAT16 = new DataViewElement.Setter(DataViewElement.FLOAT16);
+    public static final JSNativeCallback SET_FLOAT32 = new DataViewElement.Setter(DataViewElement.FLOAT32);
+    public static final JSNativeCallback SET_FLOAT64 = new DataViewElement.Setter(DataViewElement.FLOAT64);
+    public static final JSNativeCallback SET_INT16 = new DataViewElement.Setter(DataViewElement.INT16);
+    public static final JSNativeCallback SET_INT32 = new DataViewElement.Setter(DataViewElement.INT32);
+    public static final JSNativeCallback SET_INT8 = new DataViewElement.Setter(DataViewElement.INT8);
+    public static final JSNativeCallback SET_UINT16 = new DataViewElement.Setter(DataViewElement.UINT16);
+    public static final JSNativeCallback SET_UINT32 = new DataViewElement.Setter(DataViewElement.UINT32);
+    public static final JSNativeCallback SET_UINT8 = new DataViewElement.Setter(DataViewElement.UINT8);
+
     private DataViewPrototype() {
-    }
-
-    public static JSValue getBigInt64(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.BIGINT64.get(context, thisArg, args);
-    }
-
-    public static JSValue getBigUint64(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.BIGUINT64.get(context, thisArg, args);
     }
 
     /**
@@ -72,86 +87,6 @@ public final class DataViewPrototype {
             return BuiltinErrors.invalidView(context, "get DataView.prototype.byteOffset");
         }
         return JSNumber.of(dataView.getByteOffset());
-    }
-
-    public static JSValue getFloat16(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.FLOAT16.get(context, thisArg, args);
-    }
-
-    public static JSValue getFloat32(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.FLOAT32.get(context, thisArg, args);
-    }
-
-    public static JSValue getFloat64(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.FLOAT64.get(context, thisArg, args);
-    }
-
-    public static JSValue getInt16(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.INT16.get(context, thisArg, args);
-    }
-
-    public static JSValue getInt32(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.INT32.get(context, thisArg, args);
-    }
-
-    public static JSValue getInt8(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.INT8.get(context, thisArg, args);
-    }
-
-    public static JSValue getUint16(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.UINT16.get(context, thisArg, args);
-    }
-
-    public static JSValue getUint32(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.UINT32.get(context, thisArg, args);
-    }
-
-    public static JSValue getUint8(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.UINT8.get(context, thisArg, args);
-    }
-
-    public static JSValue setBigInt64(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.BIGINT64.set(context, thisArg, args);
-    }
-
-    public static JSValue setBigUint64(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.BIGUINT64.set(context, thisArg, args);
-    }
-
-    public static JSValue setFloat16(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.FLOAT16.set(context, thisArg, args);
-    }
-
-    public static JSValue setFloat32(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.FLOAT32.set(context, thisArg, args);
-    }
-
-    public static JSValue setFloat64(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.FLOAT64.set(context, thisArg, args);
-    }
-
-    public static JSValue setInt16(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.INT16.set(context, thisArg, args);
-    }
-
-    public static JSValue setInt32(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.INT32.set(context, thisArg, args);
-    }
-
-    public static JSValue setInt8(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.INT8.set(context, thisArg, args);
-    }
-
-    public static JSValue setUint16(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.UINT16.set(context, thisArg, args);
-    }
-
-    public static JSValue setUint32(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.UINT32.set(context, thisArg, args);
-    }
-
-    public static JSValue setUint8(JSContext context, JSValue thisArg, JSValue[] args) {
-        return DataViewElement.UINT8.set(context, thisArg, args);
     }
 
 }

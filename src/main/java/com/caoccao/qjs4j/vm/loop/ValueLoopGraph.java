@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.NumberStore;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -1497,7 +1498,7 @@ final class ValueLoopGraph {
                     || opcode == GeneralValueLoop.PUT_VALUE || opcode == GeneralValueLoop.CREATE) {
                 boolean numbers = opcode != GeneralValueLoop.CREATE || creation.takesNumbers();
                 for (int argument : arguments) {
-                    numbers &= graph.get(argument).isBetterAsNumber();
+                    numbers &= graph.get(argument).isBetterAsNumber() || intrinsic instanceof NumberStore;
                 }
                 unboxed = numbers && arguments.length > 0;
                 for (int argument : arguments) {

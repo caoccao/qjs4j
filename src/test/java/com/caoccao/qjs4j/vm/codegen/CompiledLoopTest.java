@@ -19,8 +19,10 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.utils.jvm.JvmMembers;
 import com.caoccao.qjs4j.vm.VirtualMachine;
+import com.caoccao.qjs4j.vm.loop.BoundFunctionLoopTest;
 import com.caoccao.qjs4j.vm.loop.CallLoopTest;
 import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
+import com.caoccao.qjs4j.vm.loop.CollectionLoopTest;
 import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
 import com.caoccao.qjs4j.vm.loop.CopyLoopTest;
 import com.caoccao.qjs4j.vm.loop.FieldLoopTest;
@@ -29,6 +31,7 @@ import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopPlans;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
 import com.caoccao.qjs4j.vm.loop.NumberFunctionLoopTest;
+import com.caoccao.qjs4j.vm.loop.NumberMethodLoopTest;
 import com.caoccao.qjs4j.vm.loop.ObjectLoopTest;
 import com.caoccao.qjs4j.vm.loop.OuterVariableLoopTest;
 import com.caoccao.qjs4j.vm.loop.RandomNumberLoopTest;
@@ -662,6 +665,20 @@ public class CompiledLoopTest extends BaseJavetTest {
         }
     }
 
+    static final class WarmUpOfBoundFunctions extends BoundFunctionLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
+    static final class WarmUpOfCollections extends CollectionLoopTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
     static final class WarmUpOfCopies extends CopyLoopTest {
         @Override
         protected JSRuntime createRuntime() {
@@ -685,6 +702,13 @@ public class CompiledLoopTest extends BaseJavetTest {
     }
 
     static final class WarmUpOfLoopForms extends LoopFormTest {
+        @Override
+        protected JSRuntime createRuntime() {
+            return createCompilingRuntime(1);
+        }
+    }
+
+    static final class WarmUpOfNumberMethods extends NumberMethodLoopTest {
         @Override
         protected JSRuntime createRuntime() {
             return createCompilingRuntime(1);

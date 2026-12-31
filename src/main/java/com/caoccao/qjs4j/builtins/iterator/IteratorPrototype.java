@@ -578,5 +578,10 @@ public final class IteratorPrototype {
             this.internalNext = internalNext;
             this.internalReturn = internalReturn;
         }
+
+        @Override
+        protected boolean hasOrdinaryNamedProperties() {
+            return true;
+        }
     }
 }

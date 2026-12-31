@@ -274,6 +274,11 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
         }
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Check if this ArrayBuffer is detached.
      *
@@ -496,5 +501,4 @@ public final class JSArrayBuffer extends JSObject implements IJSArrayBuffer {
     static long sliceIndex(long relative, long length) {
         return relative < 0 ? Math.max(length + relative, 0) : Math.min(relative, length);
     }
-
 }

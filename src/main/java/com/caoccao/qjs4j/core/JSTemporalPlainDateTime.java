@@ -51,6 +51,11 @@ public final class JSTemporalPlainDateTime extends JSObject implements JSTempora
         return isoDateTime.time();
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public static JSTemporalPlainDateTime create(JSContext context, IsoDateTime isoDateTime,
             TemporalCalendarId calendarId) {
         JSObject prototype = TemporalUtils.getTemporalPrototype(context, "PlainDateTime");

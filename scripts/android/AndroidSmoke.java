@@ -675,6 +675,12 @@ public final class AndroidSmoke {
                 throw new AssertionError("Out-of-range write changed the array", expected);
             }
         }
+        byte[] wide = new byte[9];
+        ByteArrayAccess.write64(wide, 1, 0x89ABCDEF01234567L);
+        if (ByteArrayAccess.read64(wide, 1) != 0x89ABCDEF01234567L
+                || wide[1] != 0x67 || wide[8] != (byte) 0x89) {
+            throw new AssertionError("Little-endian 64-bit write or unaligned read failed");
+        }
         System.out.println("PASS: unaligned byte-array access");
     }
 

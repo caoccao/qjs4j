@@ -168,6 +168,11 @@ public final class JSSharedArrayBuffer extends JSObject implements IJSArrayBuffe
         }
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Check if this SharedArrayBuffer is detached. SharedArrayBuffers cannot be detached.
      *

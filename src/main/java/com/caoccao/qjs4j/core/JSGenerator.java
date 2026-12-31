@@ -80,6 +80,11 @@ public final class JSGenerator extends JSObject {
         return state;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     private boolean isDelegating() {
         return generatorState != null && generatorState.getLastYieldType() == YieldResult.Type.YIELD_STAR;
     }

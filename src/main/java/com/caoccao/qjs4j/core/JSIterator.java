@@ -16,6 +16,8 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.core.collection.JSKeyedCollection;
+import com.caoccao.qjs4j.core.collection.OrderedHashTable;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -112,6 +114,11 @@ public final class JSIterator extends JSObject {
      */
     public String getToStringTag() {
         return toStringTag;
+    }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
     }
 
     /**
@@ -247,6 +254,30 @@ public final class JSIterator extends JSObject {
         return new ArrayValues(context, array);
     }
 
+    /** The code point of a string at a position, as a string. */
+    public static JSString characterAt(String text, int position) {
+        char unit = text.charAt(position);
+        return Character.isHighSurrogate(unit) && lengthAt(text, position) == 2
+                ? new JSString(text.substring(position, position + 2))
+                : JSString.of(unit);
+    }
+
+    /**
+     * Create an iterator over a map or a set that has already passed some entries.
+     *
+     * @param next
+     *            the entry that the next step gives
+     */
+    static JSIterator entryIterator(JSContext context, JSKeyedCollection collection, IteratorKind kind,
+            OrderedHashTable.Node<JSValue> next) {
+        OrderedHashTable.Cursor<JSValue> cursor = new OrderedHashTable.Cursor<>(next);
+        return collection instanceof JSMap map
+                ? new JSIterator(context, new MapValues(context, map, kind, new JSMap.IterationCursor(cursor)),
+                        "Map Iterator", false)
+                : new JSIterator(context, new SetValues(context, (JSSet) collection, kind == IteratorKind.ENTRIES,
+                        new JSSet.IterationCursor(cursor)), "Set Iterator", false);
+    }
+
     /**
      * Create an iterator over the indices, the elements or both of an array, a typed array or an array-like object.
      */
@@ -254,6 +285,21 @@ public final class JSIterator extends JSObject {
         return kind == IteratorKind.VALUES && source instanceof JSArray array
                 ? arrayIterator(context, array)
                 : new JSIterator(context, new IndexedValues(context, source, kind), ARRAY_ITERATOR, false);
+    }
+
+    /** Create such an iterator that has already passed some elements. */
+    public static JSIterator indexedIterator(JSContext context, JSObject source, IteratorKind kind, int index) {
+        if (kind == IteratorKind.VALUES && source instanceof JSArray array) {
+            return arrayIterator(context, array, index);
+        }
+        IndexedValues values = new IndexedValues(context, source, kind);
+        values.index = index;
+        return new JSIterator(context, values, ARRAY_ITERATOR, false);
+    }
+
+    /** The number of code units of the code point at a position. */
+    public static int lengthAt(String text, int position) {
+        return Character.charCount(text.codePointAt(position));
     }
 
     /**
@@ -264,7 +310,8 @@ public final class JSIterator extends JSObject {
     }
 
     private static JSIterator mapIterator(JSContext context, JSMap map, IteratorKind kind) {
-        return new JSIterator(context, new MapValues(context, map, kind), "Map Iterator", false);
+        return new JSIterator(context, new MapValues(context, map, kind, map.createIterationCursor()), "Map Iterator",
+                false);
     }
 
     /**
@@ -294,7 +341,8 @@ public final class JSIterator extends JSObject {
     }
 
     private static JSIterator setIterator(JSContext context, JSSet set, boolean entries) {
-        return new JSIterator(context, new SetValues(context, set, entries), "Set Iterator", false);
+        return new JSIterator(context, new SetValues(context, set, entries, set.createIterationCursor()),
+                "Set Iterator", false);
     }
 
     /**
@@ -308,7 +356,16 @@ public final class JSIterator extends JSObject {
      * Create a string iterator.
      */
     public static JSIterator stringIterator(JSContext context, JSString string) {
-        return new JSIterator(context, new StringValues(context, string.value()), "String Iterator", false);
+        return stringIterator(context, string, 0);
+    }
+
+    /**
+     * Create a string iterator that goes on from a position.
+     */
+    public static JSIterator stringIterator(JSContext context, JSString string, int index) {
+        StringValues values = new StringValues(context, string.value());
+        values.index = index;
+        return new JSIterator(context, values, "String Iterator", false);
     }
 
     /**
@@ -580,11 +637,11 @@ public final class JSIterator extends JSObject {
         /** Cleared on exhaustion, so a retained iterator releases its map. */
         private JSMap map;
 
-        private MapValues(JSContext context, JSMap map, IteratorKind kind) {
+        private MapValues(JSContext context, JSMap map, IteratorKind kind, JSMap.IterationCursor cursor) {
             super(context);
             this.map = map;
             this.kind = kind;
-            cursor = map.createIterationCursor();
+            this.cursor = cursor;
         }
 
         @Override
@@ -635,11 +692,11 @@ public final class JSIterator extends JSObject {
         /** Cleared on exhaustion, so a retained iterator releases its set. */
         private JSSet set;
 
-        private SetValues(JSContext context, JSSet set, boolean entries) {
+        private SetValues(JSContext context, JSSet set, boolean entries, JSSet.IterationCursor cursor) {
             super(context);
             this.set = set;
             this.entries = entries;
-            cursor = set.createIterationCursor();
+            this.cursor = cursor;
         }
 
         @Override
@@ -721,17 +778,6 @@ public final class JSIterator extends JSObject {
         @Override
         public JSObject source() {
             return null;
-        }
-
-        private static JSString characterAt(String text, int position) {
-            char unit = text.charAt(position);
-            return Character.isHighSurrogate(unit) && lengthAt(text, position) == 2
-                    ? new JSString(text.substring(position, position + 2))
-                    : JSString.of(unit);
-        }
-
-        private static int lengthAt(String text, int position) {
-            return Character.charCount(text.codePointAt(position));
         }
     }
 }

@@ -32,6 +32,11 @@ public final class JSTemporalInstant extends JSObject {
         return epochNanoseconds;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public static JSTemporalInstant create(JSContext context, BigInteger epochNanoseconds) {
         JSObject prototype = TemporalUtils.getTemporalPrototype(context, "Instant");
         return create(context, epochNanoseconds, prototype);

@@ -85,6 +85,11 @@ public final class JSSymbolObject extends JSPrimitiveObject<JSSymbol> {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     public String toString() {
         // Symbol objects toString() returns "Symbol(description)"
         String description = value.getDescription();

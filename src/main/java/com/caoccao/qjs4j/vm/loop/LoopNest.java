@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.iterator.CollectionIteration;
 import com.caoccao.qjs4j.core.iterator.JSForInEnumerator;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
@@ -363,6 +364,34 @@ public final class LoopNest extends GeneralValueLoop {
         @Override
         public StackItem replace(int from, int to) {
             return new ArrayPosition(array == from ? to : array, index == from ? to : index);
+        }
+    }
+
+    /**
+     * The iterator of any built-in collection, the method that steps it and the marker that has it closed.
+     *
+     * @param source
+     *            the register with the collection, or with the cursor of one with keys
+     * @param index
+     *            the register with the number of values that the loop has had, or with the position in a string
+     */
+    record CollectionPosition(CollectionIteration iteration, int source, int index) implements StackItem {
+        @Override
+        public void push(StackFrame frame, Batch batch) {
+            JSContext context = frame.virtualMachine.context;
+            frame.push(iteration.createIterator(context, batch.values[source], (int) batch.numbers[index]));
+            frame.push(context.getIterationGuard(iteration.type()).getNext());
+            frame.pushStackValue(JSCatchOffset.ITERATOR_CLOSE_MARKER);
+        }
+
+        @Override
+        public int[] registers() {
+            return new int[]{source, index};
+        }
+
+        @Override
+        public StackItem replace(int from, int to) {
+            return new CollectionPosition(iteration, source == from ? to : source, index == from ? to : index);
         }
     }
 

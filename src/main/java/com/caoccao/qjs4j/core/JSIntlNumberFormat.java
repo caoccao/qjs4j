@@ -318,6 +318,11 @@ public final class JSIntlNumberFormat extends IntlBoundFunctionObject {
         return useSignificantDigits;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /** Format a number for another built-in object. */
     List<NumberPart> parts(NumberValue value) {
         return formatter().formatToParts(value);

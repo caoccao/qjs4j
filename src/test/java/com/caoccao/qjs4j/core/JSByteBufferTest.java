@@ -33,6 +33,39 @@ class JSByteBufferTest {
         });
     }
 
+    /** The bits of an element do not depend on the order of the buffer, in one array and across the pages of others. */
+    @Test
+    void bitsInBothOrders() {
+        for (long base : new long[]{0, JSByteBuffer.PAGE_SIZE - 16L}) {
+            JSByteBuffer buffer = base == 0
+                    ? JSByteBuffer.allocate(64)
+                    : JSByteBuffer.allocate(4L * JSByteBuffer.PAGE_SIZE);
+            JSByteBuffer view = buffer.position(base).slice();
+            for (ByteOrder order : new ByteOrder[]{ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN}) {
+                view.order(order);
+                for (int size = 1; size <= 8; size *= 2) {
+                    long mask = -1L >>> 64 - size * 8;
+                    for (int offset = 0; offset < 40; offset++) {
+                        long bits = 0x8123_4567_89AB_CDEFL * (offset + size) & mask;
+                        for (boolean littleEndian : new boolean[]{false, true}) {
+                            view.putLong(offset, -1);
+                            view.putBits(offset, size, littleEndian, bits | ~mask);
+                            assertThat(view.getBits(offset, size, littleEndian)).isEqualTo(bits);
+                            for (int i = 0; i < 8; i++) {
+                                int shift = (littleEndian ? i : size - 1 - i) * 8;
+                                assertThat(view.get(offset + i) & 0xFFL)
+                                        .isEqualTo(i < size ? bits >>> shift & 0xFF : 0xFF);
+                            }
+                        }
+                    }
+                }
+            }
+            assertThatThrownBy(() -> view.getBits(view.limit() - 3, 4, true))
+                    .isInstanceOf(IndexOutOfBoundsException.class);
+            assertThatThrownBy(() -> view.putBits(-1, 1, true, 0)).isInstanceOf(IndexOutOfBoundsException.class);
+        }
+    }
+
     @Test
     void bulkAccessAndPositionLimits() {
         byte[] bytes = {1, 2, 3, 4, 5, 6};

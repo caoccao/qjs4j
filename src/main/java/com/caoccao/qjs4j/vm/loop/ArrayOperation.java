@@ -17,7 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.*;
-import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
+import com.caoccao.qjs4j.core.property.IterationGuard;
 
 /**
  * What array literals and array patterns do, in the form of a pure callback, so that a {@link ValueLoop} runs it as it
@@ -108,7 +108,7 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
 
     /** Whether a value is an array whose iteration gives its elements without running script. */
     public static boolean hasIntrinsicIteration(JSContext context, JSValue receiver) {
-        ArrayIterationGuard guard = context.getArrayIterationGuard();
+        IterationGuard guard = context.getArrayIterationGuard();
         return guard != null && receiver instanceof JSArray array && guard.inheritsValues(array);
     }
 

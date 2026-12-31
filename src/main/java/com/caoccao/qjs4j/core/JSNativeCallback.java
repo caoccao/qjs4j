@@ -17,7 +17,10 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.NumberMethod;
+import com.caoccao.qjs4j.core.function.NumberStore;
 import com.caoccao.qjs4j.core.function.RandomNumbers;
+import com.caoccao.qjs4j.core.iterator.CollectionIteration;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.vm.loop.BuiltinCode;
@@ -86,6 +89,16 @@ public interface JSNativeCallback {
             return CallingConvention.DIRECT;
         }
 
+        /**
+         * What the callback does if it is a store of a number at a place that is another number. A caller that has them
+         * unboxed can make the store without a call.
+         *
+         * @return null when it does something else
+         */
+        default NumberStore numberStore() {
+            return null;
+        }
+
         JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second);
     }
 
@@ -105,6 +118,17 @@ public interface JSNativeCallback {
         @Override
         default CallingConvention convention() {
             return CallingConvention.FORWARD;
+        }
+    }
+
+    /**
+     * A built-in that returns an iterator over its receiver, such as {@code Map.prototype.entries}. It only creates the
+     * iterator, so a caller can do without one that a loop goes through right away.
+     */
+    record Iterating(JSNativeCallback callback, CollectionIteration iteration) implements JSNativeCallback {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return callback.call(context, thisArg, args);
         }
     }
 
@@ -264,6 +288,16 @@ public interface JSNativeCallback {
          * @return null when there is no such function
          */
         default NumberFunction numberFunction() {
+            return null;
+        }
+
+        /**
+         * What the callback reads from its receiver, by way of a number at most. A caller that has the number unboxed
+         * can read it without a call.
+         *
+         * @return null when there is no such method
+         */
+        default NumberMethod numberMethod() {
             return null;
         }
 

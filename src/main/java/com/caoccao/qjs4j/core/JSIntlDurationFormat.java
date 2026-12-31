@@ -179,6 +179,11 @@ public final class JSIntlDurationFormat extends IntlServiceObject {
         return unitStyles[index];
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     private synchronized JSIntlNumberFormat numberFormat(int index, boolean fractional, boolean suppressSign) {
         // Whether a unit has a fraction depends on the style of the next unit, so it is always the same here.
         int slot = index * 2 + (suppressSign ? 1 : 0);

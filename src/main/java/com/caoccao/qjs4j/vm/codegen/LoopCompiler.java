@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.vm.codegen;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.NumberMethod;
+import com.caoccao.qjs4j.core.function.NumberStore;
 import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.property.CopyLayout;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -32,6 +34,7 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.ArrayOperation;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.CollectionStep;
 import com.caoccao.qjs4j.vm.loop.CopyCreation;
 import com.caoccao.qjs4j.vm.loop.Creation;
 import com.caoccao.qjs4j.vm.loop.FunctionCheck;
@@ -71,6 +74,8 @@ final class LoopCompiler implements StepOperands {
             "acceptsElement", boolean.class, JSValue.class, double.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member ACCEPTS_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "acceptsItem", boolean.class, JSNativeCallback.Write.class, JSValue.class, JSValue.class, JSObject.class);
+    private static final JvmClass.Member ACCEPTS_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class,
+            "acceptsNumber", boolean.class, NumberStore.class, JSValue.class, double.class, JSObject.class);
     private static final JvmClass.Member APPEND_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class, "append",
             boolean.class, JSValue.class, double.class);
     private static final JvmClass.Member APPEND_VALUE = JvmClass.Member.staticMethod(GeneralValueLoop.class, "append",
@@ -89,6 +94,8 @@ final class LoopCompiler implements StepOperands {
             "collect", boolean.class, JSValue.class, double.class);
     private static final JvmClass.Member COLLECT_VALUE = JvmClass.Member.staticMethod(GeneralValueLoop.class, "collect",
             boolean.class, JSValue.class, JSValue.class);
+    static final JvmClass.Member COMPUTE_METHOD = JvmClass.Member.method(NumberMethod.Operation.class, "compute",
+            double.class, JSValue.class, double.class);
     private static final JvmClass.Member COMPUTED = JvmClass.Member.staticMethod(ValueLoop.class, "computed",
             JSValue.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member CONTEXT = JvmClass.Member.field(VirtualMachine.class, "context",
@@ -100,6 +107,12 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, JSContext.class, double[].class);
     private static final JvmClass.Member CREATE_VALUES = JvmClass.Member.method(Creation.class, "create", JSValue.class,
             JSContext.class, JSValue.class, JSValue[].class);
+    private static final JvmClass.Member CURSOR_ADVANCE = JvmClass.Member.staticMethod(JSCollectionCursor.class,
+            "advance", boolean.class, JSValue.class, int.class);
+    private static final JvmClass.Member CURSOR_KEY = JvmClass.Member.staticMethod(JSCollectionCursor.class, "key",
+            JSValue.class, JSValue.class);
+    private static final JvmClass.Member CURSOR_VALUE = JvmClass.Member.staticMethod(JSCollectionCursor.class, "value",
+            JSValue.class, JSValue.class);
     private static final JvmClass.Member ELEMENT = JvmClass.Member.staticMethod(ValueLoop.class, "element",
             JSValue.class, JSValue.class, double.class);
     private static final JvmClass.Member ELEMENT_AT = JvmClass.Member.staticMethod(ValueLoop.class, "element",
@@ -193,6 +206,8 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, JSValue.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member LOG_NUMBER = JvmClass.Member.method(UndoLog.class, "putElement", boolean.class,
             JSValue.class, double.class, double.class, JSObject.class);
+    private static final JvmClass.Member LOG_STORE = JvmClass.Member.method(UndoLog.class, "putNumber", boolean.class,
+            NumberStore.class, JSValue.class, double.class, double.class, JSObject.class);
     private static final JvmClass.Member LOG_VALUE = JvmClass.Member.method(UndoLog.class, "replace", void.class,
             JSValue.class, int.class, JSValue.class);
     /** HotSpot does not compile a method with more bytes than this. */
@@ -250,6 +265,8 @@ final class LoopCompiler implements StepOperands {
             "sharesElements", boolean.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member SOURCE = JvmClass.Member.field(ValueLoop.Batch.class, "source",
             JSObject.class);
+    static final JvmClass.Member STORE_NUMBER = JvmClass.Member.method(NumberStore.class, "store", void.class,
+            JSValue.class, double.class, double.class);
     private static final JvmClass.Member STRICT_EQUALS = JvmClass.Member.staticMethod(Interpreter.class, "strictEquals",
             boolean.class, JSStackValue.class, JSStackValue.class);
     private static final JvmClass.Member TO_BOOLEAN = JvmClass.Member.staticMethod(JSBoolean.class, "valueOf",
@@ -486,6 +503,15 @@ final class LoopCompiler implements StepOperands {
             check(index, step);
             return;
         }
+        if (step.intrinsic() == CollectionStep.KEY || step.intrinsic() == CollectionStep.VALUE) {
+            value(step.left()).invoke(step.intrinsic() == CollectionStep.KEY ? CURSOR_KEY : CURSOR_VALUE);
+            keepResult(step, false);
+            return;
+        }
+        if (isNumberMethod(step)) {
+            computeMethod(step, (NumberMethod) step.intrinsic());
+            return;
+        }
         mark(index);
         if (step.intrinsic() instanceof PrivateField) {
             properties.find(index, values[step.left()], result, () -> evaluate(step));
@@ -604,6 +630,13 @@ final class LoopCompiler implements StepOperands {
 
     /** Leave the iteration unless an array takes an element. */
     private void checkElement(ValueLoop.Step store) {
+        if (store.intrinsic() != null) {
+            code.push(store.intrinsic(), NumberStore.class);
+            value(store.left());
+            number(store.right());
+            iterated().invoke(ACCEPTS_NUMBER).jump(JvmCode.IFEQ, failure);
+            return;
+        }
         value(store.left());
         number(store.right());
         if (store.unboxed()) {
@@ -681,6 +714,31 @@ final class LoopCompiler implements StepOperands {
         if (general().records) {
             code.load(ValueLoop.Batch.class, BATCH).invoke(KEEP_MATCHES);
         }
+    }
+
+    /** Read a number from a receiver as a method of it does. HotSpot finds the code of the method in the constant. */
+    private void computeMethod(ValueLoop.Step step, NumberMethod method) {
+        if (method == CollectionStep.ADVANCE) {
+            value(step.left());
+            number(step.right(), int.class).invoke(CURSOR_ADVANCE);
+            store(int.class, step.output());
+            return;
+        }
+        code.push(method.operation(), NumberMethod.Operation.class);
+        value(step.left());
+        if (method.arity() == 0) {
+            code.push(0.0);
+        } else {
+            number(step.right());
+        }
+        code.invoke(COMPUTE_METHOD).store(double.class, number).load(double.class, number);
+        jumpIfNumber(code, false, failure);
+        code.load(double.class, number);
+        Class<?> type = forms.typeOf(step);
+        if (type != double.class) {
+            code.emit(type == int.class ? JvmCode.D2I : JvmCode.D2L);
+        }
+        store(type, step.output());
     }
 
     /**
@@ -1550,6 +1608,16 @@ final class LoopCompiler implements StepOperands {
      *            whether the iteration has not checked that the array takes the element. It can still end here.
      */
     private void putElement(ValueLoop.Step store, boolean alone) {
+        if (store.intrinsic() != null) {
+            if (alone) {
+                checkElement(store);
+            }
+            code.push(store.intrinsic(), NumberStore.class);
+            value(store.left());
+            number(store.right());
+            number(store.second()).invoke(STORE_NUMBER);
+            return;
+        }
         JvmCode.Label stored = new JvmCode.Label();
         JvmCode.Label general = new JvmCode.Label();
         if (store.unboxed()) {
@@ -1794,6 +1862,9 @@ final class LoopCompiler implements StepOperands {
             case GeneralValueLoop.PUT_ELEMENT -> {
                 if (log != UNUSED) {
                     code.load(UndoLog.class, log);
+                    if (step.intrinsic() != null) {
+                        code.push(step.intrinsic(), NumberStore.class);
+                    }
                     value(step.left());
                     number(step.right());
                     if (step.unboxed()) {
@@ -1801,7 +1872,8 @@ final class LoopCompiler implements StepOperands {
                     } else {
                         value(step.second());
                     }
-                    code.load(JSObject.class, source).invoke(step.unboxed() ? LOG_NUMBER : LOG_ELEMENT);
+                    code.load(JSObject.class, source)
+                            .invoke(step.intrinsic() != null ? LOG_STORE : step.unboxed() ? LOG_NUMBER : LOG_ELEMENT);
                     code.jump(JvmCode.IFEQ, failure);
                     return;
                 }
@@ -1984,6 +2056,12 @@ final class LoopCompiler implements StepOperands {
             throw new AssertionError(to);
         }
         return code.invoke(INT32);
+    }
+
+    /** Whether a step reads a number from its receiver, by way of an unboxed number if it needs one. */
+    static boolean isNumberMethod(ValueLoop.Step step) {
+        return step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof NumberMethod method
+                && (method.arity() == 0 || step.unboxed()) && isNumeric(step);
     }
 
     /** Whether only the number that a step gives has readers, so that the step need not create an object for it. */

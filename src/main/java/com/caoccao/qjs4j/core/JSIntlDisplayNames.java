@@ -68,6 +68,11 @@ public final class JSIntlDisplayNames extends IntlServiceObject {
         return type;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Intl.DisplayNames.prototype.of(code) Returns a display name string for the given code, or undefined if fallback
      * is "none" and no name found.

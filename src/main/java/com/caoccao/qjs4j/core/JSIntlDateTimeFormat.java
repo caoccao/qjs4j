@@ -198,6 +198,11 @@ public final class JSIntlDateTimeFormat extends IntlBoundFunctionObject {
         };
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public void setBoundFormatFunction(JSFunction boundFormatFunction) {
         boundFunction = boundFormatFunction;
     }

@@ -18,10 +18,12 @@ package com.caoccao.qjs4j.builtins.date;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
+import com.caoccao.qjs4j.core.function.NumberMethod;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
 import com.caoccao.qjs4j.core.temporal.TemporalConstants;
 
 import java.math.BigInteger;
+import java.util.function.ToDoubleFunction;
 
 /**
  * Implementation of JavaScript Date.prototype methods.
@@ -92,20 +94,6 @@ public final class DatePrototype {
         return context.hasPendingException()
                 ? JSUndefined.INSTANCE
                 : new JSString(((JSIntlDateTimeFormat) formatter).format(timeValue));
-    }
-
-    private static JSValue getDateField(JSContext context, JSValue thisArg, int fieldIndex, boolean isLocal,
-            boolean getYearLegacy) {
-        JSDate date = requireDate(context, thisArg, getYearLegacy ? "getYear" : null);
-        if (date == null) {
-            return context.getPendingException();
-        }
-
-        double value = date.getDateField(fieldIndex, isLocal);
-        if (getYearLegacy) {
-            value -= 1900;
-        }
-        return JSNumber.of(value);
     }
 
     private static JSValue getDateString(JSContext context, JSValue thisArg, String method, int format, int part) {
@@ -205,28 +193,9 @@ public final class DatePrototype {
         return new JSString(builder.toString());
     }
 
-    public static JSValue getTime(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDate date = requireDate(context, thisArg, null);
-        if (date == null) {
-            return context.getPendingException();
-        }
-        return JSNumber.of(date.getTimeValue());
-    }
-
-    public static JSValue getTimezoneOffset(JSContext context, JSValue thisArg, JSValue[] args) {
-        JSDate date = requireDate(context, thisArg, null);
-        if (date == null) {
-            return context.getPendingException();
-        }
-        double value = date.getTimeValue();
-        if (Double.isNaN(value)) {
-            return JSNumber.of(Double.NaN);
-        }
-        return JSNumber.of(JSDate.getTimezoneOffsetMinutes((long) JSDate.trunc(value)));
-    }
-
     public static JSValue getYear(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getDateField(context, thisArg, FIELD_YEAR, true, true);
+        JSDate date = requireDate(context, thisArg, "getYear");
+        return date == null ? context.getPendingException() : JSNumber.of(date.getDateField(FIELD_YEAR, true) - 1900);
     }
 
     private static String monthName(int month) {
@@ -500,45 +469,53 @@ public final class DatePrototype {
         return getDateString(context, thisArg, "toUTCString", FORMAT_UTC, PART_ALL);
     }
 
-    public static JSValue valueOf(JSContext context, JSValue thisArg, JSValue[] args) {
-        return getTime(context, thisArg, args);
-    }
-
-    /** The getters of one component. They read the date alone. */
+    /** The getters of one number. They read the date alone. */
     public enum Component implements JSNativeCallback.Pure {
-        DATE(FIELD_DATE, true),
-        DAY(FIELD_DAY, true),
-        FULL_YEAR(FIELD_YEAR, true),
-        HOURS(FIELD_HOURS, true),
-        MILLISECONDS(FIELD_MILLISECONDS, true),
-        MINUTES(FIELD_MINUTES, true),
-        MONTH(FIELD_MONTH, true),
-        SECONDS(FIELD_SECONDS, true),
-        UTC_DATE(FIELD_DATE, false),
-        UTC_DAY(FIELD_DAY, false),
-        UTC_FULL_YEAR(FIELD_YEAR, false),
-        UTC_HOURS(FIELD_HOURS, false),
-        UTC_MILLISECONDS(FIELD_MILLISECONDS, false),
-        UTC_MINUTES(FIELD_MINUTES, false),
-        UTC_MONTH(FIELD_MONTH, false),
-        UTC_SECONDS(FIELD_SECONDS, false);
+        DATE(date -> date.getDateField(FIELD_DATE, true)),
+        DAY(date -> date.getDateField(FIELD_DAY, true)),
+        FULL_YEAR(date -> date.getDateField(FIELD_YEAR, true)),
+        HOURS(date -> date.getDateField(FIELD_HOURS, true)),
+        MILLISECONDS(date -> date.getDateField(FIELD_MILLISECONDS, true)),
+        MINUTES(date -> date.getDateField(FIELD_MINUTES, true)),
+        MONTH(date -> date.getDateField(FIELD_MONTH, true)),
+        SECONDS(date -> date.getDateField(FIELD_SECONDS, true)),
+        TIME(JSDate::getTimeValue),
+        TIMEZONE_OFFSET(date -> Double.isNaN(date.getTimeValue())
+                ? Double.NaN
+                : JSDate.getTimezoneOffsetMinutes((long) JSDate.trunc(date.getTimeValue()))),
+        UTC_DATE(date -> date.getDateField(FIELD_DATE, false)),
+        UTC_DAY(date -> date.getDateField(FIELD_DAY, false)),
+        UTC_FULL_YEAR(date -> date.getDateField(FIELD_YEAR, false)),
+        UTC_HOURS(date -> date.getDateField(FIELD_HOURS, false)),
+        UTC_MILLISECONDS(date -> date.getDateField(FIELD_MILLISECONDS, false)),
+        UTC_MINUTES(date -> date.getDateField(FIELD_MINUTES, false)),
+        UTC_MONTH(date -> date.getDateField(FIELD_MONTH, false)),
+        UTC_SECONDS(date -> date.getDateField(FIELD_SECONDS, false));
 
-        private final int field;
-        private final boolean local;
+        private final NumberMethod method;
+        private final ToDoubleFunction<JSDate> reader;
 
-        Component(int field, boolean local) {
-            this.field = field;
-            this.local = local;
+        Component(ToDoubleFunction<JSDate> reader) {
+            this.reader = reader;
+            method = new NumberMethod(
+                    (receiver, ignored) -> receiver instanceof JSDate date ? reader.applyAsDouble(date) : JSArray.HOLE,
+                    0, NumberMethod.ANY, null);
         }
 
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
-            return getDateField(context, thisArg, field, local, false);
+            JSDate date = requireDate(context, thisArg, null);
+            return date == null ? context.getPendingException() : JSNumber.of(reader.applyAsDouble(date));
         }
 
         @Override
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-            return receiver instanceof JSDate date ? JSNumber.of(date.getDateField(field, local)) : null;
+            return receiver instanceof JSDate date ? JSNumber.of(reader.applyAsDouble(date)) : null;
+        }
+
+        @Override
+        public NumberMethod numberMethod() {
+            return method;
         }
     }
 }

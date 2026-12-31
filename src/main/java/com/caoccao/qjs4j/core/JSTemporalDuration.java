@@ -31,6 +31,11 @@ public final class JSTemporalDuration extends JSObject {
         return duration;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public static JSTemporalDuration create(JSContext context, TemporalDuration duration) {
         JSObject prototype = TemporalUtils.getTemporalPrototype(context, "Duration");
         return create(context, duration, prototype);

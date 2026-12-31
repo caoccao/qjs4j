@@ -17,6 +17,8 @@ package com.caoccao.qjs4j.vm.codegen;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.NumberMethod;
+import com.caoccao.qjs4j.core.function.NumberStore;
 import com.caoccao.qjs4j.core.property.CachedLayout;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -70,6 +72,8 @@ import java.util.Set;
  * interpreter, which goes on where the code ends.
  */
 final class FunctionCompiler {
+    private static final JvmClass.Member ACCEPTS_NUMBER = JvmClass.Member.method(NumberStore.class, "accepts",
+            boolean.class, JSValue.class, double.class);
     private static final JvmClass.Member APPLY = JvmClass.Member.method(CompiledFunction.class, "apply", JSValue.class,
             VirtualMachine.class, CallFrame.class, JSValue.class, JSValue.class, JSValue[].class, int.class);
     private static final JvmClass.Member ARGUMENT = JvmClass.Member.staticMethod(CompiledFunction.class, "argument",
@@ -257,6 +261,79 @@ final class FunctionCompiler {
             }
             position += opcode.getSize();
         }
+    }
+
+    /**
+     * Read or store a number of the receiver without a call, as {@code DataView.prototype.getInt32} does. The
+     * interpreter takes over if it is another function, or if this one has to throw.
+     */
+    private boolean accessNumber(int argumentCount, JSNativeCallback.Direct callback) {
+        NumberMethod read = callback instanceof JSNativeCallback.Pure pure ? pure.numberMethod() : null;
+        NumberStore write = callback.numberStore();
+        int operands = read != null ? read.arity() : 2;
+        if (read == null && write == null || argumentCount < operands || profile.isGeneral(pc)) {
+            return false;
+        }
+        for (int i = 0; i < operands; i++) {
+            Item operand = state.peek(argumentCount - 1 - i);
+            if (operand.form() == Form.BOOLEAN || operand.form() == Form.CONSTANT && !isNumeric(operand)) {
+                return false;
+            }
+        }
+        boolean matters = argumentCount > operands && (read != null ? read.truthy() : write.truthy()) != null;
+        Item option = matters ? state.peek(argumentCount - 1 - operands) : Item.constant(JSUndefined.INSTANCE);
+        pushBuiltinCheck(toReference(argumentCount + 1), callback).jump(JvmCode.IFEQ, exit());
+        Item self = toReference(argumentCount);
+        Item[] numbers = new Item[operands];
+        for (int i = 0; i < operands; i++) {
+            numbers[i] = toNumber(argumentCount - 1 - i);
+        }
+        int home = state.findHome();
+        int result = read != null ? slot(Kind.NUMBER, home) : UNASSIGNED;
+        if (option.form() == Form.CONSTANT) {
+            accessNumber(read, write, Interpreter.truthy((JSValue) option.detail()), self, numbers, result);
+        } else {
+            JvmCode.Label truthy = new JvmCode.Label();
+            JvmCode.Label end = new JvmCode.Label();
+            jumpIf(option, true, truthy);
+            accessNumber(read, write, false, self, numbers, result);
+            code.jump(JvmCode.GOTO, end);
+            code.bind(truthy);
+            accessNumber(read, write, true, self, numbers, result);
+            code.bind(end);
+        }
+        boolean integer = read != null && read.bits() < Integer.SIZE;
+        if (read != null) {
+            code.load(double.class, result);
+            LoopCompiler.jumpIfNumber(code, false, exit());
+            if (integer) {
+                code.load(double.class, result).emit(JvmCode.D2I).store(int.class, slot(Kind.INTEGER, home));
+            }
+        }
+        drop(argumentCount + 2);
+        state.push(read == null
+                ? Item.constant(JSUndefined.INSTANCE)
+                : Item.of(integer ? Form.INTEGER : Form.NUMBER, home));
+        return true;
+    }
+
+    private void accessNumber(NumberMethod read, NumberStore write, boolean option, Item self, Item[] numbers,
+            int result) {
+        if (read != null) {
+            code.push(read.select(option).operation(), NumberMethod.Operation.class);
+            pushReference(self);
+            pushNumber(numbers.length == 0 ? Item.constant(JSNumber.of(0)) : numbers[0])
+                    .invoke(LoopCompiler.COMPUTE_METHOD).store(double.class, result);
+            return;
+        }
+        NumberStore store = write.select(option);
+        code.push(store, NumberStore.class);
+        pushReference(self);
+        pushNumber(numbers[0]).invoke(ACCEPTS_NUMBER).jump(JvmCode.IFEQ, exit());
+        code.push(store, NumberStore.class);
+        pushReference(self);
+        pushNumber(numbers[0]);
+        pushNumber(numbers[1]).invoke(LoopCompiler.STORE_NUMBER);
     }
 
     /** Read or store a private field. */
@@ -492,6 +569,9 @@ final class FunctionCompiler {
         }
         if (callback instanceof JSNativeCallback.Pure pure && pure.numberFunction() != null
                 && compute(argumentCount, callback, pure.numberFunction())) {
+            return true;
+        }
+        if (callback instanceof JSNativeCallback.Direct method && accessNumber(argumentCount, method)) {
             return true;
         }
         Item target = toReference(argumentCount + 1);

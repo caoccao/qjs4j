@@ -81,6 +81,11 @@ public final class JSIntlSegments extends JSObject {
         return result;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     private boolean scanNext() {
         context.checkExecutionInterrupt();
         int end = textSegmenter.next();

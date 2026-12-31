@@ -61,6 +61,11 @@ public final class JSIntlSegmenter extends IntlServiceObject {
         return granularity;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public boolean isWordGranularity() {
         return "word".equals(granularity);
     }

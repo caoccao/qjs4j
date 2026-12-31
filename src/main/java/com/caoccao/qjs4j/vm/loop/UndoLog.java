@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSDataView;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNativeCallback;
@@ -26,6 +27,7 @@ import com.caoccao.qjs4j.core.JSSet;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSTypedArray;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.function.NumberStore;
 
 import java.util.Arrays;
 
@@ -42,6 +44,8 @@ import static com.caoccao.qjs4j.core.JSObject.PROPERTY_LAYOUT;
  */
 public final class UndoLog {
     private static final byte APPENDED = 0;
+    /** Bytes of a buffer. Behind this kind are those for 2, 4 and 8 bytes. */
+    private static final byte BYTES = 6;
     private static final byte ELEMENT = 1;
     private static final byte ENTRY = 2;
     private static final int INITIAL_CAPACITY = 16;
@@ -53,9 +57,10 @@ public final class UndoLog {
     /** The keys of the entries of a map or a set. */
     private JSValue[] keys = JSValue.NO_ARGS;
     private byte[] kinds = new byte[0];
+    /** The numbers that were there before, or the bits that a view or a typed array had. */
     private double[] numbers = new double[0];
     private JSObject[] objects = new JSObject[0];
-    /** The index of an element or the slot of a property. */
+    /** The index of an element, the slot of a property or the offset of a number in a view. */
     private int[] places = new int[0];
     private JSValue[] values = JSValue.NO_ARGS;
 
@@ -106,8 +111,9 @@ public final class UndoLog {
             }
         } else if (GeneralValueLoop.acceptsElement(receiver, key, null, source)
                 && receiver instanceof JSTypedArray array) {
+            // Another view can read the bytes as something else, so all bits of a NaN matter.
             int entry = note(array, NUMBER, index);
-            numbers[entry] = JSTypedArray.getNumber(array, array.getClass(), index);
+            numbers[entry] = Double.longBitsToDouble(array.getBits(index));
             array.setElement(index, number);
             return true;
         }
@@ -180,6 +186,23 @@ public final class UndoLog {
         return true;
     }
 
+    /**
+     * Store a number as a method of a view does.
+     *
+     * @return false, with nothing changed, when that takes the method itself
+     */
+    public boolean putNumber(NumberStore store, JSValue receiver, double place, double number, JSObject source) {
+        if (!GeneralValueLoop.acceptsNumber(store, receiver, place, source)) {
+            return false;
+        }
+        JSDataView view = (JSDataView) receiver;
+        int size = store.size();
+        int entry = note(view, (byte) (BYTES + Integer.numberOfTrailingZeros(size)), (int) place);
+        numbers[entry] = Double.longBitsToDouble(view.getBits(view.locate(place, size), size, false));
+        store.store(view, place, number);
+        return true;
+    }
+
     /** Store the value of a property that an object has. */
     public void replace(JSValue receiver, int slot, JSValue value) {
         JSObject object = (JSObject) receiver;
@@ -206,12 +229,18 @@ public final class UndoLog {
                 }
                 case NUMBER -> {
                     if (object instanceof JSTypedArray array) {
-                        array.setElement(places[last], numbers[last]);
+                        array.putBits(places[last], Double.doubleToRawLongBits(numbers[last]));
                     } else {
                         GeneralValueLoop.putElement(object, places[last], numbers[last]);
                     }
                 }
-                default -> PROPERTY_LAYOUT.replace(object, places[last], values[last]);
+                case PROPERTY -> PROPERTY_LAYOUT.replace(object, places[last], values[last]);
+                default -> {
+                    JSDataView view = (JSDataView) object;
+                    int size = 1 << kinds[last] - BYTES;
+                    view.putBits(view.locate(places[last], size), size, false,
+                            Double.doubleToRawLongBits(numbers[last]));
+                }
             }
         }
     }

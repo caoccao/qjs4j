@@ -320,7 +320,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         assertDoubleWithJavet("new Date(1704067200000).getTime();");
 
         // Edge case: called on non-Date
-        assertPendingTypeError(callBuiltin(DatePrototype::getTime, "not a date"));
+        assertPendingTypeError(callBuiltin(DatePrototype.Component.TIME, "not a date"));
     }
 
     @Test
@@ -432,7 +432,7 @@ public class DatePrototypeTest extends BaseJavetTest {
         assertDoubleWithJavet("new Date(1704067200000).valueOf();");
 
         // Edge case: called on non-Date
-        assertPendingTypeError(callBuiltin(DatePrototype::valueOf, "not a date"));
+        assertPendingTypeError(callBuiltin(DatePrototype.Component.TIME, "not a date"));
     }
 
     private static Stream<Arguments> dateGetters() {

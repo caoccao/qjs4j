@@ -715,4 +715,44 @@ public class CompiledFunctionTest extends BaseJavetTest {
                         """);
     }
 
+    /** The code reads and stores the numbers of a view itself, and the interpreter goes on where it cannot. */
+    @Test
+    public void testViews() {
+        for (long threshold : new long[]{0, WARM}) {
+            this.threshold = threshold;
+            assertStringWithJavet(
+                    """
+                            class Reader {
+                              constructor(buffer, little) { this.view = new DataView(buffer); this.at = 0; this.little = little; }
+                              byte() { return this.view.getUint8(this.at++); }
+                              short() { const x = this.view.getInt16(this.at, this.little); this.at += 2; return x; }
+                              float() { const x = this.view.getFloat32(this.at, true); this.at += 4; return x; }
+                              double() { const x = this.view.getFloat64(this.at); this.at += 8; return x; }
+                            }
+                            const buffer = new ArrayBuffer(40), view = new DataView(buffer);
+                            const put = (v, at, x, little) => { v.setInt16(at, x, little); v.setFloat32(at + 2, x / 4, true); v.setFloat64(at + 6, -x); v.setUint8(at + 14, x); return v; };
+                            const all = (r) => { let s = 0; for (let i = 0; i < 2; i++) s += r.short() + r.float() * 2 + r.double() + r.byte() * 3; return s; };
+                            let s = 0;
+                            for (let i = 0; i < 700; i++) {
+                              put(view, 0, i * 100, (i & 1) === 0);
+                              put(view, 15, i, i % 3);
+                              s += all(new Reader(buffer, i % 5 < 2));
+                            }
+                            const log = [s];
+                            const fails = (f) => { try { return f(); } catch (e) { return e.name; } };
+                            log.push(fails(() => put(view, 30, 1)), fails(() => new Reader({})), fails(() => { const r = new Reader(buffer); r.at = 40; return r.byte() + ':' + r.at; }),
+                              fails(() => view.getInt8('3')), fails(() => put(view, -1, 1)), fails(() => { view.setInt8(0, { valueOf() { return 7; } }); return view.getInt8(0); }));
+                            DataView.prototype.getUint8 = function (at) { return at; };
+                            log.push(fails(() => new Reader(buffer).byte()), fails(() => all(new Reader(buffer))));
+                            log.join()
+                            """,
+                    """
+                            const days = (d) => d.getUTCDate() + d.getUTCDay() * 100 + d.getTime() % 1000 + d.getHours() - d.getHours();
+                            let s = 0;
+                            for (let i = 0; i < 700; i++) s += days(new Date(i * 86400123));
+                            const fails = (f) => { try { return f(); } catch (e) { return e.name; } };
+                            [s, days(new Date(NaN)), fails(() => days({})), fails(() => days({ getUTCDate: Date.prototype.getUTCDate }))].join()
+                            """);
+        }
+    }
 }

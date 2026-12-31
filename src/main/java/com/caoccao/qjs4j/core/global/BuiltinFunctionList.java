@@ -24,6 +24,9 @@ import com.caoccao.qjs4j.core.JSPropertyDescriptor;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.iterator.CollectionIteration;
+import com.caoccao.qjs4j.core.iterator.CollectionType;
+import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.vm.loop.BuiltinCode;
 
 import java.util.ArrayList;
@@ -76,6 +79,11 @@ final class BuiltinFunctionList {
 
         void getter(String name, JSNativeCallback callback) {
             entries.add(new Entry(JSPropertyKey.fromString(name), "get " + name, 0, callback, true, false, null));
+        }
+
+        /** A callback that returns an iterator over its receiver. */
+        void iterating(String name, JSNativeCallback callback, CollectionType type, IteratorKind kind) {
+            method(name, 0, new JSNativeCallback.Iterating(callback, new CollectionIteration(type, kind)));
         }
 
         void method(Method method, JSNativeCallback callback) {
@@ -131,9 +139,9 @@ final class BuiltinFunctionList {
             entries.replaceAll(entry -> marked.contains(entry.name) ? entry.asTransparent() : entry);
         }
 
-        /** A callback that calls a function of the script for each element of an array or a typed array. */
-        void traversing(Method method, JSNativeCallback callback, BuiltinCode.Kind kind, boolean typed) {
-            method(method, new JSNativeCallback.Traversing(callback, new BuiltinCode(kind, typed)));
+        /** A callback that calls a function of the script for each element of a collection. */
+        void traversing(Method method, JSNativeCallback callback, BuiltinCode.Kind kind, CollectionType type) {
+            method(method, new JSNativeCallback.Traversing(callback, new BuiltinCode(kind, type)));
         }
     }
 

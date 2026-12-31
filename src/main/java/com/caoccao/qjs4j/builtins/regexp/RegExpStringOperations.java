@@ -621,6 +621,11 @@ final class RegExpStringOperations {
             }
         }
 
+        @Override
+        protected boolean hasOrdinaryNamedProperties() {
+            return true;
+        }
+
         JSValue next(JSContext context) {
             if (done) {
                 return createIteratorResultObject(context, JSUndefined.INSTANCE, true);

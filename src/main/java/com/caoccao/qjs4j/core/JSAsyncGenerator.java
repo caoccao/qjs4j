@@ -153,6 +153,11 @@ public final class JSAsyncGenerator extends JSObject {
         return state;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Get the next value from the async generator. ES2018 AsyncGenerator.prototype.next()
      *

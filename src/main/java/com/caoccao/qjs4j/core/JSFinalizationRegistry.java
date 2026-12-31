@@ -79,6 +79,11 @@ public final class JSFinalizationRegistry extends JSObject {
         return registrations.size();
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Poll the reference queue for collected targets and invoke cleanup callbacks. Called lazily from
      * processMicrotasks() and runtime.gc() — no background thread needed.

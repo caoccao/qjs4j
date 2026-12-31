@@ -100,6 +100,11 @@ public final class OrderedHashTable<T> {
         return null;
     }
 
+    /** The first entry, or the empty node at the tail. */
+    Node<T> first() {
+        return head;
+    }
+
     T get(JSValue key) {
         return getOrDefault(key, null);
     }
@@ -288,7 +293,8 @@ public final class OrderedHashTable<T> {
     public static final class Cursor<T> {
         private Node<T> next;
 
-        private Cursor(Node<T> next) {
+        /** Start at an entry, also one that has been deleted. */
+        public Cursor(Node<T> next) {
             this.next = next;
         }
 
@@ -356,6 +362,20 @@ public final class OrderedHashTable<T> {
 
         public JSValue key() {
             return key;
+        }
+
+        /** The node behind this one, which can be a deleted one, or null at the tail. */
+        public Node<T> next() {
+            return next;
+        }
+
+        /** This node if it is an entry or the tail, and otherwise the next one of that kind. */
+        public Node<T> skipDeleted() {
+            Node<T> node = this;
+            while (node.key == null && node.next != null) {
+                node = node.next;
+            }
+            return node;
         }
 
         public T value() {

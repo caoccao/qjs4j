@@ -41,6 +41,11 @@ public abstract sealed class JSTemporalCalendarDate extends JSObject implements 
         return isoDate;
     }
 
+    @Override
+    protected final boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public boolean sameDate(JSTemporalCalendarDate other) {
         return getIsoDate().compareTo(other.getIsoDate()) == 0 && getCalendarId() == other.getCalendarId();
     }

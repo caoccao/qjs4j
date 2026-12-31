@@ -52,4 +52,20 @@ public final class ByteArrayAccess {
         bytes[offset + 2] = (byte) (value >>> 16);
         bytes[offset + 3] = (byte) (value >>> 24);
     }
+
+    /**
+     * Write a 64-bit value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @param value
+     *            the value
+     */
+    public static void write64(byte[] bytes, int offset, long value) {
+        checkWriteRange(bytes, offset, Long.BYTES);
+        write32(bytes, offset, (int) value);
+        write32(bytes, offset + Integer.BYTES, (int) (value >>> Integer.SIZE));
+    }
 }

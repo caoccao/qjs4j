@@ -134,6 +134,11 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         return vmMessage;
     }
 
+    @Override
+    protected final boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Record which source this error's location indexes into.
      *

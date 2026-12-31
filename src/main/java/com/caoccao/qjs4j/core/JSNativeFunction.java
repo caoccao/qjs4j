@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.iterator.CollectionIteration;
 import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.exceptions.JSTerminationException;
 import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
@@ -184,6 +185,13 @@ public final class JSNativeFunction extends JSFunction {
             return null;
         }
         return callback instanceof JSNativeCallback.Direct direct && canCallDirect(context) ? direct : null;
+    }
+
+    /** What the iterator that a call of the function returns goes through, or null. Check the live function. */
+    public CollectionIteration getIteration(JSContext context) {
+        return callback instanceof JSNativeCallback.Iterating iterating && canCallDirect(context)
+                ? iterating.iteration()
+                : null;
     }
 
     @Override
