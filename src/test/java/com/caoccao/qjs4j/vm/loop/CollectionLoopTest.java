@@ -215,6 +215,124 @@ public class CollectionLoopTest extends BaseJavetTest {
                         """);
     }
 
+    /** Getters at any position and changes to iteration must still be observed exactly once. */
+    @Test
+    public void testCollectionReadGuards() {
+        assertStringWithJavet("""
+                const list = Array(80).fill(4);
+                let calls = 0;
+                const run = n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    s += [...list].length + [...list][1] + Array.from(list.entries()).length;
+                  }
+                  return s;
+                };
+                const log = [run(4000)];
+                const parent = Object.create(Array.prototype, {65: {get() { calls++; return 2; }}});
+                delete list[65];
+                Object.setPrototypeOf(list, parent);
+                log.push(run(2000), calls);
+                Object.defineProperty(list, 65, {get() { calls++; return 3; }});
+                log.push(run(2000), calls);
+                list[Symbol.iterator] = function* () { calls++; yield 8; yield 9; };
+                log.push(run(2000), calls);
+                log.join()
+                """, """
+                const list = Array(300).fill(1);
+                let calls = 0;
+                const run = n => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) sum += Array.from(list.entries()).length;
+                  return sum;
+                };
+                const first = run(3000);
+                delete list[270];
+                Object.setPrototypeOf(list, Object.create(Array.prototype, {270: {get() { calls++; return 4; }}}));
+                [first, run(300), calls].join()
+                """, """
+                const list = Array(48).fill(1);
+                let calls = 0;
+                class Other extends Array { constructor() { super(); calls++; } }
+                const run = (n, ctor) => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) sum += ctor.from(list).length;
+                  return sum;
+                };
+                [run(3000, Array), run(200, Other), calls].join()
+                """);
+    }
+
+    /** A temporary array's length and indexed reads can come from the iterator's source. */
+    @Test
+    public void testCollectionReads() {
+        String script = """
+                const arrays = [Array.from({ length: 44 }, (_, i) => i), Array(91).fill(7)];
+                const sets = [new Set([1, 2]), new Set([7])], map = new Map([[1, 4], [2, 5]]);
+                const strings = ['x\\u{1f600}y', 'a\\ud800'], view = new Uint16Array(7);
+                Object.defineProperty(view, 'length', {value: 99});
+                const run = n => {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) {
+                    const list = arrays[i & 1], copy = [...list];
+                    s += copy[i & 31] + copy.length + Array.from(list)[i & 7];
+                    s += [...sets[i & 1]].length + Array.from(map.keys()).length;
+                    s += [...strings[i & 1]].length + [...view].length + [...list.entries()].length;
+                  }
+                  return s;
+                };
+                [run(300), run(5000), run(7000)].join()
+                """;
+        assertStringWithJavet(script);
+        try (JSRuntime runtime = createRuntime(); JSContext context = runtime.createContext()) {
+            LoopPlans.runWithPlans(context, script);
+            ValueLoop plan = LoopPlans.findLast((JSBytecodeFunction) context.eval("run"));
+            assertThat(plan).isNotNull();
+            assertThat(plan.compiled).isNotNull();
+            assertThat(plan.skip).isZero();
+            assertThat(plan.steps).extracting(ValueLoop.Step::intrinsic)
+                    .filteredOn(CollectionStep.Projection.class::isInstance)
+                    .extracting(step -> ((CollectionStep.Projection) step).elements())
+                    .containsExactly(true, true, false, false, false, false, false);
+        }
+    }
+
+    /** A source alias can change, and a copy that escapes must keep its own identity and elements. */
+    @Test
+    public void testCollectionSnapshots() {
+        assertStringWithJavet("""
+                const source = Array(64).fill(3), saved = [];
+                const run = (n, alias) => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) {
+                    const copy = [...source];
+                    alias[0] = i;
+                    sum += copy[0];
+                    const other = Array.from(source);
+                    saved[i & 1] = other;
+                    other[1] = i;
+                  }
+                  return sum;
+                };
+                [run(3000, source), run(5000, source), source[1], saved[0][0], saved[1][1],
+                  saved[0] === saved[1], saved[1] === source].join()
+                """, """
+                const a = Array(64).fill(9);
+                const run = n => {
+                  let sum = 0;
+                  for (let i = 0; i < n; i++) {
+                    const copy = [...a];
+                    a.push(i);
+                    sum += copy.length;
+                    a.pop();
+                    sum += [...a.keys()][1] + [...a.entries()][2][1];
+                  }
+                  return sum;
+                };
+                [run(3000), run(4000), a.length].join()
+                """);
+    }
+
     /** The positions of the loops are those that the interpreter goes on with after any number of steps. */
     @Test
     public void testEarlyExits() {

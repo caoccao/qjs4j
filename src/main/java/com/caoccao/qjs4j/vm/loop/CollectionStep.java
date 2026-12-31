@@ -32,7 +32,6 @@ import com.caoccao.qjs4j.core.function.NumberMethod;
 import com.caoccao.qjs4j.core.iterator.CollectionIteration;
 import com.caoccao.qjs4j.core.iterator.CollectionType;
 import com.caoccao.qjs4j.core.iterator.IteratorKind;
-import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.core.property.IterationGuard;
 
 /**
@@ -156,7 +155,14 @@ public enum CollectionStep implements JSNativeCallback.Pure {
                 }
                 return array.pushDense(values, count);
             }
+            return appendIterator(context, array, source, type, kind);
+        }
+
+        /** Keep the look-ahead loop out of the dispatch method so C2 can inline the bulk copies. */
+        private static boolean appendIterator(JSContext context, JSArray array, JSValue source, CollectionType type,
+                IteratorKind kind) {
             JSIterator iterator = new CollectionIteration(type, kind).createIterator(context, source, 0);
+            long copied = 0;
             for (JSIterator.Ahead next = iterator.peek(WINDOW); next.count() > 0; next = iterator.peek(WINDOW)) {
                 JSValue[] values = next.values();
                 for (int i = 0; next.seconds() != null && i < next.count(); i++) {
@@ -166,8 +172,10 @@ public enum CollectionStep implements JSNativeCallback.Pure {
                     return false;
                 }
                 iterator.skip(next.count());
+                copied += next.count();
             }
-            return iterator.stepValue() == JSIteratorHelper.ITERATOR_DONE;
+            // An empty peek can also mean the next element has a getter. Only the interpreter may take that step.
+            return copied == (source instanceof JSArray list ? list.getLength() : ((JSTypedArray) source).getLength());
         }
     }
 
@@ -181,6 +189,15 @@ public enum CollectionStep implements JSNativeCallback.Pure {
             this(type, kind, type.getCollectionClass(), implicit);
         }
 
+        private boolean canCollect(JSContext context, JSValue receiver, int arity, JSValue first) {
+            return (arity == 0 || context.isArrayConstructor(first))
+                    && accepts(context, type, collection, implicit, receiver);
+        }
+
+        boolean copiesElements() {
+            return type == CollectionType.ARRAY && kind == IteratorKind.VALUES;
+        }
+
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
             return evaluate(context, thisArg, args.length, JSValue.argumentOrUndefined(args, 0), JSUndefined.INSTANCE);
@@ -188,12 +205,50 @@ public enum CollectionStep implements JSNativeCallback.Pure {
 
         @Override
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-            if (arity > 0 && !context.isArrayConstructor(first)
-                    || !accepts(context, type, collection, implicit, receiver)) {
+            if (!canCollect(context, receiver, arity, first)) {
                 return null;
             }
             JSArray array = context.createJSArray();
             return Append.append(context, array, receiver, type, kind) ? array : null;
+        }
+    }
+
+    /**
+     * What the readers of an unobserved array need from its iterator. The same constructor and iteration guards apply
+     * even when the only result is a count. An indexed read can use the source itself while nothing changes it.
+     */
+    record Projection(Collect collect, boolean elements) implements JSNativeCallback.Pure {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return evaluate(context, thisArg, args.length, JSValue.argumentOrUndefined(args, 0), JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!collect.canCollect(context, receiver, arity, first)) {
+                return null;
+            }
+            // Iterating a hole can run an inherited getter, even for an index the loop never reads.
+            if (receiver instanceof JSArray array && array.hasFastElements()) {
+                if (!elements) {
+                    return JSNumber.of(array.getLength());
+                }
+                // Out-of-range reads must also see the same prototypes as those of a fresh array.
+                if (array.getPrototype() != null && array.getPrototype() == context.getCachedArrayPrototype()) {
+                    return array;
+                }
+            } else if (receiver instanceof JSKeyedCollection keyed) {
+                return JSNumber.of(keyed.size());
+            } else if (receiver instanceof JSString string) {
+                String text = string.value();
+                return JSNumber.of(text.codePointCount(0, text.length()));
+            } else if (receiver instanceof JSTypedArray view && !view.getBuffer().isShared()) {
+                long length = view.getLength();
+                return length <= 0xFFFF_FFFFL ? JSNumber.of(length) : null;
+            }
+            // A frozen array, for example, can still be copied in bulk.
+            JSArray copy = (JSArray) collect.evaluate(context, receiver, arity, first, second);
+            return elements || copy == null ? copy : JSNumber.of(copy.getLength());
         }
     }
 
