@@ -108,6 +108,11 @@ public final class JSBoundFunction extends JSFunction {
         return target;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     boolean isConstructor() {
         return constructor;
     }
@@ -130,6 +135,17 @@ public final class JSBoundFunction extends JSFunction {
     @Override
     public JSValueType type() {
         return JSValueType.FUNCTION;
+    }
+
+    /**
+     * Whether binding a function runs no script and gives the same name and length each time. That is so as long as it
+     * has both of its own, no getter computes them, and no assignment can change them.
+     */
+    public static boolean canBind(JSBytecodeFunction target) {
+        JSPropertyDescriptor name = target.getOwnPropertyDescriptor(JSPropertyKey.NAME);
+        JSPropertyDescriptor length = target.getOwnPropertyDescriptor(JSPropertyKey.LENGTH);
+        return name != null && name.isDataDescriptor() && !name.isWritable() && length != null
+                && length.isDataDescriptor() && !length.isWritable();
     }
 
     /**

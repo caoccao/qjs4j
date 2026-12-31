@@ -24,6 +24,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.zone.ZoneRules;
+import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -89,6 +90,31 @@ public class JSDateLocalTimeTest extends BaseJavetTest {
                 u.setHours(2, 30);
                 [s.getTime(), t.getTime(), u.getTime(), new Date(1800, 0, 1).getTime(), Date.parse('Jan 1 1800 10:00'),
                   new Date(-5364665608000).getSeconds()].join()""");
+    }
+
+    /** The range of times around another one has one offset, and the next times to both sides do not belong to it. */
+    @Test
+    public void testOffsetRanges() {
+        Random random = new Random(7);
+        for (String zone : new String[]{"Europe/Berlin", "America/New_York", "Asia/Kolkata", "Australia/Lord_Howe",
+                "Africa/Casablanca", "UTC", "America/Sao_Paulo"}) {
+            ZoneRules rules = ZoneId.of(zone).getRules();
+            for (int i = 0; i < 2000; i++) {
+                long time = (long) ((random.nextDouble() - 0.4) * 5e12) + random.nextInt(1000);
+                JSDate.OffsetRange range = JSDate.OffsetRange.of(rules, time);
+                assertThat(time).isBetween(range.start(), range.end() - 1);
+                for (long other : new long[]{range.start(), range.start() + 1, time, range.end() - 1}) {
+                    int offset = rules.getOffset(Instant.ofEpochMilli(Math.max(other, -100_000_000_000_000L)))
+                            .getTotalSeconds();
+                    assertThat(range.seconds()).as(zone + " " + time + " " + other).isEqualTo(offset);
+                }
+                if (range.end() != Long.MAX_VALUE) {
+                    assertThat(JSDate.OffsetRange.of(rules, range.end()).start()).isEqualTo(range.end());
+                }
+            }
+            assertThat(JSDate.OffsetRange.of(rules, Long.MIN_VALUE).start()).isEqualTo(Long.MIN_VALUE);
+            assertThat(JSDate.OffsetRange.of(rules, Long.MAX_VALUE).end()).isGreaterThan(0);
+        }
     }
 
     @Test

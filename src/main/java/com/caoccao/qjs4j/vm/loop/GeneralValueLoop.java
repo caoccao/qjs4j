@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.NumberStore;
 import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.vm.Interpreter;
@@ -65,7 +66,7 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     public static final int NEXT_SECOND = 36;
     /** Store the value of a property whose name is a string that the script computes. Only a nest has such a step. */
     public static final int PUT_COMPUTED = 46;
-    /** Store an element of an array or a typed array. */
+    /** Store an element of an array or a typed array, or a number in a view if there is a {@link NumberStore}. */
     public static final int PUT_ELEMENT = 40;
     /** Store into a collection with a built-in method. */
     public static final int PUT_ITEM = 41;
@@ -134,7 +135,9 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
             switch (store.opcode()) {
                 case PUT_ELEMENT -> {
                     double key = numbers[store.right()];
-                    if (store.unboxed()) {
+                    if (store.intrinsic() instanceof NumberStore method) {
+                        method.store(receiver, key, numbers[store.second()]);
+                    } else if (store.unboxed()) {
                         putElement(receiver, key, numbers[store.second()]);
                     } else {
                         putElement(receiver, key, values[store.second()]);
@@ -406,12 +409,22 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
                                 break iteration;
                             }
                             continue;
+                        case APPEND :
+                            // Only the code of a built-in, which this method never runs, hides the length.
+                            if (step.unboxed()
+                                    ? !append(values[step.left()], numbers[step.right()])
+                                    : !append(values[step.left()], values[step.right()])) {
+                                break iteration;
+                            }
+                            continue;
                         case LINK :
                             stores[pending++] = step;
                             continue;
                         case PUT_ELEMENT :
-                            if (!acceptsElement(values[step.left()], numbers[step.right()],
-                                    step.unboxed() ? null : values[step.second()], source)) {
+                            if (step.intrinsic() instanceof NumberStore store
+                                    ? !acceptsNumber(store, values[step.left()], numbers[step.right()], source)
+                                    : !acceptsElement(values[step.left()], numbers[step.right()],
+                                            step.unboxed() ? null : values[step.second()], source)) {
                                 break iteration;
                             }
                             stores[pending++] = step;
@@ -584,6 +597,12 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     /** Whether a collection takes an item. The one that the loop iterates must not change. */
     public static boolean acceptsItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSObject source) {
         return receiver != source && write.accepts(receiver, first);
+    }
+
+    /** Whether a view takes a number. The collection that the loop iterates can have the same buffer. */
+    public static boolean acceptsNumber(NumberStore store, JSValue receiver, double place, JSObject source) {
+        return store.accepts(receiver, place) && (int) place == place
+                && (source == null || !JSTypedArray.sharesElements(receiver, source));
     }
 
     /** Append an element for {@link #APPEND}. Return false if the array does not take it. */

@@ -813,10 +813,10 @@ public class ConstructorLoopTest extends BaseJavetTest {
         assertThat(operations(
                 "(n, { P }) => { let p = new P(0, 0); for (let i = 0; i < n; i++) p = p.plus(p); return p; }", point))
                 .containsOnlyOnce(GeneralValueLoop.CREATE).containsOnlyOnce(ValueLoop.CALL);
-        // The constructor and the method are a step each.
+        // The constructor, the check that the new object still has the method, and the method are a step each.
         Integer[] date = operations(
                 "(n) => { let s = 0; for (let i = 0; i < n; i++) s += new Date(i).getUTCDay(); return s; }");
-        assertThat(Arrays.stream(date).filter(opcode -> opcode == ValueLoop.CALL)).hasSize(2);
+        assertThat(Arrays.stream(date).filter(opcode -> opcode == ValueLoop.CALL)).hasSize(3);
         assertThat(operations("(n, h) => { for (let i = 0; i < n; i++) h[i & 7] = new Map(); }", "[]"))
                 .containsOnlyOnce(ValueLoop.CALL);
         // Taking the elements of a collection can run script, and an error records the stack.

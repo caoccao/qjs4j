@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.core.collection;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.vm.loop.CallbackLoop;
 
 /** Ordered strong collections visit live entries, including insertions made by a callback. */
@@ -25,6 +26,30 @@ public abstract class JSKeyedCollection extends JSObject {
 
     protected JSKeyedCollection(JSContext context) {
         super(context);
+    }
+
+    /**
+     * Append what an iterator over the entries gives to an array.
+     *
+     * @return false if the array does not take them
+     */
+    public final boolean appendTo(JSContext context, JSArray array, IteratorKind kind) {
+        JSValue[] values = new JSValue[data.size()];
+        int count = 0;
+        for (OrderedHashTable.Node<JSValue> entry = data.first(); entry.next() != null; entry = entry.next()) {
+            // A set has each value under itself as the key.
+            values[count++] = switch (kind) {
+                case ENTRIES -> context.createJSArray(new JSValue[]{entry.key(), entry.value()}, true);
+                case KEYS -> entry.key();
+                case VALUES -> entry.value();
+            };
+        }
+        return array.pushDense(values, count);
+    }
+
+    /** Where an iteration starts. */
+    public final OrderedHashTable.Node<JSValue> firstEntry() {
+        return data.first();
     }
 
     public final JSValue forEach(JSContext context, JSValue[] args) {

@@ -35,12 +35,16 @@ public final class JSTypeConversions {
     /** V8's TypeError message when ToPrimitive finds no method that gives a primitive. */
     private static final String CANNOT_CONVERT_TO_PRIMITIVE = "Cannot convert object to primitive value";
     private static final int MAX_CACHED_NUMBER_STRING_LENGTH = 256;
+    /** A double holds every integer with so many digits, and so does it hold this power of ten. */
+    private static final int MAX_EXACT_DIGITS = 15;
     private static final JSPropertyKey[] NUMBER_METHODS = {JSPropertyKey.VALUE_OF, JSPropertyKey.TO_STRING};
     /**
      * The last string converted to a number and its value. Not volatile: the entry is an immutable record, whose final
      * fields every thread sees fully constructed, and a stale or missed entry only costs a reparse.
      */
     private static NumberStringCacheEntry numberStringCacheEntry;
+    private static final double[] POWERS_OF_TEN = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12,
+            1e13, 1e14, 1e15};
 
     private static final JSPropertyKey[] STRING_METHODS = {JSPropertyKey.TO_STRING, JSPropertyKey.VALUE_OF};
 
@@ -448,6 +452,37 @@ public final class JSTypeConversions {
         return JSNumber.of(parseBigIntegerDigits(digits, radix).doubleValue());
     }
 
+    /**
+     * Parse a decimal number whose digits a double holds exactly, which most texts of numbers are. The division by a
+     * power of ten rounds only once then, so the result is the closest one.
+     *
+     * @return the number, or NaN for any other text
+     */
+    static double parseShortDecimal(String string) {
+        int length = string.length();
+        if (length == 0 || length > MAX_EXACT_DIGITS) {
+            return Double.NaN;
+        }
+        boolean negative = string.charAt(0) == '-';
+        long digits = 0;
+        int point = -1;
+        for (int i = negative ? 1 : 0; i < length; i++) {
+            int digit = string.charAt(i) - '0';
+            if (digit >= 0 && digit <= 9) {
+                digits = digits * 10 + digit;
+            } else if (digit == '.' - '0' && point < 0) {
+                point = i;
+            } else {
+                return Double.NaN;
+            }
+        }
+        if (length - (negative ? 1 : 0) - (point < 0 ? 0 : 1) == 0) {
+            return Double.NaN;
+        }
+        double value = point < 0 ? digits : digits / POWERS_OF_TEN[length - 1 - point];
+        return negative ? -value : value;
+    }
+
     private static JSNumber parseStringToNumber(String string) {
         // Trim whitespace using ES spec whitespace definition (includes U+00A0, U+2007, U+202F, etc.)
         string = stripEcmaWhitespace(string);
@@ -603,6 +638,10 @@ public final class JSTypeConversions {
      * Convert string to number following ES2020 rules.
      */
     private static JSNumber stringToNumber(String string) {
+        double decimal = parseShortDecimal(string);
+        if (!Double.isNaN(decimal)) {
+            return JSNumber.of(decimal);
+        }
         NumberStringCacheEntry cachedEntry = numberStringCacheEntry;
         if (cachedEntry != null && cachedEntry.source().equals(string)) {
             return cachedEntry.number();
@@ -1018,6 +1057,15 @@ public final class JSTypeConversions {
      */
     public static int toUint8Clamp(JSContext context, JSValue value) {
         return toUint8Clamp(toDouble(context, value));
+    }
+
+    /** What {@link #toNumber} gives for a string or a number, or {@link JSArray#HOLE} for any other value. */
+    public static double toUnboxedNumber(JSValue value) {
+        if (value instanceof JSString string) {
+            double decimal = parseShortDecimal(string.value());
+            return Double.isNaN(decimal) ? stringToNumber(string.value()).value() : decimal;
+        }
+        return value instanceof JSNumber number ? number.value() : JSArray.HOLE;
     }
 
     private static JSBigInt tryStringToBigInt(String value) {

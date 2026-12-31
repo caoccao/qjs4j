@@ -94,6 +94,11 @@ public final class JSAsyncDisposableStack extends JSDisposableStackBase {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     public JSValue move(JSContext context) {
         if (disposed) {
             return disposedError(context, "move");

@@ -262,6 +262,12 @@ public sealed abstract class JSTypedArray extends JSObject
         return Double.toString(value);
     }
 
+    /** The bits of an element that the array has. As a number, it can lose some of those of a NaN. */
+    public final long getBits(int index) {
+        int size = kind.bytesPerElement;
+        return indexedView(getLength()).getBits((long) index * size, size, false);
+    }
+
     /**
      * Get the underlying ArrayBuffer or SharedArrayBuffer.
      */
@@ -325,6 +331,10 @@ public sealed abstract class JSTypedArray extends JSObject
     public final JSValue getJSElement(long index) {
         checkIndex(index);
         return readJSElement(getByteBuffer(), index);
+    }
+
+    public final JSTypedArrayKind getKind() {
+        return kind;
     }
 
     /**
@@ -502,6 +512,12 @@ public sealed abstract class JSTypedArray extends JSObject
             return false;
         }
         return super.preventExtensionsWithResult();
+    }
+
+    /** Give an element that the array has the {@linkplain #getBits bits} that it had before. */
+    public final void putBits(int index, long bits) {
+        int size = kind.bytesPerElement;
+        indexedView(getLength()).putBits((long) index * size, size, false, bits);
     }
 
     /** Read an element after the caller has validated its index against the current buffer. */
@@ -822,6 +838,13 @@ public sealed abstract class JSTypedArray extends JSObject
     /** Store the low bits of a number in an integer element, or the nearest value in a floating-point element. */
     abstract void writeElement(JSByteBuffer buffer, long index, double value);
 
+    /** The buffer of a view, or null for any other value. */
+    private static Object bufferOf(JSValue value) {
+        return value instanceof JSTypedArray array
+                ? array.buffer
+                : value instanceof JSDataView view ? view.getBuffer() : null;
+    }
+
     public static String describeInvalidLength(String length) {
         return "Invalid typed array length: " + length;
     }
@@ -874,8 +897,8 @@ public sealed abstract class JSTypedArray extends JSObject
 
     /** Whether two values are different views that can have elements in common. */
     public static boolean overlaps(JSValue first, JSValue second) {
-        return first != second && first instanceof JSTypedArray view && second instanceof JSTypedArray other
-                && view.buffer == other.buffer;
+        Object buffer = first == second ? null : bufferOf(first);
+        return buffer != null && buffer == bufferOf(second);
     }
 
     /**

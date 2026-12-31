@@ -22,6 +22,7 @@ import com.caoccao.qjs4j.core.*;
  * Implementation of Array constructor static methods. Based on ES2020 Array specification.
  */
 public final class ArrayConstructor {
+    public static final JSNativeCallback FROM = ArrayConstructor::from;
 
     /**
      * Array constructor call/new. Delegates to JSArray.create().

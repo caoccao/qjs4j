@@ -16,14 +16,21 @@
 
 package com.caoccao.qjs4j.vm.loop;
 
+import com.caoccao.qjs4j.builtins.array.ArrayConstructor;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.builtins.object.FunctionPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.NumberMethod;
+import com.caoccao.qjs4j.core.function.NumberStore;
 import com.caoccao.qjs4j.core.function.RandomNumbers;
+import com.caoccao.qjs4j.core.iterator.CollectionIteration;
+import com.caoccao.qjs4j.core.iterator.CollectionType;
+import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.core.property.CopyLayout;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.InstanceLayout;
+import com.caoccao.qjs4j.core.property.IterationGuard;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.vm.Interpreter;
@@ -108,14 +115,20 @@ import java.util.stream.IntStream;
  * list of registers. A condition on constants is settled here, and with it a loop over arguments, which only repeats
  * its body.
  * <p>
- * A built-in function that calls one of the script for each element of an array goes on in {@link BuiltinCode code} of
- * its own, and from there in the function. One that only passes a call on is not in the plan at all, like {@code call},
- * {@code apply} and a bound function.
+ * A built-in method that only reads a number from its receiver, or stores one there, is a step without a call, too.
+ * Such are those of a {@code DataView}, which can have its bytes in common with a typed array, and the getters of a
+ * date.
+ * <p>
+ * A built-in function that calls one of the script for each element of a collection goes on in {@link BuiltinCode code}
+ * of its own, and from there in the function. One that only passes a call on is not in the plan at all, like
+ * {@code call}, {@code apply} and a bound function. The latter need not exist either: one that the loop creates is a
+ * list of the function and what it is bound to.
  * <p>
  * A loop inside of the loop is a part of the plan of a {@link LoopNest}. Its header is a merge into which the jumps
  * back lead as well, with a register for each variable that the loop assigns. The steps of the iterator of a
  * {@code for...of} loop over an array are a test and a read, and those of a {@code for...in} loop go through the names
- * that its object has at the start.
+ * that its object has at the start. For any other built-in collection there is no iterator either, but only the
+ * position that it would have by then; see {@link CollectionStep}.
  * <p>
  * A {@code try} block needs no work of its own. No step throws. One that would fails its guard instead, so no path of
  * the plan leads to a handler. An instruction the plan does not cover ends its path in the same way: the interpreter
@@ -413,6 +426,9 @@ public final class ValueLoopDecoder {
             return hasValues(1)
                     && appendAtOnce(stack[sp - 3], stack[--sp], call != null && call.function.createsArray());
         }
+        if (spread && sp > 2 && stack[sp - 3] >= 0 && unshared.get(stack[sp - 3])) {
+            return appendAll(false);
+        }
         if (sp < 3 || !isLiteral(stack[sp - 3]) || stack[sp - 2] < 0
                 || !(graph.get(stack[sp - 2]).literal instanceof JSNumber index)) {
             return false;
@@ -420,6 +436,9 @@ public final class ValueLoopDecoder {
         int[] elements = ((Literal) deferred.get(~stack[sp - 3])).elements;
         if (index.value() != elements.length) {
             return false;
+        }
+        if (spread && !isShort(stack[sp - 1])) {
+            return appendAll(elements.length == 0);
         }
         int[] added;
         if (spread) {
@@ -447,6 +466,39 @@ public final class ValueLoopDecoder {
         int position = spread ? graph.literal(JSNumber.of(all.length)) : stack[sp - 2];
         sp -= 3;
         return defer(new Literal(all, false)) && push(position);
+    }
+
+    /**
+     * Stack: array index iterable -> array index. The array gets everything that a collection has.
+     *
+     * @param empty
+     *            whether the array is a literal without elements, and becomes a copy then
+     */
+    private boolean appendAll(boolean empty) {
+        CollectionIterator iterator = findIterator(sp - 1);
+        if (iterator == null) {
+            return false;
+        }
+        if (empty) {
+            sp -= 3;
+            if (!collect(iterator, UNASSIGNED)) {
+                return false;
+            }
+        } else {
+            if (!general) {
+                return needGeneralPlan();
+            }
+            if (stack[sp - 3] < 0 && (!create(sp - 3) || !unshared.get(stack[sp - 3])) || !separate(stack[sp - 3])) {
+                return false;
+            }
+            sp -= 2;
+            int array = stack[sp - 1];
+            emitCall(array, ValueLoopGraph.Kind.OTHER, iterator.source).intrinsic = new CollectionStep.Append(
+                    iterator.iteration.type(), iterator.iteration.kind(), iterator.implicit);
+            sp--;
+        }
+        emit(ValueLoop.LENGTH, stack[sp - 1], UNASSIGNED, ValueLoopGraph.Kind.NUMBER);
+        return true;
     }
 
     /**
@@ -595,6 +647,23 @@ public final class ValueLoopDecoder {
         return true;
     }
 
+    /** Stack: callee receiver argument... -> result. The plan does without the bound function that it calls. */
+    private boolean callBound(int base, int count) {
+        if (!hasElements(count)) {
+            return false;
+        }
+        int[] values = elements(stack[base]);
+        int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
+        sp = base;
+        for (int value : values) {
+            push(value);
+        }
+        for (int argument : arguments) {
+            push(argument);
+        }
+        return decodeCall(values.length - 2 + count);
+    }
+
     /**
      * Whether an iteration can store into something here. A loop of an inlined function needs a log for that, because
      * the interpreter can have to repeat all of it.
@@ -651,6 +720,33 @@ public final class ValueLoopDecoder {
             }
             activeLoops.remove(activeLoops.size() - 1);
         }
+    }
+
+    /**
+     * Stack: empty -> array. Create an array with everything that a collection has.
+     *
+     * @param constructor
+     *            the register of the constructor to create it with, or -1 for that of the realm
+     */
+    private boolean collect(CollectionIterator iterator, int constructor) {
+        if (!general) {
+            return needGeneralPlan();
+        }
+        int[] arguments = constructor == UNASSIGNED ? new int[0] : new int[]{constructor};
+        ValueLoopGraph.Operation call = emitCall(iterator.source, ValueLoopGraph.Kind.OTHER, arguments);
+        call.intrinsic = new CollectionStep.Collect(iterator.iteration.type(), iterator.iteration.kind(),
+                iterator.implicit);
+        int array = stack[sp - 1];
+        made.set(array);
+        unshared.set(array);
+        JSValue known = sample(iterator.source);
+        JSValue first = constructor == UNASSIGNED ? JSUndefined.INSTANCE : sample(constructor);
+        setSample(array,
+                known == null || first == null
+                        ? null
+                        : call.intrinsic.evaluate(frame.virtualMachine.context, known, arguments.length, first,
+                                JSUndefined.INSTANCE));
+        return true;
     }
 
     /** Stack: empty -> array, with the arguments of the inlined call from one on. */
@@ -713,7 +809,9 @@ public final class ValueLoopDecoder {
                 Object item = edge.stack[slot] < 0 ? deferred.get(~edge.stack[slot]) : null;
                 int index = item instanceof Cursor cursor
                         ? cursor.index
-                        : item instanceof Enumerator enumerator ? enumerator.index : UNASSIGNED;
+                        : item instanceof Traversal traversal
+                                ? traversal.index
+                                : item instanceof Enumerator enumerator ? enumerator.index : UNASSIGNED;
                 if (index < 0) {
                     return false;
                 }
@@ -892,18 +990,21 @@ public final class ValueLoopDecoder {
         }
         int item = stack[slot];
         int[] elements = elements(item);
+        boolean bound = isBoundFunction(item);
         ObjectLiteral object = deferred.get(~item) instanceof ObjectLiteral literal ? literal : null;
-        if (object == null && (((Literal) deferred.get(~item)).arguments || elements.length > MAX_CREATED)) {
+        if (object == null && (!bound && ((Literal) deferred.get(~item)).arguments || elements.length > MAX_CREATED)) {
             return false;
         }
         if (!general) {
-            if (object != null || elements.length == 0 || elements.length > ArrayOperation.MAX_ELEMENTS) {
+            if (bound || object != null || elements.length == 0 || elements.length > ArrayOperation.MAX_ELEMENTS) {
                 return needGeneralPlan();
             }
             emitCall(elements[0], ValueLoopGraph.Kind.OTHER,
                     Arrays.copyOfRange(elements, 1, elements.length)).intrinsic = ArrayOperation.CREATE;
         } else {
-            Creation creation = object == null ? LiteralCreation.ofArray(elements) : createLayout(object);
+            Creation creation = bound
+                    ? new BoundCreation(elements)
+                    : object == null ? LiteralCreation.ofArray(elements) : createLayout(object);
             if (creation == null) {
                 return false;
             }
@@ -915,7 +1016,7 @@ public final class ValueLoopDecoder {
             made.set(stack[sp - 1]);
             if (object != null) {
                 objects.put(stack[sp - 1], object);
-            } else if (creation instanceof LiteralCreation && lessons != null) {
+            } else if (creation instanceof LiteralCreation) {
                 unshared.set(stack[sp - 1]);
             }
         }
@@ -1179,6 +1280,52 @@ public final class ValueLoopDecoder {
         return decodeCall(literal.elements.length);
     }
 
+    /** Stack: callee constructor collection -> array. */
+    private boolean decodeArrayFrom(Lookup method, int base) {
+        CollectionIterator iterator = findIterator(base + 2);
+        if (iterator == null || !findsMethod(method, ArrayConstructor.FROM)) {
+            return false;
+        }
+        int constructor = stack[base + 1];
+        sp = base;
+        return collect(iterator, constructor);
+    }
+
+    /**
+     * Stack: callee function argument... -> function. The bound function only consists of what it has kept until
+     * something needs the object.
+     */
+    private boolean decodeBind(Lookup method, int base, int count) {
+        if (!hasElements(count)) {
+            return false;
+        }
+        int function = stack[base + 1];
+        if (!isClosure(function)) {
+            Lookup load = findLoad(function);
+            if (load != null && isStable(load.receiver) && sample(load.receiver) instanceof JSObject) {
+                // As in list.map(o.f.bind(o)), it is a method of an object that stays the same.
+                function = inputMethod(new InlinedFunction.Method(load.receiver, load.atom, caches));
+            }
+            // A getter could compute the name and the length, which the new function takes over. The plan has a sample
+            // of that, so it must not run one either.
+            if (!isStable(function) || !(sample(function) instanceof JSBytecodeFunction target)
+                    || !JSBoundFunction.canBind(target)) {
+                return false;
+            }
+            Bindable condition = new Bindable(function);
+            input(new ValueLoop.Variable(ValueLoop.Source.BUILTIN, 0, condition), UNASSIGNED, condition);
+        }
+        if (!findsMethod(method, FunctionPrototype.BIND)) {
+            return false;
+        }
+        int[] values = new int[Math.max(count, 1) + 1];
+        values[0] = function;
+        values[1] = graph.literal(JSUndefined.INSTANCE);
+        System.arraycopy(stack, base + 2, values, 1, count);
+        sp = base;
+        return defer(new BoundFunction(values));
+    }
+
     /**
      * Stack: callee receiver argument... -> result. Call what a bound function calls, with the values that it has kept.
      *
@@ -1242,6 +1389,9 @@ public final class ValueLoopDecoder {
         if (base < 0) {
             return false;
         }
+        if (isBoundFunction(stack[base])) {
+            return callBound(base, count);
+        }
         Lookup method = stack[base] < 0 && deferred.get(~stack[base]) instanceof Lookup pending ? pending : null;
         if (method != null) {
             if (method.receiver != stack[base + 1]
@@ -1252,6 +1402,9 @@ public final class ValueLoopDecoder {
                 return false;
             }
             method = findMethod(method, base);
+            if (method == null && isBoundFunction(stack[base])) {
+                return callBound(base, count);
+            }
             if (method == null && stack[base] < 0 && !isClosure(stack[base])) {
                 return false;
             }
@@ -1276,6 +1429,20 @@ public final class ValueLoopDecoder {
                     return decodeForward(forward, method, base, count);
                 }
             }
+            if (function.canCallDirect(frame.virtualMachine.context, FunctionPrototype.BIND)) {
+                return decodeBind(method, base, count);
+            }
+        }
+        if (method != null && count == 0 && callee instanceof JSNativeFunction function
+                && (isIterated() || isCollected(base))) {
+            CollectionIteration iteration = function.getIteration(frame.virtualMachine.context);
+            if (iteration != null) {
+                return decodeIteration(function.getCallback(), iteration, method, base);
+            }
+        }
+        if (method != null && count == 1 && callee instanceof JSNativeFunction function
+                && function.canCallDirect(frame.virtualMachine.context, ArrayConstructor.FROM)) {
+            return decodeArrayFrom(method, base);
         }
         if (callee instanceof JSBytecodeFunction function) {
             return decodeInlined(function, null, method, UNASSIGNED, null, base, count);
@@ -1308,8 +1475,12 @@ public final class ValueLoopDecoder {
                 ? function.getDirectCallback(frame.virtualMachine.context)
                 : null;
         if (direct instanceof JSNativeCallback.Pure pure
-                && decodeNumberFunction(pure, method != null ? method : findLoad(target), base, arguments)) {
+                && (decodeNumberFunction(pure, method != null ? method : findLoad(target), base, arguments)
+                        || method != null && decodeNumberMethod(pure, method, base, arguments))) {
             return true;
+        }
+        if (method != null && direct != null && direct.numberStore() != null) {
+            return decodeNumberStore(direct, method, base, arguments);
         }
         // A plain call has an undefined receiver. The steps rely on it: only a method can depend on its receiver.
         if (method == null && graph.get(receiver).literal != JSUndefined.INSTANCE) {
@@ -1718,6 +1889,9 @@ public final class ValueLoopDecoder {
             case PUT_LOC, PUT_LOC_CHECK, SET_LOC, SET_LOC_CHECK -> {
                 int local = code.readU16(operand);
                 boolean checks = opcode == Opcode.PUT_LOC_CHECK || opcode == Opcode.SET_LOC_CHECK;
+                if (sp > 0) {
+                    materialize(sp - 1);
+                }
                 // A variable from outside of the body needs the object itself. Any other local can keep the literal.
                 boolean literal = sp > 0 && isVirtual(stack[sp - 1]) && (call != null || fresh.get(local));
                 if (!literal && !hasValues(1) || checks && !testLocal(local) || !writeLocal(local, stack[sp - 1])) {
@@ -1910,7 +2084,15 @@ public final class ValueLoopDecoder {
             }
             case PLUS -> {
                 cost++;
-                return hasValues(1) && pushKnown(number(stack[--sp]));
+                if (!hasValues(1)) {
+                    return false;
+                }
+                if (sample(stack[sp - 1]) instanceof JSString text && !graph.get(stack[sp - 1]).unboxed) {
+                    emitCall(stack[--sp], ValueLoopGraph.Kind.NUMBER).intrinsic = InlinedFunction.TO_NUMBER;
+                    setSample(stack[sp - 1], JSNumber.of(JSTypeConversions.toUnboxedNumber(text)));
+                    return true;
+                }
+                return pushKnown(number(stack[--sp]));
             }
             case INC_LOC, DEC_LOC -> {
                 int local = code.readU8(operand);
@@ -2114,7 +2296,8 @@ public final class ValueLoopDecoder {
                         ? (ObjectLiteral) deferred.get(~stack[sp - 1])
                         : null;
                 boolean owns = literal != null && literal.find(caches.getPropertyKey(atom)) >= 0;
-                return (literal != null || hasValues(1)) && (owns || !assignedGlobals.contains(code.getAtom(atom)))
+                return (literal != null || isForwarding(atom) || hasValues(1))
+                        && (owns || !assignedGlobals.contains(code.getAtom(atom)))
                         && defer(new Lookup(stack[sp - 1], atom));
             }
             case PUT_FIELD -> {
@@ -2296,6 +2479,21 @@ public final class ValueLoopDecoder {
         }
     }
 
+    /**
+     * Stack: callee collection -> iterator. The next instruction iterates the iterator, and the plan does without it.
+     */
+    private boolean decodeIteration(JSNativeCallback callback, CollectionIteration iteration, Lookup method, int base) {
+        boolean loops = code.readOpcode(pc) == Opcode.FOR_OF_START.getCode();
+        if (!hasValues(1) || !findsMethod(method, callback)) {
+            return false;
+        }
+        int source = stack[base + 1];
+        sp = base;
+        return loops
+                ? startTraversal(iteration, source, false)
+                : defer(new CollectionIterator(iteration, source, false));
+    }
+
     /** Stack: left right -> condition. Values of different types convert, except that null equals undefined. */
     private boolean decodeLooseEquality(boolean expected) {
         int right = stack[--sp];
@@ -2352,6 +2550,86 @@ public final class ValueLoopDecoder {
         input(variable, UNASSIGNED, new InlinedFunction.Builtin(target, callback));
         sp = base;
         return evaluate(callback, operands);
+    }
+
+    /** Stack: callee receiver argument... -> number. Read a number from the receiver without a call. */
+    private boolean decodeNumberMethod(JSNativeCallback.Pure callback, Lookup method, int base, int[] arguments) {
+        NumberMethod read = callback.numberMethod();
+        if (read == null || arguments.length < read.arity()
+                || read.arity() > 0 && !expectsNumber(callback, arguments[0])) {
+            return false;
+        }
+        Boolean option = decodeOption(read.arity(), arguments, read.truthy() != null);
+        if (option == null || callback.contract() == JSNativeCallback.Contract.SCANNING && !separate(method.receiver)
+                || !findsMethod(method, callback)) {
+            return false;
+        }
+        int[] operands = Arrays.copyOf(arguments, read.arity());
+        for (int i = 0; i < operands.length; i++) {
+            operands[i] = number(operands[i]);
+        }
+        sp = base;
+        ValueLoopGraph.Operation call = emitCall(method.receiver, ValueLoopGraph.Kind.NUMBER, operands);
+        call.intrinsic = read.select(option);
+        JSValue receiver = sample(method.receiver);
+        JSValue operand = operands.length == 0 ? JSUndefined.INSTANCE : sample(operands[0]);
+        if (receiver != null && operand != null) {
+            setSample(stack[sp - 1], call.intrinsic.evaluate(frame.virtualMachine.context, receiver, operands.length,
+                    operand, JSUndefined.INSTANCE));
+        }
+        return true;
+    }
+
+    /** Stack: callee receiver place number option... -> undefined. Store a number in the receiver without a call. */
+    private boolean decodeNumberStore(JSNativeCallback.Direct callback, Lookup method, int base, int[] arguments) {
+        if (!general) {
+            return needGeneralPlan();
+        }
+        if (arguments.length < 2 || !mayBeNumber(sample(arguments[0])) || !mayBeNumber(sample(arguments[1]))
+                || !canStore()) {
+            return false;
+        }
+        NumberStore store = callback.numberStore();
+        int place = number(arguments[0]);
+        int number = number(arguments[1]);
+        Boolean option = decodeOption(2, arguments, store.truthy() != null);
+        if (place == UNASSIGNED || number == UNASSIGNED || option == null || !findsMethod(method, callback)) {
+            return false;
+        }
+        store(GeneralValueLoop.PUT_ELEMENT, method.receiver, place, number).intrinsic = store.select(option);
+        if (!logs) {
+            // Elements of other views can have some of the bytes.
+            stores = stores.withElement(method.receiver, UNASSIGNED, UNASSIGNED);
+        }
+        sp = base;
+        return push(graph.literal(JSUndefined.INSTANCE));
+    }
+
+    /**
+     * Whether an argument that only turns something on is truthy. The plan relies on the answer that it has now, so an
+     * iteration with another one needs the interpreter.
+     *
+     * @param matters
+     *            whether the function looks at the argument
+     * @return null when the plan cannot tell
+     */
+    private Boolean decodeOption(int index, int[] arguments, boolean matters) {
+        if (!matters || arguments.length <= index) {
+            return false;
+        }
+        int option = arguments[index];
+        JSValue known = sample(option);
+        if (known == null || graph.get(option).unboxed && graph.get(option).literal == null) {
+            return null;
+        }
+        boolean truthy = Interpreter.truthy(known);
+        if (graph.get(option).literal == null) {
+            emitCall(option, ValueLoopGraph.Kind.OTHER).intrinsic = truthy
+                    ? InlinedFunction.ValueCheck.TRUTHY
+                    : InlinedFunction.ValueCheck.FALSY;
+            sp--;
+        }
+        return truthy;
     }
 
     /** Stack: empty -> object. What a function finds out about its own call. */
@@ -2520,6 +2798,9 @@ public final class ValueLoopDecoder {
                 items.add(new LoopNest.Handler(handler.position));
             } else if (item instanceof Enumerator enumerator && enumerator.index >= 0) {
                 items.add(new LoopNest.NamePosition(enumerator.object, enumerator.index));
+            } else if (item instanceof Traversal traversal && isPattern(i)) {
+                items.add(new LoopNest.CollectionPosition(traversal.iteration, traversal.source, traversal.index));
+                i += NumericLoop.Iteration.RECORD_SIZE - 1;
             } else if (isPattern(i)) {
                 boolean literal = item instanceof Pattern;
                 int array = literal ? ((Pattern) item).source : ((Cursor) item).array;
@@ -2620,6 +2901,9 @@ public final class ValueLoopDecoder {
         Object item = slot < UNASSIGNED ? deferred.get(~slot) : null;
         if (item instanceof Closure closure) {
             return closure.cells;
+        }
+        if (item instanceof BoundFunction function) {
+            return function.values;
         }
         if (item instanceof Cell cell) {
             return new int[]{cell.value};
@@ -2800,6 +3084,9 @@ public final class ValueLoopDecoder {
                 }
                 arguments.add(graph.literal(JSNumber.of(pattern.index)));
                 deferred.add(new Cursor(pattern.source, index));
+            } else if (item instanceof Traversal traversal) {
+                arguments.add(traversal.index);
+                deferred.add(new Traversal(traversal.iteration, traversal.source, index));
             } else if (item instanceof Enumerator enumerator) {
                 arguments.add(enumerator.index);
                 deferred.add(new Enumerator(enumerator.object, enumerator.names, index));
@@ -3073,6 +3360,26 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * What iterates the collection in a stack slot, or null if the plan cannot do that. A method can have returned the
+     * iterator.
+     */
+    private CollectionIterator findIterator(int slot) {
+        if (stack[slot] < 0 && deferred.get(~stack[slot]) instanceof CollectionIterator iterator) {
+            return separate(iterator.source) && isSettled(iterator.iteration.type())
+                    ? requireIteration(iterator)
+                    : null;
+        }
+        materialize(slot);
+        if (stack[slot] < 0 && !create(slot)) {
+            return null;
+        }
+        CollectionType type = CollectionType.of(sample(stack[slot]));
+        return type != null && separate(stack[slot]) && isSettled(type)
+                ? requireIteration(new CollectionIterator(CollectionIteration.of(type), stack[slot], true))
+                : null;
+    }
+
+    /**
      * What the slots of all paths to a merge have become, now that {@link #joinVariables} has joined the variables.
      *
      * @return the slot, or -1 if they are not the same thing
@@ -3106,7 +3413,8 @@ public final class ValueLoopDecoder {
         }
         if (index >= 0) {
             int value = object.values[index];
-            if (isClosure(value) || value >= 0 && sample(value) instanceof JSBytecodeFunction) {
+            if (isClosure(value) || isBoundFunction(value)
+                    || value >= 0 && sample(value) instanceof JSBytecodeFunction) {
                 stack[base] = value;
                 return null;
             }
@@ -3381,6 +3689,11 @@ public final class ValueLoopDecoder {
         return name.isPrivateName() && names != null && !names.containsKey(name);
     }
 
+    /** Whether a stack slot holds a bound function that does not exist yet. */
+    private boolean isBoundFunction(int slot) {
+        return slot < UNASSIGNED && deferred.get(~slot) instanceof BoundFunction;
+    }
+
     private boolean isCell(int binding) {
         return binding < UNASSIGNED && deferred.get(~binding) instanceof Cell;
     }
@@ -3388,6 +3701,15 @@ public final class ValueLoopDecoder {
     /** Whether a stack slot holds a function that does not exist yet. */
     private boolean isClosure(int slot) {
         return slot < UNASSIGNED && deferred.get(~slot) instanceof Closure;
+    }
+
+    /** Whether the next instruction passes the result of the present call to {@code Array.from}. */
+    private boolean isCollected(int base) {
+        Object callee = base > 1 && stack[base - 2] < 0 ? deferred.get(~stack[base - 2]) : null;
+        return callee instanceof Lookup method && holderOf(method) >= 0 && pc < end
+                && code.readOpcode(pc) == Opcode.CALL_METHOD.getCode() && code.readU16(pc + 1) == 1
+                && sampleField(holderOf(method), method.atom) instanceof JSNativeFunction function
+                && function.canCallDirect(frame.virtualMachine.context, ArrayConstructor.FROM);
     }
 
     /** Whether the next instructions concatenate the top of the stack with a string. */
@@ -3438,6 +3760,17 @@ public final class ValueLoopDecoder {
                 : isStable(method.receiver) && sample(method.receiver) instanceof JSObject;
     }
 
+    /**
+     * Whether the plan does without a method of the closure on top of the stack, and so without the function itself.
+     */
+    private boolean isForwarding(int atom) {
+        return sp > 0 && isClosure(stack[sp - 1])
+                && sampleField(((Closure) deferred.get(~stack[sp - 1])).model,
+                        atom) instanceof JSNativeFunction function
+                && (function.getCallback() == FunctionPrototype.BIND
+                        || Arrays.asList(FORWARDS).contains(function.getCallback()));
+    }
+
     /** Whether a local that the body is about to assign belongs to the loop test, which then has to be in the body. */
     private boolean isHeaderLocal(int local) {
         boolean header = graph.isHeaderLocal(local);
@@ -3455,6 +3788,12 @@ public final class ValueLoopDecoder {
     private boolean isInstance(int slot) {
         return slot >= 0 && isObjectLiteral(stack[slot])
                 && ((ObjectLiteral) deferred.get(~stack[slot])).prototype != UNASSIGNED;
+    }
+
+    /** Whether the next instruction iterates the top of the stack. */
+    private boolean isIterated() {
+        return pc < end && (code.readOpcode(pc) == Opcode.FOR_OF_START.getCode()
+                || code.readOpcode(pc) == Opcode.APPEND.getCode());
     }
 
     /** Whether a list of registers can stand for the literals of all paths to a merge. */
@@ -3558,14 +3897,16 @@ public final class ValueLoopDecoder {
     /** Whether the record of an array pattern starts at a stack slot. */
     private boolean isPattern(int slot) {
         return slot >= 0 && stack[slot] < 0
-                && (deferred.get(~stack[slot]) instanceof Pattern || deferred.get(~stack[slot]) instanceof Cursor)
+                && (deferred.get(~stack[slot]) instanceof Pattern || deferred.get(~stack[slot]) instanceof Cursor
+                        || deferred.get(~stack[slot]) instanceof Traversal)
                 && stack[slot + 1] < 0 && deferred.get(~stack[slot + 1]) == Marker.RECORD && stack[slot + 2] < 0
                 && deferred.get(~stack[slot + 2]) == Marker.RECORD;
     }
 
     /** Whether a stack slot holds what a loop is about to get. Nothing has read it yet. */
     private boolean isPending(int slot) {
-        return slot < UNASSIGNED && (deferred.get(~slot) instanceof Item || deferred.get(~slot) instanceof Name);
+        return slot < UNASSIGNED && (deferred.get(~slot) instanceof Entry || deferred.get(~slot) instanceof Item
+                || deferred.get(~slot) instanceof Name);
     }
 
     /**
@@ -3680,6 +4021,11 @@ public final class ValueLoopDecoder {
         return same;
     }
 
+    /** Whether no store into a map or a set waits that the iteration of a collection has to find. */
+    private boolean isSettled(CollectionType type) {
+        return !type.isKeyed() || !stores.items() || needLog();
+    }
+
     /**
      * Whether a function that the following code can find shares the variable of a binding.
      *
@@ -3708,6 +4054,12 @@ public final class ValueLoopDecoder {
         return isShared(edge.stack, edge.bindings, binding, NONE);
     }
 
+    /** Whether the elements of an array get a register each when a literal takes them over. */
+    private boolean isShort(int source) {
+        return isLiteral(source)
+                || source >= 0 && sample(source) instanceof JSArray array && array.getLength() <= MAX_CREATED;
+    }
+
     /** Whether a register holds a variable from outside that the plan takes for one that no iteration assigns. */
     private boolean isStable(int register) {
         return register < ownLocals
@@ -3722,7 +4074,7 @@ public final class ValueLoopDecoder {
 
     /** Whether a stack slot holds an array, an object or a function that does not exist yet. */
     private boolean isVirtual(int slot) {
-        return isLiteral(slot) || isObjectLiteral(slot) || isClosure(slot);
+        return isLiteral(slot) || isObjectLiteral(slot) || isClosure(slot) || isBoundFunction(slot);
     }
 
     /** The register for a value that arrives by several paths, each with a register of its own. */
@@ -3843,7 +4195,7 @@ public final class ValueLoopDecoder {
     /** Several paths out of a loop only close its iterator, wherever they left it. */
     private boolean joinPatterns(int slot, int[] sources) {
         Object first = sources[0] < 0 ? deferred.get(~sources[0]) : null;
-        if (first instanceof Cursor || first instanceof Enumerator) {
+        if (first instanceof Cursor || first instanceof Enumerator || first instanceof Traversal) {
             Object ended = withoutNext(first);
             for (int source : sources) {
                 if (source >= 0 || !ended.equals(withoutNext(deferred.get(~source)))) {
@@ -3939,16 +4291,28 @@ public final class ValueLoopDecoder {
     }
 
     /**
-     * Make sure that an array gives back the values that a store has put into it. A typed array converts them, so a
-     * read of such an element has to follow the store.
+     * The register of what an element reads as after a store, or -1. An array gives back the value. A typed array
+     * converts it.
      */
-    private boolean keepsValues(int array) {
-        if (sample(array) instanceof JSTypedArray) {
-            return needLog();
+    private int keepValue(int array, int value) {
+        if (!(sample(array) instanceof JSTypedArray typed)) {
+            emitCall(array, ValueLoopGraph.Kind.OTHER).intrinsic = InlinedFunction.ValueCheck.ARRAY;
+            sp--;
+            return value;
         }
-        emitCall(array, ValueLoopGraph.Kind.OTHER).intrinsic = InlinedFunction.ValueCheck.ARRAY;
+        NumberFunction conversion = typed.getKind().conversion;
+        int number = conversion == null ? UNASSIGNED : number(value);
+        if (number == UNASSIGNED) {
+            needLog();
+            return UNASSIGNED;
+        }
+        emitCall(array, ValueLoopGraph.Kind.OTHER).intrinsic = new InlinedFunction.ClassCheck(typed.getClass());
         sp--;
-        return true;
+        if (conversion == NumberFunction.CONVERSION) {
+            return number;
+        }
+        evaluate(new InlinedFunction.Conversion(conversion), number);
+        return stack[--sp];
     }
 
     /** Remember something for the next attempt to decode the plan. */
@@ -4109,9 +4473,12 @@ public final class ValueLoopDecoder {
      * @return the register of the new array that it fills, or -1 if it does not create one
      */
     private int prepare(BuiltinCode builtin, int receiver, int callback) {
-        emitCall(receiver, ValueLoopGraph.Kind.OTHER).intrinsic = builtin.typed()
-                ? InlinedFunction.ValueCheck.TYPED_ARRAY
-                : InlinedFunction.ValueCheck.ARRAY;
+        emitCall(receiver, ValueLoopGraph.Kind.OTHER).intrinsic = switch (builtin.type()) {
+            case MAP -> InlinedFunction.ValueCheck.MAP;
+            case SET -> InlinedFunction.ValueCheck.SET;
+            case TYPED_ARRAY -> InlinedFunction.ValueCheck.TYPED_ARRAY;
+            default -> InlinedFunction.ValueCheck.ARRAY;
+        };
         sp--;
         if (callback >= 0) {
             emitCall(callback, ValueLoopGraph.Kind.OTHER).intrinsic = InlinedFunction.ValueCheck.FUNCTION;
@@ -4262,7 +4629,7 @@ public final class ValueLoopDecoder {
                 continue;
             }
             if (store.receiver() == receiver && store.key() == key) {
-                return keepsValues(receiver) && push(store.value());
+                return pushKnown(keepValue(receiver, store.value()));
             }
             if (!separate(receiver)) {
                 return false;
@@ -4273,6 +4640,42 @@ public final class ValueLoopDecoder {
                 ValueLoopGraph.Kind.ANY);
         sampleElement(receiver, key);
         return indexed || assignedGlobals.isEmpty() || excludeGlobalObject(read, UNASSIGNED);
+    }
+
+    /** Stack: empty -> value. Get what a loop goes on with from a collection. An entry is a list of two registers. */
+    private void readEntry(Traversal traversal, boolean tested) {
+        CollectionType type = traversal.iteration.type();
+        IteratorKind kind = traversal.iteration.kind();
+        int source = traversal.source;
+        if (type == CollectionType.STRING) {
+            readStep(CollectionStep.CHARACTER, source, traversal.index);
+            return;
+        }
+        int key = traversal.index;
+        if (type.isKeyed() && (kind != IteratorKind.VALUES || type == CollectionType.SET)) {
+            readStep(CollectionStep.KEY, source);
+            key = stack[--sp];
+        } else if (kind == IteratorKind.KEYS && !tested) {
+            // The steps that read something find out by themselves if there is nothing.
+            emitCall(source, ValueLoopGraph.Kind.NUMBER, key).intrinsic = CollectionStep.INDEX;
+            key = stack[--sp];
+        }
+        // A set has each value as its key, too.
+        int value = key;
+        if (kind != IteratorKind.KEYS && type != CollectionType.SET) {
+            if (type == CollectionType.MAP) {
+                readStep(CollectionStep.VALUE, source);
+            } else {
+                emit(ValueLoop.ELEMENT, source, traversal.index, ValueLoopGraph.Kind.ANY);
+                sampleElement(source, traversal.index);
+            }
+            value = stack[--sp];
+        }
+        if (kind == IteratorKind.ENTRIES) {
+            defer(new Literal(new int[]{key, value}, false));
+        } else {
+            push(kind == IteratorKind.KEYS ? key : value);
+        }
     }
 
     /**
@@ -4355,6 +4758,10 @@ public final class ValueLoopDecoder {
 
     /** Stack: empty -> value. Get the element or the name that a loop goes on with. */
     private void readPending(Object pending) {
+        if (pending instanceof Entry entry) {
+            readEntry(entry.traversal, entry.tested);
+            return;
+        }
         if (pending instanceof Item item) {
             emit(ValueLoop.ELEMENT, item.array, item.index, ValueLoopGraph.Kind.ANY);
             sampleElement(item.array, item.index);
@@ -4398,6 +4805,14 @@ public final class ValueLoopDecoder {
                 ? null
                 : read.evaluate(frame.virtualMachine.context, holder, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE));
         return true;
+    }
+
+    /** Stack: empty -> value. */
+    private void readStep(CollectionStep step, int source, int... arguments) {
+        emitCall(source, ValueLoopGraph.Kind.ANY, arguments).intrinsic = step;
+        JSValue known = sample(source);
+        setSample(stack[sp - 1],
+                known == null ? null : step.evaluate(frame.virtualMachine.context, known, arguments.length, 0, 0));
     }
 
     /** The register of {@code this}, or -1. */
@@ -4471,7 +4886,9 @@ public final class ValueLoopDecoder {
                                     ? new Closure(closure.identity, closure.model, elements, closure.receiver)
                                     : item instanceof Cell cell
                                             ? new Cell(elements[0], cell.closure, cell.capture)
-                                            : new Literal(elements, ((Literal) item).arguments));
+                                            : item instanceof BoundFunction
+                                                    ? new BoundFunction(elements)
+                                                    : new Literal(elements, ((Literal) item).arguments));
             result = ~(deferred.size() - 1);
         }
         replaced.put(slot, result);
@@ -4494,6 +4911,15 @@ public final class ValueLoopDecoder {
     private void requireArrayIteration() {
         looked.add("next");
         graph.input(new ValueLoop.Variable(ValueLoop.Source.ARRAY_ITERATION, 0), UNASSIGNED, true, null, true);
+    }
+
+    /** Have each batch check that iterating a collection runs no script. */
+    private CollectionIterator requireIteration(CollectionIterator iterator) {
+        looked.add("next");
+        IterationCondition condition = new IterationCondition(iterator.iteration.type(), !iterator.implicit);
+        graph.input(new ValueLoop.Variable(ValueLoop.Source.ARRAY_ITERATION, 1, condition), UNASSIGNED, true, condition,
+                true);
+        return iterator;
     }
 
     /** Note the depth of the operand stack, where the reference of a global takes two slots. */
@@ -4936,13 +5362,43 @@ public final class ValueLoopDecoder {
         if (isPending(stack[sp - 1])) {
             materialize(sp - 1);
         }
+        if (stack[sp - 1] < 0 && deferred.get(~stack[sp - 1]) instanceof Traversal) {
+            return defer(Marker.RECORD) && defer(Marker.RECORD);
+        }
         int source = stack[--sp];
+        CollectionType type = source < 0 ? null : CollectionType.of(sample(source));
+        if (type != null && type != CollectionType.ARRAY) {
+            return startTraversal(CollectionIteration.of(type), source, true) && defer(Marker.RECORD)
+                    && defer(Marker.RECORD);
+        }
         if (source < 0 && (!isLiteral(source) || ((Literal) deferred.get(~source)).arguments)) {
             // An arguments object has an iterator method of its own.
             return false;
         }
         requireArrayIteration();
         return defer(new Pattern(source, 0)) && defer(Marker.RECORD) && defer(Marker.RECORD);
+    }
+
+    /**
+     * Stack: collection -> iterator. A batch checks once that iterating such a collection runs no script.
+     *
+     * @param implicit
+     *            whether the loop looks for the iterator itself, or a method has returned it
+     */
+    private boolean startTraversal(CollectionIteration iteration, int source, boolean implicit) {
+        CollectionStep.Start start = new CollectionStep.Start(iteration.type(), implicit);
+        JSContext context = frame.virtualMachine.context;
+        JSValue known = sample(source);
+        JSValue started = known == null
+                ? null
+                : start.evaluate(context, known, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+        if (started == null) {
+            return false;
+        }
+        requireIteration(new CollectionIterator(iteration, source, implicit));
+        emitCall(source, ValueLoopGraph.Kind.OTHER).intrinsic = start;
+        setSample(stack[sp - 1], started);
+        return defer(new Traversal(iteration, stack[--sp], graph.literal(JSNumber.of(0))));
     }
 
     /** Compute a condition as a value: a boolean, or the number it converts to. */
@@ -5107,6 +5563,58 @@ public final class ValueLoopDecoder {
                 && compare(BranchingValueLoop.LESS, cursor.index, length, false);
     }
 
+    /** Stack: iterator next close [operands] -> iterator next close [operands] value done, for another collection. */
+    private boolean takeEntry(int slot, Traversal traversal) {
+        cost++;
+        CollectionType type = traversal.iteration.type();
+        int source = traversal.source;
+        int index = traversal.index;
+        int next;
+        if (index < 0) {
+            return false;
+        }
+        // A loop tests if there is something left before it takes the value. A pattern only takes the value.
+        boolean tested = pc < end && code.readOpcode(pc) == OpcodeCodes.IF_TRUE;
+        if (type.isKeyed()) {
+            for (int i = 0; i < sp; i++) {
+                if (stack[i] < 0 && deferred.get(~stack[i]) instanceof Entry entry
+                        && entry.traversal.source == source) {
+                    // The cursor moves on.
+                    materialize(i);
+                }
+            }
+            if (stores.items()) {
+                return needLog();
+            }
+            emitCall(source, ValueLoopGraph.Kind.NUMBER, index).intrinsic = CollectionStep.ADVANCE;
+            int found = stack[--sp];
+            CollectionStep.ADVANCE.evaluate(frame.virtualMachine.context, sample(source), 1, 0, 0);
+            next = increment(index);
+            deferred.add(traversal.at(next));
+            stack[slot] = ~(deferred.size() - 1);
+            return defer(new Entry(traversal, tested)) && compare(BranchingValueLoop.NONZERO, found, found, false);
+        }
+        if (!separate(source)) {
+            return false;
+        }
+        if (type == CollectionType.TYPED_ARRAY) {
+            emitCall(source, ValueLoopGraph.Kind.NUMBER).intrinsic = CollectionStep.TYPED_LENGTH;
+        } else {
+            // An array can grow while the loop goes through it.
+            emit(ValueLoop.LENGTH, source, UNASSIGNED, ValueLoopGraph.Kind.NUMBER);
+        }
+        int length = stack[--sp];
+        if (type == CollectionType.STRING) {
+            emitCall(source, ValueLoopGraph.Kind.NUMBER, index).intrinsic = CollectionStep.NEXT_POSITION;
+            next = stack[--sp];
+        } else {
+            next = increment(index);
+        }
+        deferred.add(traversal.at(next));
+        stack[slot] = ~(deferred.size() - 1);
+        return defer(new Entry(traversal, tested)) && compare(BranchingValueLoop.LESS, index, length, false);
+    }
+
     /** Stack: iterator next close [operands] -> iterator next close [operands] value done, for an array pattern. */
     private boolean takeItem(int depth) {
         int slot = sp - depth - NumericLoop.Iteration.RECORD_SIZE;
@@ -5115,6 +5623,9 @@ public final class ValueLoopDecoder {
         }
         if (deferred.get(~stack[slot]) instanceof Cursor cursor) {
             return takeElement(slot, cursor);
+        }
+        if (deferred.get(~stack[slot]) instanceof Traversal traversal) {
+            return takeEntry(slot, traversal);
         }
         Pattern pattern = (Pattern) deferred.get(~stack[slot]);
         int index = pattern.index;
@@ -5411,6 +5922,9 @@ public final class ValueLoopDecoder {
 
     /** The iterator or the enumerator of a loop after its last step, or anything else as it is. */
     private static Object withoutNext(Object item) {
+        if (item instanceof Traversal traversal) {
+            return traversal.at(UNASSIGNED);
+        }
         if (item instanceof Cursor cursor) {
             return new Cursor(cursor.array, UNASSIGNED);
         }
@@ -5451,6 +5965,36 @@ public final class ValueLoopDecoder {
         boolean isField() {
             return variable.source() == ValueLoop.Source.PROPERTY;
         }
+    }
+
+    /**
+     * The condition that binding a function runs no script.
+     *
+     * @param function
+     *            the register of the function
+     */
+    private record Bindable(int function) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            return values[function] instanceof JSBytecodeFunction target && JSBoundFunction.canBind(target)
+                    ? JSUndefined.INSTANCE
+                    : null;
+        }
+
+        @Override
+        public int source() {
+            return function;
+        }
+    }
+
+    /**
+     * A bound function that does not exist yet.
+     *
+     * @param values
+     *            the function that it calls, what that has as {@code this}, and the arguments in front of those of the
+     *            call
+     */
+    private record BoundFunction(int[] values) {
     }
 
     /** An inlined call. The fields of the decoder describe its code while the call is the innermost one. */
@@ -5554,6 +6098,17 @@ public final class ValueLoopDecoder {
     private record Closure(int identity, int model, int[] cells, int receiver) {
     }
 
+    /**
+     * An iterator of a built-in collection that nothing has stepped yet, and which the plan does without.
+     *
+     * @param source
+     *            the register with the collection
+     * @param implicit
+     *            whether what iterates the collection looks for the iterator itself, or a method has returned it
+     */
+    private record CollectionIterator(CollectionIteration iteration, int source, boolean implicit) {
+    }
+
     /** A test whose result nothing has asked for as a value. Its registers never change, so it can wait. */
     private record Condition(int test, int left, int right, boolean expected) {
     }
@@ -5578,6 +6133,15 @@ public final class ValueLoopDecoder {
      *            the register with the index of the next element, or -1 when there is no next step
      */
     private record Cursor(int array, int index) {
+    }
+
+    /**
+     * What a loop goes on with if a collection has something left.
+     *
+     * @param tested
+     *            whether it only does so then
+     */
+    private record Entry(Traversal traversal, boolean tested) {
     }
 
     /**
@@ -5616,6 +6180,22 @@ public final class ValueLoopDecoder {
 
     /** An element that a loop goes on with if there is one. */
     private record Item(int array, int index) {
+    }
+
+    /**
+     * The condition that iterating a collection runs no script.
+     *
+     * @param explicit
+     *            whether a loop iterates an iterator that a method has returned
+     */
+    private record IterationCondition(CollectionType type, boolean explicit) implements ValueLoop.Origin {
+        @Override
+        public JSValue load(ValueLoop.Input input, StackFrame frame, JSValue[] values) {
+            IterationGuard guard = frame.virtualMachine.context.getIterationGuard(type);
+            return guard != null && (explicit ? guard.isIntactForIterators() : guard.isIntact())
+                    ? JSUndefined.INSTANCE
+                    : null;
+        }
     }
 
     /**
@@ -5787,6 +6367,20 @@ public final class ValueLoopDecoder {
      *            the code with the instruction
      */
     private record Site(Object code, int position, BuiltinCode builtin, int count) {
+    }
+
+    /**
+     * The iterator of a loop over another collection than an array, or over the indices or the entries of an array.
+     *
+     * @param source
+     *            the register with what {@link CollectionStep.Start} gives for the collection
+     * @param index
+     *            the register with the number of values so far, or with the position in a string
+     */
+    private record Traversal(CollectionIteration iteration, int source, int index) {
+        Traversal at(int index) {
+            return new Traversal(iteration, source, index);
+        }
     }
 
     /** What an iterator gives. */

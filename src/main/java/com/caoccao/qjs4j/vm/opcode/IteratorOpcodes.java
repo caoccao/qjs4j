@@ -19,7 +19,7 @@ package com.caoccao.qjs4j.vm.opcode;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.iterator.JSForInEnumerator;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
-import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
+import com.caoccao.qjs4j.core.property.IterationGuard;
 import com.caoccao.qjs4j.core.value.JSCatchOffset;
 import com.caoccao.qjs4j.core.value.JSInternalValue;
 import com.caoccao.qjs4j.core.value.JSStackValue;
@@ -53,7 +53,7 @@ public final class IteratorOpcodes {
     private static JSNumber appendIterable(StackFrame frame, JSArray array, int position, JSValue enumerableObject) {
         try {
             JSContext context = frame.virtualMachine.context;
-            ArrayIterationGuard guard = context.getArrayIterationGuard();
+            IterationGuard guard = context.getArrayIterationGuard();
             boolean appends = position == array.getLength();
             JSIteratorHelper.IteratorRecord iterator;
             if (appends && guard != null && enumerableObject instanceof JSArray source && guard.covers(source)) {
@@ -249,7 +249,7 @@ public final class IteratorOpcodes {
         int nextPc = frame.pc + 1;
         VirtualMachine virtualMachine = frame.virtualMachine;
         if (frame.stack()[frame.sp - 1] instanceof JSArray array) {
-            ArrayIterationGuard guard = virtualMachine.context.getArrayIterationGuard();
+            IterationGuard guard = virtualMachine.context.getArrayIterationGuard();
             if (guard != null && frame.stack().length - frame.sp >= PATTERN_SPACE && guard.covers(array)) {
                 startArray(frame, array, guard);
                 return;
@@ -401,7 +401,7 @@ public final class IteratorOpcodes {
 
     /** Whether a lookup of {@code return} would run no script and find nothing. */
     private static boolean hasNothingToClose(JSContext context, JSObject iterator) {
-        ArrayIterationGuard guard = iterator instanceof JSIterator ? context.getArrayIterationGuard() : null;
+        IterationGuard guard = iterator instanceof JSIterator ? context.getArrayIterationGuard() : null;
         return guard != null && guard.hasNothingToClose(iterator);
     }
 
@@ -437,7 +437,7 @@ public final class IteratorOpcodes {
      * one while an array pattern puts them into locals. A pattern that only does that is done then, and its array is
      * all that it leaves to remove. Any other instruction gets an iterator that has passed those elements.
      */
-    private static void startArray(StackFrame frame, JSArray array, ArrayIterationGuard guard) {
+    private static void startArray(StackFrame frame, JSArray array, IterationGuard guard) {
         Bytecode code = frame.bytecode;
         JSValue[] locals = frame.locals;
         long length = array.getLength();

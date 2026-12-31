@@ -22,6 +22,7 @@
 - **Removed:** The overloads of `loadDynamicImportModule` and `loadDynamicImportModuleDeferred` that take a `JSPromise` and its `ResolveState`.
 - **Removed:** The `JSContext` methods for the engine's evaluation of `eval` code, such as `pushEvalOverlay(...)` and `evalDirectInternal(...)`.
 - **Removed:** The getters of `JSIntlPluralRules` for numbers of digits.
+- **Removed:** The static methods of `DataViewPrototype` that read and store numbers, and `getTime(...)`, `getTimezoneOffset(...)` and `valueOf(...)` of `DatePrototype`. Constants such as `DataViewPrototype.GET_INT8` and `DatePrototype.Component.TIME` take their place.
 - **Removed:** `JSIntlSegmenter.createBreakIterator()`. `utils.unicode.segmentation.TextSegmenter` finds the boundaries.
 - **Removed:** `JSTypedArray.getObjectTag()`, in favor of `getTypedArrayName()`.
 - **Removed:** `JSTypedArrayKind.writeNumber(...)`, in favor of `JSTypedArray.setElement(...)`.

@@ -101,6 +101,14 @@ public final class JSDataView extends JSObject {
         return JSBigInt.fromUnsignedLong(getInt64(byteOffset, littleEndian));
     }
 
+    /**
+     * Read the bits of an element that starts at a {@linkplain #locate place in the buffer}, as an unsigned value. It
+     * takes the least work if the size and the order are constants.
+     */
+    public long getBits(long place, int size, boolean littleEndian) {
+        return buffer.getBuffer().getBits(place, size, littleEndian);
+    }
+
     public JSObject getBuffer() {
         return (JSObject) buffer;
     }
@@ -174,12 +182,38 @@ public final class JSDataView extends JSObject {
         return getInt8(byteOffset) & 0xFF;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public boolean isImmutable() {
         return buffer.isImmutable();
     }
 
     public boolean isOutOfBounds() {
         return buffer.isViewOutOfBounds(byteOffset, byteLength, lengthTracking);
+    }
+
+    /**
+     * Find an element without raising an exception.
+     *
+     * @param offset
+     *            where it starts in the view
+     * @return where it starts in the buffer, or -1 if the offset is not an integer or the view does not have the
+     *         element
+     */
+    public long locate(double offset, int size) {
+        long index = (long) offset;
+        // A detached buffer has no bytes.
+        long available = buffer.getByteLength() - byteOffset;
+        long length = lengthTracking ? available : byteLength;
+        return index == offset && index >= 0 && length <= available && index <= length - size ? byteOffset + index : -1;
+    }
+
+    /** Store the bits of an element at a {@linkplain #locate place in the buffer}. */
+    public void putBits(long place, int size, boolean littleEndian, long bits) {
+        buffer.getBuffer().putBits(place, size, littleEndian, bits);
     }
 
     public void setBigInt64(long byteOffset, JSBigInt value, boolean littleEndian) {

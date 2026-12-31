@@ -60,6 +60,11 @@ public final class JSTemporalZonedDateTime extends JSObject implements JSTempora
         return timeZoneId;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public IsoDateTime toLocalDateTime() {
         return IsoDateTime.createFromEpochNanosecondsAndTimeZoneId(epochNanoseconds, timeZoneId);
     }

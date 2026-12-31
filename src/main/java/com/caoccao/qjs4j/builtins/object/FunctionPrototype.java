@@ -24,6 +24,7 @@ import com.caoccao.qjs4j.core.*;
 public final class FunctionPrototype {
     /** The plan of a loop goes on with the function that this one calls. */
     public static final JSNativeCallback APPLY = FunctionPrototype::apply;
+    public static final JSNativeCallback BIND = FunctionPrototype::bind;
     private static final JSString BOUND = new JSString("bound ");
     public static final JSNativeCallback CALL = (JSNativeCallback.Forward) FunctionPrototype::call;
 

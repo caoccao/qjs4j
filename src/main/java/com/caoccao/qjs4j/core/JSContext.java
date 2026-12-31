@@ -23,10 +23,12 @@ import com.caoccao.qjs4j.core.error.*;
 import com.caoccao.qjs4j.core.eval.CompilationCache;
 import com.caoccao.qjs4j.core.eval.EvalRunner;
 import com.caoccao.qjs4j.core.eval.GlobalEval;
+import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.function.RandomNumbers;
 import com.caoccao.qjs4j.core.global.GlobalLexicalScope;
+import com.caoccao.qjs4j.core.iterator.CollectionType;
 import com.caoccao.qjs4j.core.module.ModuleLoader;
-import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
+import com.caoccao.qjs4j.core.property.IterationGuard;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.realm.RealmIntrinsics;
@@ -999,7 +1001,7 @@ public final class JSContext implements AutoCloseable {
      *
      * @return the guard, or null before the realm has finished initializing
      */
-    public ArrayIterationGuard getArrayIterationGuard() {
+    public IterationGuard getArrayIterationGuard() {
         return realmIntrinsics.getArrayIterationGuard();
     }
 
@@ -1235,6 +1237,11 @@ public final class JSContext implements AutoCloseable {
     /** The realm's intrinsic {@code %Promise.prototype.then%}, or null outside of the lifetime of the realm. */
     public JSValue getIntrinsicThen() {
         return realmIntrinsics.getIntrinsicThen();
+    }
+
+    /** What tells whether iterating such a collection runs only the engine's own code, or null during startup. */
+    public IterationGuard getIterationGuard(CollectionType type) {
+        return realmIntrinsics.getIterationGuard(type);
     }
 
     public JSObject getIteratorPrototype(String tag) {
@@ -1532,9 +1539,15 @@ public final class JSContext implements AutoCloseable {
         return globalLexicalScope.isActiveFunctionBindingConfigurable();
     }
 
+    /** Whether a value is the {@code %Array%} of this realm. */
+    public boolean isArrayConstructor(JSValue value) {
+        return value instanceof JSNativeFunction function && function.getConstructorType() == JSConstructorType.ARRAY
+                && function.getRealmContext() == this;
+    }
+
     /** Whether iterating an ordinary array of this realm runs only the engine's own code. */
     public boolean isArrayIterationIntact() {
-        ArrayIterationGuard guard = getArrayIterationGuard();
+        IterationGuard guard = getArrayIterationGuard();
         return guard != null && guard.isIntact();
     }
 

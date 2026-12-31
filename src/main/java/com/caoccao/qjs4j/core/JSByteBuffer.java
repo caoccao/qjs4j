@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core;
 
+import com.caoccao.qjs4j.utils.ByteArrayAccess;
 import com.caoccao.qjs4j.utils.ByteArrayAtomics;
 
 import java.nio.ByteBuffer;
@@ -174,6 +175,37 @@ public final class JSByteBuffer {
         return page == null ? 0 : page[(int) (absolute % PAGE_SIZE)];
     }
 
+    /**
+     * Read an unsigned value in an order that does not depend on {@link #order()}. It takes the least work if the size
+     * and the order are constants.
+     *
+     * @param size
+     *            the number of bytes: 1, 2, 4 or 8
+     */
+    long getBits(long index, int size, boolean littleEndian) {
+        check(index, size);
+        if (contiguous == null) {
+            long bits = size == 1 ? get(index) & 0xFFL : readBits(index, size);
+            return littleEndian == (order == ByteOrder.LITTLE_ENDIAN) ? bits : reverseBits(bits, size);
+        }
+        int offset = (int) (base + index);
+        return switch (size) {
+            case Byte.BYTES -> store.bytes[offset] & 0xFFL;
+            case Short.BYTES -> {
+                int bits = ByteArrayAccess.read16(store.bytes, offset);
+                yield littleEndian ? bits : Short.toUnsignedLong(Short.reverseBytes((short) bits));
+            }
+            case Integer.BYTES -> {
+                int bits = ByteArrayAccess.read32(store.bytes, offset);
+                yield Integer.toUnsignedLong(littleEndian ? bits : Integer.reverseBytes(bits));
+            }
+            default -> {
+                long bits = ByteArrayAccess.read64(store.bytes, offset);
+                yield littleEndian ? bits : Long.reverseBytes(bits);
+            }
+        };
+    }
+
     public double getDouble(long index) {
         check(index, 8);
         return contiguous == null ? Double.longBitsToDouble(readBits(index, 8)) : contiguous.getDouble((int) index);
@@ -266,6 +298,29 @@ public final class JSByteBuffer {
             arrayAt(index)[arrayOffsetAt(index)] = value;
         }
         return this;
+    }
+
+    /** Write the low bytes of a value in an order that does not depend on {@link #order()}. */
+    void putBits(long index, int size, boolean littleEndian, long bits) {
+        check(index, size);
+        if (contiguous == null) {
+            if (size == Byte.BYTES) {
+                put(index, (byte) bits);
+            } else {
+                writeBits(index, littleEndian == (order == ByteOrder.LITTLE_ENDIAN) ? bits : reverseBits(bits, size),
+                        size);
+            }
+            return;
+        }
+        int offset = (int) (base + index);
+        switch (size) {
+            case Byte.BYTES -> store.bytes[offset] = (byte) bits;
+            case Short.BYTES -> ByteArrayAccess.write16(store.bytes, offset,
+                    littleEndian ? (int) bits : Short.reverseBytes((short) bits));
+            case Integer.BYTES -> ByteArrayAccess.write32(store.bytes, offset,
+                    littleEndian ? (int) bits : Integer.reverseBytes((int) bits));
+            default -> ByteArrayAccess.write64(store.bytes, offset, littleEndian ? bits : Long.reverseBytes(bits));
+        }
     }
 
     public JSByteBuffer putDouble(long index, double value) {
@@ -414,6 +469,10 @@ public final class JSByteBuffer {
             throw new IllegalArgumentException("Invalid buffer capacity");
         }
         return new JSByteBuffer(new Store(capacity), 0, capacity);
+    }
+
+    private static long reverseBits(long bits, int size) {
+        return Long.reverseBytes(bits) >>> Long.SIZE - size * Byte.SIZE;
     }
 
     public static JSByteBuffer wrap(byte[] bytes) {

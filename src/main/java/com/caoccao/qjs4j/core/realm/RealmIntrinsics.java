@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.core.JSDate;
 import com.caoccao.qjs4j.core.JSError;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSIterator;
+import com.caoccao.qjs4j.core.JSMap;
 import com.caoccao.qjs4j.core.JSNativeFunction;
 import com.caoccao.qjs4j.core.JSNumber;
 import com.caoccao.qjs4j.core.JSNumberObject;
@@ -34,6 +35,7 @@ import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPromise;
 import com.caoccao.qjs4j.core.JSProxy;
 import com.caoccao.qjs4j.core.JSRegExp;
+import com.caoccao.qjs4j.core.JSSet;
 import com.caoccao.qjs4j.core.JSString;
 import com.caoccao.qjs4j.core.JSStringObject;
 import com.caoccao.qjs4j.core.JSSymbol;
@@ -44,7 +46,8 @@ import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.disposable.JSDisposeCapability;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
-import com.caoccao.qjs4j.core.property.ArrayIterationGuard;
+import com.caoccao.qjs4j.core.iterator.CollectionType;
+import com.caoccao.qjs4j.core.property.IterationGuard;
 import com.caoccao.qjs4j.core.property.PropertyGuard;
 import com.caoccao.qjs4j.core.property.SpeciesGuard;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
@@ -76,7 +79,7 @@ public final class RealmIntrinsics {
      */
     private static final List<String> INTRINSIC_NAMESPACES = List.of("Intl", "JSON", "Temporal");
     /** What iterating an array of this realm depends on, or null until something has asked for it. */
-    private ArrayIterationGuard arrayIterationGuard;
+    private IterationGuard arrayIterationGuard;
     /**
      * {@code %Array.prototype.values%}, which every unmapped and mapped arguments object gets as its
      * {@code @@iterator}, whatever {@code Array.prototype[Symbol.iterator]} holds by then.
@@ -148,6 +151,7 @@ public final class RealmIntrinsics {
     private final List<String> iteratorNextIntrinsicTags = new ArrayList<>(4);
     /** Shared iterator prototypes by toStringTag (e.g., "Array Iterator" → %ArrayIteratorPrototype%). */
     private final Map<String, JSObject> iteratorPrototypes = new HashMap<>();
+    private IterationGuard mapIterationGuard;
     private JSObject numberPrototype;
     /** {@code %Object.prototype.toString%}, or null before the realm has finished initializing. */
     private JSValue objectPrototypeToString;
@@ -160,10 +164,13 @@ public final class RealmIntrinsics {
             JSPropertyCache.Operation.GET);
     /** The original %RegExp.prototype.exec% for this realm. */
     private JSValue regExpPrototypeExec;
+    private IterationGuard setIterationGuard;
+    private IterationGuard stringIterationGuard;
     private JSObject stringPrototype;
     private JSObject symbolPrototype;
     // The %ThrowTypeError% intrinsic (shared across Function.prototype and strict arguments)
     private JSNativeFunction throwTypeErrorIntrinsic;
+    private IterationGuard typedArrayIterationGuard;
 
     private PropertyGuard typedArrayLength;
 
@@ -218,8 +225,13 @@ public final class RealmIntrinsics {
                 ? null
                 : cachedRegExpPrototype.getOwnDataPropertyForDiagnostics(JSPropertyKey.EXEC);
         // The guards exist before the first loop runs. HotSpot would compile a creation on demand into all loops.
-        arrayIterationGuard = new ArrayIterationGuard(cachedArrayPrototype, arrayPrototypeValues,
+        arrayIterationGuard = new IterationGuard(cachedArrayPrototype, arrayPrototypeValues,
                 getIteratorPrototype(JSIterator.ARRAY_ITERATOR), getIteratorNextIntrinsic(JSIterator.ARRAY_ITERATOR));
+        mapIterationGuard = createIterationGuard(intrinsicPrototypes.get(JSMap.NAME), "Map Iterator");
+        setIterationGuard = createIterationGuard(intrinsicPrototypes.get(JSSet.NAME), "Set Iterator");
+        stringIterationGuard = createIterationGuard(stringPrototype, "String Iterator");
+        typedArrayIterationGuard = createIterationGuard(intrinsicPrototypes.get(JSUint8Array.NAME).getPrototype(),
+                JSIterator.ARRAY_ITERATOR);
         arraySpecies = new SpeciesGuard(intrinsicGlobals.get(JSArray.NAME), cachedArrayPrototype);
         promiseSpecies = new SpeciesGuard(cachedPromiseConstructor, cachedPromisePrototype);
         promiseThen = PropertyGuard.ofData(cachedPromisePrototype, JSPropertyKey.THEN);
@@ -240,12 +252,17 @@ public final class RealmIntrinsics {
         }
     }
 
+    private IterationGuard createIterationGuard(JSObject prototype, String iteratorTag) {
+        return new IterationGuard(prototype, prototype.get(JSPropertyKey.SYMBOL_ITERATOR),
+                getIteratorPrototype(iteratorTag), getIteratorNextIntrinsic(iteratorTag));
+    }
+
     /**
      * What tells whether iterating an array of this realm runs only the engine's own code.
      *
      * @return the guard, or null before the realm has finished initializing
      */
-    public ArrayIterationGuard getArrayIterationGuard() {
+    public IterationGuard getArrayIterationGuard() {
         return arrayIterationGuard;
     }
 
@@ -454,6 +471,21 @@ public final class RealmIntrinsics {
         return promiseThen == null ? null : promiseThen.getExpected();
     }
 
+    /**
+     * What tells whether iterating such a collection of this realm runs only the engine's own code.
+     *
+     * @return the guard, or null before the realm has finished initializing
+     */
+    public IterationGuard getIterationGuard(CollectionType type) {
+        return switch (type) {
+            case ARRAY -> arrayIterationGuard;
+            case MAP -> mapIterationGuard;
+            case SET -> setIterationGuard;
+            case STRING -> stringIterationGuard;
+            case TYPED_ARRAY -> typedArrayIterationGuard;
+        };
+    }
+
     /** The intrinsic {@code next} for iterators of the given kind, or null when there is none. */
     private JSValue getIteratorNextIntrinsic(String toStringTag) {
         int index = iteratorNextIntrinsicTags.indexOf(toStringTag);
@@ -605,6 +637,10 @@ public final class RealmIntrinsics {
      */
     public void release() {
         arrayIterationGuard = null;
+        mapIterationGuard = null;
+        setIterationGuard = null;
+        stringIterationGuard = null;
+        typedArrayIterationGuard = null;
         arrayPrototypeValues = null;
         arraySpecies = null;
         bigIntPrototype = null;

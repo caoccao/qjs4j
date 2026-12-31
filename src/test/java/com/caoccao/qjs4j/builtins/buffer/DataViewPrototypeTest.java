@@ -59,13 +59,13 @@ public class DataViewPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testFloat32Access() {
-        assertMultibyteAccess(DataViewPrototype::getFloat32, DataViewPrototype::setFloat32, 3.14159f, 2.718f, 4,
+        assertMultibyteAccess(DataViewPrototype.GET_FLOAT32, DataViewPrototype.SET_FLOAT32, 3.14159f, 2.718f, 4,
                 new JSString("not a dataview"));
     }
 
     @Test
     public void testFloat64Access() {
-        assertMultibyteAccess(DataViewPrototype::getFloat64, DataViewPrototype::setFloat64, 2.71828, 3.14159, 0,
+        assertMultibyteAccess(DataViewPrototype.GET_FLOAT64, DataViewPrototype.SET_FLOAT64, 2.71828, 3.14159, 0,
                 JSNumber.of(123));
     }
 
@@ -115,19 +115,19 @@ public class DataViewPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testInt16Access() {
-        assertMultibyteAccess(DataViewPrototype::getInt16, DataViewPrototype::setInt16, 12345, -12345, 2,
+        assertMultibyteAccess(DataViewPrototype.GET_INT16, DataViewPrototype.SET_INT16, 12345, -12345, 2,
                 new JSObject(context));
     }
 
     @Test
     public void testInt32Access() {
-        assertMultibyteAccess(DataViewPrototype::getInt32, DataViewPrototype::setInt32, 123456789, -987654321, 4,
+        assertMultibyteAccess(DataViewPrototype.GET_INT32, DataViewPrototype.SET_INT32, 123456789, -987654321, 4,
                 new JSString("not a dataview"));
     }
 
     @Test
     public void testInt8Access() {
-        assertByteAccess(DataViewPrototype::getInt8, DataViewPrototype::setInt8, -123, JSNumber.of(456));
+        assertByteAccess(DataViewPrototype.GET_INT8, DataViewPrototype.SET_INT8, -123, JSNumber.of(456));
     }
 
     @Test
@@ -135,17 +135,17 @@ public class DataViewPrototypeTest extends BaseJavetTest {
         JSArrayBuffer buffer = new JSArrayBuffer(context, 16);
         JSDataView dataView = new JSDataView(context, buffer);
 
-        var setBigInt64 = builtin(DataViewPrototype::setBigInt64, dataView);
+        var setBigInt64 = builtin(DataViewPrototype.SET_BIGINT64, dataView);
         assertThat(setBigInt64.call(0, "1")).isEqualTo(JSUndefined.INSTANCE);
-        var getBigInt64 = builtin(DataViewPrototype::getBigInt64, dataView);
+        var getBigInt64 = builtin(DataViewPrototype.GET_BIGINT64, dataView);
         assertThat(getBigInt64.call(0)).isEqualTo(new JSBigInt(1));
 
         assertThat(setBigInt64.call(0, JSBoolean.TRUE)).isEqualTo(JSUndefined.INSTANCE);
         assertThat(getBigInt64.call(0)).isEqualTo(new JSBigInt(1));
 
-        assertThat(callBuiltin(DataViewPrototype::setBigUint64, dataView, 8, new JSBigInt(-1)))
+        assertThat(callBuiltin(DataViewPrototype.SET_BIGUINT64, dataView, 8, new JSBigInt(-1)))
                 .isEqualTo(JSUndefined.INSTANCE);
-        assertThat(callBuiltin(DataViewPrototype::getBigUint64, dataView, 8))
+        assertThat(callBuiltin(DataViewPrototype.GET_BIGUINT64, dataView, 8))
                 .isEqualTo(new JSBigInt("18446744073709551615"));
 
         assertPendingTypeError(setBigInt64.call(0, 1));
@@ -158,18 +158,18 @@ public class DataViewPrototypeTest extends BaseJavetTest {
         JSArrayBuffer buffer = new JSArrayBuffer(context, 16);
         JSDataView dataView = new JSDataView(context, buffer);
 
-        assertThat(callBuiltin(DataViewPrototype::setFloat16, dataView, 0, 1.5, JSBoolean.TRUE))
+        assertThat(callBuiltin(DataViewPrototype.SET_FLOAT16, dataView, 0, 1.5, JSBoolean.TRUE))
                 .isEqualTo(JSUndefined.INSTANCE);
-        assertThat(callBuiltin(DataViewPrototype::getFloat16, dataView, 0, JSBoolean.TRUE)).isInstanceOfSatisfying(
+        assertThat(callBuiltin(DataViewPrototype.GET_FLOAT16, dataView, 0, JSBoolean.TRUE)).isInstanceOfSatisfying(
                 JSNumber.class, jsNumber -> assertThat(jsNumber.value()).isCloseTo(1.5, Offset.offset(0.001)));
 
-        assertThat(callBuiltin(DataViewPrototype::setUint16, dataView, 2, 65535, JSBoolean.TRUE))
+        assertThat(callBuiltin(DataViewPrototype.SET_UINT16, dataView, 2, 65535, JSBoolean.TRUE))
                 .isEqualTo(JSUndefined.INSTANCE);
-        assertNumberValue(callBuiltin(DataViewPrototype::getUint16, dataView, 2, JSBoolean.TRUE), 65535.0);
+        assertNumberValue(callBuiltin(DataViewPrototype.GET_UINT16, dataView, 2, JSBoolean.TRUE), 65535.0);
 
-        assertThat(callBuiltin(DataViewPrototype::setUint32, dataView, 4, 4294967295L, JSBoolean.TRUE))
+        assertThat(callBuiltin(DataViewPrototype.SET_UINT32, dataView, 4, 4294967295L, JSBoolean.TRUE))
                 .isEqualTo(JSUndefined.INSTANCE);
-        assertNumberValue(callBuiltin(DataViewPrototype::getUint32, dataView, 4, JSBoolean.TRUE), 4294967295.0);
+        assertNumberValue(callBuiltin(DataViewPrototype.GET_UINT32, dataView, 4, JSBoolean.TRUE), 4294967295.0);
     }
 
     @Test
@@ -177,8 +177,8 @@ public class DataViewPrototypeTest extends BaseJavetTest {
         JSArrayBuffer buffer = new JSArrayBuffer(context, 16);
         JSDataView dataView = new JSDataView(context, buffer);
 
-        assertThat(callBuiltin(DataViewPrototype::setInt8, dataView, 1.9, 7)).isEqualTo(JSUndefined.INSTANCE);
-        var getInt8 = builtin(DataViewPrototype::getInt8, dataView);
+        assertThat(callBuiltin(DataViewPrototype.SET_INT8, dataView, 1.9, 7)).isEqualTo(JSUndefined.INSTANCE);
+        var getInt8 = builtin(DataViewPrototype.GET_INT8, dataView);
         assertNumberValue(getInt8.call(1), 7.0);
 
         assertPendingRangeError(getInt8.call(-1));
@@ -188,7 +188,7 @@ public class DataViewPrototypeTest extends BaseJavetTest {
 
     @Test
     public void testUint8Access() {
-        assertByteAccess(DataViewPrototype::getUint8, DataViewPrototype::setUint8, 200, new JSObject(context));
+        assertByteAccess(DataViewPrototype.GET_UINT8, DataViewPrototype.SET_UINT8, 200, new JSObject(context));
     }
 
     @Test

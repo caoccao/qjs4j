@@ -18,6 +18,7 @@ package com.caoccao.qjs4j.core;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.Random;
 import java.util.SplittableRandom;
 import java.util.stream.DoubleStream;
 import org.junit.jupiter.api.Test;
@@ -47,5 +48,34 @@ public class JSTypeConversionsTest {
         JSString source = new JSString("17.0000000000000000000000000000000000000000000000000000001");
         assertThat(JSTypeConversions.toNumber(null, source).value()).isEqualTo(17);
         assertThat(JSTypeConversions.toNumber(null, source).value()).isEqualTo(17);
+    }
+
+    /** Short decimals have a way of their own, which gives the same numbers. */
+    @Test
+    public void testShortDecimals() {
+        Random random = new Random(3);
+        for (int i = 0; i < 20000; i++) {
+            StringBuilder text = new StringBuilder(random.nextInt(4) == 0 ? "-" : "");
+            for (int j = random.nextInt(9); j > 0; j--) {
+                text.append((char) ('0' + random.nextInt(10)));
+            }
+            if (random.nextBoolean()) {
+                text.append('.');
+                for (int j = random.nextInt(8); j > 0; j--) {
+                    text.append((char) ('0' + random.nextInt(10)));
+                }
+            }
+            double parsed = JSTypeConversions.parseShortDecimal(text.toString());
+            if (text.length() > 15 || text.chars().noneMatch(Character::isDigit)) {
+                assertThat(parsed).as(text.toString()).isNaN();
+            } else {
+                assertThat(Double.doubleToRawLongBits(parsed)).as(text.toString())
+                        .isEqualTo(Double.doubleToRawLongBits(Double.parseDouble(text.toString())));
+            }
+        }
+        for (String text : new String[]{"", "-", ".", "-.", "+1", "1e3", " 1", "1 ", "0x1", "1.2.3", "--1", "1_0",
+                "\u0661", "Infinity", "1234567890123456"}) {
+            assertThat(JSTypeConversions.parseShortDecimal(text)).as(text).isNaN();
+        }
     }
 }

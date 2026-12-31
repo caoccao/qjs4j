@@ -95,6 +95,11 @@ public final class JSIntlRelativeTimeFormat extends IntlServiceObject {
         return style;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /** What the language calls the time, such as "yesterday", if that is asked for. */
     private String name(double value, String unit) {
         return "auto".equals(numeric) ? RelativeTimePatterns.name(locale, style, unit, value) : null;

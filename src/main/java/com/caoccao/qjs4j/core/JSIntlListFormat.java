@@ -70,4 +70,9 @@ public final class JSIntlListFormat extends IntlServiceObject {
     public String getType() {
         return type;
     }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
 }

@@ -106,6 +106,11 @@ public final class JSIntlCollator extends IntlBoundFunctionObject {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     protected String resolvedLocaleTag() {
         return getResolvedLocaleTag();
     }

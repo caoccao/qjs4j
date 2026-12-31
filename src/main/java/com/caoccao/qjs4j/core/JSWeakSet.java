@@ -35,6 +35,11 @@ public final class JSWeakSet extends JSWeakCollection {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     public String toString() {
         return "[object WeakSet]";
     }

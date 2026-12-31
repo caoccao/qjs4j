@@ -82,6 +82,11 @@ public final class JSBigIntObject extends JSPrimitiveObject<JSBigInt> {
     }
 
     @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
+    @Override
     public String toString() {
         return value.value().toString() + "n";
     }

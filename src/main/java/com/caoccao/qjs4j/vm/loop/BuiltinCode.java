@@ -20,28 +20,29 @@ import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.iterator.CollectionType;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 /**
- * What a built-in that calls a function for each element of an array would look like as a script. The plan of a loop
- * that calls the built-in goes on in this code, and from there in the code of the function, as it does for the calls of
- * script functions. So the steps of {@code list.find(item => item.id === id)} become a part of the loop around it. V8
- * inlines these built-ins into the code of their callers in the same way.
+ * What a built-in that calls a function for each element of a collection would look like as a script. The plan of a
+ * loop that calls the built-in goes on in this code, and from there in the code of the function, as it does for the
+ * calls of script functions. So the steps of {@code list.find(item => item.id === id)} become a part of the loop around
+ * it. V8 inlines these built-ins into the code of their callers in the same way.
  * <p>
  * Only a plan uses this code. A guard fails where an array has a hole or is no array at all, where a callback has made
  * it shorter, or where an array of another class is due, and the interpreter then calls the built-in itself. The code
  * need not handle any of that.
  *
- * @param typed
- *            whether the built-in takes a typed array instead of an array
+ * @param type
+ *            what the built-in goes through
  */
-public record BuiltinCode(Kind kind, boolean typed) {
+public record BuiltinCode(Kind kind, CollectionType type) {
     /** The parameter after the callback: what it has as {@code this}, or the first value of an accumulator. */
     private static final int ARGUMENT = 1;
     private static final int CALLBACK = 0;
     private static final int ELEMENT = 2;
     private static final int INDEX = 3;
-    /** An element of an array that the callback has returned to {@link Kind#FLAT_MAP}. */
+    /** An element of an array that the callback has returned to {@link Kind#FLAT_MAP}, or an entry of a map. */
     private static final int ITEM = 4;
     private static final int LIMIT = 5;
     private static final int LOCAL_COUNT = 8;
@@ -85,6 +86,10 @@ public record BuiltinCode(Kind kind, boolean typed) {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitOpcode(Opcode.PUSH_THIS);
         emitter.emitPutLocal(SOURCE);
+        if (type.isKeyed()) {
+            emitEntries(emitter);
+            return createFunction(context, emitter);
+        }
         emitter.emitGetLocal(SOURCE);
         emitter.emitOpcodeAtom(Opcode.GET_FIELD, "length");
         emitter.emitPutLocal(LIMIT);
@@ -132,6 +137,10 @@ public record BuiltinCode(Kind kind, boolean typed) {
             default -> emitter.emitOpcode(Opcode.UNDEFINED);
         }
         emitter.emitOpcode(Opcode.RETURN);
+        return createFunction(context, emitter);
+    }
+
+    private static JSBytecodeFunction createFunction(JSContext context, BytecodeEmitter emitter) {
         return new JSBytecodeFunction(context, emitter.build(LOCAL_COUNT), "", PARAMETERS, null, null, false, false,
                 false, false, true, null);
     }
@@ -147,16 +156,7 @@ public record BuiltinCode(Kind kind, boolean typed) {
             case FLAT_MAP -> {
                 // The loop makes sure that there is an array to go through.
                 call(emitter);
-                emitter.emitOpcode(Opcode.FOR_OF_START);
-                int start = emitter.currentOffset();
-                emitter.emitIntOperand(Opcode.FOR_OF_NEXT, 0);
-                int exit = emitter.emitJump(Opcode.IF_TRUE);
-                emitter.emitPutLocal(ITEM);
-                append(emitter, () -> emitter.emitGetLocal(ITEM));
-                emitter.patchJump(emitter.emitJump(Opcode.GOTO), start);
-                emitter.patchJump(exit, emitter.currentOffset());
-                emitter.emitOpcode(Opcode.DROP);
-                emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
+                emitLoop(emitter, () -> append(emitter, () -> emitter.emitGetLocal(ITEM)));
             }
             case FOR_EACH -> {
                 call(emitter);
@@ -184,6 +184,41 @@ public record BuiltinCode(Kind kind, boolean typed) {
                 emitter.patchJump(next, emitter.currentOffset());
             }
         }
+    }
+
+    /** Emit the calls for the entries of a map or a set. The value comes first, and a set has it as its key, too. */
+    private void emitEntries(BytecodeEmitter emitter) {
+        emitter.emitGetLocal(SOURCE);
+        emitLoop(emitter, () -> {
+            emitter.emitGetLocal(CALLBACK);
+            emitter.emitGetLocal(ARGUMENT);
+            for (int part = 1; part >= 0; part--) {
+                emitter.emitGetLocal(ITEM);
+                if (type == CollectionType.MAP) {
+                    emitter.emitPushConstant(JSNumber.of(part));
+                    emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+                }
+            }
+            emitter.emitGetLocal(SOURCE);
+            emitter.emitIntOperand(Opcode.CALL, 3);
+            emitter.emitOpcode(Opcode.DROP);
+        });
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitOpcode(Opcode.RETURN);
+    }
+
+    /** Emit a loop that iterates the value on the operand stack and has each item in the local for it. */
+    private static void emitLoop(BytecodeEmitter emitter, Runnable body) {
+        emitter.emitOpcode(Opcode.FOR_OF_START);
+        int start = emitter.currentOffset();
+        emitter.emitIntOperand(Opcode.FOR_OF_NEXT, 0);
+        int exit = emitter.emitJump(Opcode.IF_TRUE);
+        emitter.emitPutLocal(ITEM);
+        body.run();
+        emitter.patchJump(emitter.emitJump(Opcode.GOTO), start);
+        emitter.patchJump(exit, emitter.currentOffset());
+        emitter.emitOpcode(Opcode.DROP);
+        emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
     }
 
     private boolean isReverse() {

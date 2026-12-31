@@ -100,4 +100,18 @@ public final class ByteArrayAccess {
     public static void write32(byte[] bytes, int offset, int value) {
         INT.set(bytes, offset, value);
     }
+
+    /**
+     * Write a 64-bit value.
+     *
+     * @param bytes
+     *            the bytes
+     * @param offset
+     *            the offset of its first byte
+     * @param value
+     *            the value
+     */
+    public static void write64(byte[] bytes, int offset, long value) {
+        LONG.set(bytes, offset, value);
+    }
 }

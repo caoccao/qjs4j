@@ -35,6 +35,11 @@ public final class JSTemporalPlainTime extends JSObject implements JSTemporalTim
         return isoTime;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public static JSTemporalPlainTime create(JSContext context, IsoTime isoTime) {
         JSObject prototype = TemporalUtils.getTemporalPrototype(context, "PlainTime");
         return create(context, isoTime, prototype);

@@ -19,6 +19,7 @@ package com.caoccao.qjs4j.core.buffer;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
+import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.iterator.JSIteratorHelper;
 import com.caoccao.qjs4j.exceptions.JSRangeErrorException;
 import com.caoccao.qjs4j.utils.Float16;
@@ -30,41 +31,52 @@ import java.util.List;
 public enum JSTypedArrayKind {
     /** Signed 64-bit BigInt elements. */
     BIGINT64(JSBigInt64Array.NAME, JSBigInt64Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_BIGINT64,
-            JSContext::createJSBigInt64Array, JSContext::createJSBigInt64Array, JSBigInt64Array::new, true, true),
+            JSContext::createJSBigInt64Array, JSContext::createJSBigInt64Array, JSBigInt64Array::new, true, true, null),
     /** Unsigned 64-bit BigInt elements. */
     BIGUINT64(JSBigUint64Array.NAME, JSBigUint64Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_BIGUINT64,
-            JSContext::createJSBigUint64Array, JSContext::createJSBigUint64Array, JSBigUint64Array::new, true, false),
+            JSContext::createJSBigUint64Array, JSContext::createJSBigUint64Array, JSBigUint64Array::new, true, false,
+            null),
     /** Half-precision floating-point elements. */
     FLOAT16(JSFloat16Array.NAME, JSFloat16Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_FLOAT16,
-            JSContext::createJSFloat16Array, JSContext::createJSFloat16Array, JSFloat16Array::new, false, false),
+            JSContext::createJSFloat16Array, JSContext::createJSFloat16Array, JSFloat16Array::new, false, false,
+            NumberFunction.unary(value -> Float16.toFloat(Float16.toHalf(value)))),
     /** Single-precision floating-point elements. */
     FLOAT32(JSFloat32Array.NAME, JSFloat32Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_FLOAT32,
-            JSContext::createJSFloat32Array, JSContext::createJSFloat32Array, JSFloat32Array::new, false, false),
+            JSContext::createJSFloat32Array, JSContext::createJSFloat32Array, JSFloat32Array::new, false, false,
+            NumberFunction.unary(value -> (float) value)),
     /** Double-precision floating-point elements. */
     FLOAT64(JSFloat64Array.NAME, JSFloat64Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_FLOAT64,
-            JSContext::createJSFloat64Array, JSContext::createJSFloat64Array, JSFloat64Array::new, false, false),
+            JSContext::createJSFloat64Array, JSContext::createJSFloat64Array, JSFloat64Array::new, false, false,
+            NumberFunction.CONVERSION),
     /** Signed 16-bit integers. */
     INT16(JSInt16Array.NAME, JSInt16Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_INT16,
-            JSContext::createJSInt16Array, JSContext::createJSInt16Array, JSInt16Array::new, true, false),
+            JSContext::createJSInt16Array, JSContext::createJSInt16Array, JSInt16Array::new, true, false,
+            NumberFunction.integer((int value) -> (short) value)),
     /** Signed 32-bit integers. */
     INT32(JSInt32Array.NAME, JSInt32Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_INT32,
-            JSContext::createJSInt32Array, JSContext::createJSInt32Array, JSInt32Array::new, true, true),
+            JSContext::createJSInt32Array, JSContext::createJSInt32Array, JSInt32Array::new, true, true,
+            NumberFunction.integer((int value) -> value)),
     /** Signed 8-bit integers. */
     INT8(JSInt8Array.NAME, JSInt8Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_INT8,
-            JSContext::createJSInt8Array, JSContext::createJSInt8Array, JSInt8Array::new, true, false),
+            JSContext::createJSInt8Array, JSContext::createJSInt8Array, JSInt8Array::new, true, false,
+            NumberFunction.integer((int value) -> (byte) value)),
     /** Unsigned 16-bit integers. */
     UINT16(JSUint16Array.NAME, JSUint16Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_UINT16,
-            JSContext::createJSUint16Array, JSContext::createJSUint16Array, JSUint16Array::new, true, false),
+            JSContext::createJSUint16Array, JSContext::createJSUint16Array, JSUint16Array::new, true, false,
+            NumberFunction.integer((int value) -> value & 0xFFFF)),
     /** Unsigned 32-bit integers. */
     UINT32(JSUint32Array.NAME, JSUint32Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_UINT32,
-            JSContext::createJSUint32Array, JSContext::createJSUint32Array, JSUint32Array::new, true, false),
+            JSContext::createJSUint32Array, JSContext::createJSUint32Array, JSUint32Array::new, true, false,
+            NumberFunction.unary(value -> Integer.toUnsignedLong(JSTypeConversions.toInt32(value)))),
     /** Unsigned 8-bit integers. */
     UINT8(JSUint8Array.NAME, JSUint8Array.BYTES_PER_ELEMENT, JSConstructorType.TYPED_ARRAY_UINT8,
-            JSContext::createJSUint8Array, JSContext::createJSUint8Array, JSUint8Array::new, true, false),
+            JSContext::createJSUint8Array, JSContext::createJSUint8Array, JSUint8Array::new, true, false,
+            NumberFunction.integer((int value) -> value & 0xFF)),
     /** Unsigned 8-bit elements with clamping on writes. */
     UINT8_CLAMPED(JSUint8ClampedArray.NAME, JSUint8ClampedArray.BYTES_PER_ELEMENT,
             JSConstructorType.TYPED_ARRAY_UINT8_CLAMPED, JSContext::createJSUint8ClampedArray,
-            JSContext::createJSUint8ClampedArray, JSUint8ClampedArray::new, false, false);
+            JSContext::createJSUint8ClampedArray, JSUint8ClampedArray::new, false, false,
+            NumberFunction.unary(JSTypeConversions::toUint8Clamp));
 
     /** Global property insertion order is observable through Reflect.ownKeys(globalThis). */
     public static final List<JSTypedArrayKind> INSTALLATION_ORDER = List.of(UINT8, INT8, UINT16, INT16, UINT32, INT32,
@@ -74,13 +86,16 @@ public enum JSTypedArrayKind {
     private final ViewFactory bufferViews;
     public final int bytesPerElement;
     public final JSNativeCallback callback;
+    /** What an element reads as after a store of a number, or null for a BigInt. */
+    public final NumberFunction conversion;
     public final String name;
     private final ViewFactory rawViews;
     public final JSConstructorType type;
     public final boolean waitable;
 
     JSTypedArrayKind(String name, int bytesPerElement, JSConstructorType type, LengthFactory arrays,
-            ViewFactory bufferViews, ViewFactory rawViews, boolean atomic, boolean waitable) {
+            ViewFactory bufferViews, ViewFactory rawViews, boolean atomic, boolean waitable,
+            NumberFunction conversion) {
         this.name = name;
         this.bytesPerElement = bytesPerElement;
         this.type = type;
@@ -90,6 +105,7 @@ public enum JSTypedArrayKind {
         this.callback = (context, thisArg, args) -> create(context, args);
         this.atomic = atomic;
         this.waitable = waitable;
+        this.conversion = conversion;
     }
 
     private JSTypedArray allocate(JSContext context, long length) {

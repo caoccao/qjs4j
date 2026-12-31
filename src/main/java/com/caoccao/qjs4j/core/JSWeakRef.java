@@ -66,6 +66,11 @@ public final class JSWeakRef extends JSObject {
         return targetRef;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     /**
      * Check if the target has been collected.
      *

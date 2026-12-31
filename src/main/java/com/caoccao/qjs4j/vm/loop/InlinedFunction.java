@@ -17,8 +17,11 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.*;
+import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.NumberMethod;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
+import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
@@ -43,6 +46,9 @@ import java.util.BitSet;
  * of another closure.
  */
 final class InlinedFunction implements ValueLoop.Origin {
+    /** The unary plus of a string. */
+    static final NumberMethod TO_NUMBER = new NumberMethod((value, ignored) -> JSTypeConversions.toUnboxedNumber(value),
+            0, NumberMethod.ANY, null);
     /** The code in place of a built-in, or null for a script function. */
     private final BuiltinCode builtin;
     /** Whether the loop creates an object with the function, by {@code new} or as the parent of such a constructor. */
@@ -222,6 +228,19 @@ final class InlinedFunction implements ValueLoop.Origin {
         }
     }
 
+    /** Checks in an iteration that an object is of the class for which the plan has been made. */
+    record ClassCheck(Class<?> type) implements JSNativeCallback.Pure {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return evaluate(context, thisArg, 0, JSUndefined.INSTANCE, JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return receiver.getClass() == type ? receiver : null;
+        }
+    }
+
     /**
      * The condition that two names in the plan mean the same variable only where the plan has one register for both. A
      * closure can share a variable with the function that has the loop or with another closure. The next closures with
@@ -271,6 +290,21 @@ final class InlinedFunction implements ValueLoop.Origin {
         static int findLocal(VarRef varRef, StackFrame frame, BitSet declared) {
             int local = varRef.indexIn(frame.locals);
             return local >= 0 && declared.get(local) ? -1 : local;
+        }
+    }
+
+    /** What storing a number and reading it again makes of it. */
+    record Conversion(NumberFunction numberFunction) implements JSNativeCallback.Pure {
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return evaluate(context, thisArg, args.length, JSValue.argumentOrUndefined(args, 0), JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return first instanceof JSNumber number
+                    ? numberFunction.box(numberFunction.compute(number.value(), 0))
+                    : null;
         }
     }
 
@@ -417,13 +451,60 @@ final class InlinedFunction implements ValueLoop.Origin {
     record Shared(Capture capture, ValueLoop.Variable variable, ValueLoop.Origin origin) {
     }
 
-    /** Checks in an iteration, in the form of a pure callback, what kind of object a value is. */
+    /**
+     * Checks in an iteration, in the form of a pure callback, what kind of object a value is, or if it is truthy. The
+     * constants have a class of their own each, so that HotSpot knows what the code of a plan calls.
+     */
     enum ValueCheck implements JSNativeCallback.Pure {
-        ARRAY,
-        FUNCTION,
-        OBJECT,
+        ARRAY {
+            @Override
+            boolean passes(JSValue receiver) {
+                return receiver instanceof JSArray;
+            }
+        },
+        FALSY {
+            @Override
+            boolean passes(JSValue receiver) {
+                return !Interpreter.truthy(receiver);
+            }
+        },
+        FUNCTION {
+            @Override
+            boolean passes(JSValue receiver) {
+                return receiver instanceof JSFunction;
+            }
+        },
+        MAP {
+            @Override
+            boolean passes(JSValue receiver) {
+                return receiver instanceof JSMap;
+            }
+        },
+        OBJECT {
+            @Override
+            boolean passes(JSValue receiver) {
+                return receiver instanceof JSObject;
+            }
+        },
+        SET {
+            @Override
+            boolean passes(JSValue receiver) {
+                return receiver instanceof JSSet;
+            }
+        },
+        TRUTHY {
+            @Override
+            boolean passes(JSValue receiver) {
+                return Interpreter.truthy(receiver);
+            }
+        },
         /** A typed array that still has its elements. */
-        TYPED_ARRAY;
+        TYPED_ARRAY {
+            @Override
+            boolean passes(JSValue receiver) {
+                return receiver instanceof JSTypedArray array && !array.isOutOfBounds();
+            }
+        };
 
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
@@ -432,13 +513,9 @@ final class InlinedFunction implements ValueLoop.Origin {
 
         @Override
         public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
-            boolean passes = switch (this) {
-                case ARRAY -> receiver instanceof JSArray;
-                case FUNCTION -> receiver instanceof JSFunction;
-                case OBJECT -> receiver instanceof JSObject;
-                case TYPED_ARRAY -> receiver instanceof JSTypedArray array && !array.isOutOfBounds();
-            };
-            return passes ? receiver : null;
+            return passes(receiver) ? receiver : null;
         }
+
+        abstract boolean passes(JSValue receiver);
     }
 }

@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSTypedArray;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.function.NumberFunction;
+import com.caoccao.qjs4j.core.function.NumberMethod;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
@@ -169,6 +170,7 @@ final class NumberForms implements StepOperands {
             // Zero times a negative number is a negative zero.
             case ValueLoop.MUL -> isPositive(left) || isPositive(right) ? limit(bits[left] + bits[right]) : ANY;
             case ValueLoop.LENGTH -> step.toValue() ? ANY : LENGTH;
+            case ValueLoop.CALL -> LoopCompiler.isNumberMethod(step) ? ((NumberMethod) step.intrinsic()).bits() : ANY;
             case ValueLoop.ELEMENT, GeneralValueLoop.NEXT -> isExact(step) ? INT : ANY;
             case BranchingValueLoop.MOVE -> bits[left];
             case BranchingValueLoop.TEST -> step.unboxed() ? 1 : ANY;

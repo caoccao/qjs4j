@@ -86,6 +86,11 @@ public final class JSIntlPluralRules extends IntlServiceObject {
         return type;
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public String select(double number) {
         return selector.select(number);
     }

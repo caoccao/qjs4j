@@ -35,7 +35,7 @@ public final class JSArray extends JSObject {
     /**
      * What stands for a missing element among unboxed ones. It is a number for which {@link #isDenseNumber} is false.
      */
-    static final double HOLE;
+    public static final double HOLE;
     /**
      * Bits of the NaN that marks a hole in {@link #doubleArray}. A stored NaN is always canonicalized, so no element
      * value has these bits.
@@ -1408,6 +1408,9 @@ public final class JSArray extends JSObject {
      * @return true when the values were appended, false when the caller must append them one at a time
      */
     public boolean pushDense(JSValue[] values, int count) {
+        if (count == 0) {
+            return true;
+        }
         long newLength = length + count;
         if (newLength > MAX_DENSE_CAPACITY || !hasFastElements()) {
             return false;

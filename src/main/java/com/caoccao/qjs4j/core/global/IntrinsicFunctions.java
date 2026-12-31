@@ -62,6 +62,8 @@ import com.caoccao.qjs4j.core.intl.IntlPluralRulesBuiltins;
 import com.caoccao.qjs4j.core.intl.IntlRelativeTimeFormatBuiltins;
 import com.caoccao.qjs4j.core.intl.IntlSegmenterBuiltins;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.core.iterator.CollectionType;
+import com.caoccao.qjs4j.core.iterator.IteratorKind;
 import com.caoccao.qjs4j.vm.loop.BuiltinCode;
 import com.caoccao.qjs4j.core.ElementSearch;
 import com.caoccao.qjs4j.core.JSNativeCallback;
@@ -89,7 +91,7 @@ enum IntrinsicFunctions {
     ARRAY_CONSTRUCTOR(properties -> {
         properties.method("isArray", 1, new JSNativeCallback.Query(ArrayConstructor::isArray,
                 ArrayConstructor::findArray, JSNativeCallback.Contract.PURE));
-        properties.method(Method.FROM, ArrayConstructor::from);
+        properties.method(Method.FROM, ArrayConstructor.FROM);
         properties.method("fromAsync", 1, ArrayConstructor::fromAsync);
         properties.method("of", 0, ArrayConstructor::of);
     }),
@@ -98,11 +100,13 @@ enum IntrinsicFunctions {
         properties.method("concat", 1, ArrayPrototype::concat);
         properties.method(Method.COPY_WITHIN, ArrayPrototype::copyWithin);
         properties.method(Method.FILL, ArrayPrototype::fill);
-        properties.traversing(Method.FIND, ArrayPrototype::find, BuiltinCode.Kind.FIND, false);
-        properties.traversing(Method.FIND_INDEX, ArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX, false);
-        properties.traversing(Method.FIND_LAST, ArrayPrototype::findLast, BuiltinCode.Kind.FIND_LAST, false);
+        properties.traversing(Method.FIND, ArrayPrototype::find, BuiltinCode.Kind.FIND, CollectionType.ARRAY);
+        properties.traversing(Method.FIND_INDEX, ArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX,
+                CollectionType.ARRAY);
+        properties.traversing(Method.FIND_LAST, ArrayPrototype::findLast, BuiltinCode.Kind.FIND_LAST,
+                CollectionType.ARRAY);
         properties.traversing(Method.FIND_LAST_INDEX, ArrayPrototype::findLastIndex, BuiltinCode.Kind.FIND_LAST_INDEX,
-                false);
+                CollectionType.ARRAY);
         properties.scanning(Method.LAST_INDEX_OF, ArrayPrototype::lastIndexOf,
                 ArrayPrototype.answer(ElementSearch.LAST_INDEX_OF));
         properties.method("pop", 0, ArrayPrototype.POP);
@@ -116,18 +120,21 @@ enum IntrinsicFunctions {
         properties.scanning(Method.INCLUDES, ArrayPrototype::includes, ArrayPrototype.answer(ElementSearch.INCLUDES));
         properties.scanning(Method.INDEX_OF, ArrayPrototype::indexOf, ArrayPrototype.answer(ElementSearch.INDEX_OF));
         properties.method(Method.JOIN, ArrayPrototype::join);
-        properties.method("keys", 0, ArrayPrototype::keys);
-        properties.method("entries", 0, ArrayPrototype::entries);
-        properties.method("values", 0, ArrayPrototype::values);
-        properties.traversing(Method.FOR_EACH, ArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH, false);
-        properties.traversing(Method.FILTER, ArrayPrototype::filter, BuiltinCode.Kind.FILTER, false);
+        properties.iterating("keys", ArrayPrototype::keys, CollectionType.ARRAY, IteratorKind.KEYS);
+        properties.iterating("entries", ArrayPrototype::entries, CollectionType.ARRAY, IteratorKind.ENTRIES);
+        properties.iterating("values", ArrayPrototype::values, CollectionType.ARRAY, IteratorKind.VALUES);
+        properties.traversing(Method.FOR_EACH, ArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH,
+                CollectionType.ARRAY);
+        properties.traversing(Method.FILTER, ArrayPrototype::filter, BuiltinCode.Kind.FILTER, CollectionType.ARRAY);
         properties.method("flat", 0, ArrayPrototype::flat);
-        properties.traversing(Method.FLAT_MAP, ArrayPrototype::flatMap, BuiltinCode.Kind.FLAT_MAP, false);
-        properties.traversing(Method.MAP, ArrayPrototype::map, BuiltinCode.Kind.MAP, false);
-        properties.traversing(Method.EVERY, ArrayPrototype::every, BuiltinCode.Kind.EVERY, false);
-        properties.traversing(Method.SOME, ArrayPrototype::some, BuiltinCode.Kind.SOME, false);
-        properties.traversing(Method.REDUCE, ArrayPrototype::reduce, BuiltinCode.Kind.REDUCE, false);
-        properties.traversing(Method.REDUCE_RIGHT, ArrayPrototype::reduceRight, BuiltinCode.Kind.REDUCE_RIGHT, false);
+        properties.traversing(Method.FLAT_MAP, ArrayPrototype::flatMap, BuiltinCode.Kind.FLAT_MAP,
+                CollectionType.ARRAY);
+        properties.traversing(Method.MAP, ArrayPrototype::map, BuiltinCode.Kind.MAP, CollectionType.ARRAY);
+        properties.traversing(Method.EVERY, ArrayPrototype::every, BuiltinCode.Kind.EVERY, CollectionType.ARRAY);
+        properties.traversing(Method.SOME, ArrayPrototype::some, BuiltinCode.Kind.SOME, CollectionType.ARRAY);
+        properties.traversing(Method.REDUCE, ArrayPrototype::reduce, BuiltinCode.Kind.REDUCE, CollectionType.ARRAY);
+        properties.traversing(Method.REDUCE_RIGHT, ArrayPrototype::reduceRight, BuiltinCode.Kind.REDUCE_RIGHT,
+                CollectionType.ARRAY);
         properties.method(Method.TO_REVERSED, ArrayPrototype::toReversed);
         properties.method(Method.TO_SORTED, ArrayPrototype::toSorted);
         properties.method("toSpliced", 2, ArrayPrototype::toSpliced);
@@ -151,28 +158,28 @@ enum IntrinsicFunctions {
         properties.getter("buffer", DataViewPrototype::getBuffer);
         properties.getter("byteLength", DataViewPrototype::getByteLength);
         properties.getter("byteOffset", DataViewPrototype::getByteOffset);
-        properties.method("getInt8", 1, DataViewPrototype::getInt8);
-        properties.method("setInt8", 2, DataViewPrototype::setInt8);
-        properties.method("getUint8", 1, DataViewPrototype::getUint8);
-        properties.method("setUint8", 2, DataViewPrototype::setUint8);
-        properties.method("getInt16", 1, DataViewPrototype::getInt16);
-        properties.method("setInt16", 2, DataViewPrototype::setInt16);
-        properties.method("getUint16", 1, DataViewPrototype::getUint16);
-        properties.method("setUint16", 2, DataViewPrototype::setUint16);
-        properties.method("getInt32", 1, DataViewPrototype::getInt32);
-        properties.method("setInt32", 2, DataViewPrototype::setInt32);
-        properties.method("getUint32", 1, DataViewPrototype::getUint32);
-        properties.method("setUint32", 2, DataViewPrototype::setUint32);
-        properties.method("getFloat16", 1, DataViewPrototype::getFloat16);
-        properties.method("setFloat16", 2, DataViewPrototype::setFloat16);
-        properties.method("getFloat32", 1, DataViewPrototype::getFloat32);
-        properties.method("setFloat32", 2, DataViewPrototype::setFloat32);
-        properties.method("getFloat64", 1, DataViewPrototype::getFloat64);
-        properties.method("setFloat64", 2, DataViewPrototype::setFloat64);
-        properties.method("getBigInt64", 1, DataViewPrototype::getBigInt64);
-        properties.method("setBigInt64", 2, DataViewPrototype::setBigInt64);
-        properties.method("getBigUint64", 1, DataViewPrototype::getBigUint64);
-        properties.method("setBigUint64", 2, DataViewPrototype::setBigUint64);
+        properties.method("getInt8", 1, DataViewPrototype.GET_INT8);
+        properties.method("setInt8", 2, DataViewPrototype.SET_INT8);
+        properties.method("getUint8", 1, DataViewPrototype.GET_UINT8);
+        properties.method("setUint8", 2, DataViewPrototype.SET_UINT8);
+        properties.method("getInt16", 1, DataViewPrototype.GET_INT16);
+        properties.method("setInt16", 2, DataViewPrototype.SET_INT16);
+        properties.method("getUint16", 1, DataViewPrototype.GET_UINT16);
+        properties.method("setUint16", 2, DataViewPrototype.SET_UINT16);
+        properties.method("getInt32", 1, DataViewPrototype.GET_INT32);
+        properties.method("setInt32", 2, DataViewPrototype.SET_INT32);
+        properties.method("getUint32", 1, DataViewPrototype.GET_UINT32);
+        properties.method("setUint32", 2, DataViewPrototype.SET_UINT32);
+        properties.method("getFloat16", 1, DataViewPrototype.GET_FLOAT16);
+        properties.method("setFloat16", 2, DataViewPrototype.SET_FLOAT16);
+        properties.method("getFloat32", 1, DataViewPrototype.GET_FLOAT32);
+        properties.method("setFloat32", 2, DataViewPrototype.SET_FLOAT32);
+        properties.method("getFloat64", 1, DataViewPrototype.GET_FLOAT64);
+        properties.method("setFloat64", 2, DataViewPrototype.SET_FLOAT64);
+        properties.method("getBigInt64", 1, DataViewPrototype.GET_BIGINT64);
+        properties.method("setBigInt64", 2, DataViewPrototype.SET_BIGINT64);
+        properties.method("getBigUint64", 1, DataViewPrototype.GET_BIGUINT64);
+        properties.method("setBigUint64", 2, DataViewPrototype.SET_BIGUINT64);
     }),
     DATE_CONSTRUCTOR(properties -> {
         properties.method("now", 0, DateConstructor.NOW);
@@ -202,9 +209,9 @@ enum IntrinsicFunctions {
         properties.method("setMonth", 2, DatePrototype::setMonth);
         properties.method("getSeconds", 0, DatePrototype.Component.SECONDS);
         properties.method("setSeconds", 2, DatePrototype::setSeconds);
-        properties.pure(JSDate.class, "getTime", 0, DatePrototype::getTime);
+        properties.method("getTime", 0, DatePrototype.Component.TIME);
         properties.method("setTime", 1, DatePrototype::setTime);
-        properties.pure(JSDate.class, "getTimezoneOffset", 0, DatePrototype::getTimezoneOffset);
+        properties.method("getTimezoneOffset", 0, DatePrototype.Component.TIMEZONE_OFFSET);
         properties.method("getUTCDate", 0, DatePrototype.Component.UTC_DATE);
         properties.method("setUTCDate", 1, DatePrototype::setUTCDate);
         properties.method("getUTCDay", 0, DatePrototype.Component.UTC_DAY);
@@ -220,7 +227,7 @@ enum IntrinsicFunctions {
         properties.method("setUTCMonth", 2, DatePrototype::setUTCMonth);
         properties.method("getUTCSeconds", 0, DatePrototype.Component.UTC_SECONDS);
         properties.method("setUTCSeconds", 2, DatePrototype::setUTCSeconds);
-        properties.pure(JSDate.class, Method.VALUE_OF, DatePrototype::valueOf);
+        properties.method(Method.VALUE_OF, DatePrototype.Component.TIME);
         properties.pure(JSDate.class, "getYear", 0, DatePrototype::getYear);
         properties.method("setYear", 1, DatePrototype::setYear);
         properties.method("toJSON", 1, DatePrototype::toJSON);
@@ -250,7 +257,7 @@ enum IntrinsicFunctions {
     }),
     FUNCTION_PROTOTYPE(properties -> {
         properties.method("apply", 2, FunctionPrototype.APPLY);
-        properties.method("bind", 1, FunctionPrototype::bind);
+        properties.method("bind", 1, FunctionPrototype.BIND);
         properties.method("call", 1, FunctionPrototype.CALL);
         properties.method("toString", 0, FunctionPrototype::toString);
         properties.transparent();
@@ -335,11 +342,11 @@ enum IntrinsicFunctions {
         properties.method("has", 1, MapPrototype.HAS);
         properties.method(Method.DELETE, MapPrototype::delete);
         properties.method(Method.CLEAR, MapPrototype::clear);
-        properties.method("entries", 0, MapPrototype::entries);
-        properties.method(Method.FOR_EACH, MapPrototype::forEach);
-        properties.method("keys", 0, MapPrototype::keys);
+        properties.iterating("entries", MapPrototype::entries, CollectionType.MAP, IteratorKind.ENTRIES);
+        properties.traversing(Method.FOR_EACH, MapPrototype::forEach, BuiltinCode.Kind.FOR_EACH, CollectionType.MAP);
+        properties.iterating("keys", MapPrototype::keys, CollectionType.MAP, IteratorKind.KEYS);
         properties.getter("size", MapPrototype::getSize);
-        properties.method("values", 0, MapPrototype::values);
+        properties.iterating("values", MapPrototype::values, CollectionType.MAP, IteratorKind.VALUES);
         properties.method(Method.GET_OR_INSERT, MapPrototype::getOrInsert);
         properties.method(Method.GET_OR_INSERT_COMPUTED, MapPrototype::getOrInsertComputed);
     }),
@@ -527,8 +534,8 @@ enum IntrinsicFunctions {
         properties.method(Method.DELETE, SetPrototype::delete);
         properties.method("difference", 1, SetPrototype::difference);
         properties.method(Method.CLEAR, SetPrototype::clear);
-        properties.method("entries", 0, SetPrototype::entries);
-        properties.method(Method.FOR_EACH, SetPrototype::forEach);
+        properties.iterating("entries", SetPrototype::entries, CollectionType.SET, IteratorKind.ENTRIES);
+        properties.traversing(Method.FOR_EACH, SetPrototype::forEach, BuiltinCode.Kind.FOR_EACH, CollectionType.SET);
         properties.method("intersection", 1, SetPrototype::intersection);
         properties.method("isSubsetOf", 1, SetPrototype::isSubsetOf);
         properties.method("isSupersetOf", 1, SetPrototype::isSupersetOf);
@@ -536,7 +543,7 @@ enum IntrinsicFunctions {
         properties.getter("size", SetPrototype::getSize);
         properties.method("symmetricDifference", 1, SetPrototype::symmetricDifference);
         properties.method("union", 1, SetPrototype::union);
-        properties.method("values", 0, SetPrototype::values);
+        properties.iterating("values", SetPrototype::values, CollectionType.SET, IteratorKind.VALUES);
         properties.alias("keys", "values");
     }),
     SHARED_ARRAY_BUFFER_PROTOTYPE(properties -> {
@@ -611,32 +618,39 @@ enum IntrinsicFunctions {
         properties.getter("byteLength", TypedArrayPrototype::getByteLength);
         properties.getter("byteOffset", TypedArrayPrototype::getByteOffset);
         properties.getter("length", TypedArrayPrototype::getLength);
-        properties.method("entries", 0, TypedArrayPrototype::entries);
-        properties.method("keys", 0, TypedArrayPrototype::keys);
-        properties.method("values", 0, TypedArrayPrototype::values);
+        properties.iterating("entries", TypedArrayPrototype::entries, CollectionType.TYPED_ARRAY, IteratorKind.ENTRIES);
+        properties.iterating("keys", TypedArrayPrototype::keys, CollectionType.TYPED_ARRAY, IteratorKind.KEYS);
+        properties.iterating("values", TypedArrayPrototype::values, CollectionType.TYPED_ARRAY, IteratorKind.VALUES);
         properties.method(Method.AT, TypedArrayPrototype::at);
         properties.method(Method.COPY_WITHIN, TypedArrayPrototype::copyWithin);
-        properties.traversing(Method.EVERY, TypedArrayPrototype::every, BuiltinCode.Kind.EVERY, true);
+        properties.traversing(Method.EVERY, TypedArrayPrototype::every, BuiltinCode.Kind.EVERY,
+                CollectionType.TYPED_ARRAY);
         properties.method(Method.FILL, TypedArrayPrototype::fill);
         properties.method(Method.FILTER, TypedArrayPrototype::filter);
-        properties.traversing(Method.FIND, TypedArrayPrototype::find, BuiltinCode.Kind.FIND, true);
-        properties.traversing(Method.FIND_INDEX, TypedArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX, true);
-        properties.traversing(Method.FIND_LAST, TypedArrayPrototype::findLast, BuiltinCode.Kind.FIND_LAST, true);
+        properties.traversing(Method.FIND, TypedArrayPrototype::find, BuiltinCode.Kind.FIND,
+                CollectionType.TYPED_ARRAY);
+        properties.traversing(Method.FIND_INDEX, TypedArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX,
+                CollectionType.TYPED_ARRAY);
+        properties.traversing(Method.FIND_LAST, TypedArrayPrototype::findLast, BuiltinCode.Kind.FIND_LAST,
+                CollectionType.TYPED_ARRAY);
         properties.traversing(Method.FIND_LAST_INDEX, TypedArrayPrototype::findLastIndex,
-                BuiltinCode.Kind.FIND_LAST_INDEX, true);
-        properties.traversing(Method.FOR_EACH, TypedArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH, true);
+                BuiltinCode.Kind.FIND_LAST_INDEX, CollectionType.TYPED_ARRAY);
+        properties.traversing(Method.FOR_EACH, TypedArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH,
+                CollectionType.TYPED_ARRAY);
         properties.method(Method.INCLUDES, TypedArrayPrototype::includes);
         properties.method(Method.INDEX_OF, TypedArrayPrototype::indexOf);
         properties.method(Method.JOIN, TypedArrayPrototype::join);
         properties.method(Method.LAST_INDEX_OF, TypedArrayPrototype::lastIndexOf);
         properties.method(Method.MAP, TypedArrayPrototype::map);
         properties.method(Method.REVERSE, TypedArrayPrototype::reverse);
-        properties.traversing(Method.REDUCE, TypedArrayPrototype::reduce, BuiltinCode.Kind.REDUCE, true);
+        properties.traversing(Method.REDUCE, TypedArrayPrototype::reduce, BuiltinCode.Kind.REDUCE,
+                CollectionType.TYPED_ARRAY);
         properties.traversing(Method.REDUCE_RIGHT, TypedArrayPrototype::reduceRight, BuiltinCode.Kind.REDUCE_RIGHT,
-                true);
+                CollectionType.TYPED_ARRAY);
         properties.method("set", 1, TypedArrayPrototype::set);
         properties.method(Method.SLICE, TypedArrayPrototype::slice);
-        properties.traversing(Method.SOME, TypedArrayPrototype::some, BuiltinCode.Kind.SOME, true);
+        properties.traversing(Method.SOME, TypedArrayPrototype::some, BuiltinCode.Kind.SOME,
+                CollectionType.TYPED_ARRAY);
         properties.method(Method.SORT, TypedArrayPrototype::sort);
         properties.method("subarray", 2, TypedArrayPrototype::subarray);
         properties.method(Method.TO_REVERSED, TypedArrayPrototype::toReversed);

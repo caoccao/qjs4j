@@ -32,4 +32,9 @@ public final class JSShadowRealm extends JSObject {
     public JSContext getShadowContext() {
         return shadowContext;
     }
+
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
 }

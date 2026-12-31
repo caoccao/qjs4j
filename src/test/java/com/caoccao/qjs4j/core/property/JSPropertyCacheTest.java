@@ -158,6 +158,77 @@ public class JSPropertyCacheTest extends BaseJavetTest {
                 })()""");
     }
 
+    /**
+     * Objects of almost all built-in classes have ordinary properties, so a cache works for them, too. The others find
+     * their properties in ways of their own.
+     */
+    @Test
+    public void testBuiltinClasses() {
+        for (String source : new String[]{"new Error('x')", "new AggregateError([])", "new ArrayBuffer(1)",
+                "(function* () { })()", "(async function* () { })()", "(() => { }).bind(null)",
+                "new DataView(new ArrayBuffer(1))", "new WeakMap()", "new WeakSet()", "new WeakRef({})", "[].values()",
+                "new Map().keys()", "''[Symbol.iterator]()", "'a'.matchAll(/a/g)", "Object(1n)", "Object(Symbol())",
+                "new FinalizationRegistry(() => { })", "new SharedArrayBuffer(1)", "new Intl.NumberFormat()",
+                "Temporal.PlainDate.from('2026-12-31')", "Temporal.Duration.from('P1D')", "new DisposableStack()"}) {
+            assertThat(JSObject.PROPERTY_LAYOUT.ordinary((JSObject) context.eval(source))).as(source).isTrue();
+        }
+        for (String source : new String[]{"new Proxy({}, {})", "(function () { return arguments; })(1)",
+                "new Uint8Array(1)", "[1].values().map((x) => x).next()"}) {
+            assertThat(JSObject.PROPERTY_LAYOUT.ordinary((JSObject) context.eval(source))).as(source).isFalse();
+        }
+        assertStringWithJavet(
+                """
+                        const make = [() => new Error('x'), () => new TypeError('y'), () => new ArrayBuffer(8), () => (function* () { })(),
+                          () => (async function* () { })(), () => (function () { }).bind(null), () => new DataView(new ArrayBuffer(8)),
+                          () => new WeakMap(), () => new WeakSet(), () => new WeakRef({}), () => [].values(), () => new Map().keys(),
+                          () => new Set().values(), () => ''[Symbol.iterator](), () => 'a'.matchAll(/a/g), () => Object(1n),
+                          () => Object(Symbol()), () => new Intl.NumberFormat(), () => new SharedArrayBuffer(8)];
+                        const run = (list) => {
+                          let log = '';
+                          for (const f of list) {
+                            const o = f(), other = f(), parent = Object.getPrototypeOf(o);
+                            const read = (x) => x.extra, own = (x) => x.own, assign = (x, v) => { x.own = v; };
+                            let s = '';
+                            for (let i = 0; i < 40; i++) {
+                              if (i === 10) parent.extra = 'p';
+                              if (i === 15) o.extra = 'o';
+                              if (i === 20) delete o.extra;
+                              if (i === 25) Object.defineProperty(o, 'extra', { get() { return 'g'; }, configurable: true });
+                              if (i === 30) delete parent.extra;
+                              if (i === 35) Object.freeze(other);
+                              try { assign(o, i); assign(other, i * 2); } catch (e) { s += e.name; }
+                              s += String(read(o))[0] + String(read(other))[0] + own(o) + own(other);
+                            }
+                            log += s + (o.constructor === other.constructor) + o.toString().length + ';';
+                          }
+                          return log;
+                        };
+                        run(make)
+                        """,
+                """
+                        const errors = [new Error('a'), new RangeError('bb'), new TypeError('ccc')];
+                        const run = (n) => {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) s += errors[i % 3].message.length + errors[i % 3].name.length;
+                          errors[1].message = 'longer';
+                          errors[2].name = 'N';
+                          return s;
+                        };
+                        [run(3000), run(3000)].join()
+                        """,
+                """
+                        const run = (n) => {
+                          function* count() { let i = 0; for (;;) i += yield i; }
+                          const g = count(), keys = [{}, {}], map = new WeakMap([[keys[0], 1], [keys[1], 5]]);
+                          let s = 0;
+                          g.next();
+                          for (let i = 0; i < n; i++) s += g.next(1).value + map.get(keys[i & 1]) + (map.has(keys) ? 100 : 0);
+                          return s;
+                        };
+                        [run(300), run(3000)].join()
+                        """);
+    }
+
     @Test
     public void testCachedFieldChanges() {
         assertStringWithJavet("""

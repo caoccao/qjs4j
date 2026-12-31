@@ -195,7 +195,7 @@ public class DateConstructorTest extends BaseJavetTest {
         long timestamp = System.currentTimeMillis();
         JSDate date = new JSDate(context, timestamp);
 
-        var getTime = nativeMethod(DatePrototype::getTime);
+        var getTime = nativeMethod(DatePrototype.Component.TIME);
         assertNumberValue(getTime.call(date), timestamp);
 
         // Edge case: called on non-Date
@@ -354,7 +354,7 @@ public class DateConstructorTest extends BaseJavetTest {
         long timestamp = 1735689600000L;
         JSDate date = new JSDate(context, timestamp);
 
-        var valueOf = nativeMethod(DatePrototype::valueOf);
+        var valueOf = nativeMethod(DatePrototype.Component.TIME);
         assertNumberValue(valueOf.call(date), timestamp);
 
         // Edge case: called on non-Date

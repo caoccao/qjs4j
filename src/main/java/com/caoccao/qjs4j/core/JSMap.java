@@ -132,7 +132,7 @@ public final class JSMap extends JSKeyedCollection {
     public static final class IterationCursor {
         private final OrderedHashTable.Cursor<JSValue> cursor;
 
-        private IterationCursor(OrderedHashTable.Cursor<JSValue> cursor) {
+        IterationCursor(OrderedHashTable.Cursor<JSValue> cursor) {
             this.cursor = cursor;
         }
 

@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.intl.date.DateZoneNames;
 
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.time.zone.ZoneOffsetTransition;
 import java.time.zone.ZoneRules;
 import java.util.Locale;
 
@@ -42,6 +43,13 @@ public final class JSDate extends JSObject {
     private static final long MILLIS_PER_DAY = 86_400_000L;
     private static final int[] MONTH_DAYS = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     public static final String NAME = "Date";
+    /** An entry of {@link #OFFSET_RANGES} is for 25 days, and the next ones follow. */
+    private static final int OFFSET_RANGE_BITS = 31;
+    /**
+     * Times with the same offset of the local time zone, each at the place that its months have; see
+     * {@link #offsetSecondsAt}. An entry never changes, so threads can share the array without synchronization.
+     */
+    private static final OffsetRange[] OFFSET_RANGES = new OffsetRange[256];
     private static final ZoneRules SYSTEM_ZONE_RULES = ZoneId.systemDefault().getRules();
     /**
      * The short zone name, such as "CET".
@@ -373,7 +381,14 @@ public final class JSDate extends JSObject {
 
     /** Local mean time can include seconds. Round down to the epoch second containing the instant. */
     private static int offsetSecondsAt(long epochMillis) {
-        return SYSTEM_ZONE_RULES.getOffset(Instant.ofEpochSecond(Math.floorDiv(epochMillis, 1000L))).getTotalSeconds();
+        // The dates of a program usually are close to each other. V8 has a cache of the same kind.
+        int place = (int) (epochMillis >> OFFSET_RANGE_BITS) & OFFSET_RANGES.length - 1;
+        OffsetRange range = OFFSET_RANGES[place];
+        if (range == null || epochMillis < range.start || epochMillis >= range.end) {
+            range = OffsetRange.of(SYSTEM_ZONE_RULES, epochMillis);
+            OFFSET_RANGES[place] = range;
+        }
+        return range.seconds;
     }
 
     /**
@@ -467,6 +482,31 @@ public final class JSDate extends JSObject {
             return arity == 2 && first instanceof JSNumber && second instanceof JSNumber
                     ? create(context, first, second)
                     : null;
+        }
+    }
+
+    /**
+     * Times between two transitions of a time zone.
+     *
+     * @param start
+     *            the first of them in milliseconds
+     * @param end
+     *            the first one after them
+     */
+    record OffsetRange(long start, long end, int seconds) {
+        /** A Java caller can ask for a time that no script has, next to the ends of the range of a long. */
+        private static long toMillis(ZoneOffsetTransition transition) {
+            return Math.max(Long.MIN_VALUE / 1000, Math.min(transition.toEpochSecond(), Long.MAX_VALUE / 1000)) * 1000;
+        }
+
+        /** The range with a time. */
+        static OffsetRange of(ZoneRules rules, long epochMillis) {
+            // A transition takes place at a whole second. The previous one is before the time that is asked for.
+            Instant instant = Instant.ofEpochSecond(Math.floorDiv(epochMillis, 1000L));
+            ZoneOffsetTransition before = rules.previousTransition(instant.plusSeconds(1));
+            ZoneOffsetTransition after = rules.nextTransition(instant);
+            return new OffsetRange(before == null ? Long.MIN_VALUE : toMillis(before),
+                    after == null ? Long.MAX_VALUE : toMillis(after), rules.getOffset(instant).getTotalSeconds());
         }
     }
 }

@@ -136,6 +136,11 @@ public final class JSIntlLocale extends IntlLocaleObject {
         return languageId().variant();
     }
 
+    @Override
+    protected boolean hasOrdinaryNamedProperties() {
+        return true;
+    }
+
     public boolean isNumericSet() {
         return numericSet;
     }
