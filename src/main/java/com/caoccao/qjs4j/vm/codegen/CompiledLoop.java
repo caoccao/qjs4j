@@ -40,13 +40,13 @@ public abstract class CompiledLoop {
     /** The calls after which the code has run enough batches of full length to be worth longer ones. */
     private static final int LONG_CALLS = C2_CALLS + 256;
 
-    /** The balance of {@link #mismatches} at which the code has to do without integers. */
+    /** The balance of {@link #mismatches} at which the plan gets less specialized code. */
     private static final int MAX_MISMATCHES = 128;
-    /** The batches that make up for one with other numbers than integers. It loses more than each of them gains. */
+    /** The batches that make up for one with unexpected inputs. It loses more than each of them gains. */
     private static final int MISMATCH_COST = 8;
 
     private int calls;
-    /** Grows with each batch that finds other numbers than the code expects. The others reduce it. */
+    /** Grows with each batch that fails a speculative check. The others reduce it. */
     private int mismatches;
 
     /** Whether a batch may be longer than a poll interval. */
@@ -55,8 +55,8 @@ public abstract class CompiledLoop {
     }
 
     /**
-     * Note whether a batch has found the integers that the code expects. Return whether the plan needs code that does
-     * not expect any.
+     * Note whether the inputs match the assumptions about integers and object fields. Return whether to compile again
+     * without those assumptions.
      */
     public final boolean isUnsuitable(boolean suitable) {
         mismatches = suitable ? Math.max(mismatches - 1, 0) : mismatches + MISMATCH_COST;
@@ -68,7 +68,7 @@ public abstract class CompiledLoop {
      * that a later iteration reads are up to date afterwards. The caller has made sure that the test of a counted loop
      * holds up to the limit.
      *
-     * @return false when a variable does not hold an integer as the code expects. Nothing has run then.
+     * @return false when a guard on the inputs fails. Nothing has run then.
      */
     public abstract boolean run(ValueLoop.Batch batch);
 
@@ -97,7 +97,7 @@ public abstract class CompiledLoop {
      *            the registers of the plan as they are now. Its VM generates no more code if the host has turned out
      *            not to support it.
      * @param integers
-     *            whether to expect an integer in a variable that the loop only assigns integers to
+     *            whether to specialize on integer variables and the layout of object fields
      * @return null when the plan has to do without generated code
      */
     public static CompiledLoop of(ValueLoop plan, ValueLoop.Batch batch, boolean integers) {

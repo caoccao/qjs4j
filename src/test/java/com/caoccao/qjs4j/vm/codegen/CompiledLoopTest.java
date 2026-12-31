@@ -233,6 +233,102 @@ public class CompiledLoopTest extends BaseJavetTest {
                         """);
     }
 
+    /** The generated method must use the column, including when a store reads the previous value. */
+    @Test
+    public void testFieldColumn() {
+        JSArray list = (JSArray) context.eval("Array.from({ length: 5 }, (_, i) => ({ total: i }))");
+        ValueLoop loop = plan(context, "(n, a) => { for (let i = 0; i < n; i++) a[i % 5].total += 0.25; }", 2, 5000,
+                list);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == FieldColumn.class);
+        assertThat(((JSObject) list.get(4)).get("total")).isEqualTo(JSNumber.of(504));
+    }
+
+    /** Only committed stores reach the objects. The last bit of the mask is a valid element. */
+    @Test
+    public void testFieldColumnExits() {
+        assertStringWithJavet("""
+                const a = Array.from({length: 32}, () => ({score: 'untouched'}));
+                for (let i = 0; i < 5000; i++) {
+                  if (i & 1) a[(i * 3) & 31].score = (i - 4990) * 0;
+                }
+                a.map(o => Object.is(o.score, -0) ? '-0' : o.score).join()
+                """, """
+                const a = [{v: 1}, {v: 2}, {v: 3}, {v: 4}];
+                function run(n, shift) {
+                  for (let i = 0; i < n; i++) a[(i & 3) + (i >> shift)].v += 0.5;
+                }
+                run(5000, 20);
+                let error;
+                try { run(5000, 10); } catch (e) { error = e.name; }
+                [error, ...a.map(o => o.v)].join()
+                """, """
+                const a = [{v: 1}, {v: 2}];
+                function run(n, step) {
+                  for (let i = 0; i < n; i++) a[(i & 1) * step].v = i / (i - 3000);
+                }
+                run(4000, 1);
+                a[0.5] = {v: 0};
+                run(3001, 0.5);
+                [a[0].v, a[1].v, a[0.5].v].join()
+                """);
+    }
+
+    /** A later batch can find aliases, a different layout, an accessor or a hole. */
+    @Test
+    public void testFieldColumnGuards() {
+        assertStringWithJavet("""
+                const a = [{v: 0}, {v: 1}, {v: 2}, {v: 3}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 3].v++; }
+                run(4000);
+                a[1] = a[3];
+                run(1001);
+                a[1] = {v: 7};
+                a[0] = {x: 4, v: 0.25};
+                run(1003);
+                [a[0].x, ...a.map(o => o.v)].join()
+                """, """
+                const a = [{v: 0}, {v: 1}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 1].v = i; }
+                run(4000);
+                let total = 0;
+                Object.defineProperty(a[1], 'v', { set(v) { total += a[0].v + v; } });
+                run(503);
+                a[1] = {v: 1};
+                Object.freeze(a[0]);
+                let error;
+                try { run(500); } catch (e) { error = e.name; }
+                [total, a[0].v, error].join()
+                """, """
+                const a = [{v: 1}, {v: 2}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 1].v += i; }
+                run(4000);
+                delete a[1];
+                Object.setPrototypeOf(a, {1: {v: 7}});
+                run(1000);
+                [a[0].v, a[1].v, Object.hasOwn(a, 1)].join()
+                """, """
+                const a = [{v: 1}, {v: 2}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 1].v++; }
+                run(4000);
+                let conversions = 0;
+                a[1].v = {valueOf() { conversions++; return a[0].v; }};
+                run(501);
+                [a[0].v, a[1].v, conversions].join()
+                """, """
+                const a = Array.from({length: 33}, () => ({v: 0}));
+                for (let i = 0; i < 5000; i++) a[i % 33].v += i;
+                a.map(o => o.v).join()
+                """, """
+                const a = [{v: 1, x: 1}, {v: 2, x: 2}];
+                for (let i = 0; i < 4096; i++) {
+                  const o = a[i & 1];
+                  o.v = o.x + i;
+                }
+                a.map(o => o.v).join()
+                """);
+    }
+
     /** Sums that stay integers, leave the range of an int, or meet other numbers than integers. */
     @Test
     public void testIntegers() {
