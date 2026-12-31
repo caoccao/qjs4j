@@ -484,12 +484,19 @@ final class FunctionCompiler {
         keepNumber(2, operation);
     }
 
-    /** Do something with two operands that need not be numbers. */
-    private void calculateGenerally(Runnable operation, Form form) {
+    /**
+     * Do something with two operands that need not be numbers.
+     *
+     * @param order
+     *            the method that finds a number for two strings or BigInts, which the operation compares with 0 in
+     *            place of the operands, or null for arithmetic
+     */
+    private void calculateGenerally(Runnable operation, Form form, String order) {
         Item left = state.peek(1);
         Item right = state.peek(0);
         JvmCode.Label other = new JvmCode.Label();
         JvmCode.Label done = new JvmCode.Label();
+        JvmCode.Label ready = new JvmCode.Label();
         int home = state.findHome();
         int x = slot(Kind.NUMBER, home);
         int y = slot(Kind.NUMBER, state.findHome(home + 1));
@@ -501,6 +508,9 @@ final class FunctionCompiler {
         LoopCompiler.jumpIfNumber(code, false, other);
         code.load(double.class, y);
         LoopCompiler.jumpIfNumber(code, false, other);
+        if (order != null) {
+            code.bind(ready);
+        }
         code.load(double.class, x).load(double.class, y);
         operation.run();
         int reference = slot(Kind.REFERENCE, home);
@@ -510,8 +520,23 @@ final class FunctionCompiler {
             code.store(double.class, x).emit(JvmCode.ACONST_NULL).store(JSValue.class, reference);
         }
         code.bind(done);
+        int opcode = bytecode.readOpcode(pc);
         outside(() -> {
             code.bind(other);
+            pushPair(left);
+            pushPair(right);
+            if (order != null) {
+                runtime(double.class, order, JSValue.class, double.class, JSValue.class, double.class)
+                        .store(double.class, x);
+                code.push(0.0).store(double.class, y);
+                code.load(double.class, x);
+                LoopCompiler.jumpIfNumber(code, true, ready);
+            } else {
+                code.push(opcode);
+                runtime(JSValue.class, "calculateBigInts", JSValue.class, double.class, JSValue.class, double.class,
+                        int.class).store(JSValue.class, reference);
+                code.load(JSValue.class, reference).jump(JvmCode.IFNONNULL, done);
+            }
             execute(left, right);
             if (form == Form.BOOLEAN) {
                 runtime(boolean.class, "isTrue", JSValue.class).store(int.class, slot(Kind.INTEGER, home));
@@ -733,7 +758,7 @@ final class FunctionCompiler {
     /** Compare two operands with a relational operator. */
     private void compare(Opcode opcode) {
         if (profile.isGeneral(pc)) {
-            calculateGenerally(() -> code.push(opcode.getCode()).invoke(COMPARE), Form.BOOLEAN);
+            calculateGenerally(() -> code.push(opcode.getCode()).invoke(COMPARE), Form.BOOLEAN, "order");
             return;
         }
         Item left = toNumber(1);
@@ -1693,14 +1718,14 @@ final class FunctionCompiler {
             case SUB -> subtract();
             case MUL -> {
                 if (profile.isGeneral(pc)) {
-                    calculateGenerally(() -> code.emit(JvmCode.DMUL), Form.ANY);
+                    calculateGenerally(() -> code.emit(JvmCode.DMUL), Form.ANY, null);
                 } else {
                     multiply();
                 }
             }
             case DIV -> {
                 if (profile.isGeneral(pc)) {
-                    calculateGenerally(() -> code.emit(JvmCode.DDIV), Form.ANY);
+                    calculateGenerally(() -> code.emit(JvmCode.DDIV), Form.ANY, null);
                 } else {
                     calculate(JvmCode.DDIV);
                 }
@@ -2299,7 +2324,7 @@ final class FunctionCompiler {
         } else {
             calculateGenerally(
                     () -> runtime(boolean.class, equal ? "isEqual" : "isDifferent", double.class, double.class),
-                    Form.BOOLEAN);
+                    Form.BOOLEAN, "match");
         }
     }
 
@@ -2723,7 +2748,7 @@ final class FunctionCompiler {
 
     private void remainder() {
         if (profile.isGeneral(pc)) {
-            calculateGenerally(() -> code.invoke(REMAINDER), Form.ANY);
+            calculateGenerally(() -> code.invoke(REMAINDER), Form.ANY, null);
             return;
         }
         Item left = toNumber(1);
@@ -2958,7 +2983,7 @@ final class FunctionCompiler {
 
     private void subtract() {
         if (profile.isGeneral(pc) && !(isNumeric(state.peek(0)) && isNumeric(state.peek(1)))) {
-            calculateGenerally(() -> code.emit(JvmCode.DSUB), Form.ANY);
+            calculateGenerally(() -> code.emit(JvmCode.DSUB), Form.ANY, null);
             return;
         }
         Item left = toNumber(1);

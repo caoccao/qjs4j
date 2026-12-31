@@ -628,6 +628,7 @@ final class ValueLoopGraph {
         JSPropertyKey name = read.opcode == ValueLoop.FIELD ? read.caches.getPropertyKey(read.atom) : null;
         for (Operation store : operations) {
             boolean stored = switch (store.opcode) {
+                case ValueLoop.CALL -> name == null && store.intrinsic instanceof JSNativeCallback.Change;
                 case GeneralValueLoop.PUT_COMPUTED -> true;
                 case GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM -> name == null;
                 case GeneralValueLoop.PUT_VALUE -> store.atom != UNASSIGNED && (read.opcode == ValueLoop.COMPUTED
@@ -710,8 +711,9 @@ final class ValueLoopGraph {
         }
         // A path need not test a value without which the plan does not start.
         operations.removeIf(operation -> operation.opcode == BranchingValueLoop.REQUIRE && isRequired(operation.left));
-        stores = operations.stream().anyMatch(
-                operation -> operation.isStore() || operation.contract == JSNativeCallback.Contract.RECORDING);
+        stores = operations.stream()
+                .anyMatch(operation -> operation.isStore() || operation.contract == JSNativeCallback.Contract.CHANGING
+                        || operation.contract == JSNativeCallback.Contract.RECORDING);
         coalesce();
         ArrayList<Operation> invariants = takeInvariants(carried);
         ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
@@ -1364,7 +1366,7 @@ final class ValueLoopGraph {
                     if (callee != UNASSIGNED) {
                         graph.get(callee).value = true;
                     }
-                    markArguments(graph, true);
+                    markArguments(graph, contract != JSNativeCallback.Contract.CHANGING);
                 }
                 case GeneralValueLoop.CREATE -> {
                     // The arguments follow the other readers.

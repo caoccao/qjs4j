@@ -46,8 +46,45 @@ public interface JSNativeCallback {
         return this;
     }
 
+    /**
+     * A method that changes the elements of the array which is its receiver, and does nothing else that a script can
+     * see. A caller that runs ahead notes the change, and takes it back if the call does not happen.
+     */
+    interface Change extends Pure {
+        @Override
+        default Contract contract() {
+            return Contract.CHANGING;
+        }
+
+        /** Whether the result is the receiver. */
+        boolean returnsReceiver();
+
+        /**
+         * Find what it takes to undo a change that is about to be made, besides the result and the number of elements.
+         *
+         * @return undefined if that is nothing, or null to request the ordinary call
+         */
+        default JSValue save(JSContext context, JSArray array, JSValue first, JSValue second) {
+            return JSUndefined.INSTANCE;
+        }
+
+        /**
+         * Take back the last change of an array. This cannot fail.
+         *
+         * @param length
+         *            the number of elements before the change
+         * @param saved
+         *            what {@link #save} has found
+         * @param result
+         *            what the method has returned
+         */
+        void undo(JSArray array, int length, JSValue saved, JSValue result);
+    }
+
     /** What a caller has to do that runs a {@link Pure} callback ahead of the script. */
     enum Contract {
+        /** Take back the change if the call does not happen; see {@link Change}. */
+        CHANGING,
         /** Put back the {@linkplain RandomNumbers generator} of the random numbers if the call does not happen. */
         DRAWING,
         /**
@@ -67,7 +104,9 @@ public interface JSNativeCallback {
          * Make sure that no store into an array which comes before the call in the script is still to be made if the
          * array can be the receiver. The result depends on its elements.
          */
-        SCANNING
+        SCANNING,
+        /** The same for a store into any array. The result depends on the elements of arrays inside of the receiver. */
+        TRAVERSING
     }
 
     /**

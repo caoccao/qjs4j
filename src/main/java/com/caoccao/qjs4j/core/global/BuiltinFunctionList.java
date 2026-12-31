@@ -125,7 +125,11 @@ final class BuiltinFunctionList {
 
         /** A callback that only looks at the elements of an array. */
         void scanning(Method method, JSNativeCallback callback, JSNativeCallback.Query.Answer answer) {
-            method(method, new JSNativeCallback.Query(callback, answer, JSNativeCallback.Contract.SCANNING));
+            scanning(method.key.asString(), method.length, callback, answer);
+        }
+
+        void scanning(String name, int length, JSNativeCallback callback, JSNativeCallback.Query.Answer answer) {
+            method(name, length, new JSNativeCallback.Query(callback, answer, JSNativeCallback.Contract.SCANNING));
         }
 
         /** Mark all functions of the list as {@linkplain JSNativeFunction#isCallerTransparent() transparent}. */

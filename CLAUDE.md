@@ -125,7 +125,8 @@ com.caoccao.qjs4j/
 │   ├── numeric/           Loops, callbacks and recursion that run on unboxed numbers. LoopPromotion takes a hot loop to loop/
 │   ├── loop/              Register plans of hot loops (ValueLoop and its decoder), inlined functions, new objects.
 │   │                      LoopNest: one plan for a loop with all loops inside, which only generated code runs.
-│   │                      BuiltinCode: what `find`, `map` and the like are in the plan of a loop that calls them.
+│   │                      BuiltinCode: what `find`, `map`, `sort` and the like are in the plan of a loop that calls
+│   │                      them.
 │   │                      CollectionStep: loops over maps, sets, strings and `entries()`, which need no iterator.
 │   │                      CallbackLoop: the loops of built-ins that take a callback, such as `reduce`, and runs of
 │   │                      promise jobs with the same handler
@@ -244,6 +245,10 @@ internals. A type or member is `public` only where another package uses it, whic
 
 #### Built-ins (builtins/)
 Each built-in object has a Constructor + Prototype pair (e.g., `ArrayConstructor`/`ArrayPrototype`), following ES2024 specification.
+
+- **ArrayChange**: `pop`, `splice` and the other methods that change an array, as callbacks of the kind
+  `JSNativeCallback.Change`. A register plan runs them ahead and takes them back with its `UndoLog` when it gives up an
+  iteration, so each one needs an exact undo. **DenseCopies** has the methods that only copy, such as `slice`
 
 #### Regular expressions (utils/regexp/)
 - **RegExpCompiler**: Pattern → bytecode of QuickJS's libregexp. **RegExpProgramDecoder** turns that into a `RegExpProgram` when the pattern first runs

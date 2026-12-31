@@ -16,18 +16,27 @@
 
 package com.caoccao.qjs4j.vm.loop;
 
+import com.caoccao.qjs4j.builtins.array.ArrayChange;
 import com.caoccao.qjs4j.compilation.compiler.BytecodeEmitter;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSContext;
+import com.caoccao.qjs4j.core.JSNativeCallback;
 import com.caoccao.qjs4j.core.JSNumber;
+import com.caoccao.qjs4j.core.JSSymbol;
+import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.iterator.CollectionType;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
+
+import java.util.Map;
 
 /**
  * What a built-in that calls a function for each element of a collection would look like as a script. The plan of a
  * loop that calls the built-in goes on in this code, and from there in the code of the function, as it does for the
  * calls of script functions. So the steps of {@code list.find(item => item.id === id)} become a part of the loop around
  * it. V8 inlines these built-ins into the code of their callers in the same way.
+ * <p>
+ * A sort is such code as well. Its function compares two elements of a copy, which the built-in would sort in the same
+ * way. The code has {@linkplain SortStep steps} for what it does with the copy as a whole.
  * <p>
  * Only a plan uses this code. A guard fails where an array has a hole or is no array at all, where a callback has made
  * it shorter, or where an array of another class is due, and the interpreter then calls the built-in itself. The code
@@ -41,15 +50,28 @@ public record BuiltinCode(Kind kind, CollectionType type) {
     private static final int ARGUMENT = 1;
     private static final int CALLBACK = 0;
     private static final int ELEMENT = 2;
+    /** Where the part of a sorted array ends in which an element belongs. */
+    private static final int HIGH = 8;
     private static final int INDEX = 3;
-    /** An element of an array that the callback has returned to {@link Kind#FLAT_MAP}, or an entry of a map. */
+    /**
+     * An element of an array that the callback has returned to {@link Kind#FLAT_MAP}, an entry of a map, or an index
+     * between {@link #LOW} and {@link #HIGH}.
+     */
     private static final int ITEM = 4;
     private static final int LIMIT = 5;
-    private static final int LOCAL_COUNT = 8;
+    private static final int LOCAL_COUNT = 10;
+    /** Where that part begins. */
+    private static final int LOW = 9;
     private static final int PARAMETERS = 2;
-    /** The local with the new array or the accumulator. The plan creates the array before the code begins. */
+    /**
+     * The local with the new array or the accumulator. The plan creates the array before the code begins, unless it is
+     * the copy that a sort works on.
+     */
     static final int RESULT = 6;
     private static final int SOURCE = 7;
+    /** What the code does without instructions, by the constants that stand for it. */
+    private static final Map<JSValue, JSNativeCallback.Pure> STEPS = Map.of(new JSSymbol("copy"), SortStep.COPY,
+            new JSSymbol("exchange"), ArrayChange.EXCHANGE, new JSSymbol("move"), SortStep.MOVE);
 
     /** The array gets another element. The index is only there for the instruction. */
     private void append(BytecodeEmitter emitter, Runnable value) {
@@ -88,6 +110,10 @@ public record BuiltinCode(Kind kind, CollectionType type) {
         emitter.emitPutLocal(SOURCE);
         if (type.isKeyed()) {
             emitEntries(emitter);
+            return createFunction(context, emitter);
+        }
+        if (sorts()) {
+            emitSort(emitter);
             return createFunction(context, emitter);
         }
         emitter.emitGetLocal(SOURCE);
@@ -221,12 +247,104 @@ public record BuiltinCode(Kind kind, CollectionType type) {
         emitter.emitOpcode(Opcode.ITERATOR_CLOSE);
     }
 
+    /**
+     * Emit a sort by binary insertion. It makes the same comparisons in the same order as the built-in does for an
+     * array of this length, because a comparison function can count them.
+     */
+    private void emitSort(BytecodeEmitter emitter) {
+        emitStep(emitter, SortStep.COPY, SOURCE);
+        emitter.emitPutLocal(RESULT);
+        emitter.emitGetLocal(RESULT);
+        emitter.emitOpcodeAtom(Opcode.GET_FIELD, "length");
+        emitter.emitPutLocal(LIMIT);
+        emitter.emitPushConstant(JSNumber.of(1));
+        emitter.emitPutLocal(INDEX);
+        int start = emitter.currentOffset();
+        emitter.emitGetLocal(INDEX);
+        emitter.emitGetLocal(LIMIT);
+        emitter.emitOpcode(Opcode.LT);
+        int exit = emitter.emitJump(Opcode.IF_FALSE);
+        readElement(emitter, RESULT, INDEX, ELEMENT);
+        emitter.emitPushConstant(JSNumber.of(0));
+        emitter.emitPutLocal(LOW);
+        emitter.emitGetLocal(INDEX);
+        emitter.emitPutLocal(HIGH);
+        int search = emitter.currentOffset();
+        emitter.emitGetLocal(LOW);
+        emitter.emitGetLocal(HIGH);
+        emitter.emitOpcode(Opcode.ADD);
+        emitter.emitPushConstant(JSNumber.of(1));
+        emitter.emitOpcode(Opcode.SAR);
+        emitter.emitPutLocal(ITEM);
+        emitter.emitGetLocal(CALLBACK);
+        emitter.emitOpcode(Opcode.UNDEFINED);
+        emitter.emitGetLocal(ELEMENT);
+        emitter.emitGetLocal(RESULT);
+        emitter.emitGetLocal(ITEM);
+        emitter.emitOpcode(Opcode.GET_ARRAY_EL);
+        emitter.emitIntOperand(Opcode.CALL, 2);
+        emitter.emitPushConstant(JSNumber.of(0));
+        emitter.emitOpcode(Opcode.LT);
+        int above = emitter.emitJump(Opcode.IF_FALSE);
+        emitter.emitGetLocal(ITEM);
+        emitter.emitPutLocal(HIGH);
+        int below = emitter.emitJump(Opcode.GOTO);
+        emitter.patchJump(above, emitter.currentOffset());
+        emitter.emitGetLocal(ITEM);
+        emitter.emitOpcode(Opcode.INC);
+        emitter.emitPutLocal(LOW);
+        emitter.patchJump(below, emitter.currentOffset());
+        emitter.emitGetLocal(LOW);
+        emitter.emitGetLocal(HIGH);
+        emitter.emitOpcode(Opcode.LT);
+        emitter.patchJump(emitter.emitJump(Opcode.IF_TRUE), search);
+        emitStep(emitter, SortStep.MOVE, RESULT, INDEX, LOW);
+        emitter.emitOpcode(Opcode.DROP);
+        step(emitter);
+        emitter.patchJump(emitter.emitJump(Opcode.GOTO), start);
+        emitter.patchJump(exit, emitter.currentOffset());
+        if (kind == Kind.SORT) {
+            emitStep(emitter, ArrayChange.EXCHANGE, SOURCE, RESULT);
+        } else {
+            emitter.emitGetLocal(RESULT);
+        }
+        emitter.emitOpcode(Opcode.RETURN);
+    }
+
+    /**
+     * Emit a step, which looks like the call of a function.
+     *
+     * @param locals
+     *            the locals with the receiver and the arguments
+     */
+    private static void emitStep(BytecodeEmitter emitter, JSNativeCallback.Pure step, int... locals) {
+        STEPS.forEach((constant, other) -> {
+            if (other == step) {
+                emitter.emitPushConstant(constant);
+            }
+        });
+        for (int local : locals) {
+            emitter.emitGetLocal(local);
+        }
+        emitter.emitIntOperand(Opcode.CALL, locals.length - 1);
+    }
+
+    /** The step that a constant stands for, or null. No script has such constants. */
+    static JSNativeCallback.Pure findStep(JSValue constant) {
+        return STEPS.get(constant);
+    }
+
     private boolean isReverse() {
         return kind == Kind.FIND_LAST || kind == Kind.FIND_LAST_INDEX || kind == Kind.REDUCE_RIGHT;
     }
 
     private boolean reduces() {
         return kind == Kind.REDUCE || kind == Kind.REDUCE_RIGHT;
+    }
+
+    /** Whether the callback compares two elements. */
+    boolean sorts() {
+        return kind == Kind.SORT || kind == Kind.TO_SORTED;
     }
 
     private void step(BytecodeEmitter emitter) {
@@ -254,6 +372,10 @@ public record BuiltinCode(Kind kind, CollectionType type) {
         MAP,
         REDUCE,
         REDUCE_RIGHT,
-        SOME
+        SOME,
+        /** The callback compares two elements. */
+        SORT,
+        /** The same with a new array for the elements. */
+        TO_SORTED
     }
 }

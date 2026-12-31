@@ -34,7 +34,7 @@ public final class ArrayPrototype {
             "findLast", "findLastIndex", "forEach", "indexOf", "map", "reduce", "reduceRight", "some");
 
     /** A decoded loop must distinguish the original callback from user-defined methods named pop. */
-    public static final JSNativeCallback POP = ArrayPrototype::pop;
+    public static final JSNativeCallback POP = ArrayChange.POP;
     /** Appending and popping can cancel only when the dense slot is available and the reader is the original pop. */
     public static final JSNativeCallback PUSH = new JSNativeCallback.Write(ArrayPrototype::push, JSArray.class, 1,
             JSNativeCallback.Effect.REVERSIBLE,

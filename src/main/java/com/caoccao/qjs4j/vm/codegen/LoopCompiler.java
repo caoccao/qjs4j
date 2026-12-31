@@ -197,6 +197,9 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member LINK = JvmClass.Member.staticMethod(GeneralValueLoop.class, "link", void.class,
             JSValue.class, JSValue.class);
     private static final JvmClass.Member LOG = JvmClass.Member.field(ValueLoop.Batch.class, "log", UndoLog.class);
+    private static final JvmClass.Member LOG_CHANGE = JvmClass.Member.method(UndoLog.class, "change", JSValue.class,
+            JSNativeCallback.Change.class, JSContext.class, JSValue.class, int.class, JSValue.class, JSValue.class,
+            JSObject.class);
     private static final JvmClass.Member LOG_COMMIT = JvmClass.Member.method(UndoLog.class, "commit", void.class);
     private static final JvmClass.Member LOG_ELEMENT = JvmClass.Member.method(UndoLog.class, "putElement",
             boolean.class, JSValue.class, double.class, JSValue.class, JSObject.class);
@@ -513,6 +516,17 @@ final class LoopCompiler implements StepOperands {
             return;
         }
         mark(index);
+        if (step.contract() == JSNativeCallback.Contract.CHANGING) {
+            // Another call of the method can have the same constant.
+            code.load(UndoLog.class, log).push(step.intrinsic(), JSNativeCallback.Pure.class)
+                    .cast(JSNativeCallback.Change.class).load(JSContext.class, context);
+            value(step.left()).push(step.arity());
+            value(step.right());
+            value(step.second()).load(JSObject.class, source).invoke(LOG_CHANGE).store(JSValue.class, result);
+            code.load(JSValue.class, result).jump(JvmCode.IFNULL, failure);
+            keepResult(step, true);
+            return;
+        }
         if (step.intrinsic() instanceof PrivateField) {
             properties.find(index, values[step.left()], result, () -> evaluate(step));
             code.load(JSValue.class, result).jump(JvmCode.IFNULL, failure);
