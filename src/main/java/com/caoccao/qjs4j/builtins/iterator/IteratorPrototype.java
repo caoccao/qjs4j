@@ -358,12 +358,16 @@ public final class IteratorPrototype {
      * @return the native callback
      */
     public static JSNativeCallback nextOfKind(String toStringTag) {
-        String method = JSIterator.SEGMENT_ITERATOR.equals(toStringTag)
-                ? "%SegmentIterator.prototype%.next"
-                : toStringTag + ".prototype.next";
+        String method = switch (toStringTag) {
+            case JSIterator.REG_EXP_STRING_ITERATOR -> "%RegExpStringIterator%.prototype.next";
+            case JSIterator.SEGMENT_ITERATOR -> "%SegmentIterator.prototype%.next";
+            default -> toStringTag + ".prototype.next";
+        };
         return (context, thisArg, args) -> {
             if (thisArg instanceof JSIterator iterator && toStringTag.equals(iterator.getToStringTag())) {
-                return iterator.next();
+                // The result belongs to the realm of the function, and not to that of the iterator.
+                JSIterator.IteratorResult step = iterator.step();
+                return context.createIteratorResult(step.value, step.done);
             }
             return BuiltinErrors.incompatibleReceiver(context, method, thisArg);
         };

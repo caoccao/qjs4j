@@ -96,33 +96,30 @@ public record RegExpBytecode(byte[] instructions, int flags, int captureCount, i
     }
 
     /**
-     * Whether a single UTF-16 literal search can run this program without missing an interrupt poll. The compiler wraps
-     * the body in SAVE_START 0, SAVE_END 0 and MATCH. Only a sequence of exact CHAR instructions can use the source
-     * string itself as the search term. In Unicode mode a surrogate must never match half of a code point.
+     * The characters that the pattern stands for if it has nothing else. The first match is where the input has them
+     * first.
+     *
+     * @return null if there is more to the pattern, or if it only matches at the start of the search
      */
-    public boolean canSearchLiteral(String source, int inputLength) {
-        // An unsuccessful search also tries the position just beyond the last character.
-        if (inputLength >= RegExpEngine.INTERRUPT_POLL_INTERVAL - 1 || source.isEmpty() || source.length() > inputLength
-                || isSticky() || captureCount != 1) {
-            return false;
-        }
-        int first = RegExpOpcode.SAVE_START.getLength();
-        int end = first + source.length() * RegExpOpcode.CHAR.getLength();
-        if (instructions.length != end + RegExpOpcode.SAVE_END.getLength() + RegExpOpcode.MATCH.getLength()
-                || instructions[0] != RegExpOpcodeCodes.SAVE_START || readU16(instructions, 1) != 0
-                || instructions[end] != RegExpOpcodeCodes.SAVE_END || readU16(instructions, end + 1) != 0
-                || instructions[instructions.length - 1] != RegExpOpcodeCodes.MATCH) {
-            return false;
+    String findLiteral() {
+        int position = RegExpOpcode.SAVE_START.getLength();
+        if (isSticky() || captureCount != 1 || instructions[0] != RegExpOpcodeCodes.SAVE_START) {
+            return null;
         }
         boolean unicode = isUnicode() || hasUnicodeSets();
-        for (int i = 0, pc = first; i < source.length(); i++, pc += RegExpOpcode.CHAR.getLength()) {
-            char unit = source.charAt(i);
-            if (instructions[pc] != RegExpOpcodeCodes.CHAR || readU16(instructions, pc + 1) != unit
-                    || (unicode && Character.isSurrogate(unit))) {
-                return false;
+        StringBuilder literal = new StringBuilder();
+        while (instructions[position] == RegExpOpcodeCodes.CHAR) {
+            char unit = (char) readU16(instructions, position + 1);
+            if (unicode && Character.isSurrogate(unit)) {
+                return null;
             }
+            literal.append(unit);
+            position += RegExpOpcode.CHAR.getLength();
         }
-        return true;
+        return !literal.isEmpty() && instructions[position] == RegExpOpcodeCodes.SAVE_END
+                && instructions[position + RegExpOpcode.SAVE_END.getLength()] == RegExpOpcodeCodes.MATCH
+                        ? literal.toString()
+                        : null;
     }
 
     public boolean hasUnicodeSets() {

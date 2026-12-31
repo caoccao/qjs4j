@@ -230,6 +230,19 @@ public class IteratorPrototypeTest extends BaseJavetTest {
         assertIteratorResult(iterator.next(), JSUndefined.INSTANCE, true);
     }
 
+    /** The object that {@code next} returns belongs to the realm of the function, and not to that of the iterator. */
+    @Test
+    public void testRealmOfResults() {
+        try (JSContext other = context.getRuntime().createContext()) {
+            for (String iterator : new String[]{"[1].values()", "new Map([[1, 2]]).keys()", "new Set([1]).values()",
+                    "'a'[Symbol.iterator]()", "'a'.matchAll(/a/g)"}) {
+                JSObject next = (JSObject) other.eval("Object.getPrototypeOf(" + iterator + ").next");
+                JSObject result = (JSObject) JSCall.call(context, next, context.eval(iterator));
+                assertThat(result.getPrototype()).as(iterator).isSameAs(other.getObjectPrototype());
+            }
+        }
+    }
+
     @Test
     public void testSetEntriesIterator() {
         JSSet set = new JSSet(context);

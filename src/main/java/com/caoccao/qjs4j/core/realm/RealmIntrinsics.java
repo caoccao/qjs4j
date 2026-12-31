@@ -49,6 +49,7 @@ import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.iterator.CollectionType;
 import com.caoccao.qjs4j.core.property.IterationGuard;
 import com.caoccao.qjs4j.core.property.PropertyGuard;
+import com.caoccao.qjs4j.core.property.ProtocolGuard;
 import com.caoccao.qjs4j.core.property.SpeciesGuard;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 
@@ -78,6 +79,17 @@ public final class RealmIntrinsics {
      * The namespace objects whose members {@link #cacheFromGlobalObject} also records.
      */
     private static final String[] INTRINSIC_NAMESPACES = {"Intl", "JSON", "Temporal"};
+    /**
+     * The properties of {@code %RegExp.prototype%} that methods such as {@code split} read, also when they create
+     * another regular expression.
+     */
+    private static final JSPropertyKey[] REG_EXP_PROTOCOL = {JSPropertyKey.EXEC, JSPropertyKey.CONSTRUCTOR,
+            JSPropertyKey.SYMBOL_MATCH, JSPropertyKey.SYMBOL_MATCH_ALL, JSPropertyKey.SYMBOL_REPLACE,
+            JSPropertyKey.SYMBOL_SEARCH, JSPropertyKey.SYMBOL_SPLIT, JSPropertyKey.fromString("flags"),
+            JSPropertyKey.fromString("hasIndices"), JSPropertyKey.fromString("global"),
+            JSPropertyKey.fromString("ignoreCase"), JSPropertyKey.fromString("multiline"),
+            JSPropertyKey.fromString("dotAll"), JSPropertyKey.fromString("unicode"),
+            JSPropertyKey.fromString("unicodeSets"), JSPropertyKey.fromString("sticky")};
     /** What iterating an array of this realm depends on, or null until something has asked for it. */
     private IterationGuard arrayIterationGuard;
     /**
@@ -162,8 +174,11 @@ public final class RealmIntrinsics {
     /** Where the regular expressions of this realm find {@code exec}, which every operation on one depends on. */
     private final JSPropertyCache regExpExecCache = new JSPropertyCache(JSPropertyKey.EXEC,
             JSPropertyCache.Operation.GET);
+    /** Covers what the methods of a string read from a regular expression, which all is on its prototype. */
+    private ProtocolGuard regExpProtocol;
     /** The original %RegExp.prototype.exec% for this realm. */
     private JSValue regExpPrototypeExec;
+    private ProtocolGuard regExpSpecies;
     private IterationGuard setIterationGuard;
     private IterationGuard stringIterationGuard;
     private JSObject stringPrototype;
@@ -232,6 +247,10 @@ public final class RealmIntrinsics {
         stringIterationGuard = createIterationGuard(stringPrototype, "String Iterator");
         typedArrayIterationGuard = createIterationGuard(intrinsicPrototypes.get(JSUint8Array.NAME).getPrototype(),
                 JSIterator.ARRAY_ITERATOR);
+        if (regExpPrototypeExec != null) {
+            regExpProtocol = new ProtocolGuard(cachedRegExpPrototype, REG_EXP_PROTOCOL);
+            regExpSpecies = new ProtocolGuard(cachedRegExpConstructor, JSPropertyKey.SYMBOL_SPECIES);
+        }
         arraySpecies = new SpeciesGuard(intrinsicGlobals.get(JSArray.NAME), cachedArrayPrototype);
         promiseSpecies = new SpeciesGuard(cachedPromiseConstructor, cachedPromisePrototype);
         promiseThen = PropertyGuard.ofData(cachedPromisePrototype, JSPropertyKey.THEN);
@@ -563,11 +582,25 @@ public final class RealmIntrinsics {
 
     /** Whether RegExpExec would call this realm's original exec. Finding out runs no getter and no proxy trap. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
+        if (inheritsIntrinsicRegExpProtocol(regexp)) {
+            return true;
+        }
         JSValue exec = regExpExecCache.get(context, regexp);
         if (exec == null) {
             exec = regExpExecCache.recordGet(context, regexp);
         }
         return exec != null && exec == regExpPrototypeExec;
+    }
+
+    /**
+     * Whether everything that the methods of a string ask a regular expression for is as the realm has created it.
+     *
+     * @param regexp
+     *            the regular expression
+     * @return false for an instance of a subclass, one of another realm and one that a script has added a property to
+     */
+    public boolean hasIntrinsicRegExpProtocol(JSRegExp regexp) {
+        return inheritsIntrinsicRegExpProtocol(regexp) && regExpSpecies.isIntact();
     }
 
     /** Whether the species of an array is {@code %Array%}, and no script runs to find out. */
@@ -583,6 +616,12 @@ public final class RealmIntrinsics {
     /** Whether a promise has the {@code then} of the realm, and no script runs to find out. */
     public boolean hasIntrinsicThen(JSPromise promise) {
         return promiseThen != null && promiseThen.isInheritedBy(promise);
+    }
+
+    /** Whether a regular expression finds {@code exec} and the flags of the realm on its prototype. */
+    private boolean inheritsIntrinsicRegExpProtocol(JSRegExp regexp) {
+        return regexp.hasOnlyLastIndex() && regexp.getPrototype() == cachedRegExpPrototype && regExpProtocol != null
+                && regExpProtocol.isIntact();
     }
 
     public boolean isErrorToStringIntrinsic(JSValue function) {
@@ -652,6 +691,8 @@ public final class RealmIntrinsics {
         functionPrototypeCall = null;
         objectPrototypeToString = null;
         regExpPrototypeExec = null;
+        regExpProtocol = null;
+        regExpSpecies = null;
         booleanPrototype = null;
         numberPrototype = null;
         stringPrototype = null;

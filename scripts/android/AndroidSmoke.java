@@ -552,6 +552,15 @@ public final class AndroidSmoke {
                       return !pattern.test('invalid');
                     })();
                     """);
+            check(context, "RegExp string methods and custom exec", """
+                    (() => {
+                      const text = 'a1b2', digits = /(\\d)/g;
+                      if (text.replace(digits, '[$1]') !== 'a[1]b[2]' || text.split(digits).join() !== 'a,1,b,2,') return false;
+                      if (text.search(digits) !== 1 || Array.from(text.matchAll(digits), m => m[1]).join() !== '1,2') return false;
+                      digits.exec = () => null;
+                      return text.search(digits) === -1 && text.replace(digits, '-') === text;
+                    })();
+                    """);
             check(context, "Unicode lexer and RegExp", """
                     const\u2003\u03A9 = /(?<word>\\p{Script=Greek}+)/u.exec('\u03A9').groups.word;
                     \u03A9 === '\u03A9';

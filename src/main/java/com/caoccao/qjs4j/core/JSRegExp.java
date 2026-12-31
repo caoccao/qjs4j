@@ -29,22 +29,32 @@ import com.caoccao.qjs4j.utils.regexp.RegExpFlags;
 public final class JSRegExp extends JSObject implements RegExpFlags {
     private static final int LAST_INDEX_OFFSET = 0;
     public static final String NAME = "RegExp";
-    private RegExpBytecode bytecode;
-    private RegExpEngine engine;
-    private String flags;
+    /** The pattern and what has been made of it, which objects with the same source and flags share. */
+    private RegExpCompilationCache.Entry compiled;
     private boolean legacyFeatures = true;
-    private String pattern;
+
+    /** Create a RegExp with a pattern that has been compiled. */
+    private JSRegExp(JSContext context, JSObject prototype, RegExpCompilationCache.Entry compiled) {
+        // lastIndex is an own data property that is writable, but neither enumerable nor configurable.
+        super(context, prototype, context.getRegExpShape(), new JSValue[]{JSNumber.of(0)});
+        this.compiled = compiled;
+    }
 
     /**
      * Create a RegExp with pattern and flags.
      */
     public JSRegExp(JSContext context, String pattern, String flags) {
-        super(context);
-        initialize(pattern, flags);
+        this(context, null, compile(context, pattern, flags));
+    }
 
-        // Per spec, lastIndex is an own data property:
-        // writable, non-enumerable, non-configurable.
-        this.defineProperty(JSPropertyKey.LAST_INDEX, JSNumber.of(0), JSPropertyDescriptor.DataState.Writable);
+    /**
+     * Create another object with the same pattern and flags, whose {@code lastIndex} is zero.
+     *
+     * @param prototype
+     *            the prototype of the new object
+     */
+    public JSRegExp copy(JSContext context, JSObject prototype) {
+        return new JSRegExp(context, prototype, compiled);
     }
 
     /** Mark an object constructed with another {@code new.target}; see {@link #hasLegacyFeatures()}. */
@@ -54,28 +64,33 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
 
     @Override
     public int flags() {
-        return bytecode == null ? 0 : bytecode.flags();
+        return compiled.bytecode().flags();
     }
 
     /**
      * Get the bytecode for this regex.
      */
     public RegExpBytecode getBytecode() {
-        return bytecode;
+        return compiled.bytecode();
+    }
+
+    /** The pattern and what has been made of it, which another object can share. */
+    public RegExpCompilationCache.Entry getCompiled() {
+        return compiled;
     }
 
     /**
      * Get the execution engine.
      */
     public RegExpEngine getEngine() {
-        return engine;
+        return compiled.engine();
     }
 
     /**
      * Get the flags string.
      */
     public String getFlags() {
-        return flags;
+        return compiled.flags();
     }
 
     /**
@@ -101,7 +116,7 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
      * Get the pattern string.
      */
     public String getPattern() {
-        return pattern;
+        return compiled.pattern();
     }
 
     /**
@@ -112,33 +127,32 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
         return legacyFeatures;
     }
 
+    /**
+     * Whether the object only has the property that it was created with, which can still change, and its value is a
+     * number. A method that reads or writes {@code lastIndex} does nothing else then.
+     */
+    public boolean hasOnlyLastIndex() {
+        return shape == context.getRegExpShape() && propertyValues[LAST_INDEX_OFFSET] instanceof JSNumber;
+    }
+
     @Override
     protected boolean hasOrdinaryNamedProperties() {
         return true;
-    }
-
-    private void initialize(String pattern, String flags) {
-        RegExpCompilationCache.Entry compiled = getContext().getRegExpCompilationCache()
-                .compile(pattern != null ? pattern : "", flags != null ? flags : "");
-        // Update internal slots only after successful compilation.
-        this.pattern = compiled.pattern();
-        this.bytecode = compiled.bytecode();
-        this.engine = compiled.engine();
-        this.flags = compiled.flags();
     }
 
     /**
      * Check if unicodeSets flag is set.
      */
     public boolean isUnicodeSets() {
-        return bytecode != null && bytecode.hasUnicodeSets();
+        return compiled.bytecode().hasUnicodeSets();
     }
 
     /**
      * Reinitialize this RegExp in-place (AnnexB RegExp.prototype.compile).
      */
     public void reinitialize(String pattern, String flags) {
-        initialize(pattern, flags);
+        // An invalid pattern leaves the object as it is.
+        compiled = compile(getContext(), pattern, flags);
         // The caller resets lastIndex after compilation since that property can be non-writable.
     }
 
@@ -151,7 +165,21 @@ public final class JSRegExp extends JSObject implements RegExpFlags {
 
     @Override
     public String toString() {
-        return "JSRegExp[/" + pattern + "/" + flags + "]";
+        return "JSRegExp[/" + getPattern() + "/" + getFlags() + "]";
+    }
+
+    /** Set {@code lastIndex} of an object that {@linkplain #hasOnlyLastIndex() has no other property}. */
+    public void updateLastIndex(int index) {
+        updateLastIndex(JSNumber.of(index));
+    }
+
+    /** Set {@code lastIndex} of an object that {@linkplain #hasOnlyLastIndex() has no other property}. */
+    public void updateLastIndex(JSValue index) {
+        propertyValues[LAST_INDEX_OFFSET] = index;
+    }
+
+    private static RegExpCompilationCache.Entry compile(JSContext context, String pattern, String flags) {
+        return context.getRegExpCompilationCache().compile(pattern != null ? pattern : "", flags != null ? flags : "");
     }
 
     public static JSValue create(JSContext context, JSValue... args) {

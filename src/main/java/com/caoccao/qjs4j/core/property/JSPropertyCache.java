@@ -158,7 +158,8 @@ public final class JSPropertyCache {
         int offset = PROPERTY_LAYOUT.offset(object, key);
         if (offset >= 0) {
             int flags = shape.getFlagsAt(offset);
-            if ((flags & (JSShape.ACCESSOR | JSShape.WRITABLE)) != JSShape.WRITABLE || PROPERTY_LAYOUT.frozen(object)) {
+            if ((flags & (JSShape.ACCESSOR | JSShape.WRITABLE)) != JSShape.WRITABLE || PROPERTY_LAYOUT.frozen(object)
+                    || shape.isWatched()) {
                 return false;
             }
             PROPERTY_LAYOUT.write(object, offset, value);

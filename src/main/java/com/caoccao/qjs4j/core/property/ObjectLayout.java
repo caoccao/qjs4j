@@ -73,6 +73,9 @@ public abstract class ObjectLayout {
             return -1;
         }
         JSShape shape = shape(object);
+        if (shape.isWatched()) {
+            return -1;
+        }
         int offset = shape.getPropertyOffsetByRawKey(rawKey);
         return offset >= 0 && (shape.getFlagsAt(offset) & (JSShape.ACCESSOR | JSShape.WRITABLE)) == JSShape.WRITABLE
                 && (rawKey instanceof JSSymbol || !frozen(object)) ? offset : -1;
@@ -133,6 +136,9 @@ public abstract class ObjectLayout {
 
     /** The values of an object by their offsets. */
     protected abstract JSValue[] values(JSObject object);
+
+    /** Let every change of an own property of the object, also of its value, advance the version of its shape. */
+    protected abstract void watch(JSObject object);
 
     protected abstract void write(JSObject object, int offset, JSValue value);
 }

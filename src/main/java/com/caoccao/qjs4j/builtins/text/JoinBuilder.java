@@ -25,11 +25,10 @@ import com.caoccao.qjs4j.core.JSValue;
 /** Builds the result of a {@code join} from its elements and separators. */
 public final class JoinBuilder {
     public static final JSString COMMA = new JSString(",");
-    private final StringBuilder chunk = new StringBuilder();
-    private final StringResultBuilder rope;
+    private final StringResultBuilder result;
 
     public JoinBuilder(JSContext context) {
-        rope = new StringResultBuilder(context);
+        result = new StringResultBuilder(context, 64);
     }
 
     /**
@@ -38,19 +37,10 @@ public final class JoinBuilder {
      * @return false with a RangeError pending when the result would be too long
      */
     public boolean append(JSString text) {
-        if (rope.exceedsMaxLength((long) chunk.length() + text.length())) {
+        if (result.exceedsMaxLength(text.length())) {
             return false;
         }
-        // Keep large rope operands intact. Buffer short fragments to avoid a rope node for each separator.
-        if (text.length() >= 1024) {
-            flush();
-            rope.append(text);
-        } else {
-            chunk.append(text.value());
-            if (chunk.length() >= 4096) {
-                flush();
-            }
-        }
+        result.append(text);
         return true;
     }
 
@@ -61,19 +51,10 @@ public final class JoinBuilder {
      */
     public boolean appendElement(JSContext context, JSValue element) {
         if (element instanceof JSNumber number) {
-            // Integral 32-bit values have the same decimal representation in ECMAScript and Java,
-            // including -0. Write them directly to the chunk without allocating an intermediate string.
-            double value = number.value();
-            int integer = (int) value;
-            if (value == integer) {
-                chunk.append(integer);
-                if (rope.exceedsMaxLength(chunk.length())) {
-                    return false;
-                }
-                if (chunk.length() >= 4096) {
-                    flush();
-                }
-                return true;
+            // Java and ECMAScript write an integer in the same way, and negative zero as zero.
+            int integer = (int) number.value();
+            if (integer == number.value()) {
+                return result.tryAppend(integer);
             }
         }
         JSString text = JSTypeConversions.toString(context, element);
@@ -81,17 +62,6 @@ public final class JoinBuilder {
     }
 
     public JSString finish() {
-        if (rope.length() == 0) {
-            return new JSString(chunk.toString());
-        }
-        flush();
-        return rope.build();
-    }
-
-    private void flush() {
-        if (!chunk.isEmpty()) {
-            rope.append(chunk.toString());
-            chunk.setLength(0);
-        }
+        return result.build();
     }
 }

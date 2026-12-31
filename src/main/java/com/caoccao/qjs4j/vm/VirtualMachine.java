@@ -101,6 +101,8 @@ public final class VirtualMachine {
     public JSValue generatorReturnValue; // The value of the return completion GENERATOR_RETURN_SIGNAL stands for
     public final Interpreter interpreter;
     public int interruptCounter;
+    /** Calls {@link #checkExecutionInterrupt()}, for code that takes a long time and does not know the VM. */
+    public final Runnable interruptProbe = this::checkExecutionInterrupt;
     /** The {@code this} of the last activation to return, null for a derived constructor without one. */
     public JSValue lastConstructorThisArg;
     /**

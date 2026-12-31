@@ -29,12 +29,16 @@ public final class RegExpEngine {
     static final int INTERRUPT_POLL_INTERVAL = 4096;
     /** The work of a match besides the characters that it reads. */
     private static final int MATCH_WORK = 16;
+    /** The most characters that the search for a literal compares without a poll, which takes a few milliseconds. */
+    private static final int MAX_LITERAL_WORK = 1 << 24;
     private final long backtrackLimit;
     private final RegExpBytecode bytecode;
     /** The work after which the program gets generated code. */
     private final long compilationThreshold;
     /** The generated code of the program, or null as long as the pattern has not done enough work. */
     private CompiledRegExpProgram compiled;
+    /** The characters that the pattern stands for if it has nothing else, or null. */
+    private final String literal;
     /** The decoded bytecode, or null until the first match. */
     private RegExpProgram program;
     /** The work without generated code, or a negative number once the program has asked for that. */
@@ -70,6 +74,7 @@ public final class RegExpEngine {
         this.bytecode = bytecode;
         this.backtrackLimit = Math.max(0L, backtrackLimit);
         this.compilationThreshold = compilationThreshold < 0 ? Long.MAX_VALUE : compilationThreshold;
+        literal = bytecode.findLiteral();
     }
 
     /** Generate the code of the program. Return false when the program has to do without it. */
@@ -144,6 +149,10 @@ public final class RegExpEngine {
         if (input == null || startIndex < 0 || startIndex > input.length()) {
             return null;
         }
+        // Nothing can interrupt the search of the JVM, which compares the whole literal at each position at worst.
+        if (literal != null && (long) (input.length() - startIndex) * literal.length() <= MAX_LITERAL_WORK) {
+            return matchLiteral(input, startIndex, interruptProbe);
+        }
         CompiledRegExpProgram code = compiled;
         if (code != null && code.isReady(input.length() - startIndex)) {
             return code.find(input, startIndex, backtrackLimit, interruptProbe);
@@ -161,6 +170,15 @@ public final class RegExpEngine {
                 ? offsets[1] - startIndex
                 : decoded.sticky() || decoded.anchored() ? 0 : input.length() - startIndex);
         return offsets;
+    }
+
+    /** Find a pattern without any operators, as V8 does. The JVM searches many characters at a time. */
+    private int[] matchLiteral(String input, int startIndex, Runnable interruptProbe) {
+        int start = input.indexOf(literal, startIndex);
+        if (interruptProbe != null && (start < 0 ? input.length() : start) - startIndex >= INTERRUPT_POLL_INTERVAL) {
+            interruptProbe.run();
+        }
+        return start < 0 ? null : new int[]{start, start + literal.length()};
     }
 
     /**

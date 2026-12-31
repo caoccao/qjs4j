@@ -34,6 +34,7 @@ import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
 import com.caoccao.qjs4j.core.JSPropertyKey;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
+import com.caoccao.qjs4j.core.regexp.RegExpCompilationCache;
 
 /**
  * Allocates the realm's built-in objects with their prototypes already attached.
@@ -107,6 +108,16 @@ public final class JSValueFactory {
     public JSPromise createJSPromise() {
         JSPromise jsPromise = new JSPromise(context);
         return initializePrototype(jsPromise, context.getCachedPromisePrototype(), JSPromise.NAME);
+    }
+
+    /** Create another regular expression with the pattern and the flags of one. */
+    public JSRegExp createJSRegExp(JSRegExp template) {
+        RegExpCompilationCache.Entry compiled = template.getCompiled();
+        JSObject prototype = context.getCachedRegExpPrototype();
+        return prototype == null
+                || compiled.backtrackLimit() != context.getRuntime().getOptions().getRegExpBacktrackLimit()
+                        ? createJSRegExp(compiled.pattern(), compiled.flags())
+                        : template.copy(context, prototype);
     }
 
     public JSRegExp createJSRegExp(String pattern, String flags) {

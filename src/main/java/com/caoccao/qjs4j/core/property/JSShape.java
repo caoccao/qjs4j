@@ -152,6 +152,8 @@ public final class JSShape {
     /** Lookups answered by a scan, while {@link #offsetTable} has not been built. */
     private int unmappedLookups;
     private int version;
+    /** Whether a store into the object advances the version as well; see {@link #isWatched()}. */
+    private boolean watched;
 
     private JSShape(JSShape parent, JSPropertyKey[] propertyKeys, int[] propertyFlags, int propertyCount,
             int deletedPropertyCount, int arrayIndexKeyCount, int readdedPropertyCount, boolean shared) {
@@ -549,6 +551,16 @@ public final class JSShape {
         return shared;
     }
 
+    /**
+     * Whether an assignment to a property that the object has counts as a change of the shape. The caches of
+     * assignments leave the object alone then, and a store that does not go through them tells the shape.
+     *
+     * @return true for the shape of an object that a {@link ProtocolGuard} looks at
+     */
+    public boolean isWatched() {
+        return watched;
+    }
+
     private void onMutated() {
         version++;
         lastLookupRawKey = null;
@@ -557,6 +569,13 @@ public final class JSShape {
             copied = false;
             enumerableProperties = null;
             copies = null;
+        }
+    }
+
+    /** Record that a property has another value, which only matters for a {@linkplain #isWatched() watched} shape. */
+    public void onValueReplaced() {
+        if (watched) {
+            onMutated();
         }
     }
 
@@ -731,6 +750,21 @@ public final class JSShape {
         builder.append(", shared=").append(shared);
         builder.append("}");
         return builder.toString();
+    }
+
+    /**
+     * Let every assignment to a property of the object advance the {@linkplain #getVersion() version}.
+     *
+     * @return the object's new shape, which is owned
+     */
+    public JSShape watch() {
+        JSShape owned = shared ? toOwned() : this;
+        if (!owned.watched) {
+            owned.watched = true;
+            // The caches forget how to assign the properties.
+            owned.onMutated();
+        }
+        return owned;
     }
 
     /**

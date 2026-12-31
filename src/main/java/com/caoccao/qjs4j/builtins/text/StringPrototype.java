@@ -18,10 +18,15 @@ package com.caoccao.qjs4j.builtins.text;
 
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.builtins.iterator.IteratorPrototype;
+import com.caoccao.qjs4j.builtins.regexp.RegExpMatching;
 import com.caoccao.qjs4j.core.intl.JSIntlObject;
+import com.caoccao.qjs4j.core.regexp.RegExpLegacyStatics;
+import com.caoccao.qjs4j.core.regexp.SearchResultsCache;
+import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.utils.unicode.UnicodeCaseMapping;
 import com.caoccao.qjs4j.utils.unicode.UnicodeNormalization;
 
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.function.DoubleUnaryOperator;
 
@@ -114,16 +119,6 @@ public final class StringPrototype {
             result = JSString.concat(result, appended);
         }
         return result;
-    }
-
-    /**
-     * The result of a replacement, within the string length limit.
-     */
-    private static JSValue concatenateReplacement(JSContext context, JSString head, JSString replacement, String tail) {
-        if ((long) head.length() + replacement.length() + tail.length() > JSString.MAX_LENGTH) {
-            return context.throwRangeError("Invalid string length");
-        }
-        return JSString.concat(JSString.concat(head, replacement), new JSString(tail));
     }
 
     /**
@@ -622,7 +617,6 @@ public final class StringPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String text = string.value();
         String searchString = JSTypeConversions.toJavaString(context, searchValue);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -633,21 +627,7 @@ public final class StringPrototype {
             return JSUndefined.INSTANCE;
         }
 
-        if (all) {
-            return replaceAllMatches(context, string, searchString, replaceValue, replaceString);
-        }
-        int index = text.indexOf(searchString);
-        if (index < 0) {
-            return string;
-        }
-
-        JSString replacement = StringReplacement.forStringMatch(context, searchString, text, index, replaceValue,
-                replaceString);
-        if (replacement == null) {
-            return JSUndefined.INSTANCE;
-        }
-        return concatenateReplacement(context, new JSString(text.substring(0, index)), replacement,
-                text.substring(index + searchString.length()));
+        return replaceMatches(context, string, searchString, replaceValue, replaceString, all);
     }
 
     /**
@@ -658,39 +638,47 @@ public final class StringPrototype {
         return replace(context, thisArg, args, true);
     }
 
-    private static JSValue replaceAllMatches(JSContext context, JSString string, String searchString,
-            JSValue replaceValue, String replaceString) {
+    /**
+     * Replace the first match of a string or all of them.
+     *
+     * @param template
+     *            the replacement text, or null to call the function
+     */
+    private static JSValue replaceMatches(JSContext context, JSString string, String search, JSValue function,
+            String template, boolean all) {
         String input = string.value();
-        int position = input.indexOf(searchString);
+        int position = input.indexOf(search);
         if (position < 0) {
             return string;
         }
-        StringResultBuilder result = new StringResultBuilder(context);
+        boolean plain = template != null && template.indexOf('$') < 0;
+        if (plain && !all) {
+            if ((long) input.length() - search.length() + template.length() > JSString.MAX_LENGTH) {
+                return context.throwRangeError("Invalid string length");
+            }
+            JSString head = JSString.concat(string.substring(0, position), new JSString(template));
+            return JSString.concat(head, string.substring(position + search.length(), input.length()));
+        }
+        ReplacementTemplate replacement = plain || template == null
+                ? null
+                : ReplacementTemplate.parse(template, 1, false);
+        StringResultBuilder result = new StringResultBuilder(context, input.length());
         int end = 0;
         while (position >= 0) {
             context.checkExecutionInterrupt();
-            result.append(input, end, position);
-            JSString replacement = StringReplacement.forStringMatch(context, searchString, input, position,
-                    replaceValue, replaceString);
-            if (replacement == null || context.hasPendingException() || result.exceedsMaxLength(replacement.length())) {
+            if (!result.tryAppend(input, end, position) || !(plain
+                    ? result.tryAppend(template, 0, template.length())
+                    : StringReplacement.appendForStringMatch(context, result, search, input, position, function,
+                            replacement))) {
                 return JSUndefined.INSTANCE;
             }
-            result.append(replacement);
-            end = position + searchString.length();
-            if (searchString.isEmpty()) {
-                if (position == input.length()) {
-                    break;
-                }
-                position++;
-            } else {
-                position = input.indexOf(searchString, end);
+            end = position + search.length();
+            if (!all || position == input.length()) {
+                break;
             }
+            position = input.indexOf(search, search.isEmpty() ? position + 1 : end);
         }
-        if (result.exceedsMaxLength(input.length() - end)) {
-            return JSUndefined.INSTANCE;
-        }
-        result.append(input, end, input.length());
-        return result.build();
+        return result.tryAppend(input, end, input.length()) ? result.build() : JSUndefined.INSTANCE;
     }
 
     private static boolean requireGlobalRegExp(JSContext context, JSObject object, String operation) {
@@ -797,56 +785,64 @@ public final class StringPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        String text = string.value();
-
-        JSArray array = context.createJSArray();
-        // Per ES2024 spec ordering: ToUint32(limit) before ToString(separator)
-        long limit = !(limitArg instanceof JSUndefined) ? JSTypeConversions.toUint32(context, limitArg) : 0xFFFFFFFFL;
+        // ES2024 22.1.3.23 converts the limit first. A regular expression only gets here if its Symbol.split is
+        // undefined or null, and is a string like any other object then: /,/ looks for "/,/".
+        long limit = limitArg instanceof JSUndefined
+                ? RegExpMatching.MAX_PARTS
+                : JSTypeConversions.toUint32(context, limitArg);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        // A RegExp reaches here only when its Symbol.split is undefined or null, and is then a string like any other
-        // object (step 6). Matching it as a pattern anyway would make /,/ split "a,b" where V8 looks for "/,/".
-        String separator = null;
-        if (!(separatorArg instanceof JSUndefined)) {
-            separator = JSTypeConversions.toJavaString(context, separatorArg);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
+        JSString separator = JSTypeConversions.toString(context, separatorArg);
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
         }
         if (limit == 0) {
-            return array;
+            return context.createJSArray();
         }
-        if (separatorArg instanceof JSUndefined) {
-            array.push(string);
-            return array;
-        }
+        return separatorArg instanceof JSUndefined
+                ? context.createJSArray(new JSValue[]{string}, true)
+                : splitText(context, string, separator, limit);
+    }
 
-        // Handle string separator (already computed above)
-        if (separator.isEmpty()) {
-            // Split into individual characters
-            for (int i = 0; i < text.length() && i < limit; i++) {
+    /** Split a string at each place where it has a separator. An empty separator gives its code units. */
+    private static JSValue splitText(JSContext context, JSString string, JSString separator, long limit) {
+        SearchResultsCache.Slot slot = limit < RegExpMatching.MAX_PARTS
+                ? null
+                : context.getSearchResultsCache().find(string, separator, true);
+        if (slot != null && slot.parts() != null) {
+            return context.createJSArray(slot.parts().clone(), true);
+        }
+        String text = string.value();
+        String search = separator.value();
+        JSValue[] parts;
+        int count = 0;
+        if (search.isEmpty()) {
+            parts = new JSValue[(int) Math.min(text.length(), limit)];
+            while (count < parts.length) {
                 context.checkExecutionInterrupt();
-                array.push(JSString.of(text.charAt(i)));
+                parts[count] = JSString.of(text.charAt(count));
+                count++;
             }
-            return array;
+        } else {
+            parts = new JSValue[8];
+            int start = 0;
+            while (start >= 0 && count < limit) {
+                context.checkExecutionInterrupt();
+                int end = text.indexOf(search, start);
+                if (count == parts.length) {
+                    parts = Arrays.copyOf(parts, 2 * count);
+                }
+                parts[count++] = string.substring(start, end < 0 ? text.length() : end);
+                start = end < 0 ? -1 : end + search.length();
+            }
+            parts = Arrays.copyOf(parts, count);
         }
-
-        // Manual split without using Java regex
-        int start = 0;
-        int index;
-        while ((index = text.indexOf(separator, start)) != -1 && array.getLength() < limit) {
-            context.checkExecutionInterrupt();
-            array.push(new JSString(text.substring(start, index)));
-            start = index + separator.length();
+        if (slot != null) {
+            slot.put(parts, null);
+            parts = parts.clone();
         }
-
-        // Add the remaining part if we haven't reached the limit
-        if (array.getLength() < limit) {
-            array.push(new JSString(text.substring(start)));
-        }
-
-        return array;
+        return context.createJSArray(parts, true);
     }
 
     /**
@@ -1150,6 +1146,206 @@ public final class StringPrototype {
             }
             context.getVirtualMachine().checkExecutionInterrupt();
             return apply(string.value(), (long) index.value());
+        }
+    }
+
+    /**
+     * The methods that take a regular expression or a string to search for. With a regular expression that has the
+     * protocol of the realm, they run no script unless there is a function to call. Their only effect is the record of
+     * the last match then, as long as {@code lastIndex} is zero already.
+     */
+    public enum Matching implements JSNativeCallback.Recording {
+        MATCH(StringPrototype::match) {
+            @Override
+            JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option) {
+                return RegExpMatching.match(context, regexp, subject);
+            }
+
+            @Override
+            boolean isFree(JSRegExp regexp) {
+                return regexp.isGlobal() ? startsAtZero(regexp) : !regexp.isSticky();
+            }
+        },
+        MATCH_ALL(StringPrototype::matchAll) {
+            @Override
+            boolean accepts(JSRegExp regexp, JSValue option) {
+                return regexp.isGlobal();
+            }
+
+            @Override
+            JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option) {
+                return RegExpMatching.matchAll(context, regexp, subject);
+            }
+        },
+        REPLACE(StringPrototype::replace) {
+            @Override
+            boolean accepts(JSRegExp regexp, JSValue option) {
+                return option instanceof JSString && (regexp.isGlobal() || !regexp.isSticky());
+            }
+
+            @Override
+            JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option) {
+                return RegExpMatching.replace(context, regexp, subject, option);
+            }
+
+            @Override
+            JSValue applyText(JSContext context, JSString subject, JSString search, JSValue option) {
+                return option instanceof JSString template
+                        ? replaceMatches(context, subject, search.value(), null, template.value(), false)
+                        : null;
+            }
+
+            @Override
+            boolean isFree(JSRegExp regexp) {
+                return !regexp.isGlobal() || startsAtZero(regexp);
+            }
+        },
+        REPLACE_ALL(StringPrototype::replaceAll) {
+            @Override
+            boolean accepts(JSRegExp regexp, JSValue option) {
+                return option instanceof JSString && regexp.isGlobal();
+            }
+
+            @Override
+            JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option) {
+                return RegExpMatching.replace(context, regexp, subject, option);
+            }
+
+            @Override
+            JSValue applyText(JSContext context, JSString subject, JSString search, JSValue option) {
+                return option instanceof JSString template
+                        ? replaceMatches(context, subject, search.value(), null, template.value(), true)
+                        : null;
+            }
+
+            @Override
+            boolean isFree(JSRegExp regexp) {
+                return startsAtZero(regexp);
+            }
+        },
+        SEARCH(StringPrototype::search) {
+            @Override
+            JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option) {
+                return RegExpMatching.search(context, regexp, subject);
+            }
+        },
+        SPLIT(StringPrototype::split) {
+            @Override
+            boolean accepts(JSRegExp regexp, JSValue option) {
+                return (option instanceof JSUndefined || option instanceof JSNumber) && !regexp.isSticky();
+            }
+
+            @Override
+            JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option) {
+                return RegExpMatching.split(context, regexp, subject,
+                        option instanceof JSUndefined
+                                ? RegExpMatching.MAX_PARTS
+                                : JSTypeConversions.toUint32(context, option));
+            }
+
+            @Override
+            JSValue applyText(JSContext context, JSString subject, JSString search, JSValue option) {
+                return option instanceof JSUndefined
+                        ? splitText(context, subject, search, RegExpMatching.MAX_PARTS)
+                        : null;
+            }
+        };
+
+        /** What the method does with other arguments. */
+        private final Primitive ordinary;
+
+        Matching(JSNativeCallback ordinary) {
+            this.ordinary = new Primitive(ordinary, JSString.class);
+        }
+
+        /**
+         * Whether the method can match a regular expression with its second argument, which is undefined if missing.
+         */
+        boolean accepts(JSRegExp regexp, JSValue option) {
+            return true;
+        }
+
+        abstract JSValue apply(JSContext context, JSRegExp regexp, JSString subject, JSValue option);
+
+        /** Search for a text. Return null if the arguments need a conversion, or if the method does something else. */
+        JSValue applyText(JSContext context, JSString subject, JSString search, JSValue option) {
+            return null;
+        }
+
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return ordinary.call(context, thisArg, args);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!(receiver instanceof JSString subject)) {
+                return null;
+            }
+            JSRegExp regexp = first instanceof JSRegExp pattern ? pattern : null;
+            if (regexp != null
+                    && (!accepts(regexp, second) || !isFree(regexp) || !context.hasIntrinsicRegExpProtocol(regexp))) {
+                return null;
+            }
+            JSValue lastIndex = regexp == null ? null : regexp.getLastIndexValue();
+            JSValue result = null;
+            try {
+                if (regexp != null) {
+                    result = apply(context, regexp, subject, second);
+                } else if (first instanceof JSString search) {
+                    result = applyText(context, subject, search, second);
+                }
+            } catch (JSErrorException | StackOverflowError e) {
+                // The ordinary call meets the same error, and reports it to the script.
+                result = null;
+            }
+            if (context.hasPendingException()) {
+                context.clearPendingException();
+                result = null;
+            }
+            if (result == null && regexp != null) {
+                regexp.updateLastIndex(lastIndex);
+            }
+            // A pattern that is a string becomes a regular expression, whose methods a script can replace.
+            return result != null || regexp != null || this != REPLACE && this != REPLACE_ALL && this != SPLIT
+                    ? result
+                    : ordinary.evaluate(context, receiver, arity, first, second);
+        }
+
+        /** Whether the match leaves {@code lastIndex} as it is. */
+        boolean isFree(JSRegExp regexp) {
+            return true;
+        }
+
+        @Override
+        public JSValue sample(JSContext context, JSValue receiver, JSValue first, JSValue second) {
+            if (first == null || second == null) {
+                return null;
+            }
+            RegExpLegacyStatics.Match match = context.getRegExpLegacyStatics().getMatch();
+            try {
+                return evaluate(context, receiver, 2, first, second);
+            } finally {
+                context.getRegExpLegacyStatics().setMatch(match);
+            }
+        }
+
+        @Override
+        public JSValue tryCall(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            if (!(first instanceof JSRegExp regexp)) {
+                return Recording.super.tryCall(context, receiver, arity, first, second);
+            }
+            if (this == MATCH_ALL) {
+                context.getVirtualMachine().checkExecutionInterrupt();
+            }
+            return receiver instanceof JSString subject && accepts(regexp, second)
+                    && context.hasIntrinsicRegExpProtocol(regexp) ? apply(context, regexp, subject, second) : null;
+        }
+
+        /** Whether {@code lastIndex} is positive zero, which it has after a search for all matches as well. */
+        private static boolean startsAtZero(JSRegExp regexp) {
+            return regexp.getLastIndexValue() instanceof JSNumber number
+                    && Double.doubleToRawLongBits(number.value()) == 0;
         }
     }
 

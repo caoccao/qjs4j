@@ -32,7 +32,6 @@ import com.caoccao.qjs4j.builtins.object.*;
 import com.caoccao.qjs4j.builtins.promise.PromiseConstructor;
 import com.caoccao.qjs4j.builtins.regexp.RegExpConstructor;
 import com.caoccao.qjs4j.builtins.regexp.RegExpPrototype;
-import com.caoccao.qjs4j.builtins.regexp.RegExpStringIteratorPrototype;
 import com.caoccao.qjs4j.builtins.temporal.TemporalNow;
 import com.caoccao.qjs4j.builtins.text.StringConstructor;
 import com.caoccao.qjs4j.builtins.text.StringPrototype;
@@ -661,7 +660,7 @@ public final class GlobalObjectInitializer {
         // Create shared iterator-type-specific prototypes inheriting from Iterator.prototype
         // Each has its own 'next' (writable, configurable) and Symbol.toStringTag per ES2024 spec
         for (String tag : new String[]{JSIterator.ARRAY_ITERATOR, "Map Iterator", "Set Iterator", "String Iterator",
-                JSIterator.SEGMENT_ITERATOR}) {
+                JSIterator.SEGMENT_ITERATOR, JSIterator.REG_EXP_STRING_ITERATOR}) {
             JSObject prototype = new JSObject(context);
             prototype.setPrototype(iteratorPrototype);
             defineMethod(prototype, "next", 0, IteratorPrototype.nextOfKind(tag));
@@ -678,13 +677,6 @@ public final class GlobalObjectInitializer {
         iteratorHelperPrototype.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG, new JSString("Iterator Helper"),
                 JSPropertyDescriptor.DataState.Configurable);
         context.registerIteratorPrototype(IteratorObjectKind.HELPER.tag, iteratorHelperPrototype);
-
-        JSObject regExpStringIteratorPrototype = new JSObject(context);
-        regExpStringIteratorPrototype.setPrototype(iteratorPrototype);
-        defineMethod(regExpStringIteratorPrototype, "next", 0, RegExpStringIteratorPrototype::next);
-        regExpStringIteratorPrototype.defineProperty(JSPropertyKey.SYMBOL_TO_STRING_TAG,
-                new JSString("RegExp String Iterator"), JSPropertyDescriptor.DataState.Configurable);
-        context.registerIteratorPrototype("RegExp String Iterator", regExpStringIteratorPrototype);
 
         // Create %WrapForValidIteratorPrototype% for Iterator.from wrapper objects
         // This prototype inherits from Iterator.prototype and provides next/return methods

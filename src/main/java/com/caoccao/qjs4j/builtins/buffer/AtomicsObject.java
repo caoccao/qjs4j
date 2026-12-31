@@ -552,7 +552,7 @@ public final class AtomicsObject implements AutoCloseable {
             }
             try {
                 return new JSString(registration.waitList().await(registration.waiter(), timeoutNanos,
-                        context.getVirtualMachine()::checkExecutionInterrupt));
+                        context.getVirtualMachine().interruptProbe));
             } finally {
                 releaseWaitList(registration);
             }
