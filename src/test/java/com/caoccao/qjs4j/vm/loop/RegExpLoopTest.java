@@ -47,6 +47,7 @@ public class RegExpLoopTest extends BaseJavetTest {
 
     @Test
     public void testDecodedPlans() {
+        disableCompiledFunctions();
         assertRecords(
                 "(n, w) => { const r = /^[a-z]\\d+$/; let s = 0; for (let i = 0; i < n; i++) { if (r.test(w[i & 3])) s++; } return s; }");
         assertRecords(

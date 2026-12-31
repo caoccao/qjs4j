@@ -466,6 +466,7 @@ public class NumberFunctionLoopTest extends BaseJavetTest {
     /** A loop that meets several functions in one place calls them. Other loops with the same code share its plan. */
     @Test
     public void testVaryingFunctions() {
+        disableCompiledFunctions();
         JSBytecodeFunction run = (JSBytecodeFunction) context.eval("""
                 ((compute, n) => {
                   let s = 0;

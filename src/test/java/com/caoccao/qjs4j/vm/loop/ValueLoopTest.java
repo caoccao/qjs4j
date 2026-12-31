@@ -611,6 +611,7 @@ public class ValueLoopTest extends BaseJavetTest {
 
     @Test
     public void testDoubtfulVariables() {
+        disableCompiledFunctions();
         // Each loop has a variable that no path which runs can use as the plan expects: a string in arithmetic, a
         // binding in its temporal dead zone and a name that does not exist.
         String[] sources = {"""
@@ -677,6 +678,7 @@ public class ValueLoopTest extends BaseJavetTest {
 
     @Test
     public void testExitReturnsAfterOneIteration() {
+        disableCompiledFunctions();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((Out, n) => {
                   let s = 0;
@@ -1075,6 +1077,7 @@ public class ValueLoopTest extends BaseJavetTest {
                 [run(5000, 1), run(5000, 'a'), run(5000, 0.5), run(5000, null), run(5000, 'b')].join()
                 """);
         // A string that a rare path extends rules out a plan that expects a number there, but not the next one.
+        disableCompiledFunctions();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 ((t, n) => {
                   let s = 0;
@@ -1423,6 +1426,7 @@ public class ValueLoopTest extends BaseJavetTest {
                 log.join()
                 """);
         // A missing name stops the path that reads it, and no other.
+        disableCompiledFunctions();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 (n => {
                   let s = 0;
