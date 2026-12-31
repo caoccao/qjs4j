@@ -419,6 +419,7 @@ public class OuterVariableLoopTest extends BaseJavetTest {
 
     @Test
     public void testRareAssignmentKeepsThePlan() {
+        disableCompiledFunctions();
         // The variable that an iteration would have to create or change does not stop the iterations that leave it.
         for (String source : new String[]{"""
                 const FIXED = 1;

@@ -483,6 +483,7 @@ public class ObjectLoopTest extends BaseJavetTest {
 
     @Test
     public void testPlans() {
+        disableCompiledFunctions();
         // A property that is deleted again never exists, and the object has its final layout from the start.
         assertThat(operations(
                 "(n, h) => { for (let i = 0; i < n; i++) { const o = { a: i, b: i }; delete o.a; h[i & 7] = o; } }",

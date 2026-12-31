@@ -505,6 +505,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
 
     @Test
     public void testPlans() {
+        disableCompiledFunctions();
         // No call, no array and no test are left of functions whose arguments decide everything.
         String count = "(n, f) => { let s = 0; for (let i = 0; i < n; i++) s += f(i, i, i); return s; }";
         assertThat(operations(count, "(...values) => values.length")).containsExactly(ValueLoop.ADD);
@@ -535,6 +536,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
 
     @Test
     public void testPlansCoverWhatRuns() {
+        disableCompiledFunctions();
         // A path that has not run says nothing about the variables that it names.
         for (String source : new String[]{"((limit) => (v) => typeof limit === 'number' ? v > limit : false)('none')",
                 "((best) => (v) => { if (best === null || v > best) best = v; return best; })(null)",
@@ -572,6 +574,7 @@ public class InlinedFunctionTest extends BaseJavetTest {
 
     @Test
     public void testPlansFollowTheCallee() {
+        disableCompiledFunctions();
         for (String source : new String[]{
                 "(n, f) => { let s = 0; for (let i = 0; i < n; i++) s = f(s, i, 3); return s; }",
                 "(n, f) => { let s = 0, i = 0; while (i < n) { s = f(s, i, 3); i += 1; } return s; }"}) {
