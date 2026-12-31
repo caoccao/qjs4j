@@ -150,7 +150,7 @@ public class RegExpExecProtocolTest extends BaseJavetTest {
     @Test
     @Timeout(60)
     public void testTheHostCanStopALoopOverManyShortMatches() {
-        for (String code : new String[]{"'a'.repeat(1e8).split(/b|c/)", "'a'.repeat(1e8).match(/a|b/g)",
+        for (String code : new String[]{"'a'.repeat(1e8).split(/a|b/)", "'a'.repeat(1e8).match(/a|b/g)",
                 "'a'.repeat(1e8).replace(/a|b/g, '')"}) {
             try (JSRuntime runtime = new JSRuntime(); JSContext stopped = runtime.createContext()) {
                 stopped.getVirtualMachine().setExecutionDeadline(System.currentTimeMillis() + 300);

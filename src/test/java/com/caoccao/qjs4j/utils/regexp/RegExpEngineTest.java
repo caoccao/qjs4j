@@ -117,16 +117,30 @@ public class RegExpEngineTest extends RegExpTestBase {
     }
 
     @Test
+    public void testLiteralSearch() {
+        RegExpEngine engine = compilePattern("abc", "g");
+        String input = "ab".repeat(RegExpEngine.INTERRUPT_POLL_INTERVAL) + "abcabc";
+        int[] polls = new int[1];
+        assertThat(engine.match(input, 0, () -> polls[0]++)).containsExactly(input.length() - 6, input.length() - 3);
+        assertThat(polls[0]).isPositive();
+        assertThat(engine.match(input, input.length() - 5, null)).containsExactly(input.length() - 3, input.length());
+        assertThat(engine.match(input, input.length() - 2, null)).isNull();
+        assertThat(engine.match(input, input.length(), null)).isNull();
+    }
+
+    @Test
     public void testLiteralSearchEligibility() {
         RegExpCompiler compiler = new RegExpCompiler(context.getUnicodePropertyResolver());
-        RegExpBytecode literal = compiler.compile("abc", "g");
-        assertThat(literal.canSearchLiteral("abc", RegExpEngine.INTERRUPT_POLL_INTERVAL - 2)).isTrue();
-        assertThat(literal.canSearchLiteral("abc", RegExpEngine.INTERRUPT_POLL_INTERVAL - 1)).isFalse();
-        assertThat(literal.canSearchLiteral("abd", 3)).isFalse();
-        assertThat(compiler.compile("a", "gi").canSearchLiteral("a", 3)).isFalse();
-        assertThat(compiler.compile("a", "gy").canSearchLiteral("a", 3)).isFalse();
-        assertThat(compiler.compile("", "g").canSearchLiteral("", 3)).isFalse();
-        assertThat(compiler.compile("\uD800", "gu").canSearchLiteral("\uD800", 3)).isFalse();
+        assertThat(compiler.compile("abc", "g").findLiteral()).isEqualTo("abc");
+        assertThat(compiler.compile("\\/\\.", "").findLiteral()).isEqualTo("/.");
+        assertThat(compiler.compile("a", "gi").findLiteral()).isNull();
+        assertThat(compiler.compile("a", "gy").findLiteral()).isNull();
+        assertThat(compiler.compile("", "g").findLiteral()).isNull();
+        assertThat(compiler.compile("(a)", "").findLiteral()).isNull();
+        assertThat(compiler.compile("a|b", "").findLiteral()).isNull();
+        assertThat(compiler.compile("ab+", "").findLiteral()).isNull();
+        assertThat(compiler.compile("^a", "").findLiteral()).isNull();
+        assertThat(compiler.compile("\uD800", "gu").findLiteral()).isNull();
     }
 
     @Test

@@ -129,7 +129,7 @@ public final class RegExpPrototype {
     }
 
     /** The array that exec returns for a match. */
-    private static JSValue createResult(JSContext context, JSRegExp regexp, JSString inputString, int[] offsets) {
+    static JSValue createResult(JSContext context, JSRegExp regexp, JSString inputString, int[] offsets) {
         JSValue[] captures = new JSValue[offsets.length / 2];
         for (int i = 0; i < captures.length; i++) {
             captures[i] = captureValue(inputString, offsets, i);
@@ -207,11 +207,20 @@ public final class RegExpPrototype {
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
-        int[] offsets = match(context, regexp, inputString.value());
+        return execute(context, regexp, inputString);
+    }
+
+    /**
+     * RegExpBuiltinExec (ES2024 22.2.7.2).
+     *
+     * @return the array for the match, null when there is none, or undefined with an exception pending
+     */
+    static JSValue execute(JSContext context, JSRegExp regexp, JSString input) {
+        int[] offsets = match(context, regexp, input.value());
         if (offsets == null) {
             return context.hasPendingException() ? JSUndefined.INSTANCE : JSNull.INSTANCE;
         }
-        return createResult(context, regexp, inputString, offsets);
+        return createResult(context, regexp, input, offsets);
     }
 
     public static JSValue getDotAll(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -302,13 +311,18 @@ public final class RegExpPrototype {
         int[] offsets = null;
         if (!advances || lastIndex <= input.length()) {
             offsets = regexp.getEngine().match(input, advances ? (int) lastIndex : 0,
-                    context.getVirtualMachine()::checkExecutionInterrupt);
+                    context.getVirtualMachine().interruptProbe);
         }
         if (offsets != null) {
             context.updateRegExpLegacyStatics(input, offsets);
         }
         if (advances) {
-            RegExpStringOperations.setLastIndexOrThrow(context, regexp, JSNumber.of(offsets == null ? 0 : offsets[1]));
+            int next = offsets == null ? 0 : offsets[1];
+            if (regexp.hasOnlyLastIndex()) {
+                regexp.updateLastIndex(next);
+                return offsets;
+            }
+            RegExpStringOperations.setLastIndexOrThrow(context, regexp, JSNumber.of(next));
             if (context.hasPendingException()) {
                 return null;
             }

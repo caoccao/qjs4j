@@ -580,10 +580,7 @@ public final class OpcodeHandler {
         int constIndex = frame.operandI32();
         JSValue template = frame.bytecode.getConstants()[constIndex];
         if (template instanceof JSRegExp templateRegExp) {
-            // Create a new JSRegExp from the template's pattern and flags
-            JSRegExp newRegExp = frame.virtualMachine.context.createJSRegExp(templateRegExp.getPattern(),
-                    templateRegExp.getFlags());
-            frame.push(newRegExp);
+            frame.push(frame.virtualMachine.context.createJSRegExp(templateRegExp));
         } else {
             throw new JSEngineInvariantException("REGEXP constant is not a JSRegExp");
         }

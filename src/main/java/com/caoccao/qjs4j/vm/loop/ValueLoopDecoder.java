@@ -1521,7 +1521,7 @@ public final class ValueLoopDecoder {
                 // The function can look these up in the prototype. A store there would come too late, because it waits
                 // for the end of the iteration. The plan has none into the regular expression or the promise itself.
                 looked.addAll(contract == JSNativeCallback.Contract.RECORDING
-                        ? List.of(JSPropertyKey.EXEC.asString())
+                        ? List.of(JSPropertyKey.CONSTRUCTOR.asString(), JSPropertyKey.EXEC.asString())
                         : List.of(JSPropertyKey.CONSTRUCTOR.asString(), JSPropertyKey.THEN.asString()));
             }
         }
@@ -2023,6 +2023,14 @@ public final class ValueLoopDecoder {
                 // An array is the first argument of a tagged template, which is the same one each time.
                 return (constant instanceof JSArray || constant instanceof JSNumber || constant instanceof JSString)
                         && push(graph.literal(constant));
+            }
+            case REGEXP -> {
+                cost++;
+                RegExpCreation creation = new RegExpCreation((JSRegExp) code.getConstants()[code.readI32(operand)]);
+                emitCall(graph.literal(JSUndefined.INSTANCE), ValueLoopGraph.Kind.OTHER).intrinsic = creation;
+                graph.get(stack[sp - 1]).uniform = true;
+                setSample(stack[sp - 1], creation.call(frame.virtualMachine.context, JSUndefined.INSTANCE));
+                return true;
             }
             case UNDEFINED -> {
                 return push(graph.literal(JSUndefined.INSTANCE));

@@ -24,18 +24,28 @@ public final class StringReplacement {
     }
 
     /**
-     * Append a capture to a substitution, refusing to pass the string length limit. "$1" repeated in a replacement
-     * multiplies a capture's length: without the limit GetSubstitution would build such a string until the JVM ran out
-     * of memory.
+     * Append what replaces a match of a string.
      *
-     * @return false with a pending RangeError when the result would be too long
+     * @param template
+     *            the replacement text, or null to call the function
+     * @return false with an exception pending
      */
-    private static boolean appendCapture(JSContext context, StringResultBuilder builder, String capture) {
-        String text = capture != null ? capture : "";
-        if (builder.exceedsMaxLength(text.length())) {
+    static boolean appendForStringMatch(JSContext context, StringResultBuilder result, String search, String input,
+            int index, JSValue function, ReplacementTemplate template) {
+        if (template != null) {
+            return template.append(context, result, input, index, index + search.length(),
+                    new Captures(context, new String[]{search}, JSUndefined.INSTANCE));
+        }
+        JSValue value = JSCall.call(context, function, JSUndefined.INSTANCE, new JSString(search), JSNumber.of(index),
+                new JSString(input));
+        if (context.hasPendingException()) {
             return false;
         }
-        builder.append(text);
+        JSString replacement = JSTypeConversions.toString(context, value);
+        if (context.hasPendingException() || result.exceedsMaxLength(replacement.length())) {
+            return false;
+        }
+        result.append(replacement);
         return true;
     }
 
@@ -57,130 +67,6 @@ public final class StringReplacement {
         return callbackArgs;
     }
 
-    /**
-     * GetSubstitution: expand the replacement template's tokens. Named-group property access and conversion stay lazy
-     * and in template order.
-     *
-     * @param captures
-     *            the match followed by its captures, a missing capture being null
-     * @param namedCapturesValue
-     *            the match result's groups, or null when there are none
-     * @return the substitution, or null with a pending exception
-     */
-    private static JSString expand(JSContext context, String replacementTemplate, String input, int matchStart,
-            int matchEnd, String[] captures, JSValue namedCapturesValue) {
-        // RegExp.prototype[Symbol.replace] has already refused null groups (ToObject), so only undefined means none.
-        boolean hasNamedCaptures = namedCapturesValue != null && !(namedCapturesValue instanceof JSUndefined);
-        StringResultBuilder resultBuilder = new StringResultBuilder(context);
-        String prefix = null;
-        String suffix = null;
-        int replacementIndex = 0;
-        while (replacementIndex < replacementTemplate.length()) {
-            context.checkExecutionInterrupt();
-            char currentChar = replacementTemplate.charAt(replacementIndex);
-            if (currentChar != '$') {
-                // Preserve literal runs as a single leaf. Per-character appends rebuild short rope leaves for every
-                // match and can allocate gigabytes of temporary strings before the result's length check fires.
-                int nextToken = replacementTemplate.indexOf('$', replacementIndex + 1);
-                int literalEnd = nextToken >= 0 ? nextToken : replacementTemplate.length();
-                resultBuilder.append(replacementTemplate, replacementIndex, literalEnd);
-                replacementIndex = literalEnd;
-                continue;
-            }
-            if (replacementIndex + 1 >= replacementTemplate.length()) {
-                resultBuilder.append(currentChar);
-                replacementIndex++;
-                continue;
-            }
-            char nextChar = replacementTemplate.charAt(replacementIndex + 1);
-            if (nextChar == '$') {
-                resultBuilder.append('$');
-                replacementIndex += 2;
-                continue;
-            }
-            if (nextChar == '&') {
-                if (resultBuilder.exceedsMaxLength(captures[0].length())) {
-                    return null;
-                }
-                resultBuilder.append(captures[0]);
-                replacementIndex += 2;
-                continue;
-            }
-            if (nextChar == '`') {
-                if (resultBuilder.exceedsMaxLength(matchStart)) {
-                    return null;
-                }
-                if (prefix == null) {
-                    prefix = input.substring(0, matchStart);
-                }
-                resultBuilder.append(prefix);
-                replacementIndex += 2;
-                continue;
-            }
-            if (nextChar == '\'') {
-                if (resultBuilder.exceedsMaxLength(input.length() - matchEnd)) {
-                    return null;
-                }
-                if (suffix == null) {
-                    suffix = input.substring(matchEnd);
-                }
-                resultBuilder.append(suffix);
-                replacementIndex += 2;
-                continue;
-            }
-            if (nextChar == '<') {
-                if (!hasNamedCaptures) {
-                    // Without named captures, consume only "$<" so later substitutions still run.
-                    resultBuilder.append("$<");
-                    replacementIndex += 2;
-                    continue;
-                }
-                int closeIndex = replacementTemplate.indexOf('>', replacementIndex + 2);
-                if (closeIndex >= 0) {
-                    String groupName = replacementTemplate.substring(replacementIndex + 2, closeIndex);
-                    JSObject namedCapturesObject = JSTypeConversions.toObject(context, namedCapturesValue);
-                    JSValue groupValue = namedCapturesObject.get(JSPropertyKey.fromString(groupName));
-                    if (context.hasPendingException()) {
-                        return null;
-                    }
-                    if (!(groupValue instanceof JSUndefined)) {
-                        String replacement = JSTypeConversions.toJavaString(context, groupValue);
-                        if (context.hasPendingException() || resultBuilder.exceedsMaxLength(replacement.length())) {
-                            return null;
-                        }
-                        resultBuilder.append(replacement);
-                    }
-                    replacementIndex = closeIndex + 1;
-                    continue;
-                }
-            }
-            if (nextChar >= '0' && nextChar <= '9') {
-                int captureIndex = nextChar - '0';
-                int consumed = 2;
-                if (replacementIndex + 2 < replacementTemplate.length()) {
-                    char digit = replacementTemplate.charAt(replacementIndex + 2);
-                    if (digit >= '0' && digit <= '9') {
-                        int pair = captureIndex * 10 + digit - '0';
-                        if (pair > 0 && pair < captures.length) {
-                            captureIndex = pair;
-                            consumed++;
-                        }
-                    }
-                }
-                if (captureIndex > 0 && captureIndex < captures.length) {
-                    if (!appendCapture(context, resultBuilder, captures[captureIndex])) {
-                        return null;
-                    }
-                    replacementIndex += consumed;
-                    continue;
-                }
-            }
-            resultBuilder.append('$');
-            replacementIndex++;
-        }
-        return resultBuilder.build();
-    }
-
     public static JSString forRegExpMatch(JSContext context, JSValue replaceValue, String input, int matchStart,
             int matchEnd, String[] captures, JSValue namedCapturesValue) {
         if (JSTypeChecking.isCallable(replaceValue)) {
@@ -194,21 +80,44 @@ public final class StringReplacement {
             }
             return JSTypeConversions.toString(context, callbackResult);
         }
-        return expand(context, ((JSString) replaceValue).value(), input, matchStart, matchEnd, captures,
-                namedCapturesValue);
+        // RegExp.prototype[Symbol.replace] has already refused null groups (ToObject), so only undefined means none.
+        ReplacementTemplate template = ReplacementTemplate.parse(((JSString) replaceValue).value(), captures.length,
+                !(namedCapturesValue instanceof JSUndefined));
+        StringResultBuilder result = new StringResultBuilder(context);
+        return template.append(context, result, input, matchStart, matchEnd,
+                new Captures(context, captures, namedCapturesValue)) ? result.build() : null;
     }
 
-    static JSString forStringMatch(JSContext context, String search, String input, int index, JSValue replaceValue,
-            String substitute) {
-        if (substitute != null) {
-            if (substitute.indexOf('$') < 0) {
-                return new JSString(substitute);
-            }
-            return expand(context, substitute, input, index, index + search.length(), new String[]{search}, null);
+    /**
+     * The captures of a match as strings.
+     *
+     * @param strings
+     *            the match followed by its captures, a missing capture being null
+     * @param named
+     *            the groups of the match result, whose properties are read in the order of the template, or undefined
+     */
+    private record Captures(JSContext context, String[] strings, JSValue named) implements ReplacementTemplate.Groups {
+        @Override
+        public boolean append(StringResultBuilder result, int group) {
+            String text = strings[group];
+            return text == null || result.tryAppend(text, 0, text.length());
         }
-        JSValue value = JSCall.call(context, replaceValue, JSUndefined.INSTANCE, new JSString(search),
-                JSNumber.of(index), new JSString(input));
-        return context.hasPendingException() ? null : JSTypeConversions.toString(context, value);
-    }
 
+        @Override
+        public boolean append(StringResultBuilder result, String name) {
+            JSValue value = JSTypeConversions.toObject(context, named).get(JSPropertyKey.fromString(name));
+            if (context.hasPendingException()) {
+                return false;
+            }
+            if (value instanceof JSUndefined) {
+                return true;
+            }
+            JSString text = JSTypeConversions.toString(context, value);
+            if (context.hasPendingException() || result.exceedsMaxLength(text.length())) {
+                return false;
+            }
+            result.append(text);
+            return true;
+        }
+    }
 }

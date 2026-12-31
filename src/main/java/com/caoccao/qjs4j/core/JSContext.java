@@ -34,6 +34,7 @@ import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.core.realm.RealmIntrinsics;
 import com.caoccao.qjs4j.core.regexp.RegExpCompilationCache;
 import com.caoccao.qjs4j.core.regexp.RegExpLegacyStatics;
+import com.caoccao.qjs4j.core.regexp.SearchResultsCache;
 import com.caoccao.qjs4j.core.runtime.JSValueFactory;
 import com.caoccao.qjs4j.core.value.JSStackValue;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
@@ -130,12 +131,15 @@ public final class JSContext implements AutoCloseable {
     private final RegExpLegacyStatics regExpLegacyStatics;
     /** The layout of the array a match returns, as QuickJS keeps it in {@code regexp_result_shape}. */
     private final JSShape regExpResultShape;
+    /** The layout of a new regular expression, whose only property is {@code lastIndex}. */
+    private final JSShape regExpShape;
     /**
      * The empty shape this realm's objects start from, and the root of the tree of shapes they share. Each realm has
      * its own, so shapes stay confined to the realm's thread like the objects that use them.
      */
     private final JSShape rootShape = JSShape.createRoot();
     private final JSRuntime runtime;
+    private final SearchResultsCache searchResultsCache;
     private int stackDepth;
     private boolean strictMode;
     private final UnicodePropertyResolver unicodePropertyResolver;
@@ -155,6 +159,7 @@ public final class JSContext implements AutoCloseable {
         this.regExpResultShape = initialArrayShape.addProperty(JSPropertyKey.INDEX, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.INPUT, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.GROUPS, JSShape.DEFAULT_DATA);
+        this.regExpShape = rootShape.addProperty(JSPropertyKey.LAST_INDEX, JSShape.WRITABLE);
         this.functionShape = rootShape.addProperty(JSPropertyKey.LENGTH, JSShape.CONFIGURABLE)
                 .addProperty(JSPropertyKey.NAME, JSShape.CONFIGURABLE);
         this.constructorShape = functionShape.addProperty(JSPropertyKey.PROTOTYPE, JSShape.WRITABLE);
@@ -180,6 +185,7 @@ public final class JSContext implements AutoCloseable {
         this.unicodePropertyResolver = new UnicodePropertyResolver();
         this.compilationCache = new CompilationCache();
         this.regExpCompilationCache = new RegExpCompilationCache(this);
+        this.searchResultsCache = new SearchResultsCache();
         this.regExpLegacyStatics = new RegExpLegacyStatics();
         this.stackDepth = 0;
         this.strictMode = false;
@@ -303,6 +309,7 @@ public final class JSContext implements AutoCloseable {
         currentThis = null;
         compilationCache.release();
         regExpCompilationCache.release();
+        searchResultsCache.release();
         // RegExp legacy static state holds the last subject string, which can be arbitrarily large.
         regExpLegacyStatics.release();
         virtualMachine.reset();
@@ -688,6 +695,11 @@ public final class JSContext implements AutoCloseable {
 
     public JSReferenceError createJSReferenceError(String message) {
         return valueFactory.initializeError(new JSReferenceError(this, message));
+    }
+
+    /** Create another regular expression with the pattern and the flags of one. */
+    public JSRegExp createJSRegExp(JSRegExp template) {
+        return valueFactory.createJSRegExp(template);
     }
 
     /**
@@ -1393,6 +1405,11 @@ public final class JSContext implements AutoCloseable {
         return regExpLegacyStatics;
     }
 
+    /** The shared layout of a regular expression with just its writable, non-enumerable, non-configurable lastIndex. */
+    JSShape getRegExpShape() {
+        return regExpShape;
+    }
+
     /**
      * The empty shape this realm's objects start from.
      *
@@ -1417,6 +1434,10 @@ public final class JSContext implements AutoCloseable {
 
     public JSRuntime getRuntime() {
         return runtime;
+    }
+
+    public SearchResultsCache getSearchResultsCache() {
+        return searchResultsCache;
     }
 
     /**
@@ -1481,6 +1502,14 @@ public final class JSContext implements AutoCloseable {
     /** Whether a match of the regular expression would run this realm's original RegExp.prototype.exec. */
     public boolean hasIntrinsicRegExpExec(JSRegExp regexp) {
         return realmIntrinsics.hasIntrinsicRegExpExec(regexp);
+    }
+
+    /**
+     * Whether everything that the methods of a string ask a regular expression for is as this realm has created it.
+     * They can match without asking then, and no script can tell.
+     */
+    public boolean hasIntrinsicRegExpProtocol(JSRegExp regexp) {
+        return realmIntrinsics.hasIntrinsicRegExpProtocol(regexp);
     }
 
     /** Whether the species of an array is the {@code %Array%} of this realm, and no script runs to find out. */

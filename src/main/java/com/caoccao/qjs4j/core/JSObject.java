@@ -149,6 +149,11 @@ public non-sealed class JSObject extends JSValue {
         }
 
         @Override
+        protected void watch(JSObject object) {
+            object.shape = object.shape.watch();
+        }
+
+        @Override
         protected void write(JSObject object, int offset, JSValue value) {
             object.propertyValues[offset] = value;
         }
@@ -349,7 +354,7 @@ public non-sealed class JSObject extends JSValue {
      * @return false when the ordinary algorithm has to copy them
      */
     public final boolean copyProperties(JSObject source, JSShape excluded, boolean assigns) {
-        if (!isPlain() || (objectFlags & NOT_EXTENSIBLE) != 0 || !source.isPlain()) {
+        if (!isPlain() || (objectFlags & NOT_EXTENSIBLE) != 0 || !source.isPlain() || shape.isWatched()) {
             return false;
         }
         if (!source.shape.isShared() && shape.getPropertyCount() == 0
@@ -531,6 +536,7 @@ public non-sealed class JSObject extends JSValue {
             int offset = getOwnPropertyOffset(key);
             if (offset >= 0 && shape.getFlagsAt(offset) == JSShape.DEFAULT_DATA) {
                 propertyValues[offset] = value;
+                shape.onValueReplaced();
                 return true;
             }
             if (offset < 0 && extensible) {
@@ -2154,6 +2160,7 @@ public non-sealed class JSObject extends JSValue {
             }
 
             propertyValues[offset] = value;
+            shape.onValueReplaced();
             if (this instanceof JSArguments arguments) {
                 arguments.storeParameter(key, value);
             }
@@ -2422,6 +2429,7 @@ public non-sealed class JSObject extends JSValue {
             JSValue value = descriptor.getValue();
             propertyValues[offset] = value != null ? value : JSUndefined.INSTANCE;
         }
+        shape.onValueReplaced();
     }
 
     /**

@@ -54,6 +54,11 @@ public class RegExpLoopTest extends BaseJavetTest {
                 "(n, w) => { const r = /(\\d)$/; let s = 0; for (let i = 0; i < n; i++) { const m = r.exec(w[i & 3]); if (m) s += m[1].length + m.index; } return s; }");
         assertRecords(
                 "(n, w) => { const r = /\\d/, has = (x) => r.test(x); let s = 0; for (let i = 0; i < n; i++) { s += has(w[i & 3]) ? 1 : 0; } return s; }");
+        for (String call : new String[]{"w[i & 3].split(/\\d/).length", "w[i & 3].replace(/\\d/g, '-').length",
+                "w[i & 3].replaceAll(/(\\d)/g, '$1$1').length", "w[i & 3].search(/\\d/)",
+                "(w[i & 3].match(/\\d/g) || '').length", "w[i & 3].split(/\\d/, 1)[0].length"}) {
+            assertRecords("(n, w) => { let s = 0; for (let i = 0; i < n; i++) { s += " + call + "; } return s; }");
+        }
         // Other loops that change objects need no record.
         ValueLoop plan = plan(
                 "(n, w) => { const a = []; for (let i = 0; i < n; i++) { a.push(w[i & 3]); } return a; }");
@@ -103,6 +108,30 @@ public class RegExpLoopTest extends BaseJavetTest {
                 [s, r.lastIndex, out].join()""");
     }
 
+    /** Converting lastIndex can run script, which sees what the loop has done so far. */
+    /** A call that a plan has made too early and that fails leaves the regular expression as it was. */
+    @Test
+    public void testIndexAfterFailure() {
+        for (String call : new String[]{"text.search(regexp)", "text.split(regexp).length",
+                "text.replace(regexp, '').length", "text.match(regexp) ? 1 : 0"}) {
+            try (JSRuntime runtime = new JSRuntime(new JSRuntimeOptions().setRegExpBacktrackLimit(1000));
+                    JSContext context = runtime.createContext()) {
+                assertThat(context.eval("""
+                        const regexp = /b|(a+)+$/, texts = Array(3000).fill('b'), log = [];
+                        texts[2500] = 'a'.repeat(40) + 'c';
+                        for (const index of [2.5, -0, NaN, 1e10, -1]) {
+                          for (let round = 0; round < 3; round++) {
+                            regexp.lastIndex = index;
+                            let s = 0;
+                            try { for (const text of texts) { s += %s; } } catch (e) { log.push(e.name); }
+                            log.push(Object.is(regexp.lastIndex, index));
+                          }
+                        }
+                        [...new Set(log)].join()""".formatted(call))).as(call).hasToString("RangeError,true");
+            }
+        }
+    }
+
     /** The matches of an iteration that does not complete are taken back, because the interpreter would repeat it. */
     @Test
     public void testInterrupts() {
@@ -132,7 +161,6 @@ public class RegExpLoopTest extends BaseJavetTest {
         }
     }
 
-    /** Converting lastIndex can run script, which sees what the loop has done so far. */
     @Test
     public void testLastIndex() {
         assertStringWithJavet("""
@@ -200,6 +228,48 @@ public class RegExpLoopTest extends BaseJavetTest {
                           catch (e) { out.push(e, RegExp.lastMatch); }
                         }
                         out.join()""");
+    }
+
+    @Test
+    public void testMethodsOfStrings() {
+        assertStringWithJavet(
+                """
+                        const words = ['a1b', 'b', '22', 'c33', 'x-1', '', '9', 'a b'], regexps = [/\\d/, /(\\w)(\\d)/, /b|$/, /-/];
+                        let s = 0;
+                        for (let i = 0; i < 6000; i++) {
+                          const word = words[i & 7], regexp = regexps[i & 3];
+                          s = (s * 31 + word.split(regexp).length + word.search(regexp) + word.replace(regexp, '$1$&').length) | 0;
+                        }
+                        [s, RegExp.lastMatch, RegExp.$1].join()""",
+                """
+                        const words = ['a1b', 'b', '22', 'c33'], out = [];
+                        let s = 0;
+                        for (let i = 0; i < 6000; i++) {
+                          const parts = words[i & 3].split(/\\d/), digits = words[i & 3].match(/\\d/g);
+                          s = (s * 31 + parts.length * 7 + parts[0].length + (digits ? digits.length : 9)) | 0;
+                          if (i % 1500 === 1499) out.push(parts.join('.'), RegExp.leftContext);
+                        }
+                        [s, out].join()""", """
+                        const words = ['a1b', 'b', '22', 'c33'], all = /\\d/g;
+                        let s = 0;
+                        for (let i = 0; i < 6000; i++) {
+                          if (i % 1000 === 7) all.lastIndex = 2;
+                          s = (s * 31 + words[i & 3].replace(all, '').length + all.lastIndex) | 0;
+                        }
+                        String(s)""",
+                """
+                        const words = ['a1b', 'b', '22', 'c33'];
+                        let s = 0, k = 0;
+                        for (let i = 0; i < 900; i++) {
+                          for (const part of words[i & 3].split(/\\d/)) { s = (s * 31 + part.length) | 0; }
+                          for (const match of words[i & 3].matchAll(/[a-z]|(\\d)/g)) { s = (s * 31 + match.index + (match[1] ? 1 : 0)) | 0; }
+                          k += /b/.test(words[i & 3]) ? 1 : 0;
+                        }
+                        [s, k, RegExp.lastMatch].join()""",
+                """
+                        const make = (i) => /a/g, made = new Set();
+                        for (let i = 0; i < 3000; i++) { const regexp = /a/g; regexp.lastIndex = i; made.add(regexp); }
+                        [made.size, [...made][5].lastIndex, make() === make()].join()""");
     }
 
     @Test

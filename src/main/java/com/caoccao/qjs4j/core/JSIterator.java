@@ -32,6 +32,8 @@ public final class JSIterator extends JSObject {
     /** The kind of every iterator over an array or a typed array. */
     public static final String ARRAY_ITERATOR = "Array Iterator";
     public static final String NAME = "Iterator";
+    /** The kind of the iterators that {@code matchAll} returns. */
+    public static final String REG_EXP_STRING_ITERATOR = "RegExp String Iterator";
     /** The tag of the iterators over {@code Intl.Segmenter.prototype.segment()}. */
     public static final String SEGMENT_ITERATOR = "Segmenter String Iterator";
     private final JSContext context;

@@ -22,7 +22,6 @@ import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
 import com.caoccao.qjs4j.core.property.PropertyOperations;
 import com.caoccao.qjs4j.core.proxy.JSReflectObject;
-import com.caoccao.qjs4j.exceptions.JSTerminationException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,11 +31,9 @@ final class RegExpStringOperations {
     private RegExpStringOperations() {
     }
 
-    private static boolean advanceAfterEmptyMatch(JSContext context, JSObject regexp, JSString match, String input,
+    /** Let the next search start behind the last match, which is empty. Return false with an exception pending. */
+    private static boolean advanceAfterEmptyMatch(JSContext context, JSObject regexp, String input,
             boolean fullUnicode) {
-        if (!match.value().isEmpty()) {
-            return true;
-        }
         long index = readLastIndex(context, regexp);
         if (context.hasPendingException()) {
             return false;
@@ -71,7 +68,7 @@ final class RegExpStringOperations {
             } else {
                 matches.add(match);
             }
-            if (!advanceAfterEmptyMatch(context, regexp, text, input.value(), unicode)) {
+            if (text.length() == 0 && !advanceAfterEmptyMatch(context, regexp, input.value(), unicode)) {
                 return false;
             }
         }
@@ -94,13 +91,6 @@ final class RegExpStringOperations {
         return constructedObject;
     }
 
-    private static JSObject createIteratorResultObject(JSContext context, JSValue value, boolean done) {
-        JSObject resultObject = context.createJSObject();
-        resultObject.createDataProperty(JSPropertyKey.VALUE, value);
-        resultObject.createDataProperty(JSPropertyKey.DONE, JSBoolean.valueOf(done));
-        return resultObject;
-    }
-
     private static String getFlagsString(JSContext context, JSObject regexpObject) {
         JSValue flagsValue = regexpObject.get(RegExpPrototype.PROPERTY_FLAGS);
         if (context.hasPendingException()) {
@@ -119,6 +109,22 @@ final class RegExpStringOperations {
         }
         double numericValue = numberValue.value();
         return Double.doubleToRawLongBits(numericValue) == Double.doubleToRawLongBits(0.0d);
+    }
+
+    private static JSIterator iterateMatches(JSContext context, JSObject matcher, JSString input, boolean global,
+            boolean fullUnicode) {
+        return new JSIterator(context, new MatchValues(context, matcher, input, global, fullUnicode),
+                JSIterator.REG_EXP_STRING_ITERATOR, false);
+    }
+
+    /**
+     * Create the iterator of {@code matchAll} for a regular expression with the protocol of the realm. It searches with
+     * a copy, so the script cannot see where it is.
+     */
+    static JSIterator iterateMatches(JSContext context, JSRegExp regexp, JSString input) {
+        JSRegExp matcher = context.createJSRegExp(regexp);
+        setLastIndexOrThrow(context, matcher, JSNumber.of(readLastIndex(context, regexp)));
+        return iterateMatches(context, matcher, input, regexp.isGlobal(), regexp.isUnicode() || regexp.isUnicodeSets());
     }
 
     private static JSString matchedString(JSContext context, JSObject match) {
@@ -142,12 +148,10 @@ final class RegExpStringOperations {
         JSValue value = regexp instanceof JSRegExp matcher
                 ? matcher.getLastIndexValue()
                 : regexp.get(JSPropertyKey.LAST_INDEX);
+        if (value instanceof JSNumber number && number.value() >= 0 && (int) number.value() == number.value()) {
+            return (int) number.value();
+        }
         return context.hasPendingException() ? 0 : JSTypeConversions.toLength(context, value);
-    }
-
-    private static void recordLiteralMatch(JSContext context, String input, String literal, int end) {
-        int start = end - literal.length();
-        context.updateRegExpLegacyStatics(input, new int[]{start, end});
     }
 
     private static JSValue regExpExec(JSContext context, JSObject regexpObject, JSString inputString) {
@@ -177,6 +181,108 @@ final class RegExpStringOperations {
         return JSUndefined.INSTANCE;
     }
 
+    /**
+     * Split a string as the specification describes it: another regular expression tries to match at one index after
+     * the other. Each attempt has the whole backtracking budget.
+     */
+    static JSValue splitAtEachIndex(JSContext context, JSObject regexpObject, JSString input, JSValue limitValue) {
+        String text = input.value();
+        SpeciesMatcher species = SpeciesMatcher.create(context, regexpObject, true);
+        if (species == null) {
+            return JSUndefined.INSTANCE;
+        }
+        JSObject splitter = species.matcher();
+        boolean unicodeMatching = usesUnicode(species.flags());
+
+        long limit = !(limitValue instanceof JSUndefined)
+                ? JSTypeConversions.toUint32(context,
+                        JSTypeConversions.toPrimitiveNatively(context, limitValue,
+                                JSTypeConversions.PreferredType.NUMBER))
+                : RegExpMatching.MAX_PARTS;
+        if (context.hasPendingException()) {
+            return JSUndefined.INSTANCE;
+        }
+
+        JSArray result = context.createJSArray();
+        int resultLength = 0;
+
+        if (limit == 0) {
+            return result;
+        }
+
+        int size = text.length();
+        if (size == 0) {
+            // ES2024 22.2.6.14 step 12: no setLastIndex for empty string case.
+            Match match = nextMatch(context, splitter, input);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            if (match == null) {
+                result.push(input);
+            }
+            return result;
+        }
+
+        int lastEnd = 0;
+        int searchIndex = lastEnd;
+
+        while (searchIndex < size) {
+            setLastIndexOrThrow(context, splitter, JSNumber.of(searchIndex));
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            Match match = nextMatch(context, splitter, input);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+
+            if (match == null) {
+                searchIndex = unicodeMatching ? advanceStringIndexUnicode(text, searchIndex) : searchIndex + 1;
+                continue;
+            }
+
+            long matchEnd = readLastIndex(context, splitter);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            int end = (int) Math.min(matchEnd, size);
+
+            if (end == lastEnd) {
+                searchIndex = unicodeMatching ? advanceStringIndexUnicode(text, searchIndex) : searchIndex + 1;
+                continue;
+            }
+
+            // ES2024 22.2.6.14 step 13.c.iii.4.a: T = substring(S, p, q).
+            result.push(new JSString(text.substring(lastEnd, searchIndex)));
+            resultLength++;
+            if (resultLength == limit) {
+                return result;
+            }
+
+            long captureLength = match.length(context);
+            if (context.hasPendingException()) {
+                return JSUndefined.INSTANCE;
+            }
+            for (int i = 1; i < captureLength; i++) {
+                JSValue captureValue = match.capture(context, i);
+                if (context.hasPendingException()) {
+                    return JSUndefined.INSTANCE;
+                }
+                result.push(captureValue);
+                resultLength++;
+                if (resultLength == limit) {
+                    return result;
+                }
+            }
+
+            lastEnd = end;
+            searchIndex = lastEnd;
+        }
+
+        result.push(new JSString(text.substring(lastEnd)));
+        return result;
+    }
+
     static JSValue symbolMatch(JSContext context, JSValue thisArg, JSValue[] args) {
         if (!(thisArg instanceof JSObject regexpObject)) {
             return BuiltinErrors.incompatibleReceiver(context, "RegExp.prototype.@@match", thisArg);
@@ -187,6 +293,9 @@ final class RegExpStringOperations {
             return JSUndefined.INSTANCE;
         }
 
+        if (regexpObject instanceof JSRegExp regexp && context.hasIntrinsicRegExpProtocol(regexp)) {
+            return RegExpMatching.match(context, regexp, string);
+        }
         String flags = getFlagsString(context, regexpObject);
         if (flags == null) {
             return JSUndefined.INSTANCE;
@@ -215,6 +324,9 @@ final class RegExpStringOperations {
             return JSUndefined.INSTANCE;
         }
 
+        if (regexpObject instanceof JSRegExp regexp && context.hasIntrinsicRegExpProtocol(regexp)) {
+            return iterateMatches(context, regexp, inputString);
+        }
         SpeciesMatcher species = SpeciesMatcher.create(context, regexpObject, false);
         if (species == null) {
             return JSUndefined.INSTANCE;
@@ -233,7 +345,7 @@ final class RegExpStringOperations {
 
         boolean global = flags.indexOf('g') >= 0;
         boolean fullUnicode = usesUnicode(flags);
-        return new JSRegExpStringIterator(context, matcher, inputString, global, fullUnicode);
+        return iterateMatches(context, matcher, inputString, global, fullUnicode);
     }
 
     static JSValue symbolReplace(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -256,6 +368,11 @@ final class RegExpStringOperations {
             }
         }
 
+        if (regexpObject instanceof JSRegExp regexp && RegExpMatching.replacesFromStart(regexp)
+                && context.hasIntrinsicRegExpProtocol(regexp)) {
+            return RegExpMatching.replace(context, regexp, inputStringValue, replaceValue);
+        }
+
         // ES2024 22.2.5.11 step 6-8: Read flags string, parse global and unicode from it
         String flags = getFlagsString(context, regexpObject);
         if (flags == null) {
@@ -268,15 +385,6 @@ final class RegExpStringOperations {
             setLastIndexOrThrow(context, regexpObject, JSNumber.of(0));
             if (context.hasPendingException()) {
                 return JSUndefined.INSTANCE;
-            }
-            // Check after coercions and the flags getter, which can recompile the pattern or replace exec.
-            if (replaceValue instanceof JSString replacement && regexpObject instanceof JSRegExp regexp
-                    && regexp.isGlobal() && context.hasIntrinsicRegExpExec(regexp)
-                    && regexp.getBytecode().canSearchLiteral(regexp.getPattern(), inputString.length())) {
-                JSValue result = tryReplaceGlobalLiteral(context, regexp, inputStringValue, replacement);
-                if (result != null) {
-                    return result;
-                }
             }
         }
 
@@ -387,6 +495,10 @@ final class RegExpStringOperations {
             return JSUndefined.INSTANCE;
         }
 
+        if (regexpObject instanceof JSRegExp regexp && context.hasIntrinsicRegExpProtocol(regexp)) {
+            return RegExpMatching.search(context, regexp, inputString);
+        }
+
         JSValue previousLastIndex = regexpObject.get(JSPropertyKey.LAST_INDEX);
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
@@ -429,104 +541,21 @@ final class RegExpStringOperations {
         }
 
         JSString input = JSTypeConversions.toString(context, JSValue.argumentOrUndefined(args, 0));
-        String text = input.value();
         if (context.hasPendingException()) {
             return JSUndefined.INSTANCE;
         }
 
-        SpeciesMatcher species = SpeciesMatcher.create(context, regexpObject, true);
-        if (species == null) {
-            return JSUndefined.INSTANCE;
+        // Converting the limit can run script, but only after the species has been found.
+        JSValue limitValue = JSValue.argumentOrUndefined(args, 1);
+        if ((limitValue instanceof JSUndefined || limitValue instanceof JSNumber)
+                && regexpObject instanceof JSRegExp regexp && !regexp.isSticky()
+                && context.hasIntrinsicRegExpProtocol(regexp)) {
+            return RegExpMatching.split(context, regexp, input,
+                    limitValue instanceof JSUndefined
+                            ? RegExpMatching.MAX_PARTS
+                            : JSTypeConversions.toUint32(context, limitValue));
         }
-        JSObject splitter = species.matcher();
-        boolean unicodeMatching = usesUnicode(species.flags());
-
-        long limit = args.length > 1 && !(args[1] instanceof JSUndefined)
-                ? JSTypeConversions.toUint32(context,
-                        JSTypeConversions.toPrimitiveNatively(context, args[1], JSTypeConversions.PreferredType.NUMBER))
-                : 0xFFFFFFFFL;
-        if (context.hasPendingException()) {
-            return JSUndefined.INSTANCE;
-        }
-
-        JSArray result = context.createJSArray();
-        int resultLength = 0;
-
-        if (limit == 0) {
-            return result;
-        }
-
-        int size = text.length();
-        if (size == 0) {
-            // ES2024 22.2.6.14 step 12: no setLastIndex for empty string case.
-            Match match = nextMatch(context, splitter, input);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            if (match == null) {
-                result.push(input);
-            }
-            return result;
-        }
-
-        int lastEnd = 0;
-        int searchIndex = lastEnd;
-
-        while (searchIndex < size) {
-            setLastIndexOrThrow(context, splitter, JSNumber.of(searchIndex));
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            Match match = nextMatch(context, splitter, input);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            if (match == null) {
-                searchIndex = unicodeMatching ? advanceStringIndexUnicode(text, searchIndex) : searchIndex + 1;
-                continue;
-            }
-
-            long matchEnd = readLastIndex(context, splitter);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            int end = (int) Math.min(matchEnd, size);
-
-            if (end == lastEnd) {
-                searchIndex = unicodeMatching ? advanceStringIndexUnicode(text, searchIndex) : searchIndex + 1;
-                continue;
-            }
-
-            // ES2024 22.2.6.14 step 13.c.iii.4.a: T = substring(S, p, q).
-            result.push(new JSString(text.substring(lastEnd, searchIndex)));
-            resultLength++;
-            if (resultLength == limit) {
-                return result;
-            }
-
-            long captureLength = match.length(context);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-            for (int i = 1; i < captureLength; i++) {
-                JSValue captureValue = match.capture(context, i);
-                if (context.hasPendingException()) {
-                    return JSUndefined.INSTANCE;
-                }
-                result.push(captureValue);
-                resultLength++;
-                if (resultLength == limit) {
-                    return result;
-                }
-            }
-
-            lastEnd = end;
-            searchIndex = lastEnd;
-        }
-
-        result.push(new JSString(text.substring(lastEnd)));
-        return result;
+        return splitAtEachIndex(context, regexpObject, input, limitValue);
     }
 
     static JSValue test(JSContext context, JSValue thisArg, JSValue[] args) {
@@ -541,122 +570,8 @@ final class RegExpStringOperations {
         return context.hasPendingException() ? JSUndefined.INSTANCE : JSBoolean.valueOf(match != null);
     }
 
-    /**
-     * The initial lastIndex write has succeeded and exhaustion leaves it at zero. With the intrinsic exec and a fixed
-     * replacement, only the last successful match is observable. A template needs the ordinary protocol.
-     *
-     * @return the result or null to expand a replacement template
-     */
-    private static JSValue tryReplaceGlobalLiteral(JSContext context, JSRegExp regexp, JSString input,
-            JSString replacement) {
-        String text = input.value();
-        String literal = regexp.getPattern();
-        context.getVirtualMachine().checkExecutionInterrupt();
-        int position = text.indexOf(literal);
-        if (position < 0) {
-            return input;
-        }
-        // Leave even a very large replacement rope untouched when the search misses.
-        if (replacement.value().indexOf('$') >= 0) {
-            return null;
-        }
-        StringResultBuilder result = new StringResultBuilder(context);
-        int next = 0;
-        long length = 0;
-        try {
-            do {
-                length += (long) position - next + replacement.length();
-                // Finish matching even on overflow so the legacy statics describe the final match.
-                if (length <= JSString.MAX_LENGTH) {
-                    if (next != position) {
-                        result.append(text, next, position);
-                    }
-                    result.append(replacement);
-                }
-                next = position + literal.length();
-                context.getVirtualMachine().checkExecutionInterrupt();
-                position = text.indexOf(literal, next);
-            } while (position >= 0);
-        } catch (JSTerminationException interrupted) {
-            // The final unsuccessful exec that resets lastIndex has not run.
-            regexp.setLastIndex(next);
-            throw interrupted;
-        } finally {
-            recordLiteralMatch(context, text, literal, next);
-        }
-        if (length + text.length() - next > JSString.MAX_LENGTH) {
-            return context.throwRangeError("Invalid string length");
-        }
-        if (next < text.length()) {
-            result.append(text, next, text.length());
-        }
-        return result.build();
-    }
-
     private static boolean usesUnicode(String flags) {
         return flags.indexOf('u') >= 0 || flags.indexOf('v') >= 0;
-    }
-
-    static final class JSRegExpStringIterator extends JSObject {
-        private boolean done;
-        private final boolean fullUnicode;
-        private final boolean global;
-        private final JSObject regexpObject;
-        private final JSString stringValue;
-
-        private JSRegExpStringIterator(JSContext context, JSObject regexpObject, JSString stringValue, boolean global,
-                boolean fullUnicode) {
-            super(context);
-            this.regexpObject = regexpObject;
-            this.stringValue = stringValue;
-            this.global = global;
-            this.fullUnicode = fullUnicode;
-            this.done = false;
-
-            JSObject prototype = context.getIteratorPrototype("RegExp String Iterator");
-            if (prototype != null) {
-                setPrototype(prototype);
-            } else {
-                context.transferPrototype(this, JSIterator.NAME);
-            }
-        }
-
-        @Override
-        protected boolean hasOrdinaryNamedProperties() {
-            return true;
-        }
-
-        JSValue next(JSContext context) {
-            if (done) {
-                return createIteratorResultObject(context, JSUndefined.INSTANCE, true);
-            }
-
-            JSValue result = regExpExec(context, regexpObject, stringValue);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            if (!(result instanceof JSObject matchObject)) {
-                done = true;
-                return createIteratorResultObject(context, JSUndefined.INSTANCE, true);
-            }
-
-            if (!global) {
-                done = true;
-                return createIteratorResultObject(context, matchObject, false);
-            }
-
-            JSString matchString = matchedString(context, matchObject);
-            if (context.hasPendingException()) {
-                return JSUndefined.INSTANCE;
-            }
-
-            if (!advanceAfterEmptyMatch(context, regexpObject, matchString, stringValue.value(), fullUnicode)) {
-                return JSUndefined.INSTANCE;
-            }
-
-            return createIteratorResultObject(context, matchObject, false);
-        }
     }
 
     /**
@@ -673,6 +588,66 @@ final class RegExpStringOperations {
         long length(JSContext context);
 
         JSString text(JSContext context);
+    }
+
+    /** The matches that an iterator of {@code matchAll} gives. */
+    private static final class MatchValues implements JSIterator.IteratorFunction {
+        private final JSContext context;
+        /** Whether there has been a match of a regular expression that only gives one. */
+        private boolean finished;
+        private final boolean fullUnicode;
+        private final boolean global;
+        private final JSString input;
+        private final JSObject matcher;
+
+        private MatchValues(JSContext context, JSObject matcher, JSString input, boolean global, boolean fullUnicode) {
+            this.context = context;
+            this.matcher = matcher;
+            this.input = input;
+            this.global = global;
+            this.fullUnicode = fullUnicode;
+        }
+
+        /** As in V8, a step that fails does not end the iterator. Its exception is pending then. */
+        private JSIterator.IteratorResult fail() {
+            return JSIterator.IteratorResult.of(context, JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSIterator.IteratorResult next() {
+            if (finished) {
+                return JSIterator.IteratorResult.done(context);
+            }
+            JSValue match;
+            boolean empty;
+            if (matcher instanceof JSRegExp regexp && context.hasIntrinsicRegExpExec(regexp)) {
+                // The call this replaces would have polled.
+                context.getVirtualMachine().checkExecutionInterrupt();
+                int[] offsets = RegExpPrototype.match(context, regexp, input.value());
+                match = offsets == null
+                        ? JSNull.INSTANCE
+                        : RegExpPrototype.createResult(context, regexp, input, offsets);
+                empty = offsets != null && offsets[0] == offsets[1];
+            } else {
+                match = regExpExec(context, matcher, input);
+                JSString text = !context.hasPendingException() && global && match instanceof JSObject object
+                        ? matchedString(context, object)
+                        : null;
+                empty = text != null && text.length() == 0;
+            }
+            if (context.hasPendingException()) {
+                return fail();
+            }
+            if (match instanceof JSNull) {
+                return JSIterator.IteratorResult.done(context);
+            }
+            if (!global) {
+                finished = true;
+            } else if (empty && !advanceAfterEmptyMatch(context, matcher, input.value(), fullUnicode)) {
+                return fail();
+            }
+            return JSIterator.IteratorResult.of(context, match);
+        }
     }
 
     /** What an exec function other than the intrinsic one returned. */
