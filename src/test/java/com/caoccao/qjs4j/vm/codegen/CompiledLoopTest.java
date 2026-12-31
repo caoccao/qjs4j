@@ -481,6 +481,7 @@ public class CompiledLoopTest extends BaseJavetTest {
 
     @Test
     public void testMembers() throws Exception {
+        assertThat(JvmMembers.assertMembers(StringRun.class)).containsExactlyInAnyOrder("SIZE", "FINISH");
         List<String> checked = JvmMembers.assertMembers(LoopCompiler.class);
         assertThat(checked).contains("ELEMENT", "INTERRUPT_COUNTER", "CONTEXT").hasSizeGreaterThan(50);
         assertThat(JvmMembers.assertMembers(PropertySites.class)).contains("INHERITS", "READ").hasSize(5);
@@ -599,6 +600,78 @@ public class CompiledLoopTest extends BaseJavetTest {
                         for (let i = 0; i < 3000; i++) { const r = rows[i & 7]; r.n = (r.n * 3 + i) | 0; r.tags = [r.n, r.tags[0]]; }
                         JSON.stringify(rows)
                         """);
+    }
+
+    /** A failed guard publishes the string at the previous back edge. Conversions still run in script order. */
+    @Test
+    public void testStringRunGuards() {
+        assertStringWithJavet("""
+                function run(s, part) {
+                  for (let i = 0; i < 3031; i++) s += part;
+                  return s;
+                }
+                let calls = 0;
+                const obj = {toString() { calls++; return 'x'; }};
+                [run('', 'a'), run(3, 'b'), run('', 1), run('x', obj), calls, run('', '')].join('|')
+                """, """
+                let text = 'start', total = 0;
+                try {
+                  for (let i = 0; i < 7000; i++) {
+                    text += 'yz';
+                    if (i === 3761) throw Error();
+                    total += text.length;
+                  }
+                } catch (e) {}
+                [text, total].join('|')
+                """, """
+                const part = 'x'.repeat(131072);
+                let text = '', i = 0, error;
+                try {
+                  for (; i < 5000; i++) text += part;
+                } catch (e) { error = e.name; }
+                [error, i, text.length].join()
+                """);
+    }
+
+    /** Both directions can keep the string in locals. A consumer of its characters still needs the actual string. */
+    @Test
+    public void testStringRuns() {
+        ValueLoop append = plan(context,
+                "(n, part) => { let s = 'start'; for (let i = 0; i < n; i++) s += part; return s; }", 2, 5000,
+                new JSString("abc"));
+        ValueLoop prepend = plan(context,
+                "(n) => { let s = 'end'; for (let i = 0; i < n; i++) s = 'x' + s; return s; }", 2, 5000);
+        for (ValueLoop loop : List.of(append, prepend)) {
+            assertThat(loop.compiled.getClass().getDeclaredFields())
+                    .noneMatch(field -> field.getType() == JSNativeCallback.Pure.class);
+        }
+        assertStringWithJavet("""
+                function build(n, part, reset) {
+                  let text = 'initial', count = 0, last = '';
+                  for (let i = 0; i < n; i++) {
+                    if (i % 173 === 15) text = reset;
+                    last = text;
+                    if ((i & 3) !== 1) text += part;
+                    count += last.length + text.length;
+                  }
+                  return [last, text, count].join('|');
+                }
+                [build(9007, '🙂', 'λ'), build(3041, '', 'new'), build(5143, 'xyz', '')].join('/')
+                """, """
+                function build(n, part) {
+                  let text = 'end';
+                  for (let i = 0; i < n; i++) text = part + text;
+                  return text;
+                }
+                [build(4103, 'π!'), build(1203, ''), build(2011, '🙂')].join('|')
+                """, """
+                let s = 'start', seen = [];
+                for (let i = 0; i < 4307; i++) {
+                  s += 'λ';
+                  if (i % 317 === 0) seen.push(s);
+                }
+                seen.join('|')
+                """);
     }
 
     /**

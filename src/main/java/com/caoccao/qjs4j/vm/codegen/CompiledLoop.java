@@ -55,8 +55,8 @@ public abstract class CompiledLoop {
     }
 
     /**
-     * Note whether the inputs match the assumptions about integers and object fields. Return whether to compile again
-     * without those assumptions.
+     * Note whether the inputs match the assumptions about numbers, strings and object fields. Return whether to compile
+     * again without those assumptions.
      */
     public final boolean isUnsuitable(boolean suitable) {
         mismatches = suitable ? Math.max(mismatches - 1, 0) : mismatches + MISMATCH_COST;
@@ -97,7 +97,7 @@ public abstract class CompiledLoop {
      *            the registers of the plan as they are now. Its VM generates no more code if the host has turned out
      *            not to support it.
      * @param integers
-     *            whether to specialize on integer variables and the layout of object fields
+     *            whether to specialize on integers, string operands and the layout of object fields
      * @return null when the plan has to do without generated code
      */
     public static CompiledLoop of(ValueLoop plan, ValueLoop.Batch batch, boolean integers) {

@@ -20,6 +20,7 @@ import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * A long {@code +} or {@code +=} result is a rope, flattened the first time its characters are needed.
@@ -65,6 +66,26 @@ public class JSStringRopeTest extends BaseJavetTest {
         JSString empty = new JSString("");
         assertThat(JSString.concat(empty, text)).isSameAs(text);
         assertThat(JSString.concat(text, empty)).isSameAs(text);
+    }
+
+    @Test
+    public void testConcatRepeated() {
+        for (String part : new String[]{"", "x", "abc", "🙂", "π".repeat(127), "y".repeat(256), "z".repeat(257)}) {
+            JSString piece = new JSString(part);
+            for (int count : new int[]{0, 1, 2, 3, 85, 127, 128, 255, 256, 257, 1023}) {
+                JSString base = new JSString("base");
+                String repeated = part.repeat(count);
+                assertThat(base.concatRepeated(piece, count, false).value()).isEqualTo("base" + repeated);
+                assertThat(base.concatRepeated(piece, count, true).value()).isEqualTo(repeated + "base");
+                assertThat(JSString.EMPTY.concatRepeated(piece, count, true).value()).isEqualTo(repeated);
+            }
+        }
+        JSString piece = new JSString("x");
+        JSString full = JSString.EMPTY.concatRepeated(piece, JSString.MAX_LENGTH, false);
+        assertThat(full.length()).isEqualTo(JSString.MAX_LENGTH);
+        assertThat(full.isRope()).isTrue();
+        assertThatThrownBy(() -> full.concatRepeated(piece, 1, true)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> piece.concatRepeated(piece, -1, false)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
