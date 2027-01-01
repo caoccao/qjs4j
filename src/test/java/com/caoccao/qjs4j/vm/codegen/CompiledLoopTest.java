@@ -87,6 +87,21 @@ public class CompiledLoopTest extends BaseJavetTest {
                         """);
     }
 
+    @Test
+    public void testDecimalLengths() {
+        for (long power = 1; power <= Integer.MAX_VALUE; power *= 10) {
+            for (int delta = -1; delta <= 1; delta++) {
+                int value = (int) power + delta;
+                assertThat(StringLengths.integer(value)).isEqualTo(Integer.toString(value).length());
+                assertThat(StringLengths.integer(-value)).isEqualTo(Integer.toString(-value).length());
+            }
+        }
+        for (double value : new double[]{Integer.MIN_VALUE, Integer.MAX_VALUE, -0.0, Double.NaN,
+                Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1e-7, 1e-6, 1e21, 0x1.0p40, Double.MIN_VALUE}) {
+            assertThat(StringLengths.number(value)).isEqualTo(JSString.ofNumber(value).length());
+        }
+    }
+
     /** An operation that computes a sum itself has to find the terms as they were. */
     @Test
     public void testDeferredSums() {
@@ -634,6 +649,73 @@ public class CompiledLoopTest extends BaseJavetTest {
                         for (let i = 0; i < 3000; i++) { const r = rows[i & 7]; r.n = (r.n * 3 + i) | 0; r.tags = [r.n, r.tags[0]]; }
                         JSON.stringify(rows)
                         """);
+    }
+
+    /** A failed conversion or a length overflow has to resume at the same iteration. */
+    @Test
+    public void testStringLengthGuards() {
+        assertStringWithJavet("""
+                const log = [];
+                const obj = { [Symbol.toPrimitive](hint) { log.push(hint); return '🙂'; } };
+                const parts = ['a', obj, Symbol()];
+                for (let k = 1; k <= 2; k++) {
+                  let s = 0, i = 0;
+                  try {
+                    for (; i < 5000; i++) {
+                      const p = parts[i === 4071 ? k : 0];
+                      s += (`a${p}${i}`).length + ('a' + p + i).length;
+                    }
+                  } catch (e) { log.push(e.name); }
+                  log.push(i, s);
+                }
+                log.join()
+                """, """
+                let big = 'x'.repeat(1024);
+                for (let j = 0; j < 18; j++) big += big;
+                const parts = ['a', big];
+                let i = 0, s = 0, error;
+                try {
+                  for (; i < 5000; i++) {
+                    const p = parts[i === 3997 ? 1 : 0];
+                    s += ('(' + p + p + ')').length;
+                  }
+                } catch (e) { error = e.name; }
+                [i, s, error].join()
+                """);
+    }
+
+    @Test
+    public void testStringLengths() {
+        ValueLoop loop = plan(context,
+                "(n) => { let s = 0; for (let i = 0; i < n; i++) s += ((i + 'π') + ('🙂' + (i >> 2))).length; return s; }",
+                2, 5000);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .noneMatch(field -> field.getType() == JSNativeCallback.Pure.class);
+        assertIntegerWithJavet("""
+                let s = 0;
+                for (let i = -5000; i < 5000; i++) {
+                  const part = 'λ' + i;
+                  s += part.length + (part + part).length + `🙂${i / 8}!${i >>> 0}`.length;
+                }
+                s
+                """, """
+                const parts = [null, 2, 1.25, true, 'λ', undefined, false, '🙂'];
+                let s = 0;
+                for (let i = 0; i < 7000; i++) s += ('[' + parts[i & 7] + i + ']').length;
+                s
+                """);
+        assertStringWithJavet("""
+                let s = 0, last;
+                const saved = [];
+                for (let i = 0; i < 7000; i++) {
+                  const text = 'p' + i;
+                  const t = i & 1 ? text + 'q' : 'r' + i;
+                  s += t.length + (text + '!').length;
+                  if (i % 601 === 0) saved.push(t);
+                  last = text;
+                }
+                [last, s, saved].join('|')
+                """);
     }
 
     /** A failed guard publishes the string at the previous back edge. Conversions still run in script order. */

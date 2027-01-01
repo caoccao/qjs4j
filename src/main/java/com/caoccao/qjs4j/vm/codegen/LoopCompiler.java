@@ -31,6 +31,7 @@ import com.caoccao.qjs4j.utils.jvm.JvmClass;
 import com.caoccao.qjs4j.utils.jvm.JvmCode;
 import com.caoccao.qjs4j.vm.Interpreter;
 import com.caoccao.qjs4j.vm.VirtualMachine;
+import com.caoccao.qjs4j.vm.loop.Addition;
 import com.caoccao.qjs4j.vm.loop.ArrayOperation;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
@@ -159,6 +160,8 @@ final class LoopCompiler implements StepOperands {
             boolean.class);
     private static final JvmClass.Member INT32 = JvmClass.Member.staticMethod(Interpreter.class, "int32", int.class,
             double.class);
+    private static final JvmClass.Member INTEGER_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "integer",
+            int.class, int.class);
     private static final JvmClass.Member INTERRUPT_COUNTER = JvmClass.Member.field(VirtualMachine.class,
             "interruptCounter", int.class);
     private static final JvmClass.Member IS_EMPTY = JvmClass.Member.staticMethod(CopyLayout.class, "isEmpty",
@@ -231,6 +234,8 @@ final class LoopCompiler implements StepOperands {
      */
     private static final int MAX_INLINED_SIZE = 325;
     private static final String NAME = LoopCompiler.class.getPackageName().replace('.', '/') + "/GeneratedLoop";
+    private static final JvmClass.Member NUMBER_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "number",
+            int.class, double.class);
     private static final JvmClass.Member NUMBER_OF = JvmClass.Member.staticMethod(JSNumber.class, "of", JSNumber.class,
             double.class);
     private static final JvmClass.Member NUMBER_OF_INT = JvmClass.Member.staticMethod(JSNumber.class, "of",
@@ -294,6 +299,8 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member TYPE_OF_STRING = JvmClass.Member.staticMethod(OpcodeHandler.class,
             "typeofString", JSString.class, String.class);
     private static final int UNUSED = -1;
+    private static final JvmClass.Member VALUE_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "value",
+            int.class, JSValue.class);
     private static final JvmClass.Member VALUES = JvmClass.Member.field(ValueLoop.Batch.class, "values",
             JSValue[].class);
     private static final JvmClass.Member VM = JvmClass.Member.field(ValueLoop.Batch.class, "virtualMachine",
@@ -380,6 +387,8 @@ final class LoopCompiler implements StepOperands {
     private int source;
     private final boolean specialize;
     private final ValueLoop.Step[] steps;
+    /** The value slots that hold only a string length. */
+    private final BitSet stringLengths;
     private StringRun strings;
     /** The slot with the integer that a deferred sum gives, by its register, or -1. */
     private final int[] sums;
@@ -393,7 +402,7 @@ final class LoopCompiler implements StepOperands {
     /** The handler of the exceptions that such a call throws for the script. */
     private final JvmCode.Label thrownError = new JvmCode.Label();
     private final JvmClass type = new JvmClass(NAME, CompiledLoop.class);
-    /** The slot with the reference of each register, or -1. */
+    /** The slot with the reference or string length of each register, or -1. */
     private final int[] values;
     private int valuesArray;
     private int virtualMachine;
@@ -414,6 +423,7 @@ final class LoopCompiler implements StepOperands {
         flow = new Flow(steps);
         specialize = integers && !compact;
         column = specialize ? FieldColumn.select(plan, flow, samples, realm.getGlobalObject()) : null;
+        stringLengths = nest == null && !compact && plan.moves.length == 0 ? StringLengths.select(plan) : null;
         forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers);
         numbers = newSlots(plan.numbers.length);
         values = newSlots(plan.numbers.length);
@@ -539,6 +549,10 @@ final class LoopCompiler implements StepOperands {
             return;
         }
         mark(index);
+        if (step.intrinsic() instanceof Addition && keepsLength(step.output())) {
+            concatenate(step);
+            return;
+        }
         if (strings != null && strings.handles(step)) {
             strings.add(failure);
             return;
@@ -833,6 +847,22 @@ final class LoopCompiler implements StepOperands {
         return true;
     }
 
+    /** Check every intermediate sum at the addition site, even when only the final length is read. */
+    private void concatenate(ValueLoop.Step step) {
+        stringLength(step.left());
+        if (!step.unboxed()) {
+            stringLength(step.right());
+        } else if (forms.typeOf(step.right()) == int.class) {
+            number(step.right(), int.class).invoke(INTEGER_LENGTH);
+        } else {
+            number(step.right()).invoke(NUMBER_LENGTH);
+        }
+        // Each length is at most MAX_LENGTH + 1, so the sum fits in a signed int.
+        int slot = values[step.output()];
+        code.emit(JvmCode.IADD).store(int.class, slot);
+        code.load(int.class, slot).push(JSString.MAX_LENGTH).jump(JvmCode.IF_ICMPGT, failure);
+    }
+
     /** The string that a register always has, or null. */
     private JSString constantText(int register) {
         return forms.isConstant(register) && plan.literals[register] instanceof JSString text ? text : null;
@@ -974,7 +1004,7 @@ final class LoopCompiler implements StepOperands {
 
     private void declareValue(int register) {
         if (values[register] == UNUSED) {
-            values[register] = code.addLocal(JSValue.class);
+            values[register] = code.addLocal(keepsLength(register) ? int.class : JSValue.class);
         }
     }
 
@@ -1097,7 +1127,9 @@ final class LoopCompiler implements StepOperands {
             if (sums[i] != UNUSED) {
                 code.push(0).store(int.class, sums[i]);
             }
-            if (values[i] != UNUSED) {
+            if (keepsLength(i)) {
+                code.push(0).store(int.class, values[i]);
+            } else if (values[i] != UNUSED) {
                 code.emit(JvmCode.ACONST_NULL).store(JSValue.class, values[i]);
             }
         }
@@ -1568,6 +1600,10 @@ final class LoopCompiler implements StepOperands {
         }
     }
 
+    private boolean keepsLength(int register) {
+        return stringLengths != null && stringLengths.get(register);
+    }
+
     /** Write back what a later iteration reads, and how far the batch has come. */
     private void leave() {
         if (column != null) {
@@ -1644,7 +1680,7 @@ final class LoopCompiler implements StepOperands {
                 }
                 code.store(type, numbers[i]);
             }
-            if (values[i] != UNUSED) {
+            if (values[i] != UNUSED && !keepsLength(i)) {
                 code.load(JSValue[].class, valuesArray).push(i).emit(JvmCode.AALOAD).store(JSValue.class, values[i]);
             }
         }
@@ -1898,7 +1934,10 @@ final class LoopCompiler implements StepOperands {
                 keepResult(step, true);
             }
             case ValueLoop.LENGTH -> {
-                if (strings != null && strings.holds(step.left())) {
+                if (keepsLength(step.left())) {
+                    code.load(int.class, values[step.left()]);
+                    store(int.class, step.output());
+                } else if (strings != null && strings.holds(step.left())) {
                     strings.length(step.left(), failure);
                     store(int.class, step.output());
                 } else if (isNumeric(step)) {
@@ -2055,6 +2094,16 @@ final class LoopCompiler implements StepOperands {
     private void storeValue(int register) {
         code.store(JSValue.class, values[register]);
         iterable.clear(register);
+    }
+
+    private void stringLength(int register) {
+        if (keepsLength(register)) {
+            code.load(int.class, values[register]);
+        } else if (plan.literals[register] instanceof JSString text) {
+            code.push(StringRun.size(text));
+        } else {
+            value(register).invoke(VALUE_LENGTH);
+        }
     }
 
     /**
