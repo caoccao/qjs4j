@@ -2039,6 +2039,12 @@ public abstract sealed class NumericLoop {
             JSNativeCallback.NumericStore numeric = writer.store() instanceof JSNativeCallback.NumericStore store
                     ? store
                     : null;
+            // The batch has bound one receiver and makes only this store. A guard miss ends the batch before
+            // another receiver or a script can invalidate the slot.
+            JSNativeCallback.PreparedStore prepared = numeric instanceof JSNativeCallback.PreparedStore store
+                    ? store
+                    : null;
+            int slot = prepared == null ? -1 : prepared.prepare(target);
             int count = 0;
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
@@ -2059,7 +2065,9 @@ public abstract sealed class NumericLoop {
                     }
                     write.checkEntry(virtualMachine);
                     boolean stored;
-                    if (numeric != null) {
+                    if (slot >= 0) {
+                        stored = prepared.putPrepared(target, slot, registers[write.input]);
+                    } else if (numeric != null) {
                         stored = numeric.putNumber(target, registers[write.input]);
                     } else {
                         JSNumber first = JSNumber.of(registers[write.input]);

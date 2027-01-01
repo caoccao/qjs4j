@@ -216,6 +216,20 @@ public interface JSNativeCallback {
     }
 
     /**
+     * A unary store whose receiver checks can be shared by consecutive calls. Preparation has no effects and returns a
+     * slot or a negative number to leave the loop. The slot is valid only for that receiver, until any other mutation
+     * or script execution. A successful store must preserve it. Each call checks its argument and any changing limits,
+     * and returns false without effects if the ordinary operation is needed.
+     */
+    interface PreparedStore extends NumericStore {
+        int prepare(JSValue receiver);
+
+        boolean putPrepared(JSValue receiver, int slot, double value);
+
+        boolean putPrepared(JSValue receiver, int slot, JSValue value);
+    }
+
+    /**
      * An ordinary callback that is pure on a receiver of one type and at most two primitive arguments: converting them
      * runs no script. It can still raise an exception, such as a RangeError for a count. An ordinary call leaves that
      * pending. A caller that runs ahead drops it, because the call it stands for may never happen.

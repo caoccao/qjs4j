@@ -633,6 +633,8 @@ public class CompiledLoopTest extends BaseJavetTest {
         ValueLoop loop = plan(context, "(n, a) => { for (let i = 0; i < n; i++) a.add(i * 0.5); }", 3, 3001, array);
         assertThat(loop.compiled).isNotNull();
         assertThat(loop.steps).anyMatch(step -> step.opcode() == GeneralValueLoop.PUT_ITEM && step.unboxed());
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == JSNativeCallback.PreparedStore.class);
         assertThat(array.getLength()).isEqualTo(9003);
         assertNumberValue(array.get(9002), 1500);
         assertNumberValue(array.get(3002), 0.5);
@@ -676,6 +678,67 @@ public class CompiledLoopTest extends BaseJavetTest {
                         const run = (list) => { let s = ''; for (let i = 0; i < 1500; i++) { s = (list[i & 3].toString() + s).slice(0, 25); } return s; };
                         [run(['ab', 5, 'c', 1.5]), run(['ab', [1, 2], true, 'd'])].join('|')
                         """);
+    }
+
+    /** A prepared slot belongs to one receiver and one batch, even when receivers share a layout. */
+    @Test
+    public void testPreparedStores() {
+        disableCompiledFunctions();
+        JSArray array = (JSArray) context.eval("[1, 2, 3]");
+        JSValue item = context.eval("({ x: 42 })");
+        ValueLoop loop = plan(context, "(n, a, item) => { for (let i = 0; i < n; i++) a.push(item); }", 2, 3001, array,
+                item);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == JSNativeCallback.PreparedStore.class);
+        assertThat(array.getLength()).isEqualTo(6005);
+        assertNumberValue(array.get(2), 3);
+        assertThat(array.get(3)).isSameAs(item);
+        assertThat(array.get(6004)).isSameAs(item);
+
+        assertStringWithJavet("""
+                const a = [], b = [], p = Object.create(Array.prototype);
+                let calls = 0;
+                Object.defineProperty(p, 0, { set(v) { calls += v; } });
+                Object.setPrototypeOf(b, p);
+                function run(first, second) {
+                  for (let i = 0; i < 5003; i++) {
+                    const target = i === 3701 ? second : first;
+                    target.push(i);
+                  }
+                }
+                run([], []);
+                run(a, b);
+                [a.length, a[3701], a[5001], b.length, Object.hasOwn(b, 0), calls].join()
+                """, """
+                const a = [], b = [];
+                function run() {
+                  for (let i = 0; i < 5000; i++) (i & 1 ? a : b).push(i);
+                }
+                run();
+                const out = [a.length, b.length, a[2499], b[2499]];
+                a.push = function(v) { this.last = v; };
+                run();
+                out.concat(a.last, a.length, b.length, b[4999]).join()
+                """, """
+                const a = [], b = Object.preventExtensions([]);
+                function run(x, y) {
+                  for (let i = 0; i < 4097; i++) (i < 3799 ? x : y).push('value');
+                }
+                run([], []);
+                let error;
+                try { run(a, b); } catch (e) { error = e.name; }
+                [a.length, a[3798], b.length, error].join()
+                """, """
+                const a = [];
+                function run() {
+                  for (let i = 0; i < 6000; i++) a.push(i);
+                }
+                run();
+                a.length = 4294967294;
+                let error;
+                try { run(); } catch (e) { error = e.name; }
+                [error, a.length, a[0], a[4294967294], a[4294967295]].join()
+                """);
     }
 
     /** The stores of an iteration depend on the way that it takes, and take place in their order. */

@@ -259,12 +259,19 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member PASSES = JvmClass.Member.field(ValueLoop.Batch.class, "passes", int.class);
     private static final JvmClass.Member PLACE = JvmClass.Member.field(ValueLoop.Batch.class, "place", int.class);
     private static final JvmClass.Member POSITION = JvmClass.Member.field(ValueLoop.Batch.class, "position", int.class);
+    private static final JvmClass.Member PREPARE_STORE = JvmClass.Member.staticMethod(GeneralValueLoop.class,
+            "prepareStore", int.class, JSNativeCallback.Write.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member PUT_ELEMENT = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "putElement", void.class, JSValue.class, double.class, JSValue.class);
     private static final JvmClass.Member PUT_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class, "putItem",
             void.class, JSContext.class, JSNativeCallback.Write.class, JSValue.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member PUT_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class, "putElement",
             void.class, JSValue.class, double.class, double.class);
+    private static final JvmClass.Member PUT_PREPARED_NUMBER = JvmClass.Member.method(
+            JSNativeCallback.PreparedStore.class, "putPrepared", boolean.class, JSValue.class, int.class, double.class);
+    private static final JvmClass.Member PUT_PREPARED_VALUE = JvmClass.Member.method(
+            JSNativeCallback.PreparedStore.class, "putPrepared", boolean.class, JSValue.class, int.class,
+            JSValue.class);
     private static final JvmClass.Member READ_SLOT = JvmClass.Member.staticMethod(CopyLayout.class, "read",
             JSValue.class, JSValue.class, int.class);
     private static final JvmClass.Member REMAINDER = JvmClass.Member.staticMethod(LoopCompiler.class, "remainder",
@@ -329,7 +336,7 @@ final class LoopCompiler implements StepOperands {
     private int budget;
     /** The slot in which each call keeps its target for the rest of the batch. */
     private final int[] callees;
-    /** The slot with the last function that has passed the check of a step, or -1. */
+    /** The slot with the last function or store receiver that passed the check of a step, or -1. */
     private final int[] checked;
     private final JvmCode code;
     private final FieldColumn column;
@@ -385,7 +392,9 @@ final class LoopCompiler implements StepOperands {
     private final List<JvmCode.Label> outsideLabels = new ArrayList<>();
     /** The slot with the passes through the headers of a nest that are left. */
     private int passes;
-    /** The slot that tells whether a store waits to be made, or -1. For a property, it holds where it is. */
+    /**
+     * The slot that tells whether a store waits to be made, or -1. For a property or prepared store it holds the slot.
+     */
     private final int[] pending;
     private int place;
     private final ValueLoop plan;
@@ -766,6 +775,30 @@ final class LoopCompiler implements StepOperands {
         iterated().invoke(ACCEPTS_ELEMENT).jump(JvmCode.IFEQ, failure);
     }
 
+    /**
+     * Resolve the method and optionally prepare its store. A prepared store always reaches its commit, so its slot can
+     * take the place of the pending flag. A cache hit skips neither the interrupt poll nor the store itself.
+     */
+    private void checkStore(int index, ValueLoop.Step step, JSNativeCallback.Write write) {
+        JvmCode.Label ready = new JvmCode.Label();
+        if (checked[index] != UNUSED) {
+            value(step.left()).jump(JvmCode.IFNULL, failure);
+            value(step.left()).load(JSValue.class, checked[index]).jump(JvmCode.IF_ACMPEQ, ready);
+        }
+        properties.find(index, values[step.left()], UNUSED, () -> {
+            code.load(JSContext.class, context).push(step.field(), JSPropertyCache.class);
+            code.push(write, JSNativeCallback.Write.class);
+            value(step.left()).invoke(FINDS_STORE).jump(JvmCode.IFEQ, failure);
+        });
+        if (checked[index] != UNUSED) {
+            code.push(write, JSNativeCallback.Write.class);
+            value(step.left()).load(JSObject.class, source).invoke(PREPARE_STORE).store(int.class, pending[index]);
+            code.load(int.class, pending[index]).jump(JvmCode.IFLT, failure);
+            value(step.left()).store(JSValue.class, checked[index]);
+            code.bind(ready);
+        }
+    }
+
     /** Find the terms of a sum and of the deferred sums among them. */
     private void collectTerms(ValueLoop.Step sum, boolean negative, ArrayList<Term> terms) {
         for (int i = 0; i < 2; i++) {
@@ -808,6 +841,15 @@ final class LoopCompiler implements StepOperands {
             } else if (store.opcode() == GeneralValueLoop.LINK) {
                 value(store.left());
                 value(store.right()).invoke(LINK);
+            } else if (checked[i] != UNUSED) {
+                code.push(general().writes[store.site()].store(), JSNativeCallback.PreparedStore.class);
+                value(store.left()).load(int.class, pending[i]);
+                if (store.unboxed()) {
+                    number(store.right()).invoke(PUT_PREPARED_NUMBER);
+                } else {
+                    value(store.right()).invoke(PUT_PREPARED_VALUE);
+                }
+                code.jump(JvmCode.IFEQ, failure);
             } else if (flow.isAlone(i)) {
                 code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
@@ -1061,7 +1103,9 @@ final class LoopCompiler implements StepOperands {
             if (step.opcode() == ValueLoop.CALL && step.intrinsic() == null) {
                 callees[i] = code.addLocal(JSNativeCallback.Pure.class);
             }
-            if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck) {
+            if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck
+                    || step.opcode() == GeneralValueLoop.PUT_ITEM && !compact && flow.isReached(i) && flow.isAlone(i)
+                            && general().canPrepareStore(step.site())) {
                 checked[i] = code.addLocal(JSValue.class);
             }
             if (column == null && step.opcode() >= GeneralValueLoop.PUT_ELEMENT
@@ -2142,11 +2186,7 @@ final class LoopCompiler implements StepOperands {
             case GeneralValueLoop.PUT_ITEM -> {
                 mark(index);
                 JSNativeCallback.Write write = general().writes[step.site()];
-                properties.find(index, values[step.left()], UNUSED, () -> {
-                    code.load(JSContext.class, context).push(step.field(), JSPropertyCache.class);
-                    code.push(write, JSNativeCallback.Write.class);
-                    value(step.left()).invoke(FINDS_STORE).jump(JvmCode.IFEQ, failure);
-                });
+                checkStore(index, step, write);
                 if (log != UNUSED) {
                     code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
                     code.load(UndoLog.class, log).push(write, JSNativeCallback.Write.class);
@@ -2167,7 +2207,9 @@ final class LoopCompiler implements StepOperands {
                     code.jump(JvmCode.IFEQ, failure);
                 }
                 code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
-                code.push(1).store(int.class, pending[index]);
+                if (checked[index] == UNUSED) {
+                    code.push(1).store(int.class, pending[index]);
+                }
             }
             case GeneralValueLoop.PUT_VALUE -> {
                 if (column != null) {

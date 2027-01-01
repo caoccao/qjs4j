@@ -121,6 +121,15 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     }
 
     /**
+     * Only the sole store site of a simple loop can reuse its receiver checks. Another site, even on a different path,
+     * could write to a prototype. A nest can also have mutations tracked by its undo log.
+     */
+    public boolean canPrepareStore(int site) {
+        return !(this instanceof LoopNest) && stores == 1 && !writes[site].keyed()
+                && writes[site].store() instanceof JSNativeCallback.PreparedStore;
+    }
+
+    /**
      * Make the stores of an iteration in their order. Each one has passed its check. An earlier one can only have moved
      * it off the direct path, as an element of {@code Array.prototype} does. The ordinary operation has the same result
      * then, and meets no setter.
@@ -642,6 +651,13 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     /** Register an object that a call of a {@link JSNativeCallback.Linking} method has created. */
     public static void link(JSValue receiver, JSValue created) {
         ((JSNativeCallback.Linked) created).link(receiver);
+    }
+
+    /** Check the receiver of the only store of a loop. The iterated collection must not change. */
+    public static int prepareStore(JSNativeCallback.Write write, JSValue receiver, JSObject source) {
+        return receiver != source && write.type().isInstance(receiver)
+                ? ((JSNativeCallback.PreparedStore) write.store()).prepare(receiver)
+                : -1;
     }
 
     /** Store an element that {@link #acceptsElement} has allowed. */
