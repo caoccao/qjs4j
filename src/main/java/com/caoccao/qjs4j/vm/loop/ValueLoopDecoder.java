@@ -1079,7 +1079,7 @@ public final class ValueLoopDecoder {
         ValueLoopGraph.Operation operation = emit(GeneralValueLoop.CREATE, closure.model, UNASSIGNED,
                 ValueLoopGraph.Kind.OTHER);
         operation.arguments = Arrays.copyOf(sources, found + (bindsThis ? 1 : 0));
-        operation.creation = new ClosureCreation(operation.arguments, Arrays.copyOf(captures, found),
+        operation.creation = new ClosureCreation(operation.arguments, count, Arrays.copyOf(captures, found),
                 Arrays.copyOf(places, found), bindsThis);
         int function = stack[--sp];
         for (int i = 0; i < count; i++) {

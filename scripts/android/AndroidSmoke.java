@@ -519,6 +519,37 @@ public final class AndroidSmoke {
                       return true;
                     })();
                     """);
+            check(context, "string ranges, lengths and captured loop bindings", """
+                    (() => {
+                      const closures = [];
+                      let total = 0;
+                      for (let i = 0; i < 512; i++) {
+                        const text = 'prefix-' + i + '-suffix';
+                        const digits = text.slice(7, -7);
+                        if (digits !== String(i) || text.substring(7, 7 + digits.length) !== digits
+                            || text.substr(7, digits.length) !== digits) return false;
+                        total += ('[' + digits + ']').length;
+                        closures.push(() => i);
+                      }
+                      return total === 2450 && closures.every((get, index) => get() === index);
+                    })();
+                    """);
+            check(context, "native array stores and instanceof cache invalidation", """
+                    (() => {
+                      function Item() {}
+                      const item = new Item();
+                      const values = [];
+                      for (let i = 0; i < 1024; i++) values.push(i + 0.5);
+                      if (values.length !== 1024 || values[1023] !== 1023.5) return false;
+                      values.push('tail');
+                      if (values[1024] !== 'tail' || values[0] !== 0.5) return false;
+                      if (!values.slice(0, 64).every(value => !(value instanceof Item))) return false;
+                      if (![item, item].every(value => value instanceof Item)) return false;
+                      Item.prototype = {};
+                      return [item, item].every(value => !(value instanceof Item))
+                        && [new Item()].every(value => value instanceof Item);
+                    })();
+                    """);
             check(context, "JSON dense reads and property guards", """
                     (() => {
                       const object = {first: 1, text: 'plain', nested: [1, true, null]};

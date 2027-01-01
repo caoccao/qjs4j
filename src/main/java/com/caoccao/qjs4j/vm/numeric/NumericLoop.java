@@ -392,10 +392,11 @@ public abstract sealed class NumericLoop {
             int counter = loop.counter();
             int increment = loop.increment();
             double limit = registers[loop.limit()];
+            // Keep the induction variable in a JVM local so the loop condition is independent of register writes.
+            double current = registers[counter];
             int count = 0;
             try {
-                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                        && Interpreter.compare(comparison, registers[counter], limit)) {
+                while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, current, limit)) {
                     JSValue element = evaluateElement(registers, read, array);
                     JSBoolean matched = element == null ? null : test.matches(element);
                     if (matched == null) {
@@ -404,7 +405,8 @@ public abstract sealed class NumericLoop {
                     if (matched == expected) {
                         registers[destination] = evaluateResult(registers, read.position);
                     }
-                    registers[counter] += increment;
+                    current += increment;
+                    registers[counter] = current;
                     count++;
                 }
             } catch (JSTerminationException e) {
@@ -475,9 +477,10 @@ public abstract sealed class NumericLoop {
             }
             VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
+            // Keep the induction variable in a JVM local so the loop condition is independent of register writes.
+            double current = registers[counter];
             int count = 0;
-            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
-                    && Interpreter.compare(comparison, registers[counter], bound)) {
+            while (count < Interpreter.BACKWARD_JUMPS_PER_POLL && Interpreter.compare(comparison, current, bound)) {
                 JSValue key = evaluateElement(registers, read, keys);
                 if (!(key instanceof JSString || key instanceof JSSymbol)) {
                     return -1;
@@ -485,7 +488,8 @@ public abstract sealed class NumericLoop {
                 if (object.hasComputedProperty(virtualMachine.context, key) == membership.present) {
                     registers[destination] = evaluateResult(registers, read.position);
                 }
-                registers[counter] += increment;
+                current += increment;
+                registers[counter] = current;
                 count++;
             }
             if (count != 0) {
@@ -1537,8 +1541,14 @@ public abstract sealed class NumericLoop {
                         yield null;
                     }
                     InstanceOfCache cache = frame.caches.getInstanceOfCache(pc, virtualMachine.context);
+                    // Dense reads, numeric updates and interrupt checks cannot change the right operand or its
+                    // properties. Keep the resolved value local to this batch, never in the shared loop plan.
+                    JSValue prototype = cache.resolvePrototype(virtualMachine.context, constructor);
+                    if (prototype == null) {
+                        yield null;
+                    }
                     yield value -> {
-                        JSBoolean result = cache.test(virtualMachine.context, constructor, value);
+                        JSBoolean result = InstanceOfCache.testPrototype(prototype, value);
                         if (result != null) {
                             // Intrinsic @@hasInstance checks for interruption on every call.
                             virtualMachine.checkExecutionInterrupt();
@@ -2026,6 +2036,15 @@ public abstract sealed class NumericLoop {
             }
             VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
+            JSNativeCallback.NumericStore numeric = writer.store() instanceof JSNativeCallback.NumericStore store
+                    ? store
+                    : null;
+            // The batch has bound one receiver and makes only this store. A guard miss ends the batch before
+            // another receiver or a script can invalidate the slot.
+            JSNativeCallback.PreparedStore prepared = numeric instanceof JSNativeCallback.PreparedStore store
+                    ? store
+                    : null;
+            int slot = prepared == null ? -1 : prepared.prepare(target);
             int count = 0;
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
@@ -2044,10 +2063,18 @@ public abstract sealed class NumericLoop {
                     if (start < write.position) {
                         evaluate(registers, start, write.position);
                     }
-                    JSNumber first = JSNumber.of(registers[write.input]);
                     write.checkEntry(virtualMachine);
-                    if (writer.store().put(null, target, first,
-                            write.second < 0 ? first : JSNumber.of(registers[write.second])) == null) {
+                    boolean stored;
+                    if (slot >= 0) {
+                        stored = prepared.putPrepared(target, slot, registers[write.input]);
+                    } else if (numeric != null) {
+                        stored = numeric.putNumber(target, registers[write.input]);
+                    } else {
+                        JSNumber first = JSNumber.of(registers[write.input]);
+                        stored = writer.store().put(null, target, first,
+                                write.second < 0 ? first : JSNumber.of(registers[write.second])) != null;
+                    }
+                    if (!stored) {
                         return count == 0 ? -1 : count;
                     }
                     registers[counter] += increment;

@@ -32,6 +32,33 @@ import java.util.*;
  * Automatically switches between dense and sparse based on usage patterns.
  */
 public final class JSArray extends JSObject {
+    /** Consecutive appends can reuse the writable length slot while no other store can affect the receiver. */
+    public static final JSNativeCallback.PreparedStore APPEND = new JSNativeCallback.PreparedStore() {
+        @Override
+        public int prepare(JSValue receiver) {
+            return ((JSArray) receiver).fastElementLengthOffset();
+        }
+
+        @Override
+        public JSValue put(JSContext context, JSValue receiver, JSValue first, JSValue second) {
+            return ((JSArray) receiver).tryAppendDense(context, first);
+        }
+
+        @Override
+        public boolean putNumber(JSValue receiver, double value) {
+            return ((JSArray) receiver).appendDenseNumber(value);
+        }
+
+        @Override
+        public boolean putPrepared(JSValue receiver, int slot, double value) {
+            return ((JSArray) receiver).appendDenseNumber(value, slot);
+        }
+
+        @Override
+        public boolean putPrepared(JSValue receiver, int slot, JSValue value) {
+            return ((JSArray) receiver).appendDenseValue(value, slot);
+        }
+    };
     /**
      * What stands for a missing element among unboxed ones. It is a number for which {@link #isDenseNumber} is false.
      */
@@ -236,16 +263,38 @@ public final class JSArray extends JSObject {
      * @return false, with nothing changed, when that takes more than a new element
      */
     public boolean appendDenseNumber(double value) {
-        double[] numbers = doubleArray;
-        int index = (int) length;
-        if (numbers == null || index >= numbers.length) {
-            return tryAppendDense(null, JSNumber.of(value)) != null;
-        }
         int offset = fastElementLengthOffset();
-        if (offset < 0) {
+        return offset >= 0 && appendDenseNumber(value, offset);
+    }
+
+    /** Growth can move the elements without moving the length slot. */
+    private boolean appendDenseNumber(double value, int offset) {
+        double[] numbers = doubleArray;
+        // A length beyond the dense capacity does not fit in a storage index. Only narrow it after the check.
+        long size = length;
+        if (numbers == null || size >= numbers.length) {
+            return appendDenseValue(JSNumber.of(value), offset);
+        }
+        int index = (int) size;
+        numbers[index] = toStoredDouble(value);
+        length = index + 1L;
+        propertyValues[offset] = JSNumber.of(index + 1);
+        return true;
+    }
+
+    /** The same for values held by reference, including the first one that changes the storage kind. */
+    private boolean appendDenseValue(JSValue value, int offset) {
+        int capacity = denseCapacity();
+        long size = length;
+        if (size > capacity || size >= MAX_DENSE_CAPACITY) {
             return false;
         }
-        numbers[index] = toStoredDouble(value);
+        int index = (int) size;
+        if (index == capacity) {
+            growAndAppend(index, value);
+        } else {
+            setDenseValue(index, value);
+        }
         length = index + 1L;
         propertyValues[offset] = JSNumber.of(index + 1);
         return true;

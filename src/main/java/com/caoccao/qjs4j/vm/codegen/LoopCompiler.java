@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm.codegen;
 
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.function.NumberMethod;
@@ -30,10 +31,13 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.utils.jvm.JvmClass;
 import com.caoccao.qjs4j.utils.jvm.JvmCode;
 import com.caoccao.qjs4j.vm.Interpreter;
+import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.VirtualMachine;
+import com.caoccao.qjs4j.vm.loop.Addition;
 import com.caoccao.qjs4j.vm.loop.ArrayOperation;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.ClosureCreation;
 import com.caoccao.qjs4j.vm.loop.CollectionStep;
 import com.caoccao.qjs4j.vm.loop.CopyCreation;
 import com.caoccao.qjs4j.vm.loop.Creation;
@@ -86,6 +90,10 @@ final class LoopCompiler implements StepOperands {
             "doubleToRawLongBits", long.class, double.class);
     private static final JvmClass.Member CALL = JvmClass.Member.method(JSNativeCallback.class, "call", JSValue.class,
             JSContext.class, JSValue.class, JSValue[].class);
+    private static final JvmClass.Member CAPTURED_THIS = JvmClass.Member.method(JSBytecodeFunction.class,
+            "getCapturedThisArg", JSValue.class);
+    private static final JvmClass.Member CAPTURES = JvmClass.Member.method(JSBytecodeFunction.class, "getVarRefs",
+            VarRef[].class);
     private static final JvmClass.Member CHECK_INTERRUPT = JvmClass.Member.method(VirtualMachine.class,
             "checkExecutionInterrupt", void.class);
     private static final JvmClass.Member CLEAR_PENDING_EXCEPTION = JvmClass.Member.method(JSContext.class,
@@ -100,6 +108,8 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member CONTEXT = JvmClass.Member.field(VirtualMachine.class, "context",
             JSContext.class);
+    private static final JvmClass.Member COPY_CLOSURE = JvmClass.Member.method(JSBytecodeFunction.class, "copyClosure",
+            JSBytecodeFunction.class, VarRef[].class, JSValue.class);
     private static final JvmClass.Member COUNT = JvmClass.Member.field(ValueLoop.Batch.class, "count", int.class);
     private static final JvmClass.Member CREATE_COPY = JvmClass.Member.method(CopyCreation.class, "create",
             JSValue.class, JSContext.class, JSShape.class, JSValue[].class);
@@ -159,6 +169,8 @@ final class LoopCompiler implements StepOperands {
             boolean.class);
     private static final JvmClass.Member INT32 = JvmClass.Member.staticMethod(Interpreter.class, "int32", int.class,
             double.class);
+    private static final JvmClass.Member INTEGER_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "integer",
+            int.class, int.class);
     private static final JvmClass.Member INTERRUPT_COUNTER = JvmClass.Member.field(VirtualMachine.class,
             "interruptCounter", int.class);
     private static final JvmClass.Member IS_EMPTY = JvmClass.Member.staticMethod(CopyLayout.class, "isEmpty",
@@ -220,8 +232,8 @@ final class LoopCompiler implements StepOperands {
     /** HotSpot does not compile a method with more bytes than this. */
     private static final int MAX_CODE_SIZE = 8000;
     /**
-     * The most properties of an object with copies for which each value gets instructions of its own. The copy of an
-     * array takes less time for more of them.
+     * The most properties or captured variables to copy with individual instructions. For larger layouts, leave the
+     * array copy to the creation step and keep the generated method small enough for C2.
      */
     private static final int MAX_COPIED = 12;
     /**
@@ -231,6 +243,10 @@ final class LoopCompiler implements StepOperands {
      */
     private static final int MAX_INLINED_SIZE = 325;
     private static final String NAME = LoopCompiler.class.getPackageName().replace('.', '/') + "/GeneratedLoop";
+    private static final JvmClass.Member NEW_VARIABLE = JvmClass.Member.staticMethod(ClosureCreation.class, "variable",
+            VarRef.class, JSValue.class);
+    private static final JvmClass.Member NUMBER_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "number",
+            int.class, double.class);
     private static final JvmClass.Member NUMBER_OF = JvmClass.Member.staticMethod(JSNumber.class, "of", JSNumber.class,
             double.class);
     private static final JvmClass.Member NUMBER_OF_INT = JvmClass.Member.staticMethod(JSNumber.class, "of",
@@ -243,12 +259,19 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member PASSES = JvmClass.Member.field(ValueLoop.Batch.class, "passes", int.class);
     private static final JvmClass.Member PLACE = JvmClass.Member.field(ValueLoop.Batch.class, "place", int.class);
     private static final JvmClass.Member POSITION = JvmClass.Member.field(ValueLoop.Batch.class, "position", int.class);
+    private static final JvmClass.Member PREPARE_STORE = JvmClass.Member.staticMethod(GeneralValueLoop.class,
+            "prepareStore", int.class, JSNativeCallback.Write.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member PUT_ELEMENT = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "putElement", void.class, JSValue.class, double.class, JSValue.class);
     private static final JvmClass.Member PUT_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class, "putItem",
             void.class, JSContext.class, JSNativeCallback.Write.class, JSValue.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member PUT_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class, "putElement",
             void.class, JSValue.class, double.class, double.class);
+    private static final JvmClass.Member PUT_PREPARED_NUMBER = JvmClass.Member.method(
+            JSNativeCallback.PreparedStore.class, "putPrepared", boolean.class, JSValue.class, int.class, double.class);
+    private static final JvmClass.Member PUT_PREPARED_VALUE = JvmClass.Member.method(
+            JSNativeCallback.PreparedStore.class, "putPrepared", boolean.class, JSValue.class, int.class,
+            JSValue.class);
     private static final JvmClass.Member READ_SLOT = JvmClass.Member.staticMethod(CopyLayout.class, "read",
             JSValue.class, JSValue.class, int.class);
     private static final JvmClass.Member REMAINDER = JvmClass.Member.staticMethod(LoopCompiler.class, "remainder",
@@ -276,6 +299,15 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, double.class, double.class);
     private static final JvmClass.Member STRICT_EQUALS = JvmClass.Member.staticMethod(Interpreter.class, "strictEquals",
             boolean.class, JSStackValue.class, JSStackValue.class);
+    private static final JvmClass.Member STRING_BOUNDS = JvmClass.Member.method(StringPrototype.Range.class, "bounds",
+            long.class, long.class, long.class, long.class);
+    private static final JvmClass.Member STRING_CHARACTER = JvmClass.Member.staticMethod(StringRanges.class,
+            "character", JSValue.class, StringPrototype.CharacterAt.class, JSString.class, long.class, long.class);
+    private static final JvmClass.Member STRING_CODE = JvmClass.Member.staticMethod(StringRanges.class, "code",
+            double.class, StringPrototype.CharacterAt.class, JSString.class, long.class, long.class);
+    private static final JvmClass.Member STRING_ELEMENT = JvmClass.Member.staticMethod(StringRanges.class, "element",
+            JSValue.class, JSString.class, long.class, int.class);
+    private static final JvmClass.Member STRING_LENGTH = JvmClass.Member.method(JSString.class, "length", int.class);
     private static final JvmClass.Member TO_BOOLEAN = JvmClass.Member.staticMethod(JSBoolean.class, "valueOf",
             JSBoolean.class, boolean.class);
     private static final JvmClass.Member TRY_PUT_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class,
@@ -283,6 +315,8 @@ final class LoopCompiler implements StepOperands {
             JSObject.class);
     private static final JvmClass.Member TRY_PUT_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "tryPutNumber", boolean.class, JSValue.class, int.class, double.class, JSObject.class);
+    private static final JvmClass.Member TRY_PUT_NUMERIC_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class,
+            "tryPutItem", boolean.class, JSNativeCallback.Write.class, JSValue.class, double.class, JSObject.class);
     private static final JvmClass.Member TRY_PUT_REFERENCE = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "tryPutReference", boolean.class, JSValue.class, int.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member TRY_PUT_TYPED = JvmClass.Member.staticMethod(JSTypedArray.class,
@@ -292,6 +326,8 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member TYPE_OF_STRING = JvmClass.Member.staticMethod(OpcodeHandler.class,
             "typeofString", JSString.class, String.class);
     private static final int UNUSED = -1;
+    private static final JvmClass.Member VALUE_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "value",
+            int.class, JSValue.class);
     private static final JvmClass.Member VALUES = JvmClass.Member.field(ValueLoop.Batch.class, "values",
             JSValue[].class);
     private static final JvmClass.Member VM = JvmClass.Member.field(ValueLoop.Batch.class, "virtualMachine",
@@ -300,7 +336,7 @@ final class LoopCompiler implements StepOperands {
     private int budget;
     /** The slot in which each call keeps its target for the rest of the batch. */
     private final int[] callees;
-    /** The slot with the last function that has passed the check of a step, or -1. */
+    /** The slot with the last function or store receiver that passed the check of a step, or -1. */
     private final int[] checked;
     private final JvmCode code;
     private final FieldColumn column;
@@ -356,7 +392,9 @@ final class LoopCompiler implements StepOperands {
     private final List<JvmCode.Label> outsideLabels = new ArrayList<>();
     /** The slot with the passes through the headers of a nest that are left. */
     private int passes;
-    /** The slot that tells whether a store waits to be made, or -1. For a property, it holds where it is. */
+    /**
+     * The slot that tells whether a store waits to be made, or -1. For a property or prepared store it holds the slot.
+     */
     private final int[] pending;
     private int place;
     private final ValueLoop plan;
@@ -378,6 +416,9 @@ final class LoopCompiler implements StepOperands {
     private int source;
     private final boolean specialize;
     private final ValueLoop.Step[] steps;
+    /** The value slots that hold only a string length. */
+    private final BitSet stringLengths;
+    private final StringRanges stringRanges;
     private StringRun strings;
     /** The slot with the integer that a deferred sum gives, by its register, or -1. */
     private final int[] sums;
@@ -391,7 +432,7 @@ final class LoopCompiler implements StepOperands {
     /** The handler of the exceptions that such a call throws for the script. */
     private final JvmCode.Label thrownError = new JvmCode.Label();
     private final JvmClass type = new JvmClass(NAME, CompiledLoop.class);
-    /** The slot with the reference of each register, or -1. */
+    /** The slot with the reference or string length of each register, or -1. */
     private final int[] values;
     private int valuesArray;
     private int virtualMachine;
@@ -412,6 +453,9 @@ final class LoopCompiler implements StepOperands {
         flow = new Flow(steps);
         specialize = integers && !compact;
         column = specialize ? FieldColumn.select(plan, flow, samples, realm.getGlobalObject()) : null;
+        boolean temporaries = nest == null && !compact && plan.moves.length == 0;
+        stringLengths = temporaries ? StringLengths.select(plan) : null;
+        stringRanges = temporaries ? StringRanges.select(plan, realm, samples) : null;
         forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers);
         numbers = newSlots(plan.numbers.length);
         values = newSlots(plan.numbers.length);
@@ -433,6 +477,15 @@ final class LoopCompiler implements StepOperands {
         return forms.typeOf(register) == int.class
                 ? number(register, int.class).invoke(NUMBER_OF_INT)
                 : number(register).invoke(NUMBER_OF);
+    }
+
+    /** Supply the first argument of a store that needs a reference. */
+    private void boxedItem(ValueLoop.Step step) {
+        if (step.unboxed()) {
+            box(step.right());
+        } else {
+            value(step.right());
+        }
     }
 
     /** Jump if a test has an outcome. */
@@ -528,6 +581,10 @@ final class LoopCompiler implements StepOperands {
             return;
         }
         mark(index);
+        if (step.intrinsic() instanceof Addition && keepsLength(step.output())) {
+            concatenate(step);
+            return;
+        }
         if (strings != null && strings.handles(step)) {
             strings.add(failure);
             return;
@@ -551,6 +608,11 @@ final class LoopCompiler implements StepOperands {
         }
         if (step.intrinsic() == null) {
             findTarget(index, step);
+            JSNativeCallback.Pure method = stringRanges == null ? null : stringRanges.method(index, step);
+            if (method != null) {
+                callString(step, method);
+                return;
+            }
         }
         JvmCode.Label done = new JvmCode.Label();
         if (findKnown(step) instanceof JSNativeCallback.Primitive function) {
@@ -634,6 +696,42 @@ final class LoopCompiler implements StepOperands {
         }
     }
 
+    /** A range keeps the receiver in its value local, so method lookup still sees a primitive string. */
+    private void callString(ValueLoop.Step step, JSNativeCallback.Pure method) {
+        code.load(JSNativeCallback.Pure.class, target).push(method, method.getClass()).jump(JvmCode.IF_ACMPNE, failure);
+        if (method instanceof StringPrototype.Range range) {
+            if (stringRanges.holds(step.left())) {
+                code.push(range, StringPrototype.Range.class).load(long.class, stringRanges.bounds[step.left()]);
+            } else {
+                value(step.left()).instanceOf(JSString.class).jump(JvmCode.IFEQ, failure);
+                code.push(range, StringPrototype.Range.class);
+                value(step.left()).cast(JSString.class).invoke(STRING_LENGTH).emit(JvmCode.I2L);
+            }
+            stringIndex(step.right(), step.arity() > 0, 0);
+            stringIndex(step.second(), step.arity() > 1, Integer.MAX_VALUE);
+            code.invoke(STRING_BOUNDS).store(long.class, stringRanges.bounds[step.output()]);
+            value(step.left());
+            storeValue(step.output());
+        } else {
+            code.push(method, StringPrototype.CharacterAt.class);
+            value(step.left()).cast(JSString.class).load(long.class, stringRanges.bounds[step.left()]);
+            stringIndex(step.right(), step.arity() > 0, 0);
+            if (isNumeric(step) && (method == StringPrototype.CharacterAt.CODE_UNIT
+                    || method == StringPrototype.CharacterAt.CODE_POINT)) {
+                code.invoke(STRING_CODE);
+                if (method == StringPrototype.CharacterAt.CODE_UNIT) {
+                    store(double.class, step.output());
+                } else {
+                    keepNumber(step);
+                }
+            } else {
+                code.invoke(STRING_CHARACTER);
+                keepResult(step, false);
+            }
+        }
+        code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
+    }
+
     /** Check a function that is another one than in the iteration before. */
     private void check(int index, ValueLoop.Step step) {
         JvmCode.Label passed = new JvmCode.Label();
@@ -677,6 +775,30 @@ final class LoopCompiler implements StepOperands {
         iterated().invoke(ACCEPTS_ELEMENT).jump(JvmCode.IFEQ, failure);
     }
 
+    /**
+     * Resolve the method and optionally prepare its store. A prepared store always reaches its commit, so its slot can
+     * take the place of the pending flag. A cache hit skips neither the interrupt poll nor the store itself.
+     */
+    private void checkStore(int index, ValueLoop.Step step, JSNativeCallback.Write write) {
+        JvmCode.Label ready = new JvmCode.Label();
+        if (checked[index] != UNUSED) {
+            value(step.left()).jump(JvmCode.IFNULL, failure);
+            value(step.left()).load(JSValue.class, checked[index]).jump(JvmCode.IF_ACMPEQ, ready);
+        }
+        properties.find(index, values[step.left()], UNUSED, () -> {
+            code.load(JSContext.class, context).push(step.field(), JSPropertyCache.class);
+            code.push(write, JSNativeCallback.Write.class);
+            value(step.left()).invoke(FINDS_STORE).jump(JvmCode.IFEQ, failure);
+        });
+        if (checked[index] != UNUSED) {
+            code.push(write, JSNativeCallback.Write.class);
+            value(step.left()).load(JSObject.class, source).invoke(PREPARE_STORE).store(int.class, pending[index]);
+            code.load(int.class, pending[index]).jump(JvmCode.IFLT, failure);
+            value(step.left()).store(JSValue.class, checked[index]);
+            code.bind(ready);
+        }
+    }
+
     /** Find the terms of a sum and of the deferred sums among them. */
     private void collectTerms(ValueLoop.Step sum, boolean negative, ArrayList<Term> terms) {
         for (int i = 0; i < 2; i++) {
@@ -712,27 +834,37 @@ final class LoopCompiler implements StepOperands {
                         .store(int.class, dirty);
             } else if (value) {
                 value(store.left()).load(int.class, pending[i]);
-                if (store.unboxed()) {
-                    box(store.right());
-                } else {
-                    value(store.right());
-                }
+                boxedItem(store);
                 code.invoke(REPLACE);
             } else if (store.opcode() == GeneralValueLoop.PUT_ELEMENT) {
                 putElement(store, flow.isAlone(i));
             } else if (store.opcode() == GeneralValueLoop.LINK) {
                 value(store.left());
                 value(store.right()).invoke(LINK);
+            } else if (checked[i] != UNUSED) {
+                code.push(general().writes[store.site()].store(), JSNativeCallback.PreparedStore.class);
+                value(store.left()).load(int.class, pending[i]);
+                if (store.unboxed()) {
+                    number(store.right()).invoke(PUT_PREPARED_NUMBER);
+                } else {
+                    value(store.right()).invoke(PUT_PREPARED_VALUE);
+                }
+                code.jump(JvmCode.IFEQ, failure);
             } else if (flow.isAlone(i)) {
                 code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
-                value(store.right());
-                value(store.second()).load(JSObject.class, source).invoke(TRY_PUT_ITEM).jump(JvmCode.IFEQ, failure);
+                if (store.unboxed()) {
+                    number(store.right()).load(JSObject.class, source).invoke(TRY_PUT_NUMERIC_ITEM);
+                } else {
+                    value(store.right());
+                    value(store.second()).load(JSObject.class, source).invoke(TRY_PUT_ITEM);
+                }
+                code.jump(JvmCode.IFEQ, failure);
             } else {
                 code.load(JSContext.class, context);
                 code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
-                value(store.right());
+                boxedItem(store);
                 value(store.second()).invoke(PUT_ITEM);
             }
             if (nest != null && flow.isOptional(i)) {
@@ -821,6 +953,22 @@ final class LoopCompiler implements StepOperands {
         return true;
     }
 
+    /** Check every intermediate sum at the addition site, even when only the final length is read. */
+    private void concatenate(ValueLoop.Step step) {
+        stringLength(step.left());
+        if (!step.unboxed()) {
+            stringLength(step.right());
+        } else if (forms.typeOf(step.right()) == int.class) {
+            number(step.right(), int.class).invoke(INTEGER_LENGTH);
+        } else {
+            number(step.right()).invoke(NUMBER_LENGTH);
+        }
+        // Each length is at most MAX_LENGTH + 1, so the sum fits in a signed int.
+        int slot = values[step.output()];
+        code.emit(JvmCode.IADD).store(int.class, slot);
+        code.load(int.class, slot).push(JSString.MAX_LENGTH).jump(JvmCode.IF_ICMPGT, failure);
+    }
+
     /** The string that a register always has, or null. */
     private JSString constantText(int register) {
         return forms.isConstant(register) && plan.literals[register] instanceof JSString text ? text : null;
@@ -828,6 +976,10 @@ final class LoopCompiler implements StepOperands {
 
     private void create(ValueLoop.Step step) {
         Creation creation = general().creations[step.site()];
+        if (!compact && creation instanceof ClosureCreation closure && closure.variablesToFill() <= MAX_COPIED) {
+            createClosure(step, closure);
+            return;
+        }
         int[] sources = creation.sources();
         JvmCode.Label created = new JvmCode.Label();
         if (creation instanceof CopyCreation copy && !compact) {
@@ -857,6 +1009,41 @@ final class LoopCompiler implements StepOperands {
         bindUsed(created);
         code.load(JSValue.class, result);
         keepResult(step, false);
+    }
+
+    /**
+     * Build the final array of bindings directly. The plan knows the source of every variable, so the generated code
+     * needs neither a temporary array of values nor a loop to interpret the capture layout.
+     */
+    private void createClosure(ValueLoop.Step step, ClosureCreation closure) {
+        int model = step.left();
+        value(model).cast(JSBytecodeFunction.class);
+        int count = closure.variablesToFill();
+        if (count == 0) {
+            code.emit(JvmCode.DUP).invoke(CAPTURES);
+        } else {
+            code.array(VarRef.class, count);
+            for (int i = 0; i < count; i++) {
+                code.emit(JvmCode.DUP).push(i);
+                int source = closure.sourceIndex(i);
+                // The model keeps its own slot numbers. Another closure can capture the same cell in a different slot.
+                int shared = source < 0 ? i : closure.sharedIndex(source);
+                value(source < 0 ? model : closure.sources()[source]);
+                if (shared < 0) {
+                    code.invoke(NEW_VARIABLE);
+                } else {
+                    code.cast(JSBytecodeFunction.class).invoke(CAPTURES).push(shared).emit(JvmCode.AALOAD);
+                }
+                code.emit(JvmCode.AASTORE);
+            }
+        }
+        if (closure.receiverRegister() < 0) {
+            value(model).cast(JSBytecodeFunction.class).invoke(CAPTURED_THIS);
+        } else {
+            value(closure.receiverRegister());
+        }
+        code.invoke(COPY_CLOSURE).store(JSValue.class, result);
+        keepResult(step, true);
     }
 
     /**
@@ -916,7 +1103,9 @@ final class LoopCompiler implements StepOperands {
             if (step.opcode() == ValueLoop.CALL && step.intrinsic() == null) {
                 callees[i] = code.addLocal(JSNativeCallback.Pure.class);
             }
-            if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck) {
+            if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck
+                    || step.opcode() == GeneralValueLoop.PUT_ITEM && !compact && flow.isReached(i) && flow.isAlone(i)
+                            && general().canPrepareStore(step.site())) {
                 checked[i] = code.addLocal(JSValue.class);
             }
             if (column == null && step.opcode() >= GeneralValueLoop.PUT_ELEMENT
@@ -946,6 +1135,9 @@ final class LoopCompiler implements StepOperands {
                 strings.declare();
             }
         }
+        if (stringRanges != null) {
+            stringRanges.declare(code);
+        }
         properties.declare();
         if (!deferred.isEmpty()) {
             for (int i = 0; i < terms.length; i++) {
@@ -962,7 +1154,7 @@ final class LoopCompiler implements StepOperands {
 
     private void declareValue(int register) {
         if (values[register] == UNUSED) {
-            values[register] = code.addLocal(JSValue.class);
+            values[register] = code.addLocal(keepsLength(register) ? int.class : JSValue.class);
         }
     }
 
@@ -971,6 +1163,13 @@ final class LoopCompiler implements StepOperands {
      * the profile of this method, and not the one of a method that all loops share, tells HotSpot which one matters.
      */
     private void element(int position, ValueLoop.Step step) {
+        if (stringRanges != null && stringRanges.holds(step.left())) {
+            index(step.right(), failure);
+            value(step.left()).cast(JSString.class).load(long.class, stringRanges.bounds[step.left()]);
+            code.load(int.class, index).invoke(STRING_ELEMENT);
+            keepResult(step, false);
+            return;
+        }
         if (column != null) {
             // The column uses this index through the commit of the store.
             index(step.right(), failure);
@@ -1085,7 +1284,12 @@ final class LoopCompiler implements StepOperands {
             if (sums[i] != UNUSED) {
                 code.push(0).store(int.class, sums[i]);
             }
-            if (values[i] != UNUSED) {
+            if (stringRanges != null && stringRanges.holds(i)) {
+                code.push(0L).store(long.class, stringRanges.bounds[i]);
+            }
+            if (keepsLength(i)) {
+                code.push(0).store(int.class, values[i]);
+            } else if (values[i] != UNUSED) {
                 code.emit(JvmCode.ACONST_NULL).store(JSValue.class, values[i]);
             }
         }
@@ -1556,6 +1760,10 @@ final class LoopCompiler implements StepOperands {
         }
     }
 
+    private boolean keepsLength(int register) {
+        return stringLengths != null && stringLengths.get(register);
+    }
+
     /** Write back what a later iteration reads, and how far the batch has come. */
     private void leave() {
         if (column != null) {
@@ -1632,7 +1840,7 @@ final class LoopCompiler implements StepOperands {
                 }
                 code.store(type, numbers[i]);
             }
-            if (values[i] != UNUSED) {
+            if (values[i] != UNUSED && !keepsLength(i)) {
                 code.load(JSValue[].class, valuesArray).push(i).emit(JvmCode.AALOAD).store(JSValue.class, values[i]);
             }
         }
@@ -1886,7 +2094,13 @@ final class LoopCompiler implements StepOperands {
                 keepResult(step, true);
             }
             case ValueLoop.LENGTH -> {
-                if (strings != null && strings.holds(step.left())) {
+                if (keepsLength(step.left())) {
+                    code.load(int.class, values[step.left()]);
+                    store(int.class, step.output());
+                } else if (stringRanges != null && stringRanges.holds(step.left())) {
+                    code.load(long.class, stringRanges.bounds[step.left()]).emit(JvmCode.L2I);
+                    store(int.class, step.output());
+                } else if (strings != null && strings.holds(step.left())) {
                     strings.length(step.left(), failure);
                     store(int.class, step.output());
                 } else if (isNumeric(step)) {
@@ -1972,27 +2186,30 @@ final class LoopCompiler implements StepOperands {
             case GeneralValueLoop.PUT_ITEM -> {
                 mark(index);
                 JSNativeCallback.Write write = general().writes[step.site()];
-                properties.find(index, values[step.left()], UNUSED, () -> {
-                    code.load(JSContext.class, context).push(step.field(), JSPropertyCache.class);
-                    code.push(write, JSNativeCallback.Write.class);
-                    value(step.left()).invoke(FINDS_STORE).jump(JvmCode.IFEQ, failure);
-                });
+                checkStore(index, step, write);
                 if (log != UNUSED) {
                     code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
                     code.load(UndoLog.class, log).push(write, JSNativeCallback.Write.class);
                     value(step.left());
-                    value(step.right());
+                    boxedItem(step);
                     value(step.second()).load(JSObject.class, source).invoke(LOG_ITEM).jump(JvmCode.IFEQ, failure);
                     return;
                 }
                 if (!flow.isAlone(index)) {
                     code.push(write, JSNativeCallback.Write.class);
                     value(step.left());
-                    value(step.right()).load(JSObject.class, source).invoke(ACCEPTS_ITEM);
+                    if (step.unboxed()) {
+                        code.emit(JvmCode.ACONST_NULL);
+                    } else {
+                        value(step.right());
+                    }
+                    code.load(JSObject.class, source).invoke(ACCEPTS_ITEM);
                     code.jump(JvmCode.IFEQ, failure);
                 }
                 code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
-                code.push(1).store(int.class, pending[index]);
+                if (checked[index] == UNUSED) {
+                    code.push(1).store(int.class, pending[index]);
+                }
             }
             case GeneralValueLoop.PUT_VALUE -> {
                 if (column != null) {
@@ -2038,6 +2255,27 @@ final class LoopCompiler implements StepOperands {
     private void storeValue(int register) {
         code.store(JSValue.class, values[register]);
         iterable.clear(register);
+    }
+
+    /** Truncate towards zero and saturate, since even the longest string fits in an int. Never wrap as ToInt32 does. */
+    private void stringIndex(int register, boolean present, int fallback) {
+        if (!present) {
+            code.push((long) fallback);
+        } else if (forms.typeOf(register) == double.class) {
+            number(register).emit(JvmCode.D2L);
+        } else {
+            number(register, long.class);
+        }
+    }
+
+    private void stringLength(int register) {
+        if (keepsLength(register)) {
+            code.load(int.class, values[register]);
+        } else if (plan.literals[register] instanceof JSString text) {
+            code.push(StringRun.size(text));
+        } else {
+            value(register).invoke(VALUE_LENGTH);
+        }
     }
 
     /**

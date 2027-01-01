@@ -16,6 +16,7 @@
 package com.caoccao.qjs4j.vm.codegen;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.utils.jvm.JvmMembers;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -25,8 +26,10 @@ import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
 import com.caoccao.qjs4j.vm.loop.CollectionLoopTest;
 import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
 import com.caoccao.qjs4j.vm.loop.CopyLoopTest;
+import com.caoccao.qjs4j.vm.loop.Creation;
 import com.caoccao.qjs4j.vm.loop.FieldLoopTest;
 import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
+import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopPlans;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
@@ -58,6 +61,59 @@ public class CompiledLoopTest extends BaseJavetTest {
         return createCompilingRuntime(0);
     }
 
+    /** New cells, cells shared by siblings and the model's cells can occur in the same closure. */
+    @Test
+    public void testClosureBindings() {
+        JSArray list = (JSArray) context.eval("new Array(8).fill(null)");
+        ValueLoop loop = plan(context, """
+                (n, list) => {
+                  let total = 0;
+                  for (let i = 0; i < n; i++) {
+                    let x = i, y = 2 * i;
+                    list[i & 7] = () => ++x + ++total + ++y;
+                  }
+                }
+                """, 2, 3000, list);
+        assertThat(loop.compiled.getClass().getDeclaredFields()).noneMatch(field -> field.getType() == Creation.class);
+        JSFunction first = (JSFunction) list.get(0);
+        JSFunction next = (JSFunction) list.get(1);
+        assertThat(first.call(context, JSUndefined.INSTANCE)).isEqualTo(JSNumber.of(3 * 2992 + 3));
+        assertThat(next.call(context, JSUndefined.INSTANCE)).isEqualTo(JSNumber.of(3 * 2993 + 4));
+        assertThat(first.call(context, JSUndefined.INSTANCE)).isEqualTo(JSNumber.of(3 * 2992 + 7));
+
+        assertStringWithJavet("""
+                function make(n, initial) {
+                  const left = new Array(8).fill(null), right = new Array(8).fill(null);
+                  for (let i = 0; i < n; i++) {
+                    let a = i, b = 2 * i, c = 3 * i;
+                    left[i & 7] = () => [++a, b];
+                    right[i & 7] = () => [++b, ++initial, ++c, a];
+                  }
+                  return [left, right];
+                }
+                const runs = [make(3043, 10), make(5031, -3)];
+                runs.map(([l, r]) => l.map((f, k) => [f(), r[k](), r[k](), f()])).join('|')
+                """, """
+                const targets = [{x: 3}, {x: 7}];
+                function install(n, offset) {
+                  const items = new Array(8).fill(null);
+                  function capture(k) { return () => this.x + ++offset + ++k; }
+                  for (let i = 0; i < n; i++) items[i & 7] = capture.call(targets[i & 1], i);
+                  return items;
+                }
+                [install(3008, 50), install(3012, 0)].map(a => a.map(f => [f(), f()])).join('|')
+                """, """
+                // A large set of bindings can use the general creation step.
+                const saved = new Array(8).fill(null);
+                for (let i = 0; i < 3000; i++) {
+                  let a = i, b = i + 1, c = i + 2, d = i + 3, e = i + 4, f = i + 5, g = i + 6;
+                  let h = i + 7, j = i + 8, k = i + 9, l = i + 10, m = i + 11, n = i + 12;
+                  saved[i & 7] = () => [a, b, c, d, e, f, g, h, j, k, l, m, n];
+                }
+                saved.map(f => f()).join('|')
+                """);
+    }
+
     /** The counter is an int in the generated code. A counter that is none has to stay in the interpreter. */
     @Test
     public void testCounters() {
@@ -84,6 +140,21 @@ public class CompiledLoopTest extends BaseJavetTest {
                         for (let i = 0; i < 10; i--) { steps += 'a'.length; if (i < -3000) break; }
                         String(steps)
                         """);
+    }
+
+    @Test
+    public void testDecimalLengths() {
+        for (long power = 1; power <= Integer.MAX_VALUE; power *= 10) {
+            for (int delta = -1; delta <= 1; delta++) {
+                int value = (int) power + delta;
+                assertThat(StringLengths.integer(value)).isEqualTo(Integer.toString(value).length());
+                assertThat(StringLengths.integer(-value)).isEqualTo(Integer.toString(-value).length());
+            }
+        }
+        for (double value : new double[]{Integer.MIN_VALUE, Integer.MAX_VALUE, -0.0, Double.NaN,
+                Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, 1e-7, 1e-6, 1e21, 0x1.0p40, Double.MIN_VALUE}) {
+            assertThat(StringLengths.number(value)).isEqualTo(JSString.ofNumber(value).length());
+        }
     }
 
     /** An operation that computes a sum itself has to find the terms as they were. */
@@ -554,6 +625,41 @@ public class CompiledLoopTest extends BaseJavetTest {
         }
     }
 
+    /** A numeric argument can stay in its register even when the method has a different name. */
+    @Test
+    public void testNumericStores() {
+        disableCompiledFunctions();
+        JSArray array = (JSArray) context.eval("Object.assign([], { add: Array.prototype.push })");
+        ValueLoop loop = plan(context, "(n, a) => { for (let i = 0; i < n; i++) a.add(i * 0.5); }", 3, 3001, array);
+        assertThat(loop.compiled).isNotNull();
+        assertThat(loop.steps).anyMatch(step -> step.opcode() == GeneralValueLoop.PUT_ITEM && step.unboxed());
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == JSNativeCallback.PreparedStore.class);
+        assertThat(array.getLength()).isEqualTo(9003);
+        assertNumberValue(array.get(9002), 1500);
+        assertNumberValue(array.get(3002), 0.5);
+
+        assertStringWithJavet("""
+                function run(a) {
+                  for (let i = 0; i < 4099; i++) a.push(i * -0.5);
+                  return [a.length, a[1], a[3000], a[4098], 1 / a[0]].join();
+                }
+                const borrowed = { length: 0, push: Array.prototype.push };
+                let calls = 0;
+                const proto = Object.create(Array.prototype);
+                Object.defineProperty(proto, 3000, { set(v) { calls++; } });
+                const inherited = Object.setPrototypeOf([], proto);
+                [run([]), run(['text']), run(borrowed), run(inherited), calls, run([])].join('|')
+                """, """
+                const out = [], state = { last: -1 };
+                for (let i = 0; i < 4001; i++) {
+                  if (i & 1) out.push(i + 0.25);
+                  state.last = i;
+                }
+                [out.length, out[0], out[1999], state.last].join()
+                """);
+    }
+
     /** What one path has found out about an object does not hold for another path. */
     @Test
     public void testPaths() {
@@ -572,6 +678,67 @@ public class CompiledLoopTest extends BaseJavetTest {
                         const run = (list) => { let s = ''; for (let i = 0; i < 1500; i++) { s = (list[i & 3].toString() + s).slice(0, 25); } return s; };
                         [run(['ab', 5, 'c', 1.5]), run(['ab', [1, 2], true, 'd'])].join('|')
                         """);
+    }
+
+    /** A prepared slot belongs to one receiver and one batch, even when receivers share a layout. */
+    @Test
+    public void testPreparedStores() {
+        disableCompiledFunctions();
+        JSArray array = (JSArray) context.eval("[1, 2, 3]");
+        JSValue item = context.eval("({ x: 42 })");
+        ValueLoop loop = plan(context, "(n, a, item) => { for (let i = 0; i < n; i++) a.push(item); }", 2, 3001, array,
+                item);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == JSNativeCallback.PreparedStore.class);
+        assertThat(array.getLength()).isEqualTo(6005);
+        assertNumberValue(array.get(2), 3);
+        assertThat(array.get(3)).isSameAs(item);
+        assertThat(array.get(6004)).isSameAs(item);
+
+        assertStringWithJavet("""
+                const a = [], b = [], p = Object.create(Array.prototype);
+                let calls = 0;
+                Object.defineProperty(p, 0, { set(v) { calls += v; } });
+                Object.setPrototypeOf(b, p);
+                function run(first, second) {
+                  for (let i = 0; i < 5003; i++) {
+                    const target = i === 3701 ? second : first;
+                    target.push(i);
+                  }
+                }
+                run([], []);
+                run(a, b);
+                [a.length, a[3701], a[5001], b.length, Object.hasOwn(b, 0), calls].join()
+                """, """
+                const a = [], b = [];
+                function run() {
+                  for (let i = 0; i < 5000; i++) (i & 1 ? a : b).push(i);
+                }
+                run();
+                const out = [a.length, b.length, a[2499], b[2499]];
+                a.push = function(v) { this.last = v; };
+                run();
+                out.concat(a.last, a.length, b.length, b[4999]).join()
+                """, """
+                const a = [], b = Object.preventExtensions([]);
+                function run(x, y) {
+                  for (let i = 0; i < 4097; i++) (i < 3799 ? x : y).push('value');
+                }
+                run([], []);
+                let error;
+                try { run(a, b); } catch (e) { error = e.name; }
+                [a.length, a[3798], b.length, error].join()
+                """, """
+                const a = [];
+                function run() {
+                  for (let i = 0; i < 6000; i++) a.push(i);
+                }
+                run();
+                a.length = 4294967294;
+                let error;
+                try { run(); } catch (e) { error = e.name; }
+                [error, a.length, a[0], a[4294967294], a[4294967295]].join()
+                """);
     }
 
     /** The stores of an iteration depend on the way that it takes, and take place in their order. */
@@ -600,6 +767,152 @@ public class CompiledLoopTest extends BaseJavetTest {
                         for (let i = 0; i < 3000; i++) { const r = rows[i & 7]; r.n = (r.n * 3 + i) | 0; r.tags = [r.n, r.tags[0]]; }
                         JSON.stringify(rows)
                         """);
+    }
+
+    /** A failed conversion or a length overflow has to resume at the same iteration. */
+    @Test
+    public void testStringLengthGuards() {
+        assertStringWithJavet("""
+                const log = [];
+                const obj = { [Symbol.toPrimitive](hint) { log.push(hint); return '🙂'; } };
+                const parts = ['a', obj, Symbol()];
+                for (let k = 1; k <= 2; k++) {
+                  let s = 0, i = 0;
+                  try {
+                    for (; i < 5000; i++) {
+                      const p = parts[i === 4071 ? k : 0];
+                      s += (`a${p}${i}`).length + ('a' + p + i).length;
+                    }
+                  } catch (e) { log.push(e.name); }
+                  log.push(i, s);
+                }
+                log.join()
+                """, """
+                let big = 'x'.repeat(1024);
+                for (let j = 0; j < 18; j++) big += big;
+                const parts = ['a', big];
+                let i = 0, s = 0, error;
+                try {
+                  for (; i < 5000; i++) {
+                    const p = parts[i === 3997 ? 1 : 0];
+                    s += ('(' + p + p + ')').length;
+                  }
+                } catch (e) { error = e.name; }
+                [i, s, error].join()
+                """);
+    }
+
+    @Test
+    public void testStringLengths() {
+        ValueLoop loop = plan(context,
+                "(n) => { let s = 0; for (let i = 0; i < n; i++) s += ((i + 'π') + ('🙂' + (i >> 2))).length; return s; }",
+                2, 5000);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .noneMatch(field -> field.getType() == JSNativeCallback.Pure.class);
+        assertIntegerWithJavet("""
+                let s = 0;
+                for (let i = -5000; i < 5000; i++) {
+                  const part = 'λ' + i;
+                  s += part.length + (part + part).length + `🙂${i / 8}!${i >>> 0}`.length;
+                }
+                s
+                """, """
+                const parts = [null, 2, 1.25, true, 'λ', undefined, false, '🙂'];
+                let s = 0;
+                for (let i = 0; i < 7000; i++) s += ('[' + parts[i & 7] + i + ']').length;
+                s
+                """);
+        assertStringWithJavet("""
+                let s = 0, last;
+                const saved = [];
+                for (let i = 0; i < 7000; i++) {
+                  const text = 'p' + i;
+                  const t = i & 1 ? text + 'q' : 'r' + i;
+                  s += t.length + (text + '!').length;
+                  if (i % 601 === 0) saved.push(t);
+                  last = text;
+                }
+                [last, s, saved].join('|')
+                """);
+    }
+
+    @Test
+    public void testStringRangeGuards() {
+        assertStringWithJavet("""
+                const run = text => {
+                  let s = 0;
+                  for (let i = 0; i < 5000; i++) s += text.slice(-5, 7 - (i & 1)).charCodeAt(1);
+                  return s;
+                };
+                const {slice, charCodeAt} = String.prototype;
+                const results = [run('abcdefgh')];
+                try {
+                  String.prototype.slice = String.prototype.substring;
+                  results.push(run('abcdefgh'));
+                  String.prototype.slice = slice;
+                  String.prototype.charCodeAt = function (k) { return this.length + k; };
+                  results.push(run('abcdefgh'));
+                  String.prototype.charCodeAt = charCodeAt;
+                  results.push(run({slice() { return 'xy'; }}));
+                } finally {
+                  String.prototype.slice = slice;
+                  String.prototype.charCodeAt = charCodeAt;
+                }
+                results.join()
+                """, """
+                const saved = [];
+                let s = 0, last;
+                for (let i = 0; i < 5000; i++) {
+                  const part = 'abcdefgh'.slice(i & 3, 6);
+                  s += part.length + part.charCodeAt(1);
+                  if ((i & 511) === 0) saved.push(part);
+                  last = i & 1 ? part : part.substring(1);
+                }
+                [s, last, saved].join('|')
+                """, """
+                let s = 0;
+                try {
+                  String.prototype[4] = 'Z';
+                  for (let i = 0; i < 5000; i++) {
+                    const t = 'abcdefgh'.slice(i & 1, 4);
+                    s += t[i === 4512 ? 4 : 1].charCodeAt(0);
+                  }
+                } finally { delete String.prototype[4]; }
+                String(s)
+                """);
+    }
+
+    @Test
+    public void testStringRanges() {
+        ValueLoop loop = plan(context,
+                "(n, text) => { let s = 0; for (let i = 0; i < n; i++) s += text.substring(i & 3, 7).slice(-3).charCodeAt(i & 1); return s; }",
+                2, 5000, new JSString("abcdefgh"));
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == StringPrototype.Range.class);
+        assertIntegerWithJavet("""
+                let sum = 0;
+                const text = 'a🙂bπ🚀cd'.repeat(60);
+                for (let i = 0; i < 7000; i++) {
+                  const t = text.substring(22, i & 7).slice(1, -2).substr(-9, 8);
+                  sum += t.length + t.at(-2).charCodeAt() + t[i & 7].charCodeAt(0) + t.codePointAt(7);
+                }
+                sum
+                """, """
+                let s = 0;
+                for (let i = 0; i < 5000; i++) {
+                  const t = 'a🙂b'.slice(1, 2 + (i & 1));
+                  s += t.codePointAt(0) + t.charAt(1).length + (t.charCodeAt(1) | 0);
+                }
+                s
+                """, """
+                let s = 0;
+                for (let i = 0; i < 5000; i++) {
+                  const t = 'abcdef'.slice(i % 7 - 2.5);
+                  s += t.slice().length + t.substring(4294967297, -Infinity).length
+                     + t.slice(-Infinity, NaN).length + t.substr(-3, i % 4 - 1).length;
+                }
+                s
+                """);
     }
 
     /** A failed guard publishes the string at the previous back edge. Conversions still run in script order. */

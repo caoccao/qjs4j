@@ -1437,7 +1437,7 @@ final class ValueLoopGraph {
                 }
                 case GeneralValueLoop.PUT_ITEM -> {
                     first.value = true;
-                    markArguments(graph, false);
+                    markArguments(graph, graph.writes.get(site).store() instanceof JSNativeCallback.NumericStore);
                 }
                 case GeneralValueLoop.APPEND, GeneralValueLoop.PUT_VALUE -> first.value = true;
                 case ValueLoop.FIELD, ValueLoop.LENGTH, BranchingValueLoop.NULLISH, BranchingValueLoop.TYPEOF,
