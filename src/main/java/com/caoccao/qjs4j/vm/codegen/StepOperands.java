@@ -20,6 +20,8 @@ import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
 import com.caoccao.qjs4j.vm.loop.ValueLoop;
 
+import java.util.BitSet;
+
 /** Takes the registers that a step of a plan reads, and learns which form of their values it reads. */
 interface StepOperands {
     void readNumber(int register);
@@ -34,6 +36,27 @@ interface StepOperands {
         } else {
             operands.readValue(register);
         }
+    }
+
+    /** Only a temporary with a single definition can change its representation within an iteration. */
+    static BitSet nonTemporaries(ValueLoop plan) {
+        BitSet excluded = new BitSet();
+        for (ValueLoop.Input input : plan.inputs) {
+            excluded.set(input.register());
+        }
+        for (ValueLoop.Output output : plan.outputs) {
+            excluded.set(output.register);
+        }
+        BitSet written = new BitSet();
+        for (ValueLoop.Step step : plan.steps) {
+            if (LoopCompiler.writesValue(step)) {
+                if (written.get(step.output())) {
+                    excluded.set(step.output());
+                }
+                written.set(step.output());
+            }
+        }
+        return excluded;
     }
 
     /** Pass on the registers whose number or whose reference a step reads. */

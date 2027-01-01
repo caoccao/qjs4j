@@ -16,6 +16,7 @@
 package com.caoccao.qjs4j.vm.codegen;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.utils.jvm.JvmMembers;
 import com.caoccao.qjs4j.vm.VirtualMachine;
@@ -715,6 +716,85 @@ public class CompiledLoopTest extends BaseJavetTest {
                   last = text;
                 }
                 [last, s, saved].join('|')
+                """);
+    }
+
+    @Test
+    public void testStringRangeGuards() {
+        assertStringWithJavet("""
+                const run = text => {
+                  let s = 0;
+                  for (let i = 0; i < 5000; i++) s += text.slice(-5, 7 - (i & 1)).charCodeAt(1);
+                  return s;
+                };
+                const {slice, charCodeAt} = String.prototype;
+                const results = [run('abcdefgh')];
+                try {
+                  String.prototype.slice = String.prototype.substring;
+                  results.push(run('abcdefgh'));
+                  String.prototype.slice = slice;
+                  String.prototype.charCodeAt = function (k) { return this.length + k; };
+                  results.push(run('abcdefgh'));
+                  String.prototype.charCodeAt = charCodeAt;
+                  results.push(run({slice() { return 'xy'; }}));
+                } finally {
+                  String.prototype.slice = slice;
+                  String.prototype.charCodeAt = charCodeAt;
+                }
+                results.join()
+                """, """
+                const saved = [];
+                let s = 0, last;
+                for (let i = 0; i < 5000; i++) {
+                  const part = 'abcdefgh'.slice(i & 3, 6);
+                  s += part.length + part.charCodeAt(1);
+                  if ((i & 511) === 0) saved.push(part);
+                  last = i & 1 ? part : part.substring(1);
+                }
+                [s, last, saved].join('|')
+                """, """
+                let s = 0;
+                try {
+                  String.prototype[4] = 'Z';
+                  for (let i = 0; i < 5000; i++) {
+                    const t = 'abcdefgh'.slice(i & 1, 4);
+                    s += t[i === 4512 ? 4 : 1].charCodeAt(0);
+                  }
+                } finally { delete String.prototype[4]; }
+                String(s)
+                """);
+    }
+
+    @Test
+    public void testStringRanges() {
+        ValueLoop loop = plan(context,
+                "(n, text) => { let s = 0; for (let i = 0; i < n; i++) s += text.substring(i & 3, 7).slice(-3).charCodeAt(i & 1); return s; }",
+                2, 5000, new JSString("abcdefgh"));
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == StringPrototype.Range.class);
+        assertIntegerWithJavet("""
+                let sum = 0;
+                const text = 'a🙂bπ🚀cd'.repeat(60);
+                for (let i = 0; i < 7000; i++) {
+                  const t = text.substring(22, i & 7).slice(1, -2).substr(-9, 8);
+                  sum += t.length + t.at(-2).charCodeAt() + t[i & 7].charCodeAt(0) + t.codePointAt(7);
+                }
+                sum
+                """, """
+                let s = 0;
+                for (let i = 0; i < 5000; i++) {
+                  const t = 'a🙂b'.slice(1, 2 + (i & 1));
+                  s += t.codePointAt(0) + t.charAt(1).length + (t.charCodeAt(1) | 0);
+                }
+                s
+                """, """
+                let s = 0;
+                for (let i = 0; i < 5000; i++) {
+                  const t = 'abcdef'.slice(i % 7 - 2.5);
+                  s += t.slice().length + t.substring(4294967297, -Infinity).length
+                     + t.slice(-Infinity, NaN).length + t.substr(-3, i % 4 - 1).length;
+                }
+                s
                 """);
     }
 

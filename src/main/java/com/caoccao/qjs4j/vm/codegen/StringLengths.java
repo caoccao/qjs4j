@@ -37,23 +37,7 @@ final class StringLengths implements StepOperands {
     private final BitSet lengths = new BitSet();
 
     private StringLengths(ValueLoop plan) {
-        // Only a temporary with a single definition can change its representation.
-        BitSet excluded = new BitSet();
-        for (ValueLoop.Input input : plan.inputs) {
-            excluded.set(input.register());
-        }
-        for (ValueLoop.Output output : plan.outputs) {
-            excluded.set(output.register);
-        }
-        BitSet written = new BitSet();
-        for (ValueLoop.Step step : plan.steps) {
-            if (LoopCompiler.writesValue(step)) {
-                if (written.get(step.output())) {
-                    excluded.set(step.output());
-                }
-                written.set(step.output());
-            }
-        }
+        BitSet excluded = StepOperands.nonTemporaries(plan);
         for (ValueLoop.Step step : plan.steps) {
             if (step.intrinsic() instanceof Addition && step.toValue() && !step.toNumber()
                     && !excluded.get(step.output())

@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.vm.codegen;
 
+import com.caoccao.qjs4j.builtins.text.StringPrototype;
 import com.caoccao.qjs4j.core.*;
 import com.caoccao.qjs4j.core.function.NumberFunction;
 import com.caoccao.qjs4j.core.function.NumberMethod;
@@ -281,6 +282,15 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, double.class, double.class);
     private static final JvmClass.Member STRICT_EQUALS = JvmClass.Member.staticMethod(Interpreter.class, "strictEquals",
             boolean.class, JSStackValue.class, JSStackValue.class);
+    private static final JvmClass.Member STRING_BOUNDS = JvmClass.Member.method(StringPrototype.Range.class, "bounds",
+            long.class, long.class, long.class, long.class);
+    private static final JvmClass.Member STRING_CHARACTER = JvmClass.Member.staticMethod(StringRanges.class,
+            "character", JSValue.class, StringPrototype.CharacterAt.class, JSString.class, long.class, long.class);
+    private static final JvmClass.Member STRING_CODE = JvmClass.Member.staticMethod(StringRanges.class, "code",
+            double.class, StringPrototype.CharacterAt.class, JSString.class, long.class, long.class);
+    private static final JvmClass.Member STRING_ELEMENT = JvmClass.Member.staticMethod(StringRanges.class, "element",
+            JSValue.class, JSString.class, long.class, int.class);
+    private static final JvmClass.Member STRING_LENGTH = JvmClass.Member.method(JSString.class, "length", int.class);
     private static final JvmClass.Member TO_BOOLEAN = JvmClass.Member.staticMethod(JSBoolean.class, "valueOf",
             JSBoolean.class, boolean.class);
     private static final JvmClass.Member TRY_PUT_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class,
@@ -389,6 +399,7 @@ final class LoopCompiler implements StepOperands {
     private final ValueLoop.Step[] steps;
     /** The value slots that hold only a string length. */
     private final BitSet stringLengths;
+    private final StringRanges stringRanges;
     private StringRun strings;
     /** The slot with the integer that a deferred sum gives, by its register, or -1. */
     private final int[] sums;
@@ -423,7 +434,9 @@ final class LoopCompiler implements StepOperands {
         flow = new Flow(steps);
         specialize = integers && !compact;
         column = specialize ? FieldColumn.select(plan, flow, samples, realm.getGlobalObject()) : null;
-        stringLengths = nest == null && !compact && plan.moves.length == 0 ? StringLengths.select(plan) : null;
+        boolean temporaries = nest == null && !compact && plan.moves.length == 0;
+        stringLengths = temporaries ? StringLengths.select(plan) : null;
+        stringRanges = temporaries ? StringRanges.select(plan, realm, samples) : null;
         forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers);
         numbers = newSlots(plan.numbers.length);
         values = newSlots(plan.numbers.length);
@@ -576,6 +589,11 @@ final class LoopCompiler implements StepOperands {
         }
         if (step.intrinsic() == null) {
             findTarget(index, step);
+            JSNativeCallback.Pure method = stringRanges == null ? null : stringRanges.method(index, step);
+            if (method != null) {
+                callString(step, method);
+                return;
+            }
         }
         JvmCode.Label done = new JvmCode.Label();
         if (findKnown(step) instanceof JSNativeCallback.Primitive function) {
@@ -657,6 +675,42 @@ final class LoopCompiler implements StepOperands {
             evaluate(step);
             code.bind(called);
         }
+    }
+
+    /** A range keeps the receiver in its value local, so method lookup still sees a primitive string. */
+    private void callString(ValueLoop.Step step, JSNativeCallback.Pure method) {
+        code.load(JSNativeCallback.Pure.class, target).push(method, method.getClass()).jump(JvmCode.IF_ACMPNE, failure);
+        if (method instanceof StringPrototype.Range range) {
+            if (stringRanges.holds(step.left())) {
+                code.push(range, StringPrototype.Range.class).load(long.class, stringRanges.bounds[step.left()]);
+            } else {
+                value(step.left()).instanceOf(JSString.class).jump(JvmCode.IFEQ, failure);
+                code.push(range, StringPrototype.Range.class);
+                value(step.left()).cast(JSString.class).invoke(STRING_LENGTH).emit(JvmCode.I2L);
+            }
+            stringIndex(step.right(), step.arity() > 0, 0);
+            stringIndex(step.second(), step.arity() > 1, Integer.MAX_VALUE);
+            code.invoke(STRING_BOUNDS).store(long.class, stringRanges.bounds[step.output()]);
+            value(step.left());
+            storeValue(step.output());
+        } else {
+            code.push(method, StringPrototype.CharacterAt.class);
+            value(step.left()).cast(JSString.class).load(long.class, stringRanges.bounds[step.left()]);
+            stringIndex(step.right(), step.arity() > 0, 0);
+            if (isNumeric(step) && (method == StringPrototype.CharacterAt.CODE_UNIT
+                    || method == StringPrototype.CharacterAt.CODE_POINT)) {
+                code.invoke(STRING_CODE);
+                if (method == StringPrototype.CharacterAt.CODE_UNIT) {
+                    store(double.class, step.output());
+                } else {
+                    keepNumber(step);
+                }
+            } else {
+                code.invoke(STRING_CHARACTER);
+                keepResult(step, false);
+            }
+        }
+        code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
     }
 
     /** Check a function that is another one than in the iteration before. */
@@ -988,6 +1042,9 @@ final class LoopCompiler implements StepOperands {
                 strings.declare();
             }
         }
+        if (stringRanges != null) {
+            stringRanges.declare(code);
+        }
         properties.declare();
         if (!deferred.isEmpty()) {
             for (int i = 0; i < terms.length; i++) {
@@ -1013,6 +1070,13 @@ final class LoopCompiler implements StepOperands {
      * the profile of this method, and not the one of a method that all loops share, tells HotSpot which one matters.
      */
     private void element(int position, ValueLoop.Step step) {
+        if (stringRanges != null && stringRanges.holds(step.left())) {
+            index(step.right(), failure);
+            value(step.left()).cast(JSString.class).load(long.class, stringRanges.bounds[step.left()]);
+            code.load(int.class, index).invoke(STRING_ELEMENT);
+            keepResult(step, false);
+            return;
+        }
         if (column != null) {
             // The column uses this index through the commit of the store.
             index(step.right(), failure);
@@ -1126,6 +1190,9 @@ final class LoopCompiler implements StepOperands {
             }
             if (sums[i] != UNUSED) {
                 code.push(0).store(int.class, sums[i]);
+            }
+            if (stringRanges != null && stringRanges.holds(i)) {
+                code.push(0L).store(long.class, stringRanges.bounds[i]);
             }
             if (keepsLength(i)) {
                 code.push(0).store(int.class, values[i]);
@@ -1937,6 +2004,9 @@ final class LoopCompiler implements StepOperands {
                 if (keepsLength(step.left())) {
                     code.load(int.class, values[step.left()]);
                     store(int.class, step.output());
+                } else if (stringRanges != null && stringRanges.holds(step.left())) {
+                    code.load(long.class, stringRanges.bounds[step.left()]).emit(JvmCode.L2I);
+                    store(int.class, step.output());
                 } else if (strings != null && strings.holds(step.left())) {
                     strings.length(step.left(), failure);
                     store(int.class, step.output());
@@ -2094,6 +2164,17 @@ final class LoopCompiler implements StepOperands {
     private void storeValue(int register) {
         code.store(JSValue.class, values[register]);
         iterable.clear(register);
+    }
+
+    /** Truncate towards zero and saturate, since even the longest string fits in an int. Never wrap as ToInt32 does. */
+    private void stringIndex(int register, boolean present, int fallback) {
+        if (!present) {
+            code.push((long) fallback);
+        } else if (forms.typeOf(register) == double.class) {
+            number(register).emit(JvmCode.D2L);
+        } else {
+            number(register, long.class);
+        }
     }
 
     private void stringLength(int register) {

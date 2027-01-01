@@ -1375,6 +1375,25 @@ public final class StringPrototype {
             return this == SUBSTRING && end < start ? value.substring(end, start) : value.substring(start, end);
         }
 
+        /**
+         * Bounds for a temporary substring in a compiled loop. Compute the offset and count directly, keeping the
+         * ordinary path in {@link #apply} on the two indices that {@link JSString#substring} takes. The high word is
+         * the offset into the original string and the low word is the count. A whole string starts at zero, so its
+         * length alone describes it.
+         */
+        public long bounds(long parent, long first, long second) {
+            int length = (int) parent;
+            int start = stringIndex(first, length, this != SUBSTRING);
+            int count = this == SUBSTR
+                    ? stringIndex(second, length - start, false)
+                    : stringIndex(second, length, this == SLICE) - start;
+            if (this == SUBSTRING && count < 0) {
+                start += count;
+                count = -count;
+            }
+            return ((parent >>> 32) + start) << 32 | Math.max(0, count);
+        }
+
         @Override
         public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
             JSString value = toStringCheckObject(context, thisArg, methodName);
