@@ -208,6 +208,14 @@ public interface JSNativeCallback {
     }
 
     /**
+     * A unary store that can consume a number directly when its result is discarded. The caller has checked the
+     * receiver type and polled for interruption. A refusal must leave the receiver unchanged.
+     */
+    interface NumericStore extends Store {
+        boolean putNumber(JSValue receiver, double value);
+    }
+
+    /**
      * An ordinary callback that is pure on a receiver of one type and at most two primitive arguments: converting them
      * runs no script. It can still raise an exception, such as a RangeError for a count. An ordinary call leaves that
      * pending. A caller that runs ahead drops it, because the call it stands for may never happen.
@@ -556,7 +564,7 @@ public interface JSNativeCallback {
 
         public Write {
             if (effect == null || effect == Effect.REVERSIBLE && arity != 1 || effect == Effect.ASSIGN && arity != 2
-                    || effect == Effect.INSERT && arity != 1) {
+                    || effect == Effect.INSERT && arity != 1 || store instanceof NumericStore && arity != 1) {
                 throw new IllegalArgumentException("Invalid native write contract");
             }
         }

@@ -2026,6 +2026,9 @@ public abstract sealed class NumericLoop {
             }
             VirtualMachine virtualMachine = frame.virtualMachine;
             double bound = registers[limit];
+            JSNativeCallback.NumericStore numeric = writer.store() instanceof JSNativeCallback.NumericStore store
+                    ? store
+                    : null;
             int count = 0;
             try {
                 while (count < Interpreter.BACKWARD_JUMPS_PER_POLL
@@ -2044,10 +2047,16 @@ public abstract sealed class NumericLoop {
                     if (start < write.position) {
                         evaluate(registers, start, write.position);
                     }
-                    JSNumber first = JSNumber.of(registers[write.input]);
                     write.checkEntry(virtualMachine);
-                    if (writer.store().put(null, target, first,
-                            write.second < 0 ? first : JSNumber.of(registers[write.second])) == null) {
+                    boolean stored;
+                    if (numeric != null) {
+                        stored = numeric.putNumber(target, registers[write.input]);
+                    } else {
+                        JSNumber first = JSNumber.of(registers[write.input]);
+                        stored = writer.store().put(null, target, first,
+                                write.second < 0 ? first : JSNumber.of(registers[write.second])) != null;
+                    }
+                    if (!stored) {
                         return count == 0 ? -1 : count;
                     }
                     registers[counter] += increment;

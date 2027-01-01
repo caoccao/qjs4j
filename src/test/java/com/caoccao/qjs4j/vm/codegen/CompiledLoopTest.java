@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
 import com.caoccao.qjs4j.vm.loop.CopyLoopTest;
 import com.caoccao.qjs4j.vm.loop.FieldLoopTest;
 import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
+import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
 import com.caoccao.qjs4j.vm.loop.IterationLoopTest;
 import com.caoccao.qjs4j.vm.loop.LoopPlans;
 import com.caoccao.qjs4j.vm.loop.LoopFormTest;
@@ -552,6 +553,39 @@ public class CompiledLoopTest extends BaseJavetTest {
             assertThat(compiled).as(source).isNotNull();
             assertThat(LoopPlans.find(loop).compiled).as(source).isSameAs(compiled);
         }
+    }
+
+    /** A numeric argument can stay in its register even when the method has a different name. */
+    @Test
+    public void testNumericStores() {
+        disableCompiledFunctions();
+        JSArray array = (JSArray) context.eval("Object.assign([], { add: Array.prototype.push })");
+        ValueLoop loop = plan(context, "(n, a) => { for (let i = 0; i < n; i++) a.add(i * 0.5); }", 3, 3001, array);
+        assertThat(loop.compiled).isNotNull();
+        assertThat(loop.steps).anyMatch(step -> step.opcode() == GeneralValueLoop.PUT_ITEM && step.unboxed());
+        assertThat(array.getLength()).isEqualTo(9003);
+        assertNumberValue(array.get(9002), 1500);
+        assertNumberValue(array.get(3002), 0.5);
+
+        assertStringWithJavet("""
+                function run(a) {
+                  for (let i = 0; i < 4099; i++) a.push(i * -0.5);
+                  return [a.length, a[1], a[3000], a[4098], 1 / a[0]].join();
+                }
+                const borrowed = { length: 0, push: Array.prototype.push };
+                let calls = 0;
+                const proto = Object.create(Array.prototype);
+                Object.defineProperty(proto, 3000, { set(v) { calls++; } });
+                const inherited = Object.setPrototypeOf([], proto);
+                [run([]), run(['text']), run(borrowed), run(inherited), calls, run([])].join('|')
+                """, """
+                const out = [], state = { last: -1 };
+                for (let i = 0; i < 4001; i++) {
+                  if (i & 1) out.push(i + 0.25);
+                  state.last = i;
+                }
+                [out.length, out[0], out[1999], state.last].join()
+                """);
     }
 
     /** What one path has found out about an object does not hold for another path. */

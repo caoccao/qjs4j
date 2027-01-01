@@ -283,6 +283,8 @@ final class LoopCompiler implements StepOperands {
             JSObject.class);
     private static final JvmClass.Member TRY_PUT_NUMBER = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "tryPutNumber", boolean.class, JSValue.class, int.class, double.class, JSObject.class);
+    private static final JvmClass.Member TRY_PUT_NUMERIC_ITEM = JvmClass.Member.staticMethod(GeneralValueLoop.class,
+            "tryPutItem", boolean.class, JSNativeCallback.Write.class, JSValue.class, double.class, JSObject.class);
     private static final JvmClass.Member TRY_PUT_REFERENCE = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "tryPutReference", boolean.class, JSValue.class, int.class, JSValue.class, JSObject.class);
     private static final JvmClass.Member TRY_PUT_TYPED = JvmClass.Member.staticMethod(JSTypedArray.class,
@@ -433,6 +435,15 @@ final class LoopCompiler implements StepOperands {
         return forms.typeOf(register) == int.class
                 ? number(register, int.class).invoke(NUMBER_OF_INT)
                 : number(register).invoke(NUMBER_OF);
+    }
+
+    /** Supply the first argument of a store that needs a reference. */
+    private void boxedItem(ValueLoop.Step step) {
+        if (step.unboxed()) {
+            box(step.right());
+        } else {
+            value(step.right());
+        }
     }
 
     /** Jump if a test has an outcome. */
@@ -712,11 +723,7 @@ final class LoopCompiler implements StepOperands {
                         .store(int.class, dirty);
             } else if (value) {
                 value(store.left()).load(int.class, pending[i]);
-                if (store.unboxed()) {
-                    box(store.right());
-                } else {
-                    value(store.right());
-                }
+                boxedItem(store);
                 code.invoke(REPLACE);
             } else if (store.opcode() == GeneralValueLoop.PUT_ELEMENT) {
                 putElement(store, flow.isAlone(i));
@@ -726,13 +733,18 @@ final class LoopCompiler implements StepOperands {
             } else if (flow.isAlone(i)) {
                 code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
-                value(store.right());
-                value(store.second()).load(JSObject.class, source).invoke(TRY_PUT_ITEM).jump(JvmCode.IFEQ, failure);
+                if (store.unboxed()) {
+                    number(store.right()).load(JSObject.class, source).invoke(TRY_PUT_NUMERIC_ITEM);
+                } else {
+                    value(store.right());
+                    value(store.second()).load(JSObject.class, source).invoke(TRY_PUT_ITEM);
+                }
+                code.jump(JvmCode.IFEQ, failure);
             } else {
                 code.load(JSContext.class, context);
                 code.push(general().writes[store.site()], JSNativeCallback.Write.class);
                 value(store.left());
-                value(store.right());
+                boxedItem(store);
                 value(store.second()).invoke(PUT_ITEM);
             }
             if (nest != null && flow.isOptional(i)) {
@@ -1981,14 +1993,19 @@ final class LoopCompiler implements StepOperands {
                     code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);
                     code.load(UndoLog.class, log).push(write, JSNativeCallback.Write.class);
                     value(step.left());
-                    value(step.right());
+                    boxedItem(step);
                     value(step.second()).load(JSObject.class, source).invoke(LOG_ITEM).jump(JvmCode.IFEQ, failure);
                     return;
                 }
                 if (!flow.isAlone(index)) {
                     code.push(write, JSNativeCallback.Write.class);
                     value(step.left());
-                    value(step.right()).load(JSObject.class, source).invoke(ACCEPTS_ITEM);
+                    if (step.unboxed()) {
+                        code.emit(JvmCode.ACONST_NULL);
+                    } else {
+                        value(step.right());
+                    }
+                    code.load(JSObject.class, source).invoke(ACCEPTS_ITEM);
                     code.jump(JvmCode.IFEQ, failure);
                 }
                 code.load(VirtualMachine.class, virtualMachine).invoke(CHECK_INTERRUPT);

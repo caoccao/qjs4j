@@ -37,9 +37,17 @@ public final class ArrayPrototype {
     public static final JSNativeCallback POP = ArrayChange.POP;
     /** Appending and popping can cancel only when the dense slot is available and the reader is the original pop. */
     public static final JSNativeCallback PUSH = new JSNativeCallback.Write(ArrayPrototype::push, JSArray.class, 1,
-            JSNativeCallback.Effect.REVERSIBLE,
-            (context, target, item, ignored) -> ((JSArray) target).tryAppendDense(context, item),
-            target -> ((JSArray) target).hasSpareDenseSlot() ? POP : null);
+            JSNativeCallback.Effect.REVERSIBLE, new JSNativeCallback.NumericStore() {
+                @Override
+                public JSValue put(JSContext context, JSValue receiver, JSValue first, JSValue second) {
+                    return ((JSArray) receiver).tryAppendDense(context, first);
+                }
+
+                @Override
+                public boolean putNumber(JSValue receiver, double value) {
+                    return ((JSArray) receiver).appendDenseNumber(value);
+                }
+            }, target -> ((JSArray) target).hasSpareDenseSlot() ? POP : null);
 
     private static final JSPropertyKey[] UNSCOPABLE_KEYS = {JSPropertyKey.fromString("at"),
             JSPropertyKey.fromString("copyWithin"), JSPropertyKey.fromString("entries"),

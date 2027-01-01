@@ -146,8 +146,9 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
                 case LINK -> link(receiver, values[store.right()]);
                 case PUT_VALUE -> replace(receiver, slots[i],
                         store.unboxed() ? JSNumber.of(numbers[store.right()]) : values[store.right()]);
-                default ->
-                    putItem(context, writes[store.site()], receiver, values[store.right()], values[store.second()]);
+                default -> putItem(context, writes[store.site()], receiver,
+                        store.unboxed() ? JSNumber.of(numbers[store.right()]) : values[store.right()],
+                        values[store.second()]);
             }
         }
     }
@@ -431,7 +432,7 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
                             continue;
                         case PUT_ITEM :
                             if (!acceptsItem(context, step.field(), writes[step.site()], values[step.left()],
-                                    values[step.right()], source)) {
+                                    step.unboxed() ? null : values[step.right()], source)) {
                                 break iteration;
                             }
                             virtualMachine.checkExecutionInterrupt();
@@ -594,7 +595,10 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
         return findsStore(context, field, write, receiver) && acceptsItem(write, receiver, first, source);
     }
 
-    /** Whether a collection takes an item. The one that the loop iterates must not change. */
+    /**
+     * Whether a collection takes an item. The one that the loop iterates must not change. A null first argument denotes
+     * an unboxed number, which passes the same check as any JSNumber.
+     */
     public static boolean acceptsItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSObject source) {
         return receiver != source && write.accepts(receiver, first);
     }
@@ -676,6 +680,12 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     /** Store the value of a property that an object has. Its layout has not changed since the slot was found. */
     public static void replace(JSValue receiver, int slot, JSValue value) {
         JSObject.PROPERTY_LAYOUT.replace((JSObject) receiver, slot, value);
+    }
+
+    /** The only store in this iteration. Its binding accepts a primitive numeric argument. */
+    public static boolean tryPutItem(JSNativeCallback.Write write, JSValue receiver, double value, JSObject source) {
+        return receiver != source && write.type().isInstance(receiver)
+                && ((JSNativeCallback.NumericStore) write.store()).putNumber(receiver, value);
     }
 
     /** Make a store unless the collection does not take the item. It must be the only one of its iteration. */

@@ -237,10 +237,13 @@ public final class JSArray extends JSObject {
      */
     public boolean appendDenseNumber(double value) {
         double[] numbers = doubleArray;
-        int index = (int) length;
-        if (numbers == null || index >= numbers.length) {
+        // Check the full unsigned array length before narrowing it to a storage index. Keep growth and the
+        // conversion to a reference for mixed storage off the path for an available numeric slot.
+        long size = length;
+        if (numbers == null || size >= numbers.length) {
             return tryAppendDense(null, JSNumber.of(value)) != null;
         }
+        int index = (int) size;
         int offset = fastElementLengthOffset();
         if (offset < 0) {
             return false;

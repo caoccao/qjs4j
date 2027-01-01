@@ -300,6 +300,24 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     @Test
+    public void testDenseNumberAppend() {
+        JSArray numbers = context.createJSArray();
+        assertThat(numbers.appendDenseNumber(-0.0)).isTrue();
+        assertThat(numbers.appendDenseNumber(JSArray.HOLE)).isTrue();
+        assertThat(JSArray.getUnboxed(numbers, 0)).isEqualTo(-0.0);
+        assertThat(numbers.hasElement(1)).isTrue();
+        assertThat(JSArray.getUnboxed(numbers, 1)).isNaN();
+        assertNumberValue(numbers.get("length"), 2);
+
+        for (long length : new long[]{1L << 31, 0xFFFF_FFFFL}) {
+            JSArray sparse = context.createJSArray(length);
+            assertThat(sparse.appendDenseNumber(42)).isFalse();
+            assertThat(sparse.getLength()).isEqualTo(length);
+            assertNumberValue(sparse.get("length"), length);
+        }
+    }
+
+    @Test
     public void testElementsBeyondTenThousandStayDense() throws ReflectiveOperationException {
         JSValue pushed = context.eval("var a = []; for (var i = 0; i < 50000; i++) a.push(i * 0.5); a");
         assertThat(storageOf(pushed, "doubleArray")).isInstanceOfSatisfying(double[].class,
