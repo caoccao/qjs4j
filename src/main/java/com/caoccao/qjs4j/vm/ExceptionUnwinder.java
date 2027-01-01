@@ -157,11 +157,8 @@ final class ExceptionUnwinder {
                                     && virtualMachine.activeGeneratorState != null) {
                                 JSPromise continuation = closeAsyncIterator(frame, iteratorObject, exception);
                                 if (continuation != null) {
-                                    virtualMachine.awaitSuspensionPromise = continuation;
                                     frame.sp = virtualMachine.valueStack.stackTop;
-                                    virtualMachine.saveActiveGeneratorSuspendedExecutionState(frame, frame.pc,
-                                            virtualMachine.valueStack.stack, frame.sp, frame.frameStackBase);
-                                    virtualMachine.requestOpcodeReturnFromExecute(frame, JSUndefined.INSTANCE);
+                                    virtualMachine.suspendAwait(frame, continuation);
                                     return PendingExceptionAction.RETURN;
                                 }
                             } else {

@@ -155,8 +155,10 @@ final class ValueLoopGraph {
     private void coalesce() {
         int[] uses = new int[registers.size()];
         Operation[] writers = new Operation[registers.size()];
+        boolean collects = false;
         for (Operation operation : operations) {
             operation.operands(register -> uses[register]++);
+            collects |= operation.intrinsic instanceof CollectionStep.Collect;
             if (operation.output != UNASSIGNED) {
                 writers[operation.output] = operation;
             }
@@ -172,6 +174,9 @@ final class ValueLoopGraph {
             for (int register : loop.kept) {
                 uses[register]++;
             }
+        }
+        if (collects) {
+            projectCollections(uses);
         }
         for (Merge merge : merges) {
             for (Edge edge : merge.edges) {
@@ -628,6 +633,7 @@ final class ValueLoopGraph {
         JSPropertyKey name = read.opcode == ValueLoop.FIELD ? read.caches.getPropertyKey(read.atom) : null;
         for (Operation store : operations) {
             boolean stored = switch (store.opcode) {
+                case ValueLoop.CALL -> name == null && store.intrinsic instanceof JSNativeCallback.Change;
                 case GeneralValueLoop.PUT_COMPUTED -> true;
                 case GeneralValueLoop.PUT_ELEMENT, GeneralValueLoop.PUT_ITEM -> name == null;
                 case GeneralValueLoop.PUT_VALUE -> store.atom != UNASSIGNED && (read.opcode == ValueLoop.COMPUTED
@@ -710,8 +716,9 @@ final class ValueLoopGraph {
         }
         // A path need not test a value without which the plan does not start.
         operations.removeIf(operation -> operation.opcode == BranchingValueLoop.REQUIRE && isRequired(operation.left));
-        stores = operations.stream().anyMatch(
-                operation -> operation.isStore() || operation.contract == JSNativeCallback.Contract.RECORDING);
+        stores = operations.stream()
+                .anyMatch(operation -> operation.isStore() || operation.contract == JSNativeCallback.Contract.CHANGING
+                        || operation.contract == JSNativeCallback.Contract.RECORDING);
         coalesce();
         ArrayList<Operation> invariants = takeInvariants(carried);
         ArrayList<ValueLoop.Output> outputs = new ArrayList<>();
@@ -843,6 +850,49 @@ final class ValueLoopGraph {
                 new Operation(GeneralValueLoop.COMMIT, UNASSIGNED, UNASSIGNED, UNASSIGNED, edge.block, edge.cost));
         edge.stored = true;
         return position;
+    }
+
+    /**
+     * Eliminate a temporary array when all of its uses are reads in the same straight run of operations. The use counts
+     * include moves to other paths and values kept to resume the interpreter. Stop at any call or store, even through a
+     * different register, since it could change the source after the copy.
+     */
+    private void projectCollections(int[] uses) {
+        for (int i = 0; i < operations.size(); i++) {
+            Operation writer = operations.get(i);
+            if (!(writer.intrinsic instanceof CollectionStep.Collect collect)) {
+                continue;
+            }
+            int array = writer.output;
+            int remaining = uses[array];
+            boolean elements = false;
+            int end = i + 1;
+            while (remaining > 0 && end < operations.size()) {
+                Operation read = operations.get(end);
+                if (!read.isRepeatable()) {
+                    break;
+                }
+                if (read.left == array && (read.opcode == ValueLoop.LENGTH
+                        || read.opcode == ValueLoop.ELEMENT && collect.copiesElements())) {
+                    elements |= read.opcode == ValueLoop.ELEMENT;
+                    remaining--;
+                }
+                end++;
+            }
+            if (remaining != 0) {
+                continue;
+            }
+            writer.intrinsic = new CollectionStep.Projection(collect, elements);
+            if (!elements) {
+                registers.set(array, new Register(Kind.NUMBER, null, writer.block));
+                for (int j = i + 1; j < end; j++) {
+                    Operation read = operations.get(j);
+                    if (read.left == array) {
+                        read.opcode = BranchingValueLoop.MOVE;
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -1364,7 +1414,7 @@ final class ValueLoopGraph {
                     if (callee != UNASSIGNED) {
                         graph.get(callee).value = true;
                     }
-                    markArguments(graph, true);
+                    markArguments(graph, contract != JSNativeCallback.Contract.CHANGING);
                 }
                 case GeneralValueLoop.CREATE -> {
                     // The arguments follow the other readers.

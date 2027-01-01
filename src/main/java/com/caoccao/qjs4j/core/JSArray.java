@@ -371,6 +371,69 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * A new array with a part of the elements. A hole stays one.
+     *
+     * @param caller
+     *            the realm of the new array
+     * @return null when {@link #hasFastElements} does not hold, or when copying takes so long that it has to poll
+     */
+    public JSArray copyRange(JSContext caller, long start, long count) {
+        if (count > INTERRUPT_POLL_ELEMENTS || !hasFastElements()) {
+            return null;
+        }
+        JSArray copy = caller.createJSArray();
+        if (count > 0) {
+            int from = (int) start;
+            int to = (int) (start + count);
+            if (doubleArray != null) {
+                copy.doubleArray = Arrays.copyOfRange(doubleArray, from, to);
+            } else {
+                copy.doubleArray = null;
+                copy.denseArray = Arrays.copyOfRange(denseArray, from, to);
+            }
+            copy.length = count;
+            copy.publishLength();
+        }
+        return copy;
+    }
+
+    /**
+     * A new array with the elements of a short one, for a sort to work on.
+     *
+     * @param caller
+     *            the realm of the new array
+     * @param most
+     *            the most elements to copy
+     * @return null if there are more, or if one is missing or undefined, because a sort does not compare these
+     */
+    public JSArray copySortable(JSContext caller, int most) {
+        if (length > most || length > denseCapacity() || shape.hasIndexProperties()) {
+            return null;
+        }
+        int count = (int) length;
+        // An array that takes the storage of the copy can still have some room to grow.
+        int capacity = Math.min(denseCapacity(), most);
+        JSArray copy = caller.createJSArray();
+        if (doubleArray != null) {
+            if (findHole(doubleArray, 0, count) < count) {
+                return null;
+            }
+            copy.doubleArray = Arrays.copyOf(doubleArray, capacity);
+        } else {
+            for (int i = 0; i < count; i++) {
+                if (denseArray[i] == null || denseArray[i] == JSUndefined.INSTANCE) {
+                    return null;
+                }
+            }
+            copy.doubleArray = null;
+            copy.denseArray = Arrays.copyOf(denseArray, capacity);
+        }
+        copy.length = count;
+        copy.publishLength();
+        return copy;
+    }
+
+    /**
      * Copy consecutive elements like {@link #copyDense(long, JSValue[])} if the array keeps them unboxed.
      *
      * @return the numbers, with one for which {@link #isDenseNumber} is false in place of a hole, or null if the array
@@ -696,6 +759,26 @@ public final class JSArray extends JSObject {
     @Override
     public JSPropertyKey[] enumerableKeys() {
         return getOwnPropertyKeysInternal(true).toArray(new JSPropertyKey[0]);
+    }
+
+    /**
+     * Exchange the elements with another array that has as many of them.
+     *
+     * @param other
+     *            an array that no script has seen
+     * @return false, with nothing changed, if a store into this array can take more than that
+     */
+    public boolean exchangeElements(JSArray other) {
+        if (length != other.length || !hasFastElements()) {
+            return false;
+        }
+        double[] numbers = doubleArray;
+        JSValue[] references = denseArray;
+        doubleArray = other.doubleArray;
+        denseArray = other.denseArray;
+        other.doubleArray = numbers;
+        other.denseArray = references;
+        return true;
     }
 
     /**
@@ -1184,6 +1267,21 @@ public final class JSArray extends JSObject {
     }
 
     /**
+     * Insert elements into dense storage. A hole among them stays one.
+     *
+     * @param elements
+     *            an array with dense elements
+     */
+    public void insertElements(int start, JSArray elements) {
+        int count = (int) elements.length;
+        ensureDenseCapacity((int) length + count);
+        moveDense(start, start + count, (int) length - start);
+        length += count;
+        updateLengthProperty();
+        replaceElements(start, elements);
+    }
+
+    /**
      * Whether an element at this index belongs in dense storage: below the capacity already allocated or
      * {@link #MAX_DENSE_SIZE}, or just past the allocated capacity, which is where appending and sequential filling
      * write. Stopping dense storage at {@link #MAX_DENSE_SIZE} for every array would put element 10,000 and every one
@@ -1198,6 +1296,20 @@ public final class JSArray extends JSObject {
     public boolean isLengthWritable() {
         int offset = lengthOffset();
         return offset < 0 || (shape.getFlagsAt(offset) & JSShape.WRITABLE) != 0;
+    }
+
+    /** Whether the dense storage has an element for each index. */
+    public boolean isPacked() {
+        int count = (int) length;
+        if (doubleArray != null) {
+            return findHole(doubleArray, 0, count) == count;
+        }
+        for (int i = 0; i < count; i++) {
+            if (denseArray[i] == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Arrays define their non-configurable length first. Check the slot before using it on a custom shape. */
@@ -1252,6 +1364,25 @@ public final class JSArray extends JSObject {
             System.arraycopy(doubleArray, from, doubleArray, to, count);
         } else {
             System.arraycopy(denseArray, from, denseArray, to, count);
+        }
+    }
+
+    /** Move an element to a lower index and those from there on up by one. The storage covers both indices. */
+    public void moveElementDown(int from, int to) {
+        if (doubleArray != null) {
+            double[] numbers = doubleArray;
+            double number = numbers[from];
+            for (int i = from; i > to; i--) {
+                numbers[i] = numbers[i - 1];
+            }
+            numbers[to] = number;
+        } else {
+            JSValue[] references = denseArray;
+            JSValue value = references[from];
+            for (int i = from; i > to; i--) {
+                references[i] = references[i - 1];
+            }
+            references[to] = value;
         }
     }
 
@@ -1451,6 +1582,18 @@ public final class JSArray extends JSObject {
         }
     }
 
+    /** Replace dense elements from an index on by those of another array. A hole among them stays one. */
+    public void replaceElements(int start, JSArray elements) {
+        int count = (int) elements.length;
+        if (doubleArray != null && elements.doubleArray != null) {
+            System.arraycopy(elements.doubleArray, 0, doubleArray, start, count);
+            return;
+        }
+        for (int i = 0; i < count; i++) {
+            setDenseValue(start + i, elements.denseValue(i));
+        }
+    }
+
     /** Overwrite an existing element of an array that keeps references. A hole can have an inherited setter. */
     public boolean replaceReference(int index, JSValue value) {
         JSValue[] references = denseArray;
@@ -1471,26 +1614,31 @@ public final class JSArray extends JSObject {
         if (!hasFastElements()) {
             return false;
         }
-        int lower = 0;
-        int upper = (int) length - 1;
-        while (lower < upper) {
+        int end = (int) length / 2;
+        for (int start = 0, stop; start < end; start = stop) {
             context.getVirtualMachine().checkExecutionInterrupt();
-            int stop = lower + Math.min(INTERRUPT_POLL_ELEMENTS, (upper - lower + 1) / 2);
-            if (doubleArray != null) {
-                for (; lower < stop; lower++, upper--) {
-                    double value = doubleArray[lower];
-                    doubleArray[lower] = doubleArray[upper];
-                    doubleArray[upper] = value;
-                }
-            } else {
-                for (; lower < stop; lower++, upper--) {
-                    JSValue value = denseArray[lower];
-                    denseArray[lower] = denseArray[upper];
-                    denseArray[upper] = value;
-                }
-            }
+            stop = pollChunkEnd(start, end);
+            reverseElements(start, stop);
         }
         return true;
+    }
+
+    /** Exchange the dense elements in {@code [start, end)} with those that are as far from the other end. */
+    public void reverseElements(int start, int end) {
+        int upper = (int) length - 1 - start;
+        if (doubleArray != null) {
+            for (int lower = start; lower < end; lower++, upper--) {
+                double value = doubleArray[lower];
+                doubleArray[lower] = doubleArray[upper];
+                doubleArray[upper] = value;
+            }
+        } else {
+            for (int lower = start; lower < end; lower++, upper--) {
+                JSValue value = denseArray[lower];
+                denseArray[lower] = denseArray[upper];
+                denseArray[upper] = value;
+            }
+        }
     }
 
     /**
@@ -1930,6 +2078,14 @@ public final class JSArray extends JSObject {
         }
         doubleArray = numbers;
         return true;
+    }
+
+    /** Replace the dense elements by those of another array, which nobody uses afterwards. */
+    public void takeElements(JSArray other) {
+        doubleArray = other.doubleArray;
+        denseArray = other.denseArray;
+        length = other.length;
+        updateLengthProperty();
     }
 
     /**

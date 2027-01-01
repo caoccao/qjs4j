@@ -124,6 +124,29 @@ final class InlinedFunction implements ValueLoop.Origin {
                 && function.getCapturedDerivedThisRef() == null && function.resolvesFreeNamesGlobally();
     }
 
+    /** Guard a primitive await without boxing a number. The loop retains the operand and only tests for failure. */
+    enum Await implements JSNativeCallback.Pure {
+        /** A primitive is fulfilled with the original operand. */
+        PRIMITIVE;
+
+        @Override
+        public JSValue call(JSContext context, JSValue thisArg, JSValue... args) {
+            return evaluate(context, thisArg, args.length, JSValue.argumentOrUndefined(args, 0), JSUndefined.INSTANCE);
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, double first, double second) {
+            return context.getVirtualMachine().canContinueAwait() ? JSUndefined.INSTANCE : null;
+        }
+
+        @Override
+        public JSValue evaluate(JSContext context, JSValue receiver, int arity, JSValue first, JSValue second) {
+            return !(first instanceof JSObject) && context.getVirtualMachine().canContinueAwait()
+                    ? JSUndefined.INSTANCE
+                    : null;
+        }
+    }
+
     /**
      * A part of a bound function that stays the same for a batch.
      *

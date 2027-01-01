@@ -87,6 +87,29 @@ public class CompiledFunctionTest extends BaseJavetTest {
                         """);
     }
 
+    /** Operators on BigInts, small ones and others, and mixed with numbers. */
+    @Test
+    public void testBigInts() {
+        threshold = WARM;
+        assertStringWithJavet(
+                """
+                        const functions = [(x, y) => x + y, (x, y) => x - y, (x, y) => x * y, (x, y) => x / y, (x, y) => x % y, (x, y) => x < y, (x, y) => x <= y, (x, y) => x > y, (x, y) => x >= y, (x, y) => x == y, (x, y) => x != y, (x, y) => (x * 3n + y) % 1009n - x];
+                        const values = [0n, 1n, -1n, 7n, 2147483647n, -2147483648n, 2n ** 40n, -(2n ** 70n), 3, 0, -0, 1.5, NaN, '7', null, true];
+                        const attempt = (f, x, y) => { try { const r = f(x, y); return typeof r === 'bigint' ? r + 'n' : String(r); } catch (e) { return e.name + e.message; } };
+                        const all = () => functions.map((f) => values.map((x) => values.map((y) => attempt(f, x, y)).join(' ')).join(' ')).join('|');
+                        const run = (n) => { let b = 5n; for (let i = 0; i < n; i++) { b = functions[11](b, functions[i & 1](7n, 3n)); if (functions[5](b, 100n)) b = functions[0](b, 1n); } return b; };
+                        [run(3000), all(), run(3000), all()].join('/')
+                        """);
+        for (String source : new String[]{"(x, y) => (x * y + 1n) % 1009n - x",
+                "(x, y) => x < y ? x : x == y ? 0n : y"}) {
+            JSBytecodeFunction function = (JSBytecodeFunction) context.eval("(" + source + ")");
+            for (int i = 0; i < 3000; i++) {
+                function.call(context, JSUndefined.INSTANCE, new JSBigInt(i), new JSBigInt(17));
+            }
+            assertThat(function.getTemplate().compiled).as(source).isNotNull();
+        }
+    }
+
     /** The code of a function that has run for a while knows the built-ins and the layouts of the objects so far. */
     @Test
     public void testBuiltins() {
@@ -650,6 +673,39 @@ public class CompiledFunctionTest extends BaseJavetTest {
                                 [...results].join()""")
                         .toString()).isEqualTo("5TypeErrorfalse5TypeErrorfalse5TypeErrorfalse6false");
             }
+        }
+    }
+
+    /** A function whose operators work on something else than numbers gets other code instead of none. */
+    @Test
+    public void testTextComparisons() {
+        threshold = WARM;
+        assertStringWithJavet(
+                """
+                        const functions = [(x, y) => x < y ? -1 : x > y ? 1 : 0, (x, y) => x <= y, (x, y) => x >= y, (x, y) => x == y, (x, y) => x != y, (x, y) => x == y ? 1 : x < y ? 2 : 3];
+                        const long = 'abc'.repeat(20) + 'd', values = ['a', 'b', 'ab', '', '10', '9', long, 'abc'.repeat(20) + 'e', 5, 10, null, undefined, true, NaN, 5n, { toString: () => 'b' }, ['a'], 'Z', 'ä', '\\u{1F600}', '\\uFFFF'];
+                        const run = (n) => {
+                          let s = 0;
+                          for (let i = 0; i < n; i++) {
+                            const x = values[i % 7], y = values[(i * 3 + 1) % 8];
+                            for (const f of functions) s = (s * 3 + f(x, y)) | 0;
+                          }
+                          return s;
+                        };
+                        const all = () => values.map((x) => values.map((y) => functions.map((f) => Number(f(x, y))).join('')).join(' ')).join('/');
+                        const errors = () => functions.map((f) => { try { return f(Symbol.iterator, 'a'); } catch (e) { return e.message; } }).join();
+                        [run(3000), all(), run(3000), all(), errors()].join('|')
+                        """);
+        // The last one has more such operators than there are attempts with assumptions.
+        for (String source : new String[]{"(x, y) => x < y ? -1 : x > y ? 1 : 0", "(x, y) => x == y", "(x) => +x",
+                "(x, y) => [x < y, x > y, x <= y, x >= y, x - y, y - x, x * y, x / y, x % y, -x, +y, x & y, x | y, x ^ y, ~x, x << 1, y >> 1, x == y, x != y, x - 1]"}) {
+            JSBytecodeFunction function = (JSBytecodeFunction) context.eval("(" + source + ")");
+            JSString left = new JSString("12");
+            JSString right = new JSString("13");
+            for (int i = 0; i < 3000; i++) {
+                function.call(context, JSUndefined.INSTANCE, left, right);
+            }
+            assertThat(function.getTemplate().compiled).as(source).isNotNull();
         }
     }
 

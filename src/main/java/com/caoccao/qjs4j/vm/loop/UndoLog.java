@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.core.JSArray;
+import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSDataView;
 import com.caoccao.qjs4j.core.JSFunction;
 import com.caoccao.qjs4j.core.JSMap;
@@ -45,32 +46,76 @@ import static com.caoccao.qjs4j.core.JSObject.PROPERTY_LAYOUT;
 public final class UndoLog {
     private static final byte APPENDED = 0;
     /** Bytes of a buffer. Behind this kind are those for 2, 4 and 8 bytes. */
-    private static final byte BYTES = 6;
+    private static final byte BYTES = 7;
+    /** A built-in method that has changed an array. */
+    private static final byte CHANGE = 6;
     private static final byte ELEMENT = 1;
     private static final byte ENTRY = 2;
     private static final int INITIAL_CAPACITY = 16;
+    /** The most elements of arrays that the log keeps for changes. A loop in a function can change them many times. */
+    private static final int MAX_KEPT_ELEMENTS = 1 << 20;
     private static final byte NEW_ENTRY = 3;
     private static final byte NUMBER = 4;
     private static final byte PROPERTY = 5;
 
+    /** The methods of the changes. */
+    private JSNativeCallback.Change[] changes = new JSNativeCallback.Change[0];
     private int count;
-    /** The keys of the entries of a map or a set. */
+    /** The elements that the changes have saved. */
+    private long keptElements;
+    /** The keys of the entries of a map or a set, or what else a change has saved. */
     private JSValue[] keys = JSValue.NO_ARGS;
     private byte[] kinds = new byte[0];
     /** The numbers that were there before, or the bits that a view or a typed array had. */
     private double[] numbers = new double[0];
     private JSObject[] objects = new JSObject[0];
-    /** The index of an element, the slot of a property or the offset of a number in a view. */
+    /** The index of an element, the slot of a property, the offset of a number in a view or the length of an array. */
     private int[] places = new int[0];
     private JSValue[] values = JSValue.NO_ARGS;
+
+    /**
+     * Change an array as one of its methods does.
+     *
+     * @param source
+     *            the collection that the loop iterates, which must not change
+     * @return the result, or null, with nothing changed, when that takes the method itself
+     */
+    public JSValue change(JSNativeCallback.Change change, JSContext context, JSValue receiver, int arity, JSValue first,
+            JSValue second, JSObject source) {
+        if (!(receiver instanceof JSArray array) || array == source) {
+            return null;
+        }
+        JSValue saved = change.save(context, array, first, second);
+        if (saved instanceof JSArray elements) {
+            keptElements += elements.getLength();
+        }
+        if (saved == null || keptElements > MAX_KEPT_ELEMENTS) {
+            return null;
+        }
+        if (count == kinds.length) {
+            // There is nothing to undo if this fails.
+            grow();
+        }
+        int length = (int) array.getLength();
+        JSValue result = change.evaluate(context, array, arity, first, second);
+        if (result != null) {
+            int entry = note(array, CHANGE, length);
+            changes[entry] = change;
+            keys[entry] = saved;
+            values[entry] = result;
+        }
+        return result;
+    }
 
     /** Keep the stores so far. */
     public void commit() {
         count = 0;
+        keptElements = 0;
     }
 
     private void grow() {
         int capacity = Math.max(2 * count, INITIAL_CAPACITY);
+        changes = Arrays.copyOf(changes, capacity);
         keys = Arrays.copyOf(keys, capacity);
         kinds = Arrays.copyOf(kinds, capacity);
         numbers = Arrays.copyOf(numbers, capacity);
@@ -213,11 +258,13 @@ public final class UndoLog {
 
     /** Take back the stores since the last {@link #commit}, the last one first. */
     void undo() {
+        keptElements = 0;
         while (count > 0) {
             int last = --count;
             JSObject object = objects[last];
             switch (kinds[last]) {
                 case APPENDED -> ((JSArray) object).popDense();
+                case CHANGE -> changes[last].undo((JSArray) object, places[last], keys[last], values[last]);
                 case ELEMENT -> ((JSArray) object).setDenseElement(places[last], values[last]);
                 case ENTRY -> ((JSMap) object).mapSet(keys[last], values[last]);
                 case NEW_ENTRY -> {

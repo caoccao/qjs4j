@@ -107,7 +107,8 @@ import java.util.stream.IntStream;
  * If a plan has such stores, all of its stores take place at once, and an {@link UndoLog} can take them back. The steps
  * after a store find what it has changed then. A loop whose iterations store into an object and then read one that
  * could be the same gets such a plan, too, as soon as it does badly without. An array that exists since the interpreter
- * could last take over gets its elements at once in any plan, because nobody else knows of it.
+ * could last take over gets its elements at once in any plan, because nobody else knows of it. So it is with a built-in
+ * method that changes an array, such as {@code pop}. Its result is there right away.
  * <p>
  * A built-in function that only computes something from numbers is an operation on their registers. A call of a script
  * function continues in the code of the function, whose parameters are names for the registers of the arguments. The
@@ -619,6 +620,10 @@ public final class ValueLoopDecoder {
             return true;
         } else {
             return false;
+        }
+        if (call != null && target >= first && target < pc && findActiveLoop(target) == null) {
+            // The test is at the end of a loop. The next attempt has a plan with it.
+            learn(new Lesson(call.target.getTemplate(), target, null));
         }
         for (int i = 0; i < sp; i++) {
             // What a loop is about to get exists only on the path that goes on with it.
@@ -1378,9 +1383,20 @@ public final class ValueLoopDecoder {
             doubts.noteInnerLoop();
             return false;
         }
-        return method != null && count > 0 && stack[base + 1] >= 0 && sample(stack[base + 1]) instanceof JSObject
-                && decodeInlined(lessons.getFunction(frame.virtualMachine.context, new Site(code, pc, builtin, count)),
-                        builtin, method, UNASSIGNED, null, base, count);
+        if (method == null || count == 0 || stack[base + 1] < 0
+                || !(sample(stack[base + 1]) instanceof JSObject object)) {
+            return false;
+        }
+        if (builtin.sorts()) {
+            int callback = stack[base + 2];
+            if (!isClosure(callback) && (callback < 0 || !(sample(callback) instanceof JSBytecodeFunction))
+                    || !(object instanceof JSArray array) || array.getLength() > SortStep.MAX_LENGTH) {
+                // The built-in does without the function, or it has another way to sort such an array.
+                return false;
+            }
+        }
+        return decodeInlined(lessons.getFunction(frame.virtualMachine.context, new Site(code, pc, builtin, count)),
+                builtin, method, UNASSIGNED, null, base, count);
     }
 
     /** Stack: callee receiver argument... -> result. */
@@ -1391,6 +1407,9 @@ public final class ValueLoopDecoder {
         }
         if (isBoundFunction(stack[base])) {
             return callBound(base, count);
+        }
+        if (stack[base] < 0 && deferred.get(~stack[base]) instanceof JSNativeCallback.Pure step) {
+            return decodeStep(step, base, count);
         }
         Lookup method = stack[base] < 0 && deferred.get(~stack[base]) instanceof Lookup pending ? pending : null;
         if (method != null) {
@@ -1495,6 +1514,9 @@ public final class ValueLoopDecoder {
             // Only the step of a number function draws random numbers.
             return false;
         }
+        if (direct instanceof JSNativeCallback.Change change) {
+            return method != null && decodeChange(change, method, base, arguments);
+        }
         if (method != null) {
             looked.add(code.getAtom(method.atom));
             if (direct instanceof JSNativeCallback.Write write) {
@@ -1506,6 +1528,10 @@ public final class ValueLoopDecoder {
             if (contract == JSNativeCallback.Contract.SCANNING) {
                 if (!separate(receiver)) {
                     return false;
+                }
+            } else if (contract == JSNativeCallback.Contract.TRAVERSING) {
+                if (!stores.elements().isEmpty()) {
+                    return needLog();
                 }
             } else if (contract == JSNativeCallback.Contract.READING) {
                 if (arguments.length == 0 || !settleValues(arguments[0])) {
@@ -1535,8 +1561,8 @@ public final class ValueLoopDecoder {
         call.contract = contract;
         int result = stack[sp - 1];
         if (direct instanceof JSNativeCallback.Pure pure && sample(receiver) != null) {
-            JSValue first = arguments.length > 0 ? sample(arguments[0]) : null;
-            JSValue second = arguments.length > 1 ? sample(arguments[1]) : null;
+            JSValue first = arguments.length > 0 ? sample(arguments[0]) : JSUndefined.INSTANCE;
+            JSValue second = arguments.length > 1 ? sample(arguments[1]) : JSUndefined.INSTANCE;
             setSample(result, pure.sample(frame.virtualMachine.context, sample(receiver), first, second));
         }
         if (contract == JSNativeCallback.Contract.LINKING) {
@@ -1544,6 +1570,59 @@ public final class ValueLoopDecoder {
             store(GeneralValueLoop.LINK, receiver, result);
         }
         return true;
+    }
+
+    /**
+     * Stack: callee receiver argument... -> result. Change an array at once, as a built-in method does.
+     *
+     * @param method
+     *            the method that the call looks up, or null for a step of a built-in
+     */
+    private boolean decodeChange(JSNativeCallback.Change change, Lookup method, int base, int[] arguments) {
+        int receiver = stack[base + 1];
+        boolean hidden = unshared.get(receiver);
+        if (!hidden && !logs) {
+            learn(Lesson.STORES);
+            return false;
+        }
+        if (method != null) {
+            looked.add(code.getAtom(method.atom));
+            if (!findsMethod(method, change)) {
+                return false;
+            }
+        }
+        if (!separate(receiver)) {
+            return false;
+        }
+        sp = base;
+        prepareChange();
+        ValueLoopGraph.Operation call = emitCall(receiver, ValueLoopGraph.Kind.ANY, arguments);
+        call.intrinsic = change;
+        if (!hidden) {
+            call.contract = JSNativeCallback.Contract.CHANGING;
+        }
+        int result = stack[sp - 1];
+        if (method != null && sample(receiver) instanceof JSArray known) {
+            // The same change of a copy shows what the array and the result are like from here on.
+            JSContext context = frame.virtualMachine.context;
+            JSArray copy = known.copyRange(context, 0, Math.min(known.getLength(), MAX_CREATED + 1));
+            if (copy != null) {
+                JSValue[] values = {JSUndefined.INSTANCE, JSUndefined.INSTANCE};
+                for (int i = 0; i < arguments.length; i++) {
+                    JSValue value = sample(arguments[i]);
+                    values[i] = value == null ? values[i] : value;
+                }
+                setSample(result, change.evaluate(context, copy, arguments.length, values[0], values[1]));
+                if (hidden) {
+                    setSample(receiver, copy);
+                }
+            }
+        }
+        if (!change.returnsReceiver()) {
+            return true;
+        }
+        sp--;
+        return push(receiver);
     }
 
     /** Stack: empty -> function. The instruction that names the function belongs to its creation. */
@@ -1639,6 +1718,10 @@ public final class ValueLoopDecoder {
         emitCall(constructor, ValueLoopGraph.Kind.OTHER, arguments).intrinsic = new NativeConstruction(creator);
         graph.get(stack[base]).uniform = true;
         setSample(stack[base], instance);
+        if (instance instanceof JSArray) {
+            made.set(stack[base]);
+            unshared.set(stack[base]);
+        }
         return true;
     }
 
@@ -1912,6 +1995,18 @@ public final class ValueLoopDecoder {
                 cost++;
                 return call != null && collectArguments(code.readU16(operand), false);
             }
+            case AWAIT -> {
+                // Stack: value -> value. A plan with deferred effects could still have a promise reaction to link.
+                // Keep the operand in its register and guard the turn at the point of the await, even for a constant.
+                if (general || call != null || !hasValues(1)) {
+                    return false;
+                }
+                cost++;
+                emitCall(graph.literal(JSUndefined.INSTANCE), ValueLoopGraph.Kind.OTHER,
+                        stack[sp - 1]).intrinsic = InlinedFunction.Await.PRIMITIVE;
+                sp--;
+                return true;
+            }
             case SPECIAL_OBJECT -> {
                 cost++;
                 if (code.readU8(operand) == BytecodeOperands.SPECIAL_OBJECT_NULL_PROTOTYPE) {
@@ -2016,6 +2111,10 @@ public final class ValueLoopDecoder {
             }
             case PUSH_CONST -> {
                 JSValue constant = code.getConstants()[code.readI32(operand)];
+                JSNativeCallback.Pure step = BuiltinCode.findStep(constant);
+                if (step != null) {
+                    return defer(step);
+                }
                 if (constant instanceof JSSymbol name) {
                     cost++;
                     return isBound(name) && defer(new PrivateName(JSPropertyKey.fromSymbol(name)));
@@ -2654,6 +2753,31 @@ public final class ValueLoopDecoder {
             case BytecodeOperands.SPECIAL_OBJECT_THIS_FUNCTION -> call.construction != null && push(call.callee);
             default -> false;
         };
+    }
+
+    /** Stack: step receiver argument... -> result. Do what the code of a built-in cannot do with instructions. */
+    private boolean decodeStep(JSNativeCallback.Pure step, int base, int count) {
+        if (!hasValues(count + 1)) {
+            return false;
+        }
+        int receiver = stack[base + 1];
+        int[] arguments = Arrays.copyOfRange(stack, base + 2, sp);
+        cost++;
+        if (step instanceof JSNativeCallback.Change change) {
+            return decodeChange(change, null, base, arguments);
+        }
+        if (step == SortStep.COPY && !separate(receiver)) {
+            return false;
+        }
+        sp = base;
+        emitCall(receiver, ValueLoopGraph.Kind.OTHER, arguments).intrinsic = step;
+        if (step == SortStep.COPY) {
+            int copy = stack[sp - 1];
+            made.set(copy);
+            unshared.set(copy);
+            setSample(copy, step.call(frame.virtualMachine.context, sample(receiver)));
+        }
+        return true;
     }
 
     /**
@@ -4401,13 +4525,14 @@ public final class ValueLoopDecoder {
     }
 
     /**
-     * End this path at a read that can depend on a store of the iteration. If that keeps the loop from having a plan
-     * that does well, the next one has a log. The store has taken place then before the read.
+     * End this path at a read that can depend on a store of the iteration. If every iteration gets here, or if that
+     * keeps the loop from having a plan that does well, the next one has a log. The store has taken place then before
+     * the read.
      *
      * @return false
      */
     private boolean needLog() {
-        if (lessons != null && (doubts.needsLog() || !commits())) {
+        if (lessons != null && (certain || doubts.needsLog() || !commits())) {
             learn(Lesson.STORES);
         } else {
             doubts.noteMissingLog(certain);
@@ -4508,6 +4633,35 @@ public final class ValueLoopDecoder {
         return result;
     }
 
+    /**
+     * Prepare the operand stack for a store that takes place at once. A loop has got its element before that. An array
+     * pattern that has come to the end of a collection stays there, even if the collection gets more elements. So the
+     * interpreter goes on unless the last value has been one of them.
+     */
+    private void prepareChange() {
+        for (int i = 0; i < sp; i++) {
+            if (isPending(stack[i])) {
+                materialize(i);
+            } else if (i <= sp - NumericLoop.Iteration.RECORD_SIZE && isPattern(i)) {
+                Object item = deferred.get(~stack[i]);
+                int source = graph.literal(JSUndefined.INSTANCE);
+                int index = 0;
+                if (item instanceof Pattern pattern) {
+                    source = isLiteral(pattern.source) ? source : pattern.source;
+                    index = isLiteral(pattern.source) ? 0 : pattern.index;
+                } else if (item instanceof Traversal traversal && traversal.index >= 0
+                        && graph.get(traversal.index).literal instanceof JSNumber number) {
+                    index = (int) number.value();
+                }
+                if (index > 0) {
+                    emitCall(source, ValueLoopGraph.Kind.OTHER,
+                            graph.literal(JSNumber.of(index - 1))).intrinsic = ArrayOperation.CHECK_ITEM;
+                    sp--;
+                }
+            }
+        }
+    }
+
     /** What reads and stores a private field for all steps that name it. */
     private PrivateField privateField(JSPropertyKey name) {
         return privateFields.computeIfAbsent(name, key -> new PrivateField(key.asSymbol()));
@@ -4533,6 +4687,15 @@ public final class ValueLoopDecoder {
         return slot != UNASSIGNED && push(slot);
     }
 
+    /** Stack: empty -> length. What stands for the length of an array only matters if something uses it. */
+    private boolean pushLength(int array, boolean discards) {
+        if (discards) {
+            return push(graph.literal(JSUndefined.INSTANCE));
+        }
+        emit(ValueLoop.LENGTH, array, UNASSIGNED, ValueLoopGraph.Kind.NUMBER);
+        return true;
+    }
+
     /**
      * Stack: callee receiver argument... -> result. A built-in method stores into its receiver, which is what it
      * returns, except that an array returns its new length.
@@ -4541,14 +4704,20 @@ public final class ValueLoopDecoder {
         if (!general) {
             return needGeneralPlan();
         }
-        // The next instruction drops the length.
-        if (!write.keyed() && (arguments.length != 1 || pc >= end || code.readOpcode(pc) != OpcodeCodes.DROP)) {
+        if (!write.keyed() && arguments.length != 1) {
             return false;
         }
-        if (unshared.get(method.receiver) && !write.keyed()) {
+        boolean hidden = unshared.get(method.receiver) && !write.keyed();
+        // The result is the length. The next instruction usually drops it.
+        boolean discards = write.keyed() || pc < end && code.readOpcode(pc) == OpcodeCodes.DROP;
+        if (!discards && !hidden && !logs) {
+            learn(Lesson.STORES);
+            return false;
+        }
+        if (hidden) {
             sp = base;
             return findsMethod(method, write) && appendAtOnce(method.receiver, arguments[0], false)
-                    && push(graph.literal(JSUndefined.INSTANCE));
+                    && pushLength(method.receiver, discards);
         }
         if (!canStore()) {
             return false;
@@ -4560,7 +4729,7 @@ public final class ValueLoopDecoder {
             stores = write.keyed() ? stores.withItem() : stores.withElement(method.receiver, UNASSIGNED, UNASSIGNED);
         }
         sp = base;
-        return push(write.keyed() ? method.receiver : graph.literal(JSUndefined.INSTANCE));
+        return write.keyed() ? push(method.receiver) : pushLength(method.receiver, discards);
     }
 
     /** What holds a capture or a global at this point, or -1. */
@@ -5070,7 +5239,7 @@ public final class ValueLoopDecoder {
         JSValue[] values = new JSValue[elements.length];
         for (int i = 0; i < values.length; i++) {
             JSValue value = sample(elements[i]);
-            values[i] = value == null ? JSUndefined.INSTANCE : value;
+            values[i] = value != null ? value : graph.get(elements[i]).unboxed ? JSNumber.of(0) : JSUndefined.INSTANCE;
         }
         setSample(stack[sp - 1], creation.create(frame.virtualMachine.context,
                 prototype == UNASSIGNED ? null : sample(prototype), values));
@@ -5422,11 +5591,8 @@ public final class ValueLoopDecoder {
 
     /** Store into an object that exists, at the end of the iteration or at once. */
     private ValueLoopGraph.Operation store(int opcode, int receiver, int key, int... arguments) {
-        for (int i = 0; i < sp && (logs || opcode == GeneralValueLoop.APPEND); i++) {
-            if (isPending(stack[i])) {
-                // The loop has got its element before the store.
-                materialize(i);
-            }
+        if (logs || opcode == GeneralValueLoop.APPEND) {
+            prepareChange();
         }
         ValueLoopGraph.Operation store = new ValueLoopGraph.Operation(opcode, receiver, key, UNASSIGNED, block, cost);
         store.arguments = arguments;

@@ -15,6 +15,7 @@
  */
 package com.caoccao.qjs4j.vm.codegen;
 
+import com.caoccao.qjs4j.core.JSBigInt;
 import com.caoccao.qjs4j.core.JSBytecodeFunction;
 import com.caoccao.qjs4j.core.JSSymbol;
 import com.caoccao.qjs4j.utils.JavaStack;
@@ -24,7 +25,9 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.bytecode.Bytecode;
 import com.caoccao.qjs4j.vm.function.FunctionCaches;
 import com.caoccao.qjs4j.vm.function.FunctionTemplate;
+import com.caoccao.qjs4j.vm.loop.LoopCode;
 import com.caoccao.qjs4j.vm.loop.PrivateField;
+import com.caoccao.qjs4j.vm.opcode.Opcode;
 
 import java.util.BitSet;
 import java.util.HashMap;
@@ -38,9 +41,17 @@ import java.util.Set;
  * instructions work on something else than numbers. It decides when to generate the code, and when to do it again.
  */
 public final class FunctionProfile {
-    /** The exits because of a wrong assumption after which the code is generated again. */
+    /**
+     * The exits because of a wrong assumption after which the code is generated again for the first time. Each time
+     * takes as many more.
+     */
     private static final int MAX_ASSUMPTIONS = 3;
     private static final int MAX_COMPILATIONS = 24;
+    /**
+     * The attempts after which the code makes no more assumptions about numbers. An exit leaves the rest of a call to
+     * the interpreter, so each attempt can end at the next one of many instructions.
+     */
+    private static final int MAX_COMPILATIONS_WITH_ASSUMPTIONS = 6;
     /** The most jumps back that the code of a loop makes before a plan gets another chance. */
     private static final int MAX_PAUSE = 1 << 16;
     /** The exits at instructions that generated code cannot do after which it has to show that it is of use. */
@@ -72,6 +83,8 @@ public final class FunctionProfile {
     private int jumpsLeft;
     /** The loops that generated code only reaches through the interpreter, with the state there. */
     private final Map<Integer, FunctionState> loops = new HashMap<>();
+    /** Those of the {@link #general} instructions that the code still makes assumptions about. */
+    private final BitSet outdated = new BitSet();
     /** The jumps back after which a plan gets another chance. */
     private int pause = Interpreter.BACKWARD_JUMPS_PER_POLL;
     /** Whether the last run has ended at the header of a loop, to give a plan a chance. */
@@ -130,6 +143,7 @@ public final class FunctionProfile {
 
     private void discard(FunctionTemplate template) {
         assumptions = 0;
+        outdated.clear();
         caches.coolDown();
         template.compiled = null;
         region = null;
@@ -199,8 +213,10 @@ public final class FunctionProfile {
     }
 
     /** Note that the interpreter has had to take over at an instruction. */
-    void noteExit(FunctionTemplate template, int pc) {
-        if (general.get(pc)) {
+    void noteExit(StackFrame frame) {
+        FunctionTemplate template = ((JSBytecodeFunction) frame.getFunction()).getTemplate();
+        int pc = frame.pc;
+        if (general.get(pc) && !outdated.get(pc)) {
             // The code makes no assumption there, but it cannot do what the instruction does.
             if (useless++ == 0) {
                 firstUseless = System.nanoTime();
@@ -214,7 +230,17 @@ public final class FunctionProfile {
             return;
         }
         general.set(pc);
-        if (++assumptions >= MAX_ASSUMPTIONS) {
+        outdated.set(pc);
+        // The other operators work on BigInts as well then, because a script cannot mix them with numbers.
+        boolean bigInts = computesWithBigInts(frame);
+        if (bigInts && !LoopCode.findLoops(bytecode, 0, bytecode.getLength(), -1).isEmpty()) {
+            // The interpreter has a plan for such loops, and combines the operators in a chain.
+            unsupported = true;
+        }
+        if (bigInts || ++assumptions >= MAX_ASSUMPTIONS * compilations) {
+            if (bigInts || compilations >= MAX_COMPILATIONS_WITH_ASSUMPTIONS) {
+                general.set(0, bytecode.getLength());
+            }
             discard(template);
         }
     }
@@ -295,6 +321,16 @@ public final class FunctionProfile {
         cold = false;
         caches.countJumps(jumps);
         return true;
+    }
+
+    /** Whether the instruction at which a frame is computes with a BigInt. */
+    private static boolean computesWithBigInts(StackFrame frame) {
+        return switch (Opcode.decode(frame.bytecode.getInstructions()[frame.pc])) {
+            case ADD, AND, DIV, GT, GTE, LT, LTE, MOD, MUL, OR, SAR, SHL, SUB, XOR ->
+                frame.peek(0) instanceof JSBigInt && frame.peek(1) instanceof JSBigInt;
+            case DEC, INC, NEG, NOT, POST_DEC, POST_INC -> frame.peek(0) instanceof JSBigInt;
+            default -> false;
+        };
     }
 
     private static long inputOf(int header, int input) {

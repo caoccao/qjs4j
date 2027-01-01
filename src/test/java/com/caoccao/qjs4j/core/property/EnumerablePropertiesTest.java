@@ -38,8 +38,10 @@ public class EnumerablePropertiesTest extends BaseJavetTest {
         EnumerableProperties first = shape.getEnumerableProperties();
         assertThat(shape.getEnumerableProperties()).isSameAs(first);
         assertThat(first.getNames()).hasSize(65);
+        assertThat(first.readDataProperty(object, 3)).hasToString("3");
         object.set("added", object);
         assertThat(object.getPlainShape()).isSameAs(shape);
+        assertThat(first.readDataProperty(object, 3)).isNull();
         assertThat(shape.getEnumerableProperties().getNameCount()).isEqualTo(66);
         object.delete("k0");
         assertThat(shape.getEnumerableProperties().getNames()).hasSize(65).doesNotContain(first.getNames()[0]);
@@ -129,5 +131,18 @@ public class EnumerablePropertiesTest extends BaseJavetTest {
         assertThat(list("{}").getNames()).isEmpty();
         assertThat(list("new (class { #x = 1; y = 2; })()").getNames()).extracting(Object::toString)
                 .containsExactly("y");
+    }
+
+    @Test
+    public void testReadDataProperty() {
+        JSObject object = (JSObject) context.eval("({ b: 1, 5: 2, get c() { throw new Error('getter'); } })");
+        EnumerableProperties properties = object.getPlainShape().getEnumerableProperties();
+        assertThat(properties.readDataProperty(object, 0)).hasToString("2");
+        assertThat(properties.readDataProperty(object, 2)).isNull();
+        assertThat(context.hasPendingException()).isFalse();
+        object.set("b", object);
+        assertThat(properties.readDataProperty(object, 1)).isSameAs(object);
+        object.delete("b");
+        assertThat(properties.readDataProperty(object, 1)).isNull();
     }
 }

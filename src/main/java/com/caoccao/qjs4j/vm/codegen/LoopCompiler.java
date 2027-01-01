@@ -133,6 +133,8 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member FINDS_STORE = JvmClass.Member.staticMethod(GeneralValueLoop.class,
             "findsStore", boolean.class, JSContext.class, JSPropertyCache.class, JSNativeCallback.Write.class,
             JSValue.class);
+    private static final JvmClass.Member FLUSH_COLUMN = JvmClass.Member.method(FieldColumn.class, "flush", void.class,
+            JSValue.class, double[].class, int.class);
     private static final JvmClass.Member GET_FIELD = JvmClass.Member.method(JSPropertyCache.class, "get", JSValue.class,
             JSContext.class, JSValue.class);
     private static final JvmClass.Member GET_FIRST = JvmClass.Member.method(RandomNumbers.class, "getFirst",
@@ -196,7 +198,12 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member LIMIT = JvmClass.Member.field(ValueLoop.Batch.class, "limit", int.class);
     private static final JvmClass.Member LINK = JvmClass.Member.staticMethod(GeneralValueLoop.class, "link", void.class,
             JSValue.class, JSValue.class);
+    private static final JvmClass.Member LOAD_COLUMN = JvmClass.Member.method(FieldColumn.class, "load", double[].class,
+            JSValue.class, JSObject.class);
     private static final JvmClass.Member LOG = JvmClass.Member.field(ValueLoop.Batch.class, "log", UndoLog.class);
+    private static final JvmClass.Member LOG_CHANGE = JvmClass.Member.method(UndoLog.class, "change", JSValue.class,
+            JSNativeCallback.Change.class, JSContext.class, JSValue.class, int.class, JSValue.class, JSValue.class,
+            JSObject.class);
     private static final JvmClass.Member LOG_COMMIT = JvmClass.Member.method(UndoLog.class, "commit", void.class);
     private static final JvmClass.Member LOG_ELEMENT = JvmClass.Member.method(UndoLog.class, "putElement",
             boolean.class, JSValue.class, double.class, JSValue.class, JSObject.class);
@@ -296,6 +303,8 @@ final class LoopCompiler implements StepOperands {
     /** The slot with the last function that has passed the check of a step, or -1. */
     private final int[] checked;
     private final JvmCode code;
+    private final FieldColumn column;
+    private int columnValues;
     /** Whether to generate less code, which takes longer for the properties of objects and for calls. */
     private final boolean compact;
     private int condition;
@@ -303,6 +312,8 @@ final class LoopCompiler implements StepOperands {
     private int count;
     /** The sums that the operation which reads them computes, by their register. */
     private final Map<Integer, ValueLoop.Step> deferred = new HashMap<>();
+    /** The elements whose field in the column has changed in this batch. */
+    private int dirty;
     /** Where a nest goes when no pass is left. */
     private final JvmCode.Label exhausted = new JvmCode.Label();
     /** Where an iteration goes that the interpreter has to repeat. */
@@ -365,7 +376,9 @@ final class LoopCompiler implements StepOperands {
     private final JvmCode.Label scriptError = new JvmCode.Label();
     private int secondItems;
     private int source;
+    private final boolean specialize;
     private final ValueLoop.Step[] steps;
+    private StringRun strings;
     /** The slot with the integer that a deferred sum gives, by its register, or -1. */
     private final int[] sums;
     private int target;
@@ -397,6 +410,8 @@ final class LoopCompiler implements StepOperands {
                 || step.opcode() == ValueLoop.CALL && step.intrinsic() == null);
         code = new JvmCode(type);
         flow = new Flow(steps);
+        specialize = integers && !compact;
+        column = specialize ? FieldColumn.select(plan, flow, samples, realm.getGlobalObject()) : null;
         forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers);
         numbers = newSlots(plan.numbers.length);
         values = newSlots(plan.numbers.length);
@@ -513,6 +528,21 @@ final class LoopCompiler implements StepOperands {
             return;
         }
         mark(index);
+        if (strings != null && strings.handles(step)) {
+            strings.add(failure);
+            return;
+        }
+        if (step.contract() == JSNativeCallback.Contract.CHANGING) {
+            // Another call of the method can have the same constant.
+            code.load(UndoLog.class, log).push(step.intrinsic(), JSNativeCallback.Pure.class)
+                    .cast(JSNativeCallback.Change.class).load(JSContext.class, context);
+            value(step.left()).push(step.arity());
+            value(step.right());
+            value(step.second()).load(JSObject.class, source).invoke(LOG_CHANGE).store(JSValue.class, result);
+            code.load(JSValue.class, result).jump(JvmCode.IFNULL, failure);
+            keepResult(step, true);
+            return;
+        }
         if (step.intrinsic() instanceof PrivateField) {
             properties.find(index, values[step.left()], result, () -> evaluate(step));
             code.load(JSValue.class, result).jump(JvmCode.IFNULL, failure);
@@ -675,7 +705,12 @@ final class LoopCompiler implements StepOperands {
             if (!flow.certain(index).get(i)) {
                 code.load(int.class, pending[i]).jump(value ? JvmCode.IFLT : JvmCode.IFEQ, next);
             }
-            if (value) {
+            if (column != null) {
+                code.load(double[].class, columnValues).load(int.class, this.index);
+                number(store.right()).emit(JvmCode.DASTORE);
+                code.load(int.class, dirty).push(1).load(int.class, this.index).emit(JvmCode.ISHL).emit(JvmCode.IOR)
+                        .store(int.class, dirty);
+            } else if (value) {
                 value(store.left()).load(int.class, pending[i]);
                 if (store.unboxed()) {
                     box(store.right());
@@ -861,6 +896,10 @@ final class LoopCompiler implements StepOperands {
 
     /** Give every register that the steps read or write a local variable for each form they use. */
     private void declare() {
+        if (column != null) {
+            columnValues = code.addLocal(double[].class);
+            dirty = code.addLocal(int.class);
+        }
         for (int i = 0; i < steps.length; i++) {
             ValueLoop.Step step = steps[i];
             if (forms.isDeferred(i)) {
@@ -880,7 +919,8 @@ final class LoopCompiler implements StepOperands {
             if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck) {
                 checked[i] = code.addLocal(JSValue.class);
             }
-            if (step.opcode() >= GeneralValueLoop.PUT_ELEMENT && step.opcode() <= GeneralValueLoop.LINK) {
+            if (column == null && step.opcode() >= GeneralValueLoop.PUT_ELEMENT
+                    && step.opcode() <= GeneralValueLoop.LINK) {
                 pending[i] = code.addLocal(int.class);
             }
         }
@@ -898,6 +938,12 @@ final class LoopCompiler implements StepOperands {
             declareNumber(plan.loop.counter());
             if (plan.counterValue) {
                 declareValue(plan.loop.counter());
+            }
+        }
+        if (specialize && nest == null) {
+            strings = StringRun.select(plan, samples, written, code, values);
+            if (strings != null) {
+                strings.declare();
             }
         }
         properties.declare();
@@ -925,6 +971,13 @@ final class LoopCompiler implements StepOperands {
      * the profile of this method, and not the one of a method that all loops share, tells HotSpot which one matters.
      */
     private void element(int position, ValueLoop.Step step) {
+        if (column != null) {
+            // The column uses this index through the commit of the store.
+            index(step.right(), failure);
+            code.load(int.class, index).jump(JvmCode.IFLT, failure);
+            code.load(int.class, index).push(column.size()).jump(JvmCode.IF_ICMPGE, failure);
+            return;
+        }
         JSValue sample = samples[step.left()];
         boolean typed = sample instanceof JSTypedArray array && !array.hasBigIntElements();
         boolean numeric = isNumeric(step);
@@ -994,6 +1047,10 @@ final class LoopCompiler implements StepOperands {
             code.load(ValueLoop.Batch.class, BATCH).get(SOURCE).store(JSObject.class, source);
             code.load(JSContext.class, context).invoke(GET_GLOBAL).store(JSObject.class, global);
         }
+        if (column != null) {
+            code.emit(JvmCode.ACONST_NULL).store(double[].class, columnValues);
+            code.push(0).store(int.class, dirty);
+        }
         if (generator != null) {
             keepGenerator();
         }
@@ -1042,6 +1099,9 @@ final class LoopCompiler implements StepOperands {
             if (pending[i] != UNUSED) {
                 code.push(0).store(int.class, pending[i]);
             }
+        }
+        if (strings != null) {
+            strings.enter();
         }
         properties.enter();
         for (int slot : terms) {
@@ -1211,6 +1271,14 @@ final class LoopCompiler implements StepOperands {
         JvmCode.Label restart = new JvmCode.Label();
         code.bind(restart);
         load();
+        if (strings != null) {
+            strings.load(mismatch);
+        }
+        if (column != null) {
+            code.push(column, FieldColumn.class).load(JSValue.class, values[column.array()])
+                    .load(JSObject.class, global).invoke(LOAD_COLUMN).store(double[].class, columnValues);
+            code.load(double[].class, columnValues).jump(JvmCode.IFNULL, mismatch);
+        }
         if (nest != null) {
             resolveTargets();
         }
@@ -1490,6 +1558,10 @@ final class LoopCompiler implements StepOperands {
 
     /** Write back what a later iteration reads, and how far the batch has come. */
     private void leave() {
+        if (column != null) {
+            code.push(column, FieldColumn.class);
+            value(column.array()).load(double[].class, columnValues).load(int.class, dirty).invoke(FLUSH_COLUMN);
+        }
         if (nest != null) {
             leaveNest();
         } else {
@@ -1514,8 +1586,11 @@ final class LoopCompiler implements StepOperands {
             number(register).emit(JvmCode.DASTORE);
         }
         if (values[register] != UNUSED) {
-            code.load(JSValue[].class, valuesArray).push(register).load(JSValue.class, values[register])
-                    .emit(JvmCode.AASTORE);
+            code.load(JSValue[].class, valuesArray).push(register).load(JSValue.class, values[register]);
+            if (strings != null) {
+                strings.leave(register);
+            }
+            code.emit(JvmCode.AASTORE);
         }
     }
 
@@ -1779,6 +1854,9 @@ final class LoopCompiler implements StepOperands {
             }
             case BranchingValueLoop.MOVE -> move(step.left(), step.output());
             case BranchingValueLoop.COPY -> {
+                if (strings != null) {
+                    strings.copy(step.left(), step.output());
+                }
                 value(step.left());
                 storeValue(step.output());
             }
@@ -1795,6 +1873,11 @@ final class LoopCompiler implements StepOperands {
             }
             case ValueLoop.CALL -> call(index, step);
             case ValueLoop.FIELD -> {
+                if (column != null) {
+                    code.load(double[].class, columnValues).load(int.class, this.index).emit(JvmCode.DALOAD);
+                    store(double.class, step.output());
+                    return;
+                }
                 properties.find(index, values[step.left()], result, () -> {
                     code.push(step.field(), JSPropertyCache.class).load(JSContext.class, context);
                     value(step.left()).invoke(GET_FIELD).store(JSValue.class, result);
@@ -1803,7 +1886,10 @@ final class LoopCompiler implements StepOperands {
                 keepResult(step, true);
             }
             case ValueLoop.LENGTH -> {
-                if (isNumeric(step)) {
+                if (strings != null && strings.holds(step.left())) {
+                    strings.length(step.left(), failure);
+                    store(int.class, step.output());
+                } else if (isNumeric(step)) {
                     value(step.left()).invoke(LENGTH_OF).store(long.class, length);
                     code.load(long.class, length).push(0L).emit(JvmCode.LCMP).jump(JvmCode.IFLT, failure);
                     code.load(long.class, length);
@@ -1909,6 +1995,10 @@ final class LoopCompiler implements StepOperands {
                 code.push(1).store(int.class, pending[index]);
             }
             case GeneralValueLoop.PUT_VALUE -> {
+                if (column != null) {
+                    // The slot passed its check at entry. The commit changes the column.
+                    return;
+                }
                 JvmCode.Label found = new JvmCode.Label();
                 if (step.intrinsic() instanceof PrivateField field) {
                     properties.findSlot(index, values[step.left()], global, pending[index], found);
@@ -2119,7 +2209,7 @@ final class LoopCompiler implements StepOperands {
                 : first == long.class || second == long.class ? long.class : int.class;
     }
 
-    private static boolean writesValue(ValueLoop.Step step) {
+    static boolean writesValue(ValueLoop.Step step) {
         return step.opcode() == ValueLoop.BOX || step.opcode() == BranchingValueLoop.COPY || step.toValue();
     }
 

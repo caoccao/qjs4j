@@ -74,11 +74,9 @@ public final class AsyncGeneratorExecution implements JSAsyncGenerator.AsyncGene
                 case THROW -> driver.throw_(inputValue);
             };
             if (state.isAwaitSuspended()) {
-                JSPromise awaited = context.getVirtualMachine().consumeAwaitSuspensionPromise();
-                if (awaited == null) {
-                    request.reject(new JSString("Async generator await suspension promise is missing"));
-                } else {
-                    awaited.addReaction(new RequestReaction(JSGeneratorState.ResumeKind.NEXT, requestKind));
+                RequestReaction reaction = new RequestReaction(JSGeneratorState.ResumeKind.NEXT, requestKind);
+                if (!context.getVirtualMachine().attachAwaitReaction(reaction)) {
+                    request.reject(new JSString("Async generator await suspension is missing"));
                 }
             } else if (!request.rejectPendingException(context)) {
                 // AsyncGeneratorCompleteStep: the bytecode has already awaited what the specification awaits (a

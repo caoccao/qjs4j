@@ -233,6 +233,102 @@ public class CompiledLoopTest extends BaseJavetTest {
                         """);
     }
 
+    /** The generated method must use the column, including when a store reads the previous value. */
+    @Test
+    public void testFieldColumn() {
+        JSArray list = (JSArray) context.eval("Array.from({ length: 5 }, (_, i) => ({ total: i }))");
+        ValueLoop loop = plan(context, "(n, a) => { for (let i = 0; i < n; i++) a[i % 5].total += 0.25; }", 2, 5000,
+                list);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == FieldColumn.class);
+        assertThat(((JSObject) list.get(4)).get("total")).isEqualTo(JSNumber.of(504));
+    }
+
+    /** Only committed stores reach the objects. The last bit of the mask is a valid element. */
+    @Test
+    public void testFieldColumnExits() {
+        assertStringWithJavet("""
+                const a = Array.from({length: 32}, () => ({score: 'untouched'}));
+                for (let i = 0; i < 5000; i++) {
+                  if (i & 1) a[(i * 3) & 31].score = (i - 4990) * 0;
+                }
+                a.map(o => Object.is(o.score, -0) ? '-0' : o.score).join()
+                """, """
+                const a = [{v: 1}, {v: 2}, {v: 3}, {v: 4}];
+                function run(n, shift) {
+                  for (let i = 0; i < n; i++) a[(i & 3) + (i >> shift)].v += 0.5;
+                }
+                run(5000, 20);
+                let error;
+                try { run(5000, 10); } catch (e) { error = e.name; }
+                [error, ...a.map(o => o.v)].join()
+                """, """
+                const a = [{v: 1}, {v: 2}];
+                function run(n, step) {
+                  for (let i = 0; i < n; i++) a[(i & 1) * step].v = i / (i - 3000);
+                }
+                run(4000, 1);
+                a[0.5] = {v: 0};
+                run(3001, 0.5);
+                [a[0].v, a[1].v, a[0.5].v].join()
+                """);
+    }
+
+    /** A later batch can find aliases, a different layout, an accessor or a hole. */
+    @Test
+    public void testFieldColumnGuards() {
+        assertStringWithJavet("""
+                const a = [{v: 0}, {v: 1}, {v: 2}, {v: 3}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 3].v++; }
+                run(4000);
+                a[1] = a[3];
+                run(1001);
+                a[1] = {v: 7};
+                a[0] = {x: 4, v: 0.25};
+                run(1003);
+                [a[0].x, ...a.map(o => o.v)].join()
+                """, """
+                const a = [{v: 0}, {v: 1}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 1].v = i; }
+                run(4000);
+                let total = 0;
+                Object.defineProperty(a[1], 'v', { set(v) { total += a[0].v + v; } });
+                run(503);
+                a[1] = {v: 1};
+                Object.freeze(a[0]);
+                let error;
+                try { run(500); } catch (e) { error = e.name; }
+                [total, a[0].v, error].join()
+                """, """
+                const a = [{v: 1}, {v: 2}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 1].v += i; }
+                run(4000);
+                delete a[1];
+                Object.setPrototypeOf(a, {1: {v: 7}});
+                run(1000);
+                [a[0].v, a[1].v, Object.hasOwn(a, 1)].join()
+                """, """
+                const a = [{v: 1}, {v: 2}];
+                function run(n) { for (let i = 0; i < n; i++) a[i & 1].v++; }
+                run(4000);
+                let conversions = 0;
+                a[1].v = {valueOf() { conversions++; return a[0].v; }};
+                run(501);
+                [a[0].v, a[1].v, conversions].join()
+                """, """
+                const a = Array.from({length: 33}, () => ({v: 0}));
+                for (let i = 0; i < 5000; i++) a[i % 33].v += i;
+                a.map(o => o.v).join()
+                """, """
+                const a = [{v: 1, x: 1}, {v: 2, x: 2}];
+                for (let i = 0; i < 4096; i++) {
+                  const o = a[i & 1];
+                  o.v = o.x + i;
+                }
+                a.map(o => o.v).join()
+                """);
+    }
+
     /** Sums that stay integers, leave the range of an int, or meet other numbers than integers. */
     @Test
     public void testIntegers() {
@@ -385,6 +481,7 @@ public class CompiledLoopTest extends BaseJavetTest {
 
     @Test
     public void testMembers() throws Exception {
+        assertThat(JvmMembers.assertMembers(StringRun.class)).containsExactlyInAnyOrder("SIZE", "FINISH");
         List<String> checked = JvmMembers.assertMembers(LoopCompiler.class);
         assertThat(checked).contains("ELEMENT", "INTERRUPT_COUNTER", "CONTEXT").hasSizeGreaterThan(50);
         assertThat(JvmMembers.assertMembers(PropertySites.class)).contains("INHERITS", "READ").hasSize(5);
@@ -503,6 +600,78 @@ public class CompiledLoopTest extends BaseJavetTest {
                         for (let i = 0; i < 3000; i++) { const r = rows[i & 7]; r.n = (r.n * 3 + i) | 0; r.tags = [r.n, r.tags[0]]; }
                         JSON.stringify(rows)
                         """);
+    }
+
+    /** A failed guard publishes the string at the previous back edge. Conversions still run in script order. */
+    @Test
+    public void testStringRunGuards() {
+        assertStringWithJavet("""
+                function run(s, part) {
+                  for (let i = 0; i < 3031; i++) s += part;
+                  return s;
+                }
+                let calls = 0;
+                const obj = {toString() { calls++; return 'x'; }};
+                [run('', 'a'), run(3, 'b'), run('', 1), run('x', obj), calls, run('', '')].join('|')
+                """, """
+                let text = 'start', total = 0;
+                try {
+                  for (let i = 0; i < 7000; i++) {
+                    text += 'yz';
+                    if (i === 3761) throw Error();
+                    total += text.length;
+                  }
+                } catch (e) {}
+                [text, total].join('|')
+                """, """
+                const part = 'x'.repeat(131072);
+                let text = '', i = 0, error;
+                try {
+                  for (; i < 5000; i++) text += part;
+                } catch (e) { error = e.name; }
+                [error, i, text.length].join()
+                """);
+    }
+
+    /** Both directions can keep the string in locals. A consumer of its characters still needs the actual string. */
+    @Test
+    public void testStringRuns() {
+        ValueLoop append = plan(context,
+                "(n, part) => { let s = 'start'; for (let i = 0; i < n; i++) s += part; return s; }", 2, 5000,
+                new JSString("abc"));
+        ValueLoop prepend = plan(context,
+                "(n) => { let s = 'end'; for (let i = 0; i < n; i++) s = 'x' + s; return s; }", 2, 5000);
+        for (ValueLoop loop : List.of(append, prepend)) {
+            assertThat(loop.compiled.getClass().getDeclaredFields())
+                    .noneMatch(field -> field.getType() == JSNativeCallback.Pure.class);
+        }
+        assertStringWithJavet("""
+                function build(n, part, reset) {
+                  let text = 'initial', count = 0, last = '';
+                  for (let i = 0; i < n; i++) {
+                    if (i % 173 === 15) text = reset;
+                    last = text;
+                    if ((i & 3) !== 1) text += part;
+                    count += last.length + text.length;
+                  }
+                  return [last, text, count].join('|');
+                }
+                [build(9007, '🙂', 'λ'), build(3041, '', 'new'), build(5143, 'xyz', '')].join('/')
+                """, """
+                function build(n, part) {
+                  let text = 'end';
+                  for (let i = 0; i < n; i++) text = part + text;
+                  return text;
+                }
+                [build(4103, 'π!'), build(1203, ''), build(2011, '🙂')].join('|')
+                """, """
+                let s = 'start', seen = [];
+                for (let i = 0; i < 4307; i++) {
+                  s += 'λ';
+                  if (i % 317 === 0) seen.push(s);
+                }
+                seen.join('|')
+                """);
     }
 
     /**

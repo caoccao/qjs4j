@@ -38,6 +38,25 @@ public class JSMicrotaskQueueTest extends BaseTest {
     }
 
     @Test
+    public void testArrivalDuringAwait() {
+        List<String> log = new ArrayList<>();
+        context.getGlobalObject().set("record", new JSNativeFunction(context, "record", 1, (caller, receiver, args) -> {
+            log.add(args[0].toString());
+            enqueueElsewhere(() -> log.add("arrival"));
+            return JSUndefined.INSTANCE;
+        }));
+        context.eval("""
+                (async () => {
+                  await 0;
+                  record('first');
+                  await 1;
+                  record('second');
+                })()""");
+        context.processMicrotasks();
+        assertThat(log).containsExactly("first", "arrival", "second", "arrival");
+    }
+
+    @Test
     public void testClear() {
         List<String> log = new ArrayList<>();
         JSMicrotaskQueue queue = context.getMicrotaskQueue();

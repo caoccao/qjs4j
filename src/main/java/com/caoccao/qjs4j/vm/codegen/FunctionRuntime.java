@@ -36,7 +36,9 @@ import com.caoccao.qjs4j.vm.loop.ValueLoop;
 import com.caoccao.qjs4j.vm.opcode.CallOpcodes;
 import com.caoccao.qjs4j.vm.opcode.ClassPropertyOpcodes;
 import com.caoccao.qjs4j.vm.opcode.IteratorOpcodes;
+import com.caoccao.qjs4j.vm.opcode.NumericOpcodes;
 import com.caoccao.qjs4j.vm.opcode.Opcode;
+import com.caoccao.qjs4j.vm.opcode.OpcodeCodes;
 import com.caoccao.qjs4j.vm.opcode.OpcodeHandler;
 import com.caoccao.qjs4j.vm.opcode.PropertyOpcodes;
 
@@ -110,7 +112,8 @@ final class FunctionRuntime {
             virtualMachine.number = x + y;
             return null;
         }
-        return CompiledFunction.MISSING;
+        JSValue sum = calculateBigInts(left, leftNumber, right, rightNumber, OpcodeCodes.ADD);
+        return sum != null ? sum : CompiledFunction.MISSING;
     }
 
     /** Give the interpreter a variable that closures can share. */
@@ -126,6 +129,19 @@ final class FunctionRuntime {
 
     static JSValue box(JSValue value, double number) {
         return value != null ? value : JSNumber.of(number);
+    }
+
+    /** Compute with two BigInts if both of them are small, as most are. Return null for anything else. */
+    static JSValue calculateBigInts(JSValue left, double leftNumber, JSValue right, double rightNumber, int opcode) {
+        if (left instanceof JSBigInt first && right instanceof JSBigInt second) {
+            long x = first.int32ValueOr(Long.MIN_VALUE);
+            long y = second.int32ValueOr(Long.MIN_VALUE);
+            if (x != Long.MIN_VALUE && y != Long.MIN_VALUE) {
+                long result = NumericOpcodes.compactBigInt(opcode, (int) x, (int) y);
+                return result != Long.MIN_VALUE ? new JSBigInt(result) : null;
+            }
+        }
+        return null;
     }
 
     /**
@@ -597,7 +613,7 @@ final class FunctionRuntime {
         frame.virtualMachine.enterFrame(frame);
         frame.inGeneratedCode = false;
         if (failure) {
-            frame.caches.getProfile().noteExit(((JSBytecodeFunction) frame.getFunction()).getTemplate(), frame.pc);
+            frame.caches.getProfile().noteExit(frame);
         }
     }
 
@@ -605,6 +621,16 @@ final class FunctionRuntime {
     static int lengthOf(JSValue receiver) {
         long length = ValueLoop.lengthOf(receiver);
         return (int) length == length ? (int) length : -1;
+    }
+
+    /**
+     * What to compare with 0 to find out if two strings or two BigInts are equal, or a number for which
+     * {@link JSArray#isDenseNumber} is false.
+     */
+    static double match(JSValue left, double leftNumber, JSValue right, double rightNumber) {
+        return left instanceof JSString text && right instanceof JSString other
+                ? JSString.isSameText(text, other) ? 0 : 1
+                : order(left, leftNumber, right, rightNumber);
     }
 
     /**
@@ -657,6 +683,17 @@ final class FunctionRuntime {
     /** The number that a value is, or one for which {@link JSArray#isDenseNumber} is false. */
     static double numberOf(JSValue value, double number) {
         return value == null ? number : JSArray.toDenseNumber(value);
+    }
+
+    /** The same for their order. */
+    static double order(JSValue left, double leftNumber, JSValue right, double rightNumber) {
+        if (left instanceof JSString text && right instanceof JSString other) {
+            return text.value().compareTo(other.value());
+        }
+        if (left instanceof JSBigInt first && right instanceof JSBigInt second) {
+            return first.value().compareTo(second.value());
+        }
+        return JSArray.HOLE;
     }
 
     /** Poll after some jumps back; see {@link FunctionProfile#poll}. */
@@ -776,7 +813,7 @@ final class FunctionRuntime {
         VirtualMachine virtualMachine = frame.virtualMachine;
         frame.inGeneratedCode = false;
         if (failure) {
-            frame.caches.getProfile().noteExit(((JSBytecodeFunction) frame.getFunction()).getTemplate(), frame.pc);
+            frame.caches.getProfile().noteExit(frame);
         }
         try {
             return result(virtualMachine, virtualMachine.resume(frame));

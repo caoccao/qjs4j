@@ -26,6 +26,8 @@ import com.caoccao.qjs4j.core.property.IterationGuard;
 public enum ArrayOperation implements JSNativeCallback.Pure {
     /** An array that the intrinsic iterator goes through. */
     CHECK,
+    /** An array that has an element at an index, or a hole. */
+    CHECK_ITEM,
     /** An array of the expected length using the intrinsic iterator, before reading its elements. */
     CHECK_LENGTH,
     /** A new array with the receiver and the arguments as its elements. */
@@ -58,6 +60,9 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
     private JSValue checkOrRead(JSContext context, JSValue receiver, int index) {
         if (!hasIntrinsicIteration(context, receiver)) {
             return null;
+        }
+        if (this == CHECK_ITEM) {
+            return index < ((JSArray) receiver).getLength() ? receiver : null;
         }
         if (this == CHECK) {
             return receiver;

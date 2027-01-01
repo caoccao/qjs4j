@@ -79,6 +79,42 @@ public final class JSString extends JSValue {
         this.value = value;
     }
 
+    /**
+     * Append or prepend copies of a string. Pack short copies into a single leaf, then double by sharing both children
+     * of a rope. Only the set bits of the number of blocks need a join with the base.
+     *
+     * @throws IllegalArgumentException
+     *             if the count is negative or the result would exceed {@link #MAX_LENGTH}
+     */
+    public JSString concatRepeated(JSString piece, int count, boolean prepend) {
+        if (count < 0 || length + (long) piece.length * count > MAX_LENGTH) {
+            throw new IllegalArgumentException("Invalid string length");
+        }
+        JSString text = this;
+        if (count == 0 || piece.length == 0) {
+            return text;
+        }
+        int copies = Math.min(count, ROPE_MIN_LENGTH / piece.length);
+        if (copies > 1) {
+            int rest = count % copies;
+            if (rest != 0) {
+                text = text.join(new JSString(piece.value().repeat(rest)), prepend);
+            }
+            piece = new JSString(piece.value().repeat(copies));
+            count /= copies;
+        }
+        while (true) {
+            if ((count & 1) != 0) {
+                text = text.join(piece, prepend);
+            }
+            count >>>= 1;
+            if (count == 0) {
+                return text;
+            }
+            piece = new JSString(piece, piece, piece.length * 2);
+        }
+    }
+
     @Override
     public boolean equals(Object object) {
         return object == this || object instanceof JSString other && hasSameText(other);
@@ -129,6 +165,19 @@ public final class JSString extends JSValue {
      */
     boolean isRope() {
         return value == null;
+    }
+
+    /** The pieces are already packed. Joining them never needs to rebuild a short leaf at the end of a rope. */
+    private JSString join(JSString piece, boolean prepend) {
+        if (length == 0) {
+            return piece;
+        }
+        JSString first = prepend ? piece : this;
+        JSString second = prepend ? this : piece;
+        int total = length + piece.length;
+        return total < ROPE_MIN_LENGTH
+                ? new JSString(first.value().concat(second.value()))
+                : new JSString(first, second, total);
     }
 
     /**

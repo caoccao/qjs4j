@@ -16,8 +16,10 @@
 
 package com.caoccao.qjs4j.core.global;
 
+import com.caoccao.qjs4j.builtins.array.ArrayChange;
 import com.caoccao.qjs4j.builtins.array.ArrayConstructor;
 import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
+import com.caoccao.qjs4j.builtins.array.DenseCopies;
 import com.caoccao.qjs4j.builtins.array.TypedArrayPrototype;
 import com.caoccao.qjs4j.builtins.array.Uint8ArrayBase64Hex;
 import com.caoccao.qjs4j.builtins.buffer.ArrayBufferPrototype;
@@ -99,7 +101,7 @@ enum IntrinsicFunctions {
         properties.scanning(Method.AT, ArrayPrototype::at, ArrayPrototype::findElement);
         properties.method("concat", 1, ArrayPrototype::concat);
         properties.method(Method.COPY_WITHIN, ArrayPrototype::copyWithin);
-        properties.method(Method.FILL, ArrayPrototype::fill);
+        properties.method(Method.FILL, ArrayChange.FILL);
         properties.traversing(Method.FIND, ArrayPrototype::find, BuiltinCode.Kind.FIND, CollectionType.ARRAY);
         properties.traversing(Method.FIND_INDEX, ArrayPrototype::findIndex, BuiltinCode.Kind.FIND_INDEX,
                 CollectionType.ARRAY);
@@ -109,14 +111,14 @@ enum IntrinsicFunctions {
                 CollectionType.ARRAY);
         properties.scanning(Method.LAST_INDEX_OF, ArrayPrototype::lastIndexOf,
                 ArrayPrototype.answer(ElementSearch.LAST_INDEX_OF));
-        properties.method("pop", 0, ArrayPrototype.POP);
+        properties.method("pop", 0, ArrayChange.POP);
         properties.method("push", 1, ArrayPrototype.PUSH);
-        properties.method(Method.REVERSE, ArrayPrototype::reverse);
-        properties.method("shift", 0, ArrayPrototype::shift);
-        properties.method("unshift", 1, ArrayPrototype::unshift);
-        properties.method(Method.SLICE, ArrayPrototype::slice);
-        properties.method(Method.SORT, ArrayPrototype::sort);
-        properties.method("splice", 2, ArrayPrototype::splice);
+        properties.method(Method.REVERSE, ArrayChange.REVERSE);
+        properties.method("shift", 0, ArrayChange.SHIFT);
+        properties.method("unshift", 1, ArrayChange.UNSHIFT);
+        properties.scanning(Method.SLICE, ArrayPrototype::slice, DenseCopies::slice);
+        properties.traversing(Method.SORT, ArrayPrototype::sort, BuiltinCode.Kind.SORT, CollectionType.ARRAY);
+        properties.method("splice", 2, ArrayChange.SPLICE);
         properties.scanning(Method.INCLUDES, ArrayPrototype::includes, ArrayPrototype.answer(ElementSearch.INCLUDES));
         properties.scanning(Method.INDEX_OF, ArrayPrototype::indexOf, ArrayPrototype.answer(ElementSearch.INDEX_OF));
         properties.method(Method.JOIN, ArrayPrototype::join);
@@ -126,7 +128,8 @@ enum IntrinsicFunctions {
         properties.traversing(Method.FOR_EACH, ArrayPrototype::forEach, BuiltinCode.Kind.FOR_EACH,
                 CollectionType.ARRAY);
         properties.traversing(Method.FILTER, ArrayPrototype::filter, BuiltinCode.Kind.FILTER, CollectionType.ARRAY);
-        properties.method("flat", 0, ArrayPrototype::flat);
+        properties.method("flat", 0, new JSNativeCallback.Query(ArrayPrototype::flat, DenseCopies::flat,
+                JSNativeCallback.Contract.TRAVERSING));
         properties.traversing(Method.FLAT_MAP, ArrayPrototype::flatMap, BuiltinCode.Kind.FLAT_MAP,
                 CollectionType.ARRAY);
         properties.traversing(Method.MAP, ArrayPrototype::map, BuiltinCode.Kind.MAP, CollectionType.ARRAY);
@@ -135,10 +138,11 @@ enum IntrinsicFunctions {
         properties.traversing(Method.REDUCE, ArrayPrototype::reduce, BuiltinCode.Kind.REDUCE, CollectionType.ARRAY);
         properties.traversing(Method.REDUCE_RIGHT, ArrayPrototype::reduceRight, BuiltinCode.Kind.REDUCE_RIGHT,
                 CollectionType.ARRAY);
-        properties.method(Method.TO_REVERSED, ArrayPrototype::toReversed);
-        properties.method(Method.TO_SORTED, ArrayPrototype::toSorted);
+        properties.scanning(Method.TO_REVERSED, ArrayPrototype::toReversed, DenseCopies::toReversed);
+        properties.traversing(Method.TO_SORTED, ArrayPrototype::toSorted, BuiltinCode.Kind.TO_SORTED,
+                CollectionType.ARRAY);
         properties.method("toSpliced", 2, ArrayPrototype::toSpliced);
-        properties.method("with", 2, ArrayPrototype::with);
+        properties.scanning("with", 2, ArrayPrototype::with, DenseCopies::with);
         properties.method(Method.TO_LOCALE_STRING, ArrayPrototype::toLocaleString);
         properties.method("toString", 0, ArrayPrototype::toString);
         properties.transparent("concat", "fill", "pop", "push");
@@ -580,7 +584,7 @@ enum IntrinsicFunctions {
         properties.method("italics", 0, StringPrototype::italics);
         properties.pure(JSString.class, Method.LAST_INDEX_OF, StringPrototype::lastIndexOf);
         properties.method("link", 1, StringPrototype::link);
-        properties.method("localeCompare", 1, StringPrototype::localeCompare);
+        properties.pure(JSString.class, "localeCompare", 1, StringPrototype::localeCompare);
         properties.method("match", 1, StringPrototype.Matching.MATCH);
         properties.method("matchAll", 1, StringPrototype.Matching.MATCH_ALL);
         properties.pure(JSString.class, "normalize", 0, StringPrototype::normalize);

@@ -484,6 +484,54 @@ public final class AndroidSmoke {
                     """);
             context.processMicrotasks();
             check(context, "async generator result isolation", "androidSmokeAsyncGeneratorOK === true");
+            context.eval("""
+                    var androidSmokeAwaitOrder = [];
+                    var androidSmokeAwaitTotal = 0;
+                    (async () => {
+                      androidSmokeAwaitOrder.push('start');
+                      for (let i = 0; i < 512; i++) {
+                        androidSmokeAwaitTotal += await i;
+                        androidSmokeAwaitTotal += await Promise.resolve(1);
+                      }
+                      androidSmokeAwaitOrder.push('done');
+                    })();
+                    androidSmokeAwaitOrder.push('caller');
+                    Promise.resolve().then(() => androidSmokeAwaitOrder.push('queued'));
+                    """);
+            context.processMicrotasks();
+            check(context, "primitive and fulfilled awaits preserve microtask ordering", """
+                    androidSmokeAwaitTotal === 131328
+                      && androidSmokeAwaitOrder.join(',') === 'start,caller,queued,done';
+                    """);
+            check(context, "array changes and copies without JVM code generation", """
+                    (() => {
+                      for (let i = 0; i < 128; i++) {
+                        const values = [3, 1, 2];
+                        const sorted = values.toSorted((a, b) => a - b);
+                        if (values.join() !== '3,1,2' || sorted.join() !== '1,2,3') return false;
+                        if (values.splice(1, 1, 4, 5).join() !== '1') return false;
+                        if (values.shift() !== 3 || values.unshift(6) !== 4 || values.pop() !== 2) return false;
+                        values.reverse().fill(7, 1);
+                        if (values.join() !== '5,7,7' || values.slice(1).join() !== '7,7') return false;
+                        values.sort((a, b) => b - a);
+                        if (values.join() !== '7,7,5') return false;
+                      }
+                      return true;
+                    })();
+                    """);
+            check(context, "JSON dense reads and property guards", """
+                    (() => {
+                      const object = {first: 1, text: 'plain', nested: [1, true, null]};
+                      for (let i = 0; i < 128; i++) {
+                        if (JSON.stringify(object) !== '{"first":1,"text":"plain","nested":[1,true,null]}') return false;
+                      }
+                      const changed = {first: 1, get next() { this.last = 9; return 2; }, last: 3};
+                      if (JSON.stringify(changed) !== '{"first":1,"next":2,"last":9}') return false;
+                      const values = [1, 2, 3];
+                      Object.defineProperty(values, 0, {get() { values[1] = 8; return 1; }});
+                      return JSON.stringify(values) === '[1,8,3]';
+                    })();
+                    """);
             check(context, "interpreted array and typed array callbacks", """
                     (() => {
                       const values = Array.from({length: 1024}, (_, i) => i);

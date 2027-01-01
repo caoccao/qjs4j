@@ -23,7 +23,7 @@ import com.caoccao.qjs4j.core.*;
  * it runs a call of a built-in. The receiver is the operand that needs to be a reference. The other one can stay an
  * unboxed number, whose digits go straight into the result.
  */
-enum Addition implements JSNativeCallback.Pure {
+public enum Addition implements JSNativeCallback.Pure {
     /** The receiver is the left operand. */
     APPEND,
     /** The receiver is the right operand. */
