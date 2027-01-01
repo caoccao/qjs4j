@@ -26,6 +26,7 @@ import com.caoccao.qjs4j.vm.loop.ClosureLoopTest;
 import com.caoccao.qjs4j.vm.loop.CollectionLoopTest;
 import com.caoccao.qjs4j.vm.loop.ConstructorLoopTest;
 import com.caoccao.qjs4j.vm.loop.CopyLoopTest;
+import com.caoccao.qjs4j.vm.loop.Creation;
 import com.caoccao.qjs4j.vm.loop.FieldLoopTest;
 import com.caoccao.qjs4j.vm.loop.InlinedFunctionTest;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
@@ -58,6 +59,59 @@ public class CompiledLoopTest extends BaseJavetTest {
     @Override
     protected JSRuntime createRuntime() {
         return createCompilingRuntime(0);
+    }
+
+    /** New cells, cells shared by siblings and the model's cells can occur in the same closure. */
+    @Test
+    public void testClosureBindings() {
+        JSArray list = (JSArray) context.eval("new Array(8).fill(null)");
+        ValueLoop loop = plan(context, """
+                (n, list) => {
+                  let total = 0;
+                  for (let i = 0; i < n; i++) {
+                    let x = i, y = 2 * i;
+                    list[i & 7] = () => ++x + ++total + ++y;
+                  }
+                }
+                """, 2, 3000, list);
+        assertThat(loop.compiled.getClass().getDeclaredFields()).noneMatch(field -> field.getType() == Creation.class);
+        JSFunction first = (JSFunction) list.get(0);
+        JSFunction next = (JSFunction) list.get(1);
+        assertThat(first.call(context, JSUndefined.INSTANCE)).isEqualTo(JSNumber.of(3 * 2992 + 3));
+        assertThat(next.call(context, JSUndefined.INSTANCE)).isEqualTo(JSNumber.of(3 * 2993 + 4));
+        assertThat(first.call(context, JSUndefined.INSTANCE)).isEqualTo(JSNumber.of(3 * 2992 + 7));
+
+        assertStringWithJavet("""
+                function make(n, initial) {
+                  const left = new Array(8).fill(null), right = new Array(8).fill(null);
+                  for (let i = 0; i < n; i++) {
+                    let a = i, b = 2 * i, c = 3 * i;
+                    left[i & 7] = () => [++a, b];
+                    right[i & 7] = () => [++b, ++initial, ++c, a];
+                  }
+                  return [left, right];
+                }
+                const runs = [make(3043, 10), make(5031, -3)];
+                runs.map(([l, r]) => l.map((f, k) => [f(), r[k](), r[k](), f()])).join('|')
+                """, """
+                const targets = [{x: 3}, {x: 7}];
+                function install(n, offset) {
+                  const items = new Array(8).fill(null);
+                  function capture(k) { return () => this.x + ++offset + ++k; }
+                  for (let i = 0; i < n; i++) items[i & 7] = capture.call(targets[i & 1], i);
+                  return items;
+                }
+                [install(3008, 50), install(3012, 0)].map(a => a.map(f => [f(), f()])).join('|')
+                """, """
+                // A large set of bindings can use the general creation step.
+                const saved = new Array(8).fill(null);
+                for (let i = 0; i < 3000; i++) {
+                  let a = i, b = i + 1, c = i + 2, d = i + 3, e = i + 4, f = i + 5, g = i + 6;
+                  let h = i + 7, j = i + 8, k = i + 9, l = i + 10, m = i + 11, n = i + 12;
+                  saved[i & 7] = () => [a, b, c, d, e, f, g, h, j, k, l, m, n];
+                }
+                saved.map(f => f()).join('|')
+                """);
     }
 
     /** The counter is an int in the generated code. A counter that is none has to stay in the interpreter. */

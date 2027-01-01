@@ -31,11 +31,13 @@ import com.caoccao.qjs4j.exceptions.JSException;
 import com.caoccao.qjs4j.utils.jvm.JvmClass;
 import com.caoccao.qjs4j.utils.jvm.JvmCode;
 import com.caoccao.qjs4j.vm.Interpreter;
+import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.loop.Addition;
 import com.caoccao.qjs4j.vm.loop.ArrayOperation;
 import com.caoccao.qjs4j.vm.loop.BranchingValueLoop;
 import com.caoccao.qjs4j.vm.loop.GeneralValueLoop;
+import com.caoccao.qjs4j.vm.loop.ClosureCreation;
 import com.caoccao.qjs4j.vm.loop.CollectionStep;
 import com.caoccao.qjs4j.vm.loop.CopyCreation;
 import com.caoccao.qjs4j.vm.loop.Creation;
@@ -88,6 +90,10 @@ final class LoopCompiler implements StepOperands {
             "doubleToRawLongBits", long.class, double.class);
     private static final JvmClass.Member CALL = JvmClass.Member.method(JSNativeCallback.class, "call", JSValue.class,
             JSContext.class, JSValue.class, JSValue[].class);
+    private static final JvmClass.Member CAPTURED_THIS = JvmClass.Member.method(JSBytecodeFunction.class,
+            "getCapturedThisArg", JSValue.class);
+    private static final JvmClass.Member CAPTURES = JvmClass.Member.method(JSBytecodeFunction.class, "getVarRefs",
+            VarRef[].class);
     private static final JvmClass.Member CHECK_INTERRUPT = JvmClass.Member.method(VirtualMachine.class,
             "checkExecutionInterrupt", void.class);
     private static final JvmClass.Member CLEAR_PENDING_EXCEPTION = JvmClass.Member.method(JSContext.class,
@@ -102,6 +108,8 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, JSValue.class, JSValue.class);
     private static final JvmClass.Member CONTEXT = JvmClass.Member.field(VirtualMachine.class, "context",
             JSContext.class);
+    private static final JvmClass.Member COPY_CLOSURE = JvmClass.Member.method(JSBytecodeFunction.class, "copyClosure",
+            JSBytecodeFunction.class, VarRef[].class, JSValue.class);
     private static final JvmClass.Member COUNT = JvmClass.Member.field(ValueLoop.Batch.class, "count", int.class);
     private static final JvmClass.Member CREATE_COPY = JvmClass.Member.method(CopyCreation.class, "create",
             JSValue.class, JSContext.class, JSShape.class, JSValue[].class);
@@ -224,8 +232,8 @@ final class LoopCompiler implements StepOperands {
     /** HotSpot does not compile a method with more bytes than this. */
     private static final int MAX_CODE_SIZE = 8000;
     /**
-     * The most properties of an object with copies for which each value gets instructions of its own. The copy of an
-     * array takes less time for more of them.
+     * The most properties or captured variables to copy with individual instructions. For larger layouts, leave the
+     * array copy to the creation step and keep the generated method small enough for C2.
      */
     private static final int MAX_COPIED = 12;
     /**
@@ -235,6 +243,8 @@ final class LoopCompiler implements StepOperands {
      */
     private static final int MAX_INLINED_SIZE = 325;
     private static final String NAME = LoopCompiler.class.getPackageName().replace('.', '/') + "/GeneratedLoop";
+    private static final JvmClass.Member NEW_VARIABLE = JvmClass.Member.staticMethod(ClosureCreation.class, "variable",
+            VarRef.class, JSValue.class);
     private static final JvmClass.Member NUMBER_LENGTH = JvmClass.Member.staticMethod(StringLengths.class, "number",
             int.class, double.class);
     private static final JvmClass.Member NUMBER_OF = JvmClass.Member.staticMethod(JSNumber.class, "of", JSNumber.class,
@@ -924,6 +934,10 @@ final class LoopCompiler implements StepOperands {
 
     private void create(ValueLoop.Step step) {
         Creation creation = general().creations[step.site()];
+        if (!compact && creation instanceof ClosureCreation closure && closure.variablesToFill() <= MAX_COPIED) {
+            createClosure(step, closure);
+            return;
+        }
         int[] sources = creation.sources();
         JvmCode.Label created = new JvmCode.Label();
         if (creation instanceof CopyCreation copy && !compact) {
@@ -953,6 +967,41 @@ final class LoopCompiler implements StepOperands {
         bindUsed(created);
         code.load(JSValue.class, result);
         keepResult(step, false);
+    }
+
+    /**
+     * Build the final array of bindings directly. The plan knows the source of every variable, so the generated code
+     * needs neither a temporary array of values nor a loop to interpret the capture layout.
+     */
+    private void createClosure(ValueLoop.Step step, ClosureCreation closure) {
+        int model = step.left();
+        value(model).cast(JSBytecodeFunction.class);
+        int count = closure.variablesToFill();
+        if (count == 0) {
+            code.emit(JvmCode.DUP).invoke(CAPTURES);
+        } else {
+            code.array(VarRef.class, count);
+            for (int i = 0; i < count; i++) {
+                code.emit(JvmCode.DUP).push(i);
+                int source = closure.sourceIndex(i);
+                // The model keeps its own slot numbers. Another closure can capture the same cell in a different slot.
+                int shared = source < 0 ? i : closure.sharedIndex(source);
+                value(source < 0 ? model : closure.sources()[source]);
+                if (shared < 0) {
+                    code.invoke(NEW_VARIABLE);
+                } else {
+                    code.cast(JSBytecodeFunction.class).invoke(CAPTURES).push(shared).emit(JvmCode.AALOAD);
+                }
+                code.emit(JvmCode.AASTORE);
+            }
+        }
+        if (closure.receiverRegister() < 0) {
+            value(model).cast(JSBytecodeFunction.class).invoke(CAPTURED_THIS);
+        } else {
+            value(closure.receiverRegister());
+        }
+        code.invoke(COPY_CLOSURE).store(JSValue.class, result);
+        keepResult(step, true);
     }
 
     /**

@@ -71,6 +71,33 @@ public final class JSBytecodeFunction extends JSFunction {
     private VarRef[] varRefs;
 
     /**
+     * Initialize a copy of a loop's model in one constructor. C2 can compile the general closure constructor separately
+     * and decline to inline it. Keeping all stores here lets it see the final name and the captured state together even
+     * when the caller does not inline the copy. Each constructor function needs a fresh prototype of its own.
+     */
+    private JSBytecodeFunction(JSBytecodeFunction model, VarRef[] variables, JSValue thisArg) {
+        super(model.context, model.getHomeContext(), model.prototype,
+                model.context.getFunctionShape(model.template.constructor),
+                new JSValue[model.template.constructor ? 3 : 2]);
+        template = model.template;
+        closureVariables = model.closureVariables;
+        varRefs = variables;
+        propertyValues[0] = template.lengthValue;
+        propertyValues[1] = model.propertyValues[1];
+        if (template.constructor) {
+            propertyValues[2] = new JSObject(context, model.getInstancePrototype().getPrototype(),
+                    context.getFunctionPrototypeShape(), new JSValue[]{this});
+        }
+        setCreator(model);
+        setHomeObject(model.getHomeObject());
+        newTargetAllowed = model.newTargetAllowed;
+        capturedActiveFunction = model.capturedActiveFunction;
+        capturedDerivedThisRef = model.capturedDerivedThisRef;
+        capturedNewTarget = model.capturedNewTarget;
+        capturedThisArg = thisArg;
+    }
+
+    /**
      * Create a bytecode function with full configuration.
      */
     public JSBytecodeFunction(JSContext context, Bytecode bytecode, String name, int length, JSValue[] closureVariables,
@@ -249,18 +276,7 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the closure
      */
     public JSBytecodeFunction copyClosure(VarRef[] variables, JSValue thisArg) {
-        JSObject instancePrototype = template.constructor ? getInstancePrototype().getPrototype() : null;
-        JSBytecodeFunction closure = new JSBytecodeFunction(context, template, getHomeContext(), prototype,
-                instancePrototype, closureVariables, variables);
-        closure.propertyValues[1] = propertyValues[1];
-        closure.setCreator(this);
-        closure.setHomeObject(getHomeObject());
-        closure.newTargetAllowed = newTargetAllowed;
-        closure.capturedActiveFunction = capturedActiveFunction;
-        closure.capturedDerivedThisRef = capturedDerivedThisRef;
-        closure.capturedNewTarget = capturedNewTarget;
-        closure.capturedThisArg = thisArg;
-        return closure;
+        return new JSBytecodeFunction(this, variables, thisArg);
     }
 
     /**

@@ -27,6 +27,7 @@ import com.caoccao.qjs4j.vm.VarRef;
 import com.caoccao.qjs4j.vm.VirtualMachine;
 import com.caoccao.qjs4j.vm.function.FunctionTemplate;
 
+import java.util.Arrays;
 import java.util.BitSet;
 
 /**
@@ -34,10 +35,12 @@ import java.util.BitSet;
  * variables from outside of the loop. A batch makes one {@linkplain Model model} with all of that, which no script ever
  * sees. Each closure is a copy of the model that also has the variables of its iteration.
  */
-final class ClosureCreation extends Creation {
+public final class ClosureCreation extends Creation {
     /** Whether the last source is the {@code this} of an arrow function. */
     private final boolean bindsThis;
-    /** The capture that each source belongs to. */
+    /** All variables of the closure, including those it takes from the model. */
+    private final int captureCount;
+    /** The capture that each source belongs to, in increasing order of capture index. */
     private final int[] captures;
     /**
      * For each of these captures, where the closure in the source has the same variable, or -1 when the source is the
@@ -48,9 +51,12 @@ final class ClosureCreation extends Creation {
     /**
      * @param sources
      *            the registers of what each capture needs, and of {@code this} if the closure binds it
+     * @param captureCount
+     *            the length of the model's array of bindings, or zero when it has none
      */
-    ClosureCreation(int[] sources, int[] captures, int[] shared, boolean bindsThis) {
+    ClosureCreation(int[] sources, int captureCount, int[] captures, int[] shared, boolean bindsThis) {
         super(sources);
+        this.captureCount = captureCount;
         this.captures = captures;
         this.shared = shared;
         this.bindsThis = bindsThis;
@@ -75,7 +81,27 @@ final class ClosureCreation extends Creation {
 
     @Override
     ClosureCreation from(int[] sources) {
-        return new ClosureCreation(sources, captures, shared, bindsThis);
+        return new ClosureCreation(sources, captureCount, captures, shared, bindsThis);
+    }
+
+    /** The register with the receiver, or a negative number for the receiver of the model. */
+    public int receiverRegister() {
+        return bindsThis ? sources()[captures.length] : ValueLoopGraph.UNASSIGNED;
+    }
+
+    /** The index of the variable in the source closure, or a negative number for a new variable. */
+    public int sharedIndex(int source) {
+        return shared[source];
+    }
+
+    /** The source of a capture, or a negative number for one that comes from the model. */
+    public int sourceIndex(int capture) {
+        return Arrays.binarySearch(captures, capture);
+    }
+
+    /** The number of variables to fill in, or zero when the model already has all of them. */
+    public int variablesToFill() {
+        return captures.length == 0 ? 0 : captureCount;
     }
 
     /**
@@ -87,6 +113,11 @@ final class ClosureCreation extends Creation {
         return !template.generator && !template.getAnalysis().hasDirectEvalCall()
                 && !template.getCreationScope().isInParameterList() && template.selfCaptureIndex < 0
                 && (template.classPrivateSymbols == null || template.classPrivateSymbols.isEmpty());
+    }
+
+    /** Create an independent binding from a value on the JVM operand stack. */
+    public static VarRef variable(JSValue value) {
+        return new VarRef(value);
     }
 
     /**
