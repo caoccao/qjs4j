@@ -186,6 +186,39 @@ public class IndexedPredicateTest extends BaseJavetTest {
                 """))).isNull();
     }
 
+    @Test
+    public void testPrototypeChangesDuringFallback() {
+        assertStringWithJavet("""
+                (() => {
+                  function C() {}
+                  function sum(a, ctor, start, end) {
+                    let s = 0;
+                    for (let i = start; i > end; --i) if (a[i & 1023] instanceof ctor) s += i;
+                    return s;
+                  }
+                  const items = Array(1024).fill(new C());
+                  const log = [sum(items, C, 160000, 0)];
+                  let traps = 0;
+                  items[512] = new Proxy({}, {
+                    getPrototypeOf() {
+                      ++traps;
+                      const previous = C.prototype;
+                      C.prototype = {};
+                      items[512] = new C();
+                      return previous;
+                    }
+                  });
+                  log.push(sum(items, C, 12000, 0), traps);
+                  C.prototype = 42;
+                  items.fill(null);
+                  log.push(sum(items, C, 4097, 0));
+                  items[511] = {};
+                  try { sum(items, C, 4097, 0); } catch (e) { log.push(e.name); }
+                  return log.join();
+                })()
+                """);
+    }
+
     private static NumericLoop plan(JSBytecodeFunction loop) {
         Bytecode code = loop.getBytecode();
         for (int pc = 0; pc < code.getLength();) {

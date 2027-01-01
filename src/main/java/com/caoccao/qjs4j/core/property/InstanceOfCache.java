@@ -61,8 +61,11 @@ public final class InstanceOfCache {
         return slot;
     }
 
-    /** Return null before any observable action when the full instanceof algorithm must run. */
-    public JSBoolean test(JSContext context, JSFunction constructor, JSValue value) {
+    /**
+     * Resolve the intrinsic and its prototype data slot. A caller may reuse the value only while no script or host code
+     * can run. A null result requires ordinary dispatch, even for a primitive left operand.
+     */
+    public JSValue resolvePrototype(JSContext context, JSFunction constructor) {
         // Only the realm that recorded the intrinsic may read or update the cached slot.
         JSObject expected = functionPrototype.get();
         if (expected == null || PROPERTY_LAYOUT.prototype(constructor) != expected || expected.getContext() != context
@@ -73,13 +76,21 @@ public final class InstanceOfCache {
         int slot = shape != null && shape.refersTo(layout) && version == layout.getVersion()
                 ? offset
                 : findSlot(layout);
-        if (slot < 0) {
-            return null;
-        }
+        return slot < 0 ? null : PROPERTY_LAYOUT.read(constructor, slot);
+    }
+
+    /** Return null before any observable action when the full instanceof algorithm must run. */
+    public JSBoolean test(JSContext context, JSFunction constructor, JSValue value) {
+        JSValue prototype = resolvePrototype(context, constructor);
+        return prototype == null ? null : testPrototype(prototype, value);
+    }
+
+    /** OrdinaryHasInstance rejects a primitive receiver before requiring an object prototype. */
+    public static JSBoolean testPrototype(JSValue prototype, JSValue value) {
         if (!(value instanceof JSObject object)) {
             return JSBoolean.FALSE;
         }
-        if (!(PROPERTY_LAYOUT.read(constructor, slot) instanceof JSObject target)) {
+        if (!(prototype instanceof JSObject target)) {
             return null;
         }
         // Never invoke a proxy trap or a host override speculatively. The general path can restart at the receiver.
