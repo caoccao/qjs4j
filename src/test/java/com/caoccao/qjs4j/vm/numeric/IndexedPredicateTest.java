@@ -112,6 +112,36 @@ public class IndexedPredicateTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCounterAndMaskAcrossBatches() {
+        disableGeneratedCode();
+        assertStringWithJavet("""
+                (() => {
+                  function sum(a, start, end, mask) {
+                    let s = 0;
+                    for (let i = start; i >= end; --i) if (a[mask & i] >= 2) s = (s + i) | 0;
+                    return s;
+                  }
+                  function count(a, start, end, delta) {
+                    let s = 0;
+                    for (let i = start; i >= end; --i) if (a[i] === 1) s += delta;
+                    return s;
+                  }
+                  const a = [0, 1, 2, 3, 4, 5, 6, 7];
+                  const log = [sum(a, 160000, 0, 7), sum(a, 1024, -0.5, 3.75),
+                    sum(a, 513.5, -12, 6), sum(a, 1073741826, 1073741300, 4294967303)];
+                  const b = Array(160000).fill(1);
+                  log.push(count(b, b.length - 1, 0, 0.25), count(b, 513, 0.5, -2));
+                  let calls = 0;
+                  Object.defineProperty(b, '-1', { get() { ++calls; return 1; } });
+                  log.push(count(b, 1024, -1, 3), calls);
+                  delete b[777];
+                  log.push(count(b, 1024, 0, 1));
+                  return log.join();
+                })()
+                """);
+    }
+
+    @Test
     public void testGuardsRebindAndResumeWithoutRepeatingEffects() {
         assertStringWithJavet("""
                 (() => {
@@ -184,6 +214,30 @@ public class IndexedPredicateTest extends BaseJavetTest {
                   return s;
                 })
                 """))).isNull();
+    }
+
+    @Test
+    public void testLoopCarriedOperandsStayLive() {
+        disableGeneratedCode();
+        assertStringWithJavet("""
+                (() => {
+                  function changingMask(a, n) {
+                    let s = 0;
+                    for (let i = 0; i < n; ++i) if (a[i & s] !== 0) s++;
+                    return s;
+                  }
+                  function changingOperand(a, n) {
+                    let s = 1;
+                    for (let i = 0; i < n; ++i) if (a[i & 1023] === 1) s += s;
+                    return s;
+                  }
+                  const a = Array(1024).fill(0);
+                  changingMask(a, 160000);
+                  changingOperand(a, 160000);
+                  a[0] = a[173] = a[174] = 1;
+                  return [changingMask(a, 1023), changingOperand(a, 4097)].join();
+                })()
+                """);
     }
 
     @Test

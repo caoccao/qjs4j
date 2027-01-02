@@ -352,10 +352,13 @@ public abstract sealed class NumericLoop {
      * Only side-effect-free tests can run here, so a failed guard can discard the private registers.
      */
     static final class ComparisonStore extends NumericLoop {
+        private static final int DIRECT = -1;
+        private static final int GENERAL = -2;
         // Let C2 profile ordinary dispatch before removing the indexed read and predicate from the interpreter.
         private static final int PROFILE_SAMPLES = 512;
         private final JSBoolean expected;
         private final NumericLoopDecoder.Header loop;
+        private final int maskRegister;
         private final IndexedPredicate predicate;
         private int profileSamples;
         private final IndexedRead read;
@@ -368,25 +371,13 @@ public abstract sealed class NumericLoop {
             this.read = read;
             this.predicate = predicate;
             this.expected = JSBoolean.valueOf(whenTrue);
+            maskRegister = reductionMask();
         }
 
-        @Override
-        int executeBatch(StackFrame frame, int sp) {
-            if (profileSamples < PROFILE_SAMPLES) {
-                profileSamples++;
-                return 0;
-            }
-            JSArray array = read.array(frame);
+        private int evaluateGeneral(StackFrame frame, double[] registers, JSArray array) {
             IndexedPredicate.Test test = predicate.bind(frame);
-            if (array == null || test == null) {
+            if (test == null) {
                 return -1;
-            }
-            double[] registers = initial.clone();
-            for (int input : inputs) {
-                if (!(frame.locals[input] instanceof JSNumber number)) {
-                    return -1;
-                }
-                registers[input] = number.value();
             }
             int comparison = loop.comparison();
             int counter = loop.counter();
@@ -411,20 +402,112 @@ public abstract sealed class NumericLoop {
                 }
             } catch (JSTerminationException e) {
                 // All charged handlers precede the conditional store. Publish only completed iterations.
-                publish(frame, registers, count);
+                publish(frame, current, registers[destination], count);
                 frame.virtualMachine.interruptCounter -= handlerCost;
                 throw e;
             }
-            publish(frame, registers, count);
+            publish(frame, current, registers[destination], count);
             return count;
         }
 
-        private void publish(StackFrame frame, double[] registers, int count) {
+        @Override
+        int executeBatch(StackFrame frame, int sp) {
+            if (profileSamples < PROFILE_SAMPLES) {
+                profileSamples++;
+                return 0;
+            }
+            JSArray array = read.array(frame);
+            if (array == null) {
+                return -1;
+            }
+            double[] registers = initial.clone();
+            for (int input : inputs) {
+                if (!(frame.locals[input] instanceof JSNumber number)) {
+                    return -1;
+                }
+                registers[input] = number.value();
+            }
+            if (maskRegister != GENERAL) {
+                int iterations = loop.countIterations(registers, Interpreter.BACKWARD_JUMPS_PER_POLL);
+                if (iterations >= 0) {
+                    return reduce(frame, registers, array, iterations);
+                }
+            }
+            return evaluateGeneral(frame, registers, array);
+        }
+
+        private void publish(StackFrame frame, double current, double value, int count) {
             if (count != 0) {
-                frame.locals[destination] = JSNumber.of(registers[destination]);
-                frame.locals[loop.counter()] = JSNumber.of(registers[loop.counter()]);
+                frame.locals[destination] = JSNumber.of(value);
+                frame.locals[loop.counter()] = JSNumber.of(current);
                 frame.virtualMachine.interruptCounter -= count * handlerCost;
             }
+        }
+
+        /** The trip count proves that the induction variable stays integral and cannot overflow in this batch. */
+        private int reduce(StackFrame frame, double[] registers, JSArray array, int iterations) {
+            // Bind at the point of use so C2 can scalar-replace the predicate even when it compiles this loop alone.
+            IndexedPredicate.Test test = predicate.bind(frame);
+            if (test == null) {
+                return -1;
+            }
+            int current = (int) registers[loop.counter()];
+            int step = loop.increment();
+            int mask = maskRegister == DIRECT ? -1 : Interpreter.int32(registers[maskRegister]);
+            boolean useCounter = finalOperation.right == loop.counter();
+            double operand = registers[finalOperation.right];
+            double value = registers[destination];
+            int count = 0;
+            try {
+                while (count < iterations) {
+                    int index = current & mask;
+                    JSValue element = index < 0 ? null : array.getDenseElement(index);
+                    JSBoolean matched = element == null ? null : test.matches(element);
+                    if (matched == null) {
+                        return -1;
+                    }
+                    if (matched == expected) {
+                        value = finalOperation.apply(value, useCounter ? current : operand);
+                        if (result.truncate) {
+                            value = Interpreter.int32(value);
+                        }
+                    }
+                    current += step;
+                    count++;
+                }
+            } catch (JSTerminationException e) {
+                publish(frame, current, value, count);
+                frame.virtualMachine.interruptCounter -= handlerCost;
+                throw e;
+            }
+            publish(frame, current, value, count);
+            return count;
+        }
+
+        /**
+         * Stack: array index -> element -> predicate -> empty. Keep the counter and accumulator in JVM locals when the
+         * index is the counter (optionally masked) and a single binary operation updates the accumulator. Only the
+         * counter and destination change within a batch.
+         */
+        private int reductionMask() {
+            int counter = loop.counter();
+            if (operations.length != read.position + 1 || finalOperation == null || finalOperation.left != destination
+                    || finalOperation.right == destination) {
+                return GENERAL;
+            }
+            if (read.position == 0 && read.index == counter) {
+                return DIRECT;
+            }
+            if (read.position != 1) {
+                return GENERAL;
+            }
+            Binary index = operations[0];
+            if (index.opcode != OpcodeCodes.AND || index.output != read.index
+                    || index.left != counter && index.right != counter) {
+                return GENERAL;
+            }
+            int mask = index.left == counter ? index.right : index.left;
+            return mask == destination || mask == counter ? GENERAL : mask;
         }
     }
 
