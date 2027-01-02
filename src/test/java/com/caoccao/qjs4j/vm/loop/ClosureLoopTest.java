@@ -195,6 +195,44 @@ public class ClosureLoopTest extends BaseJavetTest {
     }
 
     @Test
+    public void testCopyOfClosureModel() {
+        JSBytecodeFunction model = (JSBytecodeFunction) context.eval("""
+                ({ __proto__: { x: 40 }, make() {
+                  const read = n => super.x + this.delta + n;
+                  return read;
+                } }).make()
+                """);
+        model.setEvalOrigin("outer");
+        JSValue receiver = context.eval("({ delta: 1 })");
+        PendingEvaluation evaluation = new PendingEvaluation() {
+            @Override
+            public boolean isPending() {
+                return true;
+            }
+
+            @Override
+            protected void onInterrupted() {
+            }
+        };
+        evaluation.run(context.getRuntime(), () -> {
+            JSBytecodeFunction copy = model.copyClosure(null, receiver);
+            assertThat(copy.getPendingEvaluation()).isSameAs(evaluation);
+            assertThat(copy.getEvalOrigin()).isEqualTo("outer");
+            assertThat(copy.get("name").toString()).isEqualTo("read");
+            assertThat(copy.get("length")).isEqualTo(JSNumber.of(1));
+            assertThat(copy.call(context, JSUndefined.INSTANCE, JSNumber.of(1))).isEqualTo(JSNumber.of(42));
+            copy.setEvalOrigin("inner");
+            assertThat(copy.defineProperty(JSPropertyKey.NAME, new JSString("other"),
+                    JSPropertyDescriptor.DataState.Configurable)).isTrue();
+            assertThat(copy.get("name").toString()).isEqualTo("other");
+            assertThat(copy.getEvalOrigin()).isEqualTo("inner");
+        });
+        assertThat(model.getPendingEvaluation()).isNull();
+        assertThat(model.getEvalOrigin()).isEqualTo("outer");
+        assertThat(model.get("name").toString()).isEqualTo("read");
+    }
+
+    @Test
     public void testFunctionProperties() {
         assertStringWithJavet("""
                 const kept = [];

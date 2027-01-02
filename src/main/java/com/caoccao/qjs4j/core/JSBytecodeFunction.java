@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.iterator.AsyncGeneratorExecution;
 import com.caoccao.qjs4j.core.iterator.JSGeneratorState;
 import com.caoccao.qjs4j.core.promise.AwaitReaction;
 import com.caoccao.qjs4j.core.property.GlobalVariableCache;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.vm.CallFrame;
 import com.caoccao.qjs4j.vm.StackFrame;
 import com.caoccao.qjs4j.vm.VarRef;
@@ -70,31 +71,23 @@ public final class JSBytecodeFunction extends JSFunction {
     private final FunctionTemplate template;
     private VarRef[] varRefs;
 
-    /**
-     * Initialize a copy of a loop's model in one constructor. C2 can compile the general closure constructor separately
-     * and decline to inline it. Keeping all stores here lets it see the final name and the captured state together even
-     * when the caller does not inline the copy. Each constructor function needs a fresh prototype of its own.
-     */
-    private JSBytecodeFunction(JSBytecodeFunction model, VarRef[] variables, JSValue thisArg) {
-        super(model.context, model.getHomeContext(), model.prototype,
-                model.context.getFunctionShape(model.template.constructor),
-                new JSValue[model.template.constructor ? 3 : 2]);
+    /** Copy the model's state before allocating the prototype that points back to the new function. */
+    private JSBytecodeFunction(JSBytecodeFunction model, VarRef[] variables, JSValue thisArg, JSShape shape,
+            JSValue[] properties) {
+        super(model, shape, properties);
         template = model.template;
         closureVariables = model.closureVariables;
         varRefs = variables;
-        propertyValues[0] = template.lengthValue;
-        propertyValues[1] = model.propertyValues[1];
-        if (template.constructor) {
-            propertyValues[2] = new JSObject(context, model.getInstancePrototype().getPrototype(),
-                    context.getFunctionPrototypeShape(), new JSValue[]{this});
-        }
-        setCreator(model);
-        setHomeObject(model.getHomeObject());
         newTargetAllowed = model.newTargetAllowed;
         capturedActiveFunction = model.capturedActiveFunction;
         capturedDerivedThisRef = model.capturedDerivedThisRef;
         capturedNewTarget = model.capturedNewTarget;
         capturedThisArg = thisArg;
+        if (template.constructor) {
+            propertyValues[2] = new JSObject(context, model.getInstancePrototype().getPrototype(),
+                    context.getFunctionPrototypeShape(), new JSValue[]{this});
+        }
+        belongToRunningEvaluation();
     }
 
     /**
@@ -276,7 +269,15 @@ public final class JSBytecodeFunction extends JSFunction {
      * @return the closure
      */
     public JSBytecodeFunction copyClosure(VarRef[] variables, JSValue thisArg) {
-        return new JSBytecodeFunction(this, variables, thisArg);
+        // Resolve the shape and the inferred name before allocating either object. With no intervening branch
+        // or allocation, C2 can fold the initial stores into the allocation of each object and omit G1 barriers.
+        JSShape shape = context.getFunctionShape(template.constructor);
+        JSValue length = template.lengthValue;
+        JSValue name = propertyValues[1];
+        JSValue[] properties = new JSValue[template.constructor ? 3 : 2];
+        properties[0] = length;
+        properties[1] = name;
+        return new JSBytecodeFunction(this, variables, thisArg, shape, properties);
     }
 
     /**

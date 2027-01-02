@@ -30,10 +30,11 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
     private JSContext homeContext;
     private JSObject homeObject;
     /** Where the code of the function comes from, which the functions it creates share. */
-    private Origin origin = Origin.UNKNOWN;
+    private Origin origin;
 
     protected JSFunction(JSContext context) {
         super(context);
+        origin = Origin.UNKNOWN;
     }
 
     /**
@@ -44,7 +45,16 @@ public abstract sealed class JSFunction extends JSObject implements JSNativeCall
      */
     JSFunction(JSContext context, JSContext homeContext, JSObject prototype, JSShape shape, JSValue[] propertyValues) {
         super(context, prototype, shape, propertyValues);
+        origin = Origin.UNKNOWN;
         this.homeContext = homeContext;
+    }
+
+    /** A closure has the model's realm, home object and origin, and its own property storage. */
+    JSFunction(JSFunction model, JSShape shape, JSValue[] properties) {
+        super(model.context, model.prototype, shape, properties);
+        homeContext = model.homeContext;
+        homeObject = model.homeObject;
+        origin = model.origin;
     }
 
     /** Take the evaluation that the running code belongs to, if any, for one that waits for calls of this function. */
