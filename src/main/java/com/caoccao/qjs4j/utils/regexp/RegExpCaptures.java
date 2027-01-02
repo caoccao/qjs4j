@@ -94,7 +94,7 @@ final class RegExpCaptures {
         while (position < codePoints.length) {
             int codePoint = codePoints[position];
             if (codePoint == '>') {
-                if (name.isEmpty()) {
+                if (name.length() == 0) {
                     throw invalidName();
                 }
                 return new GroupNameParseResult(name.toString(), position + 1);
@@ -131,7 +131,7 @@ final class RegExpCaptures {
                 }
             }
 
-            if (name.isEmpty()) {
+            if (name.length() == 0) {
                 if (!UnicodeData.isIdentifierStart(codePoint)) {
                     throw invalidName();
                 }

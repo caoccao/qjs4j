@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.utils.unicode;
 
-import java.util.HexFormat;
-
 /**
  * QuickJS Unicode property tables. Hex literals are folded at compile time and decoded once on first use.
  */

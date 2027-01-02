@@ -128,7 +128,7 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
             dayCarryBig = dayCarryBig.subtract(BigInteger.ONE);
         }
         try {
-            long dayCarry = dayCarryBig.longValueExact();
+            long dayCarry = TemporalUtils.longValueExact(dayCarryBig);
             IsoTime normalizedTime = IsoTime.createFromNanoseconds(remainder.longValue());
             return new TemporalTimeAddResult(normalizedTime, dayCarry);
         } catch (ArithmeticException e) {
@@ -372,7 +372,7 @@ public record TemporalDuration(long years, long months, long weeks, long days, l
         try {
             return timeNanosecondsLong() / TemporalConstants.DAY_NANOSECONDS;
         } catch (ArithmeticException overflow) {
-            return timeNanosecondsSlow().divide(TemporalConstants.BI_DAY_NANOSECONDS).longValueExact();
+            return TemporalUtils.longValueExact(timeNanosecondsSlow().divide(TemporalConstants.BI_DAY_NANOSECONDS));
         }
     }
 }

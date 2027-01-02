@@ -22,8 +22,17 @@ import com.caoccao.qjs4j.vm.opcode.Opcode;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class ByteArrayAccessTest {
+    @Test
+    public void testLongWriteChecksBothHalvesBeforeWriting() {
+        byte[] bytes = new byte[9];
+        ByteArrayAccess.write64(bytes, 1, 0xFEDCBA9876543210L);
+        assertThatThrownBy(() -> ByteArrayAccess.write64(bytes, 2, 0)).isInstanceOf(IndexOutOfBoundsException.class);
+        assertThat(ByteArrayAccess.read64(bytes, 1)).isEqualTo(0xFEDCBA9876543210L);
+    }
+
     @Test
     public void testOperandsAreLittleEndianAtAnyOffset() {
         byte[] bytes = new byte[7];

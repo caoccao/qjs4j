@@ -230,7 +230,7 @@ public final class NumberFormatter {
         boolean patternShared = first.pattern().equals(last.pattern()) && first.pattern().length() > 1;
         List<NumberPart> firstParts = first.innerParts("startRange", !patternShared);
         List<NumberPart> lastParts = last.innerParts("endRange", !patternShared);
-        String[] texts = LocaleInheritance.find(RANGE_PATTERNS, locale).split("\\{[01]}", -1);
+        String[] texts = LocaleInheritance.find(RANGE_PATTERNS, locale).split("\\{[01]\\}", -1);
         String separator = texts[1];
         if (!first.exponent().isEmpty() || !patternShared && !first.pattern().isEmpty()) {
             separator = (isPatternSpace(separator.charAt(0)) ? "" : " ") + separator

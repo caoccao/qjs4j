@@ -16,8 +16,6 @@
 
 package com.caoccao.qjs4j.utils.unicode;
 
-import java.util.HexFormat;
-
 /**
  * Script table data from QuickJS.
  */

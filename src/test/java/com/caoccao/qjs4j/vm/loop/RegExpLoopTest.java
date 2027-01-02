@@ -108,7 +108,6 @@ public class RegExpLoopTest extends BaseJavetTest {
                 [s, r.lastIndex, out].join()""");
     }
 
-    /** Converting lastIndex can run script, which sees what the loop has done so far. */
     /** A call that a plan has made too early and that fails leaves the regular expression as it was. */
     @Test
     public void testIndexAfterFailure() {
@@ -140,6 +139,8 @@ public class RegExpLoopTest extends BaseJavetTest {
                         let i = 0;
                         const words = ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', 'gg', 'hh'], text = 'x'.repeat(20000);
                         const short = /^\\w+$/, long = /y/;
+                        // An interrupt can arrive before the first loop match, even after i++.
+                        short.test(words[0]);
                         const endless = () => { while (true) { i++; short.test(words[i & 7]); if (long.test(text)) i = 0; } };""");
         for (int round = 0; round < 5; round++) {
             Thread stop = new Thread(() -> {
@@ -161,6 +162,7 @@ public class RegExpLoopTest extends BaseJavetTest {
         }
     }
 
+    /** Converting lastIndex can run script, which sees what the loop has done so far. */
     @Test
     public void testLastIndex() {
         assertStringWithJavet("""

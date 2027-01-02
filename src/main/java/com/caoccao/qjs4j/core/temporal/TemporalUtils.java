@@ -221,6 +221,14 @@ public final class TemporalUtils {
                 && epochNanoseconds.compareTo(TemporalConstants.MAX_INSTANT_NANOSECONDS) <= 0;
     }
 
+    /** BigInteger.longValueExact() is unavailable before Android API 31. */
+    static long longValueExact(BigInteger value) {
+        if (value.bitLength() >= Long.SIZE) {
+            throw new ArithmeticException("BigInteger out of long range");
+        }
+        return value.longValue();
+    }
+
     /**
      * Appends calendar annotation to string if needed.
      */

@@ -98,7 +98,7 @@ public final class ExponentialFunctions {
         STEP_POWERS = new double[2 * STEPS];
         BigDecimal root = BigDecimal.valueOf(2);
         for (int i = 0; i < STEP_BITS; i++) {
-            root = root.sqrt(DIGITS);
+            root = decimalSqrt(root);
         }
         BigDecimal power = BigDecimal.ONE;
         for (int step = 0; step < STEPS; step++) {
@@ -178,6 +178,15 @@ public final class ExponentialFunctions {
         // No other power is as close: the hardest ones are apart by some 2**-120 of the value.
         boolean tie = value.subtract(middle).abs().compareTo(value.movePointLeft(50)) < 0;
         return tie && (Double.doubleToRawLongBits(nearest) & 1) != 0 ? other : nearest;
+    }
+
+    /** Square root by Newton iteration, without {@code BigDecimal.sqrt}, which Android added after API 29. */
+    static BigDecimal decimalSqrt(BigDecimal value) {
+        BigDecimal root = new BigDecimal(Math.sqrt(value.doubleValue()), DIGITS);
+        for (int i = 0; i < 4; i++) {
+            root = root.add(value.divide(root, DIGITS), DIGITS).divide(BigDecimal.valueOf(2), DIGITS);
+        }
+        return root;
     }
 
     /**
@@ -348,20 +357,20 @@ public final class ExponentialFunctions {
             int factor = (int) (0x1p8 / x + 0.5);
             index = factor - (1 << LOG_FACTOR_BITS - 1);
             // Exact: the product has 61 bits at most, and the difference has lost the first eight.
-            x = Math.fma(x, factor * 0x1p-8, -1);
+            x = FusedMath.fma(x, factor * 0x1p-8, -1);
         }
         double higherTerms = 1.0 / 5 - x * (1.0 / 6 - x * (1.0 / 7
                 - x * (1.0 / 8 - x * (1.0 / 9 - x * (1.0 / 10 - x * (1.0 / 11 - x * (1.0 / 12 - x * (1.0 / 13))))))));
         double square = x * x;
         DoubleDouble term = DoubleDouble.sum(-0.25, x * higherTerms).multiply(x, 0);
         term = DoubleDouble.sum(THIRD.high(), term.high()).plus(THIRD.low() + term.low()).multiply(x, 0);
-        term = DoubleDouble.sum(-0.5, term.high()).plus(term.low()).multiply(square, Math.fma(x, x, -square));
+        term = DoubleDouble.sum(-0.5, term.high()).plus(term.low()).multiply(square, FusedMath.fma(x, x, -square));
         DoubleDouble log = DoubleDouble.sum(x, term.high()).plus(term.low());
         if (exponent == 0 && index == LOG_FACTORS_HIGH.length - 1) {
             return log;
         }
         double exponentHigh = exponent * LN_2_PARTS.high();
-        double exponentLow = Math.fma(exponent, LN_2_PARTS.high(), -exponentHigh) + exponent * LN_2_PARTS.low();
+        double exponentLow = FusedMath.fma(exponent, LN_2_PARTS.high(), -exponentHigh) + exponent * LN_2_PARTS.low();
         DoubleDouble sum = DoubleDouble.exactSum(exponentHigh, LOG_FACTORS_HIGH[index]);
         DoubleDouble total = DoubleDouble.exactSum(sum.high(), log.high());
         return DoubleDouble.sum(total.high(),
@@ -426,7 +435,7 @@ public final class ExponentialFunctions {
     private static DoubleDouble powerLessOne(double high, double low) {
         double square = high * high;
         double half = square / 2;
-        double halfLow = Math.fma(high, high, -square) / 2;
+        double halfLow = FusedMath.fma(high, high, -square) / 2;
         double higherTerms = square * high
                 * (1.0 / 6 + high * (1.0 / 24 + high * (1.0 / 120 + high * (1.0 / 720 + high * (1.0 / 5040)))));
         DoubleDouble sum = DoubleDouble.sum(high, half);
@@ -442,7 +451,7 @@ public final class ExponentialFunctions {
         }
         DoubleDouble log = quickLog(x);
         double high = log.high() * y;
-        double quick = quickPower(high, Math.fma(log.high(), y, -high) + log.low() * y);
+        double quick = quickPower(high, FusedMath.fma(log.high(), y, -high) + log.low() * y);
         if (!Double.isNaN(quick)) {
             return quick;
         }
@@ -467,7 +476,7 @@ public final class ExponentialFunctions {
         double exponent = y;
         while (exponent != Math.rint(exponent)) {
             double root = Math.sqrt(base);
-            if (Math.fma(root, root, -base) != 0) {
+            if (FusedMath.fma(root, root, -base) != 0) {
                 return decimalPow(x, y);
             }
             base = root;
@@ -506,7 +515,7 @@ public final class ExponentialFunctions {
         int entry = ((int) (bits >>> 52 - QUICK_BITS) & (1 << QUICK_BITS) - 1) * QUICK_LOG_SIZE;
         double fraction = Double.longBitsToDouble(bits & 0xf_ffff_ffff_ffffL | 0x3ff0_0000_0000_0000L);
         // Exact, and at most 2**-8: the product has 62 bits at most, and the difference has lost the first ones.
-        return quickLog(Math.fma(fraction, QUICK_LOGS[entry], -1), exponent + (int) (bits >>> 52), entry);
+        return quickLog(FusedMath.fma(fraction, QUICK_LOGS[entry], -1), exponent + (int) (bits >>> 52), entry);
     }
 
     /**
@@ -519,15 +528,16 @@ public final class ExponentialFunctions {
     private static DoubleDouble quickLog(double x, int exponent, int entry) {
         double square = x * x;
         double half = square / 2;
-        double higherTerms = Math.fma(square, Math.fma(square,
-                Math.fma(square, 1.0 / 9, Math.fma(x, -1.0 / 8, 1.0 / 7)), Math.fma(x, -1.0 / 6, 1.0 / 5)),
-                Math.fma(x, -1.0 / 4, 1.0 / 3));
-        double rest = Math.fma(x * square, higherTerms, Math.fma(x, x, -square) * -0.5);
-        double logs = Math.fma(exponent, LN_2_HIGH, QUICK_LOGS[entry + 1]);
+        double higherTerms = FusedMath.fma(square,
+                FusedMath.fma(square, FusedMath.fma(square, 1.0 / 9, FusedMath.fma(x, -1.0 / 8, 1.0 / 7)),
+                        FusedMath.fma(x, -1.0 / 6, 1.0 / 5)),
+                FusedMath.fma(x, -1.0 / 4, 1.0 / 3));
+        double rest = FusedMath.fma(x * square, higherTerms, FusedMath.fma(x, x, -square) * -0.5);
+        double logs = FusedMath.fma(exponent, LN_2_HIGH, QUICK_LOGS[entry + 1]);
         double sum = logs + x;
         double high = sum - half;
-        return new DoubleDouble(high,
-                logs - sum + x + (sum - high - half) + (Math.fma(exponent, LN_2_LOW, QUICK_LOGS[entry + 2]) + rest));
+        return new DoubleDouble(high, logs - sum + x + (sum - high - half)
+                + (FusedMath.fma(exponent, LN_2_LOW, QUICK_LOGS[entry + 2]) + rest));
     }
 
     /**
@@ -540,13 +550,14 @@ public final class ExponentialFunctions {
         }
         double steps = Math.rint(high * STEPS_PER_UNIT);
         // Exact, because the product has 53 bits at most and is close to the exponent.
-        double reduced = Math.fma(steps, -STEP_HIGH, high);
-        low = Math.fma(steps, -STEP_LOW, low);
+        double reduced = FusedMath.fma(steps, -STEP_HIGH, high);
+        low = FusedMath.fma(steps, -STEP_LOW, low);
         double rest = reduced + low;
         low += reduced - rest;
         double square = rest * rest;
-        double higherTerms = Math.fma(square,
-                Math.fma(square, Math.fma(rest, 1.0 / 720, 1.0 / 120), Math.fma(rest, 1.0 / 24, 1.0 / 6)) * rest,
+        double higherTerms = FusedMath.fma(square,
+                FusedMath.fma(square, FusedMath.fma(rest, 1.0 / 720, 1.0 / 120), FusedMath.fma(rest, 1.0 / 24, 1.0 / 6))
+                        * rest,
                 square / 2);
         int allSteps = (int) steps;
         int step = allSteps & STEPS - 1;
@@ -554,8 +565,8 @@ public final class ExponentialFunctions {
         double powerLow = STEP_POWERS[2 * step + 1];
         double product = power * rest;
         double sum = power + product;
-        double tail = power - sum + product + (Math.fma(power, rest, -product)
-                + Math.fma(power, higherTerms + low, Math.fma(powerLow, rest, powerLow)));
+        double tail = power - sum + product + (FusedMath.fma(power, rest, -product)
+                + FusedMath.fma(power, higherTerms + low, FusedMath.fma(powerLow, rest, powerLow)));
         double error = sum * (QUICK_EXP_ERROR + Math.abs(high) * QUICK_LOG_ERROR);
         double rounded = sum + (tail + error);
         return rounded == sum + (tail - error)

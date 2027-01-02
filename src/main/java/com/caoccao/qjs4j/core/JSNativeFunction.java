@@ -27,15 +27,6 @@ import com.caoccao.qjs4j.vm.loop.BuiltinCode;
  * Represents a native (Java-implemented) JavaScript function.
  */
 public final class JSNativeFunction extends JSFunction {
-    /** Whether a class of callbacks belongs to the engine. A host can be in the same archive under other names. */
-    private static final ClassValue<Boolean> ENGINE_CALLBACKS = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            String packageName = JSNativeFunction.class.getPackageName();
-            return type.getProtectionDomain() == JSNativeFunction.class.getProtectionDomain()
-                    && type.getName().startsWith(packageName.substring(0, packageName.lastIndexOf('.') + 1));
-        }
-    };
     public static final String NAME = JSFunction.NAME;
     /** The answer of {@link #belongsToHost()}, or null before the first question. */
     private Boolean belongsToHost;
@@ -88,7 +79,11 @@ public final class JSNativeFunction extends JSFunction {
     /** Whether the host has written the function. It can evaluate code with the variables of the caller. */
     public boolean belongsToHost() {
         if (belongsToHost == null) {
-            belongsToHost = !ENGINE_CALLBACKS.get(callback.getClass());
+            // Cache per function: Android 10 has no ClassValue. Hosts may share the engine's archive.
+            Class<?> type = callback.getClass();
+            String packageName = JSNativeFunction.class.getPackage().getName();
+            belongsToHost = !type.getName().startsWith(packageName.substring(0, packageName.lastIndexOf('.') + 1))
+                    || type.getProtectionDomain() != JSNativeFunction.class.getProtectionDomain();
         }
         return belongsToHost;
     }

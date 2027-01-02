@@ -363,7 +363,7 @@ public final class TemporalTimeZone {
 
     public static Instant toJavaInstant(BigInteger epochNanoseconds) {
         BigInteger[] secondsAndNanoseconds = epochNanoseconds.divideAndRemainder(BILLION);
-        long seconds = secondsAndNanoseconds[0].longValueExact();
+        long seconds = TemporalUtils.longValueExact(secondsAndNanoseconds[0]);
         int nanosecondAdjustment = secondsAndNanoseconds[1].intValue();
         if (nanosecondAdjustment < 0) {
             seconds--;

@@ -170,7 +170,8 @@ public final class JSMemoryAccounting {
         // The collection has cleared the references to the buffers that it took, but another thread puts them into the
         // queue one by one. Until that is done, the queue does not say how much of the limit is free.
         for (Reservation reservation : outstandingReservations) {
-            if (reservation.refersTo(null)) {
+            // Android 10 lacks Reference.refersTo(); a cleared WeakReference returns null.
+            if (reservation.get() == null) {
                 reservation.release();
             }
         }

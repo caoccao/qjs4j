@@ -116,13 +116,13 @@ public final class HyperbolicFunctions {
     /** The sine of a small positive number, from its series. */
     private static DoubleDouble smallSinh(double x) {
         double square = x * x;
-        double squareLow = Math.fma(x, x, -square);
+        double squareLow = FusedMath.fma(x, x, -square);
         double sixth = square * SIXTH_HIGH;
-        double sixthLow = Math.fma(square, SIXTH_HIGH, -sixth) + (square * SIXTH_LOW + squareLow * SIXTH_HIGH);
+        double sixthLow = FusedMath.fma(square, SIXTH_HIGH, -sixth) + (square * SIXTH_LOW + squareLow * SIXTH_HIGH);
         double higherTerms = square * square * (1.0 / 120 + square * (1.0 / 5040 + square * (1.0 / 362880
                 + square * (1.0 / 39916800 + square * (1.0 / 6227020800L + square * (1.0 / 1307674368000L))))));
         double product = x * sixth;
-        double productLow = Math.fma(x, sixth, -product) + x * (sixthLow + higherTerms);
+        double productLow = FusedMath.fma(x, sixth, -product) + x * (sixthLow + higherTerms);
         double sum = x + product;
         return DoubleDouble.sum(sum, x - sum + product + productLow);
     }
@@ -149,7 +149,7 @@ public final class HyperbolicFunctions {
             sine = powers(absolute, steps, -1);
         }
         double quotient = sine.high() / cosine.high();
-        double rest = Math.fma(-quotient, cosine.high(), sine.high()) + (sine.low() - quotient * cosine.low());
+        double rest = FusedMath.fma(-quotient, cosine.high(), sine.high()) + (sine.low() - quotient * cosine.low());
         double rounded = new DoubleDouble(quotient, rest / cosine.high()).round(MAX_ERROR);
         return Double.isNaN(rounded) ? decimalTanh(x) : Math.copySign(rounded, x);
     }

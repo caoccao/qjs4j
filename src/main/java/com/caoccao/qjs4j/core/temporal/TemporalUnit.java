@@ -54,7 +54,7 @@ public enum TemporalUnit {
         nanosecondFactor = fixedNanoseconds.signum() == 0
                 || fixedNanoseconds.compareTo(TemporalConstants.BI_DAY_NANOSECONDS) > 0
                         ? 0
-                        : fixedNanoseconds.longValueExact();
+                        : TemporalUtils.longValueExact(fixedNanoseconds);
         solarDayDivisor = nanosecondFactor == 0 ? -1 : TemporalConstants.DAY_NANOSECONDS / nanosecondFactor;
         this.jsName = jsName;
         this.durationProperty = JSPropertyKey.fromString(jsName + "s");

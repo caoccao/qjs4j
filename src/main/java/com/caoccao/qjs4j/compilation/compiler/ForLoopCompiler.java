@@ -25,6 +25,7 @@ import com.caoccao.qjs4j.vm.opcode.Opcode;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 final class ForLoopCompiler {
     /** The variable that V8 passes the elements through, unless the target is an expression. */
@@ -380,7 +381,8 @@ final class ForLoopCompiler {
     private static void compileHead(CompilerContext compilerContext, VariableDeclaration declaration) {
         Set<String> names = new LinkedHashSet<>();
         declaration.getDeclarations().forEach(declarator -> names.addAll(declarator.getId().getBoundNames()));
-        List<String> added = names.stream().filter(name -> !compilerContext.tdzLocals.contains(name)).toList();
+        List<String> added = names.stream().filter(name -> !compilerContext.tdzLocals.contains(name))
+                .collect(Collectors.toList());
         for (String name : names) {
             StatementCompiler.initializeLexicalBinding(compilerContext, name, declaration.getKind().isImmutable());
         }

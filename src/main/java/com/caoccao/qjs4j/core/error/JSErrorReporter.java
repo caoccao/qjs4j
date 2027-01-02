@@ -46,8 +46,9 @@ import com.caoccao.qjs4j.vm.VirtualMachine;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Objects;
+import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Builds the realm's error values and the stack traces attached to them — QuickJS's {@code JS_ThrowError2} family, as a
@@ -68,7 +69,7 @@ public final class JSErrorReporter {
     // Stack trace capture
     private final List<JSStackFrame> errorFrames = new ArrayList<>();
     private List<StackTraceElement> errorStackTrace;
-    private List<TraceFrame> lastFrames = List.of();
+    private List<TraceFrame> lastFrames = Collections.emptyList();
     private String lastFrameText = "";
     private final OverflowRecovery overflowRecovery = new OverflowRecovery();
     private JSNativeFunction stackGetter;
@@ -138,7 +139,7 @@ public final class JSErrorReporter {
 
     public void clearErrorStackTrace() {
         clearHostTrace();
-        lastFrames = List.of();
+        lastFrames = Collections.emptyList();
         lastFrameText = "";
     }
 
@@ -187,7 +188,7 @@ public final class JSErrorReporter {
     private String formatCapturedFrames(List<TraceFrame> frames) {
         StringBuilder text = new StringBuilder();
         for (TraceFrame frame : frames) {
-            if (!text.isEmpty()) {
+            if (text.length() != 0) {
                 text.append('\n');
             }
             text.append("    at ");

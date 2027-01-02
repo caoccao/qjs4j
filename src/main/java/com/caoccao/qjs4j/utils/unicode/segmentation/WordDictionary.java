@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.utils.unicode.segmentation;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -130,7 +131,15 @@ final class WordDictionary {
 
     private static WordDictionary read(String name) {
         try (InputStream input = WordDictionary.class.getResourceAsStream(name + ".dict")) {
-            return new WordDictionary(input.readAllBytes());
+            if (input == null) {
+                throw new IOException("Missing word dictionary: " + name + ".dict");
+            }
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int count; (count = input.read(buffer)) != -1;) {
+                data.write(buffer, 0, count);
+            }
+            return new WordDictionary(data.toByteArray());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

@@ -78,7 +78,7 @@ public final class RealmIntrinsics {
     /**
      * The namespace objects whose members {@link #cacheFromGlobalObject} also records.
      */
-    private static final List<String> INTRINSIC_NAMESPACES = List.of("Intl", "JSON", "Temporal");
+    private static final String[] INTRINSIC_NAMESPACES = {"Intl", "JSON", "Temporal"};
     /**
      * The properties of {@code %RegExp.prototype%} that methods such as {@code split} read, also when they create
      * another regular expression.

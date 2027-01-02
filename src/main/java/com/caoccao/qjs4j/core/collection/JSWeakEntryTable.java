@@ -60,7 +60,7 @@ public final class JSWeakEntryTable {
 
     private Entry find(Object owner, boolean remove) {
         Entry entry = first;
-        if (entry != null && entry.refersTo(owner)) {
+        if (entry != null && entry.get() == owner) {
             if (remove) {
                 first = null;
             }
@@ -113,7 +113,7 @@ public final class JSWeakEntryTable {
             return;
         }
         entry = new Entry(owner, value, deadOwners.deadOwners);
-        if (first == null || first.refersTo(null)) {
+        if (first == null || first.get() == null) {
             first = entry;
         } else {
             if (others == null) {
@@ -140,12 +140,12 @@ public final class JSWeakEntryTable {
      * @return the entry count after pruning dead owners
      */
     int size() {
-        if (first != null && first.refersTo(null)) {
+        if (first != null && first.get() == null) {
             first = null;
         }
         int count = first == null ? 0 : 1;
         if (others != null) {
-            others.removeIf(entry -> entry.refersTo(null));
+            others.removeIf(entry -> entry.get() == null);
             count += others.size();
         }
         return count;

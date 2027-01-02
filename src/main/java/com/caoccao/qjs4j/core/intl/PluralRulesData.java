@@ -20,6 +20,7 @@ package com.caoccao.qjs4j.core.intl;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /** Generated from CLDR 48 by scripts/python/generate_plural_rules.py. */
 public final class PluralRulesData {
@@ -197,15 +198,15 @@ public final class PluralRulesData {
         List<Rule> rules = Arrays
                 .stream(definitions).map(Rule::parse).sorted(Comparator
                         .comparing((Rule rule) -> rule.category().equals("other")).thenComparing(Rule::category))
-                .toList();
+                .collect(Collectors.toList());
         for (String locale : locales.split(" ")) {
             data.put(locale, rules);
         }
     }
 
     public static List<String> categories(Locale locale, boolean ordinal) {
-        List<String> categories = rules(locale, ordinal).stream().map(Rule::category).toList();
-        return CATEGORIES.stream().filter(categories::contains).toList();
+        List<String> categories = rules(locale, ordinal).stream().map(Rule::category).collect(Collectors.toList());
+        return CATEGORIES.stream().filter(categories::contains).collect(Collectors.toList());
     }
 
     private static List<Rule> findRules(Locale locale, Map<String, List<Rule>> data) {
@@ -295,8 +296,8 @@ public final class PluralRulesData {
             String condition = definition.substring(separator + 1);
             List<List<Relation>> alternatives = condition.isEmpty()
                     ? List.of()
-                    : Arrays.stream(condition.split(" or "))
-                            .map(part -> Arrays.stream(part.split(" and ")).map(Relation::parse).toList()).toList();
+                    : Arrays.stream(condition.split(" or ")).map(part -> Arrays.stream(part.split(" and "))
+                            .map(Relation::parse).collect(Collectors.toList())).collect(Collectors.toList());
             return new Rule(definition.substring(0, separator), alternatives);
         }
 

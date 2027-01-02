@@ -376,7 +376,7 @@ public final class DateRangeFormatter {
 
     /** The texts and the arguments of a pattern such as {0} – {1}. */
     private static String[] split(String pattern) {
-        return pattern.split("(?=\\{)|(?<=})");
+        return pattern.split("(?=\\{)|(?<=\\})");
     }
 
     /**
