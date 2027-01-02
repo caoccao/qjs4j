@@ -90,6 +90,7 @@ final class NumberForms implements StepOperands {
     private final BitSet exact = new BitSet();
     /** The registers that only a loop inside changes. They have no value at the start of a batch. */
     private final BitSet inner = new BitSet();
+    private final boolean integerFields;
     /** The largest magnitude that a variable can have at the start of a batch. */
     private final double[] limits;
     /** The passes of a batch, each of which makes every addition at most once, and the additions that this allows. */
@@ -111,8 +112,12 @@ final class NumberForms implements StepOperands {
      *            values that an iterator gives, or null
      * @param integers
      *            whether to expect an integer in a variable that the loop only assigns integers to
+     * @param integerFields
+     *            whether all numeric field reads are guarded as signed integers on entry
      */
-    NumberForms(ValueLoop plan, LoopCompiler.Flow flow, JSValue[] samples, double[] items, boolean integers) {
+    NumberForms(ValueLoop plan, LoopCompiler.Flow flow, JSValue[] samples, double[] items, boolean integers,
+            boolean integerFields) {
+        this.integerFields = integerFields;
         this.plan = plan;
         steps = plan.steps;
         bits = new int[plan.numbers.length];
@@ -169,6 +174,7 @@ final class NumberForms implements StepOperands {
                 bitsOfSum(Math.max(bits[left], bits[right]), Math.min(bits[left], bits[right]));
             // Zero times a negative number is a negative zero.
             case ValueLoop.MUL -> isPositive(left) || isPositive(right) ? limit(bits[left] + bits[right]) : ANY;
+            case ValueLoop.FIELD -> integerFields ? INT : ANY;
             case ValueLoop.LENGTH -> step.toValue() ? ANY : LENGTH;
             case ValueLoop.CALL -> LoopCompiler.isNumberMethod(step) ? ((NumberMethod) step.intrinsic()).bits() : ANY;
             case ValueLoop.ELEMENT, GeneralValueLoop.NEXT -> isExact(step) ? INT : ANY;

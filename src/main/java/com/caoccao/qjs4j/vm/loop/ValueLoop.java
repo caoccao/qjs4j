@@ -1225,6 +1225,11 @@ public class ValueLoop {
             return opcode == CALL && field == null;
         }
 
+        /** Whether the step only needs to check that its receiver is an object. */
+        public boolean checksObject() {
+            return opcode == CALL && intrinsic == InlinedFunction.ValueCheck.OBJECT;
+        }
+
         /** The result of an {@link #EVALUATE}. */
         double evaluate(double[] numbers) {
             return intrinsic.numberFunction().compute(numbers[left], numbers[right]);

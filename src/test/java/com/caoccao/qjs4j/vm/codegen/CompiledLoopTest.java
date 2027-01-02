@@ -401,6 +401,111 @@ public class CompiledLoopTest extends BaseJavetTest {
                 """);
     }
 
+    /** Revalidate every receiver. Even a failed check must not call a getter or run part of the loop twice. */
+    @Test
+    public void testIntegerFieldGuards() {
+        assertStringWithJavet("""
+                class Entry {
+                  constructor(k) { this.k = k; }
+                  read() { return this.k + 1; }
+                }
+                const a = [new Entry(1), new Entry(2)];
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; ++i) s = (s + a[i & 1].read()) | 0;
+                  return s;
+                }
+                const result = [run(5000)];
+                const original = Entry.prototype.read;
+                Entry.prototype.read = function() { return this.k + 10; };
+                result.push(run(501));
+                Entry.prototype.read = original;
+                a[1].read = function() { return -this.k; };
+                result.push(run(503));
+                result.join()
+                """, """
+                const a = [{x: 1}, {x: 2}];
+                function run(n) {
+                  let total = 0;
+                  for (let i = 0; i < n; ++i) total += a[i & 1].x;
+                  return total;
+                }
+                const r = [run(5000)];
+                let reads = 0;
+                Object.defineProperty(a[1], 'x', {get() { return ++reads; }});
+                r.push(run(3000), reads);
+                delete a[1];
+                Object.setPrototypeOf(a, {1: {x: 7}});
+                r.push(run(3000));
+                a.length = 1;
+                r.push(run(3000));
+                r.join()
+                """, """
+                const a = [{x: 3, y: 1}, {x: 4, y: 2}];
+                function run(n) {
+                  let total = 0;
+                  for (let i = 0; i < n; ++i) {
+                    const {x, y} = a[i & 1];
+                    total += x / y;
+                  }
+                  return total;
+                }
+                const r = [run(5000)];
+                for (const y of [-0, 0.25, 2147483648, NaN, -2147483648]) {
+                  a[1].y = y;
+                  r.push(run(257));
+                }
+                r.join()
+                """, """
+                const a = [{x: 1}, {x: 2}];
+                let calls = 0;
+                Object.setPrototypeOf(a, {get 2() { return {x: ++calls}; }});
+                function run(n) {
+                  let s = 0;
+                  for (let i = 0; i < n; i++) s += a[(i & 1) + (i >> 12)].x;
+                  return s;
+                }
+                [run(4000), run(5000), calls].join()
+                """, """
+                const o = {x: 4}, a = [o, o];
+                let s = 0;
+                for (let i = 0; i < 5000; i++) {
+                  s += a[i & 1].x;
+                  o.x = i;
+                }
+                [s, o.x].join()
+                """);
+    }
+
+    /** Check the generated representation as well as the results. Aliases are harmless for reads. */
+    @Test
+    public void testIntegerFields() {
+        JSArray list = (JSArray) context.eval("""
+                (() => {
+                  class Item {
+                    constructor(price, count) { this.price = price; this.count = count; }
+                    cost() { return this.price * this.count; }
+                  }
+                  const item = new Item(9, 3);
+                  return [item, new Item(-4, 2), item];
+                })()
+                """);
+        JSBytecodeFunction function = (JSBytecodeFunction) context.eval("""
+                (n, items) => {
+                  let total = 0;
+                  for (let i = 0; i < n; i++) total += items[i % 3].cost();
+                  return total;
+                }
+                """);
+        ValueLoop loop = plan(function, 3, 6000, list);
+        assertThat(loop.compiled.getClass().getDeclaredFields())
+                .anyMatch(field -> field.getType() == IntegerFields.class);
+        assertThat(function.call(context, JSUndefined.INSTANCE, JSNumber.of(6000), list)).isEqualTo(JSNumber.of(92000));
+        ((JSObject) list.get(2)).set("price", JSNumber.of(10));
+        assertThat(function.call(context, JSUndefined.INSTANCE, JSNumber.of(6000), list))
+                .isEqualTo(JSNumber.of(104000));
+    }
+
     /** Sums that stay integers, leave the range of an int, or meet other numbers than integers. */
     @Test
     public void testIntegers() {

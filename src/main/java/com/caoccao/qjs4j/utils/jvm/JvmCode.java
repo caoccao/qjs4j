@@ -61,6 +61,7 @@ public final class JvmCode {
     public static final int I2D = 0x87;
     public static final int I2L = 0x85;
     public static final int IADD = 0x60;
+    public static final int IALOAD = 0x2E;
     public static final int IAND = 0x7E;
     public static final int IASTORE = 0x4F;
     private static final int ICONST_0 = 0x03;

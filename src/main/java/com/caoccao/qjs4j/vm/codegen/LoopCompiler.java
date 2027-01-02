@@ -216,6 +216,8 @@ final class LoopCompiler implements StepOperands {
             JSValue.class, JSValue.class);
     private static final JvmClass.Member LOAD_COLUMN = JvmClass.Member.method(FieldColumn.class, "load", double[].class,
             JSValue.class, JSObject.class);
+    private static final JvmClass.Member LOAD_FIELDS = JvmClass.Member.method(IntegerFields.class, "load", int[].class,
+            JSValue.class, JSContext.class);
     private static final JvmClass.Member LOG = JvmClass.Member.field(ValueLoop.Batch.class, "log", UndoLog.class);
     private static final JvmClass.Member LOG_CHANGE = JvmClass.Member.method(UndoLog.class, "change", JSValue.class,
             JSNativeCallback.Change.class, JSContext.class, JSValue.class, int.class, JSValue.class, JSValue.class,
@@ -364,6 +366,7 @@ final class LoopCompiler implements StepOperands {
     private final JvmCode.Label exhausted = new JvmCode.Label();
     /** Where an iteration goes that the interpreter has to repeat. */
     private final JvmCode.Label failure = new JvmCode.Label();
+    private int fieldValues;
     private final Flow flow;
     private final NumberForms forms;
     private final RandomNumbers generator;
@@ -379,6 +382,7 @@ final class LoopCompiler implements StepOperands {
     private int index;
     /** Where an iteration goes in which a number is not the integer that it has to be. */
     private final JvmCode.Label inexact = new JvmCode.Label();
+    private final IntegerFields integerFields;
     private int itemNumbers;
     private int items;
     /** The registers that hold an array which this iteration has checked for {@link #ITEM}. */
@@ -466,14 +470,15 @@ final class LoopCompiler implements StepOperands {
         boolean temporaries = nest == null && !compact && plan.moves.length == 0;
         stringLengths = temporaries ? StringLengths.select(plan) : null;
         stringRanges = temporaries ? StringRanges.select(plan, realm, samples) : null;
-        forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers);
+        integerFields = specialize ? IntegerFields.select(plan, samples, realm) : null;
+        forms = new NumberForms(plan, flow, samples, batch.itemNumbers, integers, integerFields != null);
         numbers = newSlots(plan.numbers.length);
         values = newSlots(plan.numbers.length);
         callees = newSlots(steps.length);
         checked = newSlots(steps.length);
         pending = newSlots(steps.length);
         sums = newSlots(plan.numbers.length);
-        properties = new PropertySites(code, steps, compact, this::jumpOutside);
+        properties = new PropertySites(code, steps, compact || integerFields != null, this::jumpOutside);
     }
 
     private void bindUsed(JvmCode.Label label) {
@@ -1093,6 +1098,9 @@ final class LoopCompiler implements StepOperands {
 
     /** Give every register that the steps read or write a local variable for each form they use. */
     private void declare() {
+        if (integerFields != null) {
+            fieldValues = code.addLocal(int[].class);
+        }
         if (column != null) {
             columnValues = code.addLocal(double[].class);
             dirty = code.addLocal(int.class);
@@ -1113,7 +1121,7 @@ final class LoopCompiler implements StepOperands {
             if (step.opcode() == ValueLoop.CALL && step.intrinsic() == null) {
                 callees[i] = code.addLocal(JSNativeCallback.Pure.class);
             }
-            if (step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck
+            if (integerFields == null && step.opcode() == ValueLoop.CALL && step.intrinsic() instanceof FunctionCheck
                     || step.opcode() == GeneralValueLoop.PUT_ITEM && !compact && flow.isReached(i) && flow.isAlone(i)
                             && general().canPrepareStore(step.site())) {
                 checked[i] = code.addLocal(JSValue.class);
@@ -1180,11 +1188,12 @@ final class LoopCompiler implements StepOperands {
             keepResult(step, false);
             return;
         }
-        if (column != null) {
-            // The column uses this index through the commit of the store.
+        if (column != null || integerFields != null) {
+            // All promoted fields use this index until the end of the iteration.
+            int size = column != null ? column.size() : integerFields.size();
             index(step.right(), failure);
             code.load(int.class, index).jump(JvmCode.IFLT, failure);
-            code.load(int.class, index).push(column.size()).jump(JvmCode.IF_ICMPGE, failure);
+            code.load(int.class, index).push(size).jump(JvmCode.IF_ICMPGE, failure);
             return;
         }
         JSValue sample = samples[step.left()];
@@ -1259,6 +1268,9 @@ final class LoopCompiler implements StepOperands {
         if (plan instanceof GeneralValueLoop) {
             code.load(ValueLoop.Batch.class, BATCH).get(SOURCE).store(JSObject.class, source);
             code.load(JSContext.class, context).invoke(GET_GLOBAL).store(JSObject.class, global);
+        }
+        if (integerFields != null) {
+            code.emit(JvmCode.ACONST_NULL).store(int[].class, fieldValues);
         }
         if (column != null) {
             code.emit(JvmCode.ACONST_NULL).store(double[].class, columnValues);
@@ -1491,6 +1503,11 @@ final class LoopCompiler implements StepOperands {
         load();
         if (strings != null) {
             strings.load(mismatch);
+        }
+        if (integerFields != null) {
+            code.push(integerFields, IntegerFields.class).load(JSValue.class, values[integerFields.array()])
+                    .load(JSContext.class, context).invoke(LOAD_FIELDS).store(int[].class, fieldValues);
+            code.load(int[].class, fieldValues).jump(JvmCode.IFNULL, mismatch);
         }
         if (column != null) {
             code.push(column, FieldColumn.class).load(JSValue.class, values[column.array()])
@@ -2102,8 +2119,25 @@ final class LoopCompiler implements StepOperands {
                 mark(index);
                 code.jump(JvmCode.GOTO, failure);
             }
-            case ValueLoop.CALL -> call(index, step);
+            case ValueLoop.CALL -> {
+                // In a loop over integer fields the only calls are guards that ran on entry.
+                if (integerFields == null) {
+                    call(index, step);
+                }
+            }
             case ValueLoop.FIELD -> {
+                if (integerFields != null) {
+                    if (step.toNumber()) {
+                        code.load(int[].class, fieldValues).load(int.class, this.index);
+                        int offset = integerFields.offset(step);
+                        if (offset != 0) {
+                            code.push(offset).emit(JvmCode.IADD);
+                        }
+                        code.emit(JvmCode.IALOAD);
+                        store(int.class, step.output());
+                    }
+                    return;
+                }
                 if (column != null) {
                     code.load(double[].class, columnValues).load(int.class, this.index).emit(JvmCode.DALOAD);
                     store(double.class, step.output());
