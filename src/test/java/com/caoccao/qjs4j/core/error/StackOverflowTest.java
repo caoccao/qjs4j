@@ -220,8 +220,9 @@ public class StackOverflowTest extends BaseJavetTest {
                 let result;
                 try { `${nested}`; } catch (e) { result = e.name + ': ' + e.message; }
                 result""", """
-                let nested = [];
-                for (let i = 0; i < 100000; i++) { nested = [nested]; }
+                // Compiled flat can fit 100,000 levels on the test stack. A cycle always exhausts it.
+                const nested = [];
+                nested.push(nested);
                 let result;
                 try { nested.flat(Infinity); } catch (e) { result = e.name + ': ' + e.message; }
                 result""", """

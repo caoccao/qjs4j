@@ -185,6 +185,20 @@ tasks.test {
     useJUnitPlatform {
         excludeTags("performance")
     }
+    // Excluding the coverage tasks alone still instruments the matrix workers, changing
+    // their stack usage and slowing the tests. The dedicated coverage job runs both tasks.
+    val excluded = gradle.startParameter.excludedTaskNames
+    if ("jacocoTestReport" in excluded && "jacocoTestCoverageVerification" in excluded) {
+        configure<JacocoTaskExtension> {
+            isEnabled = false
+        }
+    }
+    if (os.isWindows && archType == "x86_64") {
+        // StackOverflowTest deliberately exhausts even a 512 KiB thread stack. Give HotSpot
+        // the same native headroom as on Linux x64 (20 shadow pages instead of 7) to deliver
+        // StackOverflowError before Windows terminates the worker with STATUS_STACK_OVERFLOW.
+        jvmArgs("-XX:StackShadowPages=20")
+    }
     // The heap is set once, for every Test task, in the `withType<Test>` block below. Setting it
     // here as well only looked like it worked: the later block is configured second and wins, so
     // this task ran on a heap the comment here disagreed with, and the memory-accounting tests

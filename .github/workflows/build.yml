@@ -108,10 +108,15 @@ jobs:
               $_ | Out-String | Add-Content "$diagnostics/thread-dump-errors.log"
             }
           }
-          & taskkill /PID $build.Id /T /F
-          Get-Content "$diagnostics/gradle-stdout.log" -Tail 80
-          Get-Content "$diagnostics/gradle-stderr.log" -Tail 80
-          exit 1
+          # A slow worker can still be completing tests at the diagnostic threshold.
+          # Leave time in the 20-minute job for slow regressions and artifact upload.
+          if (-not $build.WaitForExit(7 * 60 * 1000)) {
+            Write-Host 'Gradle did not finish within seven minutes of the thread dumps.'
+            & taskkill /PID $build.Id /T /F
+            Get-Content "$diagnostics/gradle-stdout.log" -Tail 80
+            Get-Content "$diagnostics/gradle-stderr.log" -Tail 80
+            exit 1
+          }
         }
         $build.WaitForExit()
         Get-Content "$diagnostics/gradle-stdout.log" -Tail 80
