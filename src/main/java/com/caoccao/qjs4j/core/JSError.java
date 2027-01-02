@@ -18,7 +18,6 @@ package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.compilation.ast.SourceLocation;
 import com.caoccao.qjs4j.core.error.BuiltinErrors;
-import com.caoccao.qjs4j.core.property.JSShape;
 
 import java.util.function.BiFunction;
 
@@ -70,10 +69,13 @@ public sealed class JSError extends JSObject permits JSAggregateError, JSRangeEr
         super(context);
         this.errorName = errorName;
         this.sourceLocation = sourceLocation;
-        context.defineStack(this);
-        if (message != null && !message.isEmpty()) {
-            addOwnDataProperty(JSPropertyKey.MESSAGE, new JSString(message), JSShape.WRITABLE | JSShape.CONFIGURABLE);
-        }
+        // Every error starts with the same accessor, so that no property has to be defined.
+        boolean hasMessage = message != null && !message.isEmpty();
+        initializeProperties(context.getErrorShape(hasMessage),
+                hasMessage
+                        ? new JSValue[]{JSUndefined.INSTANCE, new JSString(message)}
+                        : new JSValue[]{JSUndefined.INSTANCE});
+        initializeAccessor(0, context.getStackGetter(), context.getStackSetter());
     }
 
     public String getErrorName() {

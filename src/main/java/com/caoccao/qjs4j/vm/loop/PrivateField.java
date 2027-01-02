@@ -75,7 +75,7 @@ public final class PrivateField implements JSNativeCallback.Pure {
         }
         int slot = PROPERTY_LAYOUT.findWritable(object, name);
         if (slot >= 0 && layouts.size() < MAX_LAYOUTS) {
-            JSShape shape = PROPERTY_LAYOUT.plainShape(object);
+            JSShape shape = PROPERTY_LAYOUT.namedShape(object);
             if (shape != null) {
                 layouts.add(new CachedLayout(JSObject.class, shape,
                         shape.isShared() ? CachedLayout.FIXED : shape.getVersion(), slot, false));

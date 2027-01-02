@@ -145,6 +145,7 @@ public final class CallbackLoop {
         }
         emitter.emitOpcode(Opcode.RETURN_UNDEF);
         FunctionTemplate template = new FunctionTemplate(emitter.build(LOCAL_COUNT));
+        template.caches.markSkipsHoles();
         return new Code(template, NumericLoopDecoder.decodeHeader(template.bytecode, 0, jump), end);
     }
 

@@ -18,6 +18,8 @@ package com.caoccao.qjs4j.core;
 import com.caoccao.qjs4j.BaseJavetTest;
 import org.junit.jupiter.api.Test;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 /**
  * An element of the arguments object of a sloppy function with a simple parameter list is the parameter at its position
  * (ES2024 10.4.4), whichever way the element or the parameter is read or written, until the element is unmapped.
@@ -72,6 +74,18 @@ public class JSArgumentsMappingTest extends BaseJavetTest {
                         (function (a) { 'use strict'; a = 5; arguments[0]++; return [a, arguments[0]].join(); })(1)""");
     }
 
+    /** A call from Java can leave out an argument, which is undefined then. */
+    @Test
+    public void testArgumentsFromJava() {
+        for (String script : new String[]{
+                "(function () { return JSON.stringify([Object.keys(arguments), ...arguments, 1 in arguments]); })",
+                "(function (a) { 'use strict'; return JSON.stringify([Object.keys(arguments), ...arguments, 1 in arguments]); })"}) {
+            JSFunction function = (JSFunction) context.eval(script);
+            assertThat(function.call(context, JSUndefined.INSTANCE, JSNumber.of(1), null, JSNumber.of(3)))
+                    .hasToString("[[\"0\",\"1\",\"2\"],1,null,3,true]");
+        }
+    }
+
     @Test
     public void testBuiltInFunctionsReadAndWriteTheParameters() {
         assertStringWithJavet("""
@@ -90,6 +104,25 @@ public class JSArgumentsMappingTest extends BaseJavetTest {
                         (function (a, b, c) { Array.prototype.shift.call(arguments); return [a, b, c].join(); })(1, 2, 3)""",
                 """
                         (function (a, b) { var o = Object.create(arguments); o[0] = 9; return [a, o[0]].join(); })(1, 2)""");
+    }
+
+    /** Copies and lists of an arguments object whose elements are parameters, and its layout. */
+    @Test
+    public void testCopiesAndLayout() {
+        assertStringWithJavet(
+                """
+                        const log = [];
+                        function copy(x, y, z) { y = undefined; log.push(Array.prototype.slice.call(arguments), Array.prototype.slice.call(arguments, 1), Array.from(arguments), [...arguments], Array.prototype.map.call(arguments, (v) => v), Array.prototype.join.call(arguments, '-'), Array.prototype.indexOf.call(arguments, 3)); }
+                        function shorten(x) { arguments.length = 1; log.push([...arguments], Array.from(arguments)); arguments.length = 5; arguments[3] = 1; log.push(Array.prototype.slice.call(arguments), [...arguments], Object.keys(arguments)); }
+                        function iterate(x) { arguments[Symbol.iterator] = function* () { yield 'own'; }; log.push([...arguments], Array.from(arguments), Array.prototype.slice.call(arguments)); }
+                        function layout() { log.push(Object.getOwnPropertyNames(arguments), Object.getOwnPropertySymbols(arguments).length, typeof arguments.callee, String(arguments)); }
+                        function strictLayout() { 'use strict'; log.push(Object.getOwnPropertyNames(arguments), JSON.stringify(Object.getOwnPropertyDescriptor(arguments, 'length')), typeof Object.getOwnPropertyDescriptor(arguments, 'callee').get); }
+                        function lock(x) { Object.freeze(arguments); x = 3; log.push(x, arguments[0], Object.isFrozen(arguments), JSON.stringify(Object.getOwnPropertyDescriptor(arguments, 0))); }
+                        function remove(x) { const r = []; delete arguments[0]; r.push(0 in arguments, arguments[0]); arguments[0] = 7; r.push(x, arguments[0], JSON.stringify(arguments)); log.push(r); }
+                        function names(x) { const r = []; for (const k in arguments) r.push(k); log.push(r); }
+                        copy(1, 2, 3, 4); copy(); shorten(1, 2); iterate(1, 2); layout(1, 2); strictLayout(1); lock(1); remove(1, 2); names('a', 'b');
+                        log.map((x) => JSON.stringify(x)).join('|')
+                        """);
     }
 
     @Test

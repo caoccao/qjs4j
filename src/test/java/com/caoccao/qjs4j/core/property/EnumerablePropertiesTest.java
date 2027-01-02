@@ -118,7 +118,7 @@ public class EnumerablePropertiesTest extends BaseJavetTest {
     @Test
     public void testOrder() {
         EnumerableProperties properties = list(
-                "{ b: 1, [Symbol.iterator]: 2, 10: 3, a: 4, 9: 5, [Symbol.toStringTag]: 6, get c() { return 7; } }");
+                "{ b: 1, [Symbol.iterator]: 2, get 10() { return 3; }, a: 4, get 9() { return 5; }, [Symbol.toStringTag]: 6, get c() { return 7; } }");
         assertThat(properties.getKeys()).extracting(JSPropertyKey::toPropertyString).containsExactly("9", "10", "b",
                 "a", "c", JSPropertyKey.SYMBOL_ITERATOR.toPropertyString(),
                 JSPropertyKey.SYMBOL_TO_STRING_TAG.toPropertyString());
@@ -135,7 +135,9 @@ public class EnumerablePropertiesTest extends BaseJavetTest {
 
     @Test
     public void testReadDataProperty() {
-        JSObject object = (JSObject) context.eval("({ b: 1, 5: 2, get c() { throw new Error('getter'); } })");
+        JSObject object = (JSObject) context
+                .eval("""
+                        Object.defineProperty({ b: 1, get c() { throw new Error('getter'); } }, 5, { value: 2, enumerable: true })""");
         EnumerableProperties properties = object.getPlainShape().getEnumerableProperties();
         assertThat(properties.readDataProperty(object, 0)).hasToString("2");
         assertThat(properties.readDataProperty(object, 2)).isNull();

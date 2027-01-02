@@ -172,7 +172,9 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
                 JSValue receiver = values[step.left()];
                 JSValue result = switch (opcode) {
                     case COMPUTED -> computed(receiver, values[step.right()]);
-                    case ELEMENT -> element(receiver, numbers[step.right()]);
+                    case ELEMENT -> step.expected()
+                            ? ownElement(receiver, numbers[step.right()])
+                            : element(receiver, numbers[step.right()]);
                     case FIELD -> step.field().get(context, receiver);
                     default -> length(receiver);
                 };
@@ -392,7 +394,9 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
                             result = length(values[step.left()]);
                             break;
                         case ELEMENT :
-                            result = element(values[step.left()], numbers[step.right()]);
+                            result = step.expected()
+                                    ? ownElement(values[step.left()], numbers[step.right()])
+                                    : element(values[step.left()], numbers[step.right()]);
                             break;
                         case COMPUTED :
                             result = computed(values[step.left()], values[step.right()]);
@@ -581,7 +585,7 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
     }
 
     /**
-     * Whether an array takes an element. The collection that the loop iterates must not change.
+     * Whether an object takes an element. The collection that the loop iterates must not change.
      *
      * @param value
      *            the element, or null for an unboxed number
@@ -592,10 +596,13 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
             return false;
         }
         if (receiver instanceof JSArray array) {
-            return array != source && array.acceptsDenseElement(index);
+            return array.acceptsDenseElement(index) && !changesSource(array, source);
         }
-        return receiver instanceof JSTypedArray array && (value == null || value instanceof JSNumber)
-                && array.acceptsNumber(index) && !JSTypedArray.sharesElements(array, source);
+        if (receiver instanceof JSTypedArray array) {
+            return (value == null || value instanceof JSNumber) && array.acceptsNumber(index)
+                    && !JSTypedArray.sharesElements(array, source);
+        }
+        return receiver instanceof JSObject object && object.acceptsElement(index) && !changesSource(object, source);
     }
 
     /** Whether a call still runs the store that the plan has for it, and the collection takes the item. */
@@ -609,7 +616,7 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
      * an unboxed number, which passes the same check as any JSNumber.
      */
     public static boolean acceptsItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSObject source) {
-        return receiver != source && write.accepts(receiver, first);
+        return !changesSource(receiver, source) && write.accepts(receiver, first);
     }
 
     /** Whether a view takes a number. The collection that the loop iterates can have the same buffer. */
@@ -625,6 +632,18 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
 
     public static boolean append(JSValue receiver, JSValue value) {
         return ((JSArray) receiver).tryAppendDense(null, value) != null;
+    }
+
+    /**
+     * Whether a store can change what a loop has read ahead from the collection that it iterates. That is the case for
+     * the collection itself. A hole only reads as undefined as long as nothing that an array inherits from has the
+     * element.
+     *
+     * @param source
+     *            the collection, or null if the loop has none
+     */
+    static boolean changesSource(JSValue receiver, JSObject source) {
+        return receiver == source || source instanceof JSArray && JSTypedArray.sharesElements(source, receiver);
     }
 
     /** Append an element to an array that nothing reads before {@link ArrayOperation#PUBLISH_RESULT}. */
@@ -655,21 +674,20 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
 
     /** Check the receiver of the only store of a loop. The iterated collection must not change. */
     public static int prepareStore(JSNativeCallback.Write write, JSValue receiver, JSObject source) {
-        return receiver != source && write.type().isInstance(receiver)
+        return write.type().isInstance(receiver) && !changesSource(receiver, source)
                 ? ((JSNativeCallback.PreparedStore) write.store()).prepare(receiver)
                 : -1;
     }
 
     /** Store an element that {@link #acceptsElement} has allowed. */
     public static void putElement(JSValue receiver, double key, double number) {
+        int index = (int) key;
         if (receiver instanceof JSTypedArray array) {
-            array.setElement((int) key, number);
-        } else {
-            JSArray array = (JSArray) receiver;
-            int index = (int) key;
-            if (!array.setDenseNumber(index, number) && !array.fillHole(index, number)) {
-                putElement(receiver, key, JSNumber.of(number));
-            }
+            array.setElement(index, number);
+        } else if (receiver instanceof JSArray array
+                ? !array.setDenseNumber(index, number) && !array.fillHole(index, number)
+                : !JSObject.replaceElement(receiver, index, number)) {
+            putElement(receiver, key, JSNumber.of(number));
         }
     }
 
@@ -678,9 +696,10 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
             putElement(receiver, key, ((JSNumber) value).value());
             return;
         }
-        JSArray array = (JSArray) receiver;
         int index = (int) key;
-        if (!array.setDenseElement(index, value)) {
+        if (!(receiver instanceof JSArray array)) {
+            ((JSObject) receiver).storeElement(index, value);
+        } else if (!array.setDenseElement(index, value)) {
             array.set(index, value);
         }
     }
@@ -700,14 +719,14 @@ public sealed class GeneralValueLoop extends ValueLoop permits LoopNest {
 
     /** The only store in this iteration. Its binding accepts a primitive numeric argument. */
     public static boolean tryPutItem(JSNativeCallback.Write write, JSValue receiver, double value, JSObject source) {
-        return receiver != source && write.type().isInstance(receiver)
+        return !changesSource(receiver, source) && write.type().isInstance(receiver)
                 && ((JSNativeCallback.NumericStore) write.store()).putNumber(receiver, value);
     }
 
     /** Make a store unless the collection does not take the item. It must be the only one of its iteration. */
     public static boolean tryPutItem(JSNativeCallback.Write write, JSValue receiver, JSValue first, JSValue second,
             JSObject source) {
-        return receiver != source && write.tryStore(receiver, first, second) != null;
+        return !changesSource(receiver, source) && write.tryStore(receiver, first, second) != null;
     }
 
     /** Store a number in place of another one if an array keeps them unboxed. */

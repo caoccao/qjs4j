@@ -121,17 +121,9 @@ public final class JSIteratorHelper {
         }
     }
 
-    /** Read an indexed property for an array iterator, using dense storage only for plain own elements. */
+    /** Read an indexed property for an array iterator. */
     public static JSValue getArrayLikeValue(JSObject arrayLike, long index) {
-        // A plain element in dense storage reads the same as [[Get]] without building a key; a hole, an accessor or
-        // an element kept in the shape takes the ordinary path.
-        if (arrayLike instanceof JSArray array && index >= 0 && index <= Integer.MAX_VALUE) {
-            JSValue element = array.getDenseElement((int) index);
-            if (element != null) {
-                return element;
-            }
-        }
-        return arrayLike.get(JSPropertyKey.fromIndexString(index));
+        return arrayLike.readElement(index);
     }
 
     /**

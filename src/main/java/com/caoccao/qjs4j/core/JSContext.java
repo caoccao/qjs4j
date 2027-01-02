@@ -62,6 +62,7 @@ public final class JSContext implements AutoCloseable {
      * microtask cannot itself become a leak.
      */
     private static final int MAX_RECORDED_MICROTASK_FAILURES = 64;
+    private final JSShape argumentsShape;
     /**
      * Arrays whose {@code join} or {@code toLocaleString} is running, by identity: V8's cycle detection.
      */
@@ -141,6 +142,7 @@ public final class JSContext implements AutoCloseable {
     private final JSRuntime runtime;
     private final SearchResultsCache searchResultsCache;
     private int stackDepth;
+    private final JSShape strictArgumentsShape;
     private boolean strictMode;
     private final UnicodePropertyResolver unicodePropertyResolver;
     // Allocates built-in objects with their prototypes attached; see JSValueFactory
@@ -159,6 +161,11 @@ public final class JSContext implements AutoCloseable {
         this.regExpResultShape = initialArrayShape.addProperty(JSPropertyKey.INDEX, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.INPUT, JSShape.DEFAULT_DATA)
                 .addProperty(JSPropertyKey.GROUPS, JSShape.DEFAULT_DATA);
+        JSShape countedShape = rootShape.addProperty(JSPropertyKey.LENGTH, JSShape.WRITABLE | JSShape.CONFIGURABLE);
+        this.argumentsShape = countedShape.addProperty(JSPropertyKey.CALLEE, JSShape.WRITABLE | JSShape.CONFIGURABLE)
+                .addProperty(JSPropertyKey.SYMBOL_ITERATOR, JSShape.WRITABLE | JSShape.CONFIGURABLE);
+        this.strictArgumentsShape = countedShape.addProperty(JSPropertyKey.CALLEE, JSShape.ACCESSOR)
+                .addProperty(JSPropertyKey.SYMBOL_ITERATOR, JSShape.WRITABLE | JSShape.CONFIGURABLE);
         this.regExpShape = rootShape.addProperty(JSPropertyKey.LAST_INDEX, JSShape.WRITABLE);
         this.functionShape = rootShape.addProperty(JSPropertyKey.LENGTH, JSShape.CONFIGURABLE)
                 .addProperty(JSPropertyKey.NAME, JSShape.CONFIGURABLE);
@@ -848,10 +855,6 @@ public final class JSContext implements AutoCloseable {
         return valueFactory.initializeArray(new JSArray(this, regExpResultShape, properties, captures));
     }
 
-    void defineStack(JSObject target) {
-        errorReporter.defineStack(target);
-    }
-
     /**
      * Where the code about to be evaluated by {@code eval} is evaluated, for its stack frames.
      *
@@ -1008,6 +1011,11 @@ public final class JSContext implements AutoCloseable {
         return stackFrame != null ? stackFrame.filename() : null;
     }
 
+    /** The shape of a new arguments object. Only a strict one has an accessor as its {@code callee}. */
+    JSShape getArgumentsShape(boolean strict) {
+        return strict ? strictArgumentsShape : argumentsShape;
+    }
+
     /**
      * What tells whether iterating an array of this realm runs only the engine's own code.
      *
@@ -1115,6 +1123,11 @@ public final class JSContext implements AutoCloseable {
      */
     public JSValue getDefaultLocaleCompareCollator(Locale locale) {
         return realmIntrinsics.getDefaultLocaleCompareCollator(locale);
+    }
+
+    /** The shape of a new error, whose first property is the {@code stack} accessor. */
+    JSShape getErrorShape(boolean hasMessage) {
+        return errorReporter.getErrorShape(hasMessage);
     }
 
     public List<StackTraceElement> getErrorStackTrace() {
@@ -1461,6 +1474,14 @@ public final class JSContext implements AutoCloseable {
     public String getStackFramesForDiagnostics(JSObject object) {
         JSStackTrace stackTrace = errorReporter.getStackTrace(object);
         return stackTrace != null ? stackTrace.getFrames() : null;
+    }
+
+    JSNativeFunction getStackGetter() {
+        return errorReporter.getStackGetter();
+    }
+
+    JSNativeFunction getStackSetter() {
+        return errorReporter.getStackSetter();
     }
 
     public JSNativeFunction getThrowTypeErrorIntrinsic() {

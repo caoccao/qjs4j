@@ -55,6 +55,9 @@ public abstract class ObjectLayout {
 
     protected abstract void add(JSObject object, JSShape shape, JSValue value);
 
+    /** Add the elements of a source to a new plain object. */
+    protected abstract void copyElements(JSObject object, JSObject source);
+
     /** An object with a finished shape. It takes over the values, one for each property. */
     protected abstract JSObject create(JSContext context, JSObject prototype, JSShape shape, JSValue[] values);
 
@@ -106,6 +109,9 @@ public abstract class ObjectLayout {
         }
         return false;
     }
+
+    /** The shape of a plain object, which has all own properties of the object except for its elements, or null. */
+    public abstract JSShape namedShape(JSObject object);
 
     protected abstract int offset(JSObject object, JSPropertyKey key);
 

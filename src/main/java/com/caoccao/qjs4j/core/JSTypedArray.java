@@ -407,14 +407,7 @@ public sealed abstract class JSTypedArray extends JSObject
 
     @Override
     protected boolean has(JSPropertyKey key, int depth) {
-        long canonicalNumericIndex = resolveCanonicalNumericIndex(key);
-        if (canonicalNumericIndex == CANONICAL_NUMERIC_INDEX_NOT_CANONICAL) {
-            return super.has(key, depth);
-        }
-        if (canonicalNumericIndex < 0) {
-            return false;
-        }
-        return !buffer.isDetached() && canonicalNumericIndex < getLength();
+        return hasOrdinaryProperty(key) ? super.has(key, depth) : hasOwnProperty(key);
     }
 
     /** Whether indexed access uses BigInt values and requires ToBigInt on every store. */
@@ -430,6 +423,15 @@ public sealed abstract class JSTypedArray extends JSObject
     /** Whether a property has a name that is not the one of a number, which could only be an element. */
     final boolean hasOrdinaryProperty(JSPropertyKey key) {
         return resolveCanonicalNumericIndex(key) == CANONICAL_NUMERIC_INDEX_NOT_CANONICAL;
+    }
+
+    /** An element is in the buffer. */
+    @Override
+    public boolean hasOwnProperty(JSPropertyKey key) {
+        long index = resolveCanonicalNumericIndex(key);
+        return index == CANONICAL_NUMERIC_INDEX_NOT_CANONICAL
+                ? super.hasOwnProperty(key)
+                : index >= 0 && !buffer.isDetached() && index < getLength();
     }
 
     /** A validated absolute access needs a sliced view only to translate a nonzero byte offset. */
@@ -946,12 +948,13 @@ public sealed abstract class JSTypedArray extends JSObject
 
     /**
      * Whether two values are the same object, or views that can have elements in common. A store into the second one
-     * can then change what a read from the first one gives. The same goes for the first element of an array from which
+     * can then change what a read from the first one gives. The same goes for the first element of an object from which
      * the other one inherits.
      */
     public static boolean sharesElements(JSValue first, JSValue second) {
-        return first == second || overlaps(first, second) || second instanceof JSArray prototype
-                && prototype.getLength() == 0 && first instanceof JSArray array && array.inheritsFrom(prototype);
+        return first == second || overlaps(first, second)
+                || second instanceof JSObject prototype && !prototype.mayHaveIndexedProperties()
+                        && first instanceof JSObject object && object.inheritsElementsFrom(prototype);
     }
 
     protected static long toArrayLikeLength(JSContext context, JSValue value) {

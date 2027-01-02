@@ -55,6 +55,12 @@ public final class IteratorOpcodes {
             JSContext context = frame.virtualMachine.context;
             IterationGuard guard = context.getArrayIterationGuard();
             boolean appends = position == array.getLength();
+            JSValue[] values = appends && enumerableObject instanceof JSArguments arguments
+                    ? arguments.listValues(context)
+                    : null;
+            if (values != null && array.pushDense(values)) {
+                return JSNumber.of(position + values.length);
+            }
             JSIteratorHelper.IteratorRecord iterator;
             if (appends && guard != null && enumerableObject instanceof JSArray source && guard.covers(source)) {
                 int count = array.pushDense(source);

@@ -86,20 +86,16 @@ final class ObjectExpressionCompiler {
                         FunctionCompiler.compile(compilerContext, methodFunction, true);
                         // Object literal methods are enumerable.
                         compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED, 4);
-                    } else if (property.getKey() instanceof Identifier id && !property.isComputed()) {
-                        // Non-computed identifier key: use DEFINE_FIELD with atom
-                        ExpressionCompiler.compileNamed(compilerContext, property.getValue(), id.getName());
-                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, id.getName());
+                    } else if (!property.isComputed()) {
+                        // As in QuickJS, a string or a number as the key is a name like an identifier.
+                        // Stack: [obj] -> [obj, value] -> [obj]
+                        String name = ExpressionCompiler.getPropertyName(property.getKey());
+                        ExpressionCompiler.compileNamed(compilerContext, property.getValue(), name);
+                        compilerContext.emitter.emitOpcodeAtom(Opcode.DEFINE_FIELD, name);
                     } else {
-                        // Computed or non-identifier key: define own data property directly.
                         // Stack: [obj] -> [obj, key, value] -> [obj]
                         ExpressionCompiler.compilePropertyKey(compilerContext, property.getKey());
-                        if (property.isComputed()) {
-                            ExpressionCompiler.compileNamedByKey(compilerContext, property.getValue());
-                        } else {
-                            ExpressionCompiler.compileNamed(compilerContext, property.getValue(),
-                                    ExpressionCompiler.getPropertyName(property.getKey()));
-                        }
+                        ExpressionCompiler.compileNamedByKey(compilerContext, property.getValue());
                         compilerContext.emitter.emitIntOperand(Opcode.DEFINE_METHOD_COMPUTED,
                                 BytecodeOperands.DEFINE_VALUE);
                     }

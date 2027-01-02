@@ -293,12 +293,35 @@ public final class JSONStringifier {
         return isJSONPrimitive(value) || value instanceof JSBigInt ? value : JSUndefined.INSTANCE;
     }
 
+    /** What {@link #objectLevel} does for an object with elements, which come first, or with a list of names. */
+    private Level listedLevel(JSObject object) {
+        int written = 0;
+        EnumerableProperties named = propertyList != null ? null : object.findEnumerableProperties();
+        if (named != null && replacerFunction == null && indent == null) {
+            int[] indices = object.getElementIndices();
+            written = writeDataElements(object, indices);
+            if (written == indices.length) {
+                if (named.getNameCount() == 0) {
+                    builder.append('}');
+                    return null;
+                }
+                Level level = remainingProperties(object, named, 0);
+                level.hasContent = written != 0;
+                return level;
+            }
+        }
+        List<JSPropertyKey> keys = propertyList != null ? propertyList : enumerableKeys(context, object);
+        Level level = new Level(innermost, object, keys, null, keys.size());
+        level.position = written;
+        level.hasContent = written != 0;
+        return level;
+    }
+
     /** Return the continuation for the remaining properties, or null if the whole object was written. */
     private Level objectLevel(JSObject object) {
         JSShape shape = propertyList == null ? object.getPlainShape() : null;
         if (shape == null) {
-            List<JSPropertyKey> keys = propertyList != null ? propertyList : enumerableKeys(context, object);
-            return new Level(innermost, object, keys, null, keys.size());
+            return listedLevel(object);
         }
         EnumerableProperties properties = shape.getEnumerableProperties();
         context.checkExecutionInterrupt();
@@ -508,6 +531,25 @@ public final class JSONStringifier {
             }
         }
         return count;
+    }
+
+    /** The same for the elements of a plain object. Return how many of them have been written. */
+    private int writeDataElements(JSObject object, int[] indices) {
+        for (int i = 0; i < indices.length; i++) {
+            double number = JSObject.getUnboxedElement(object, indices[i]);
+            JSValue value = JSArray.isDenseNumber(number) ? null : object.getOwnElement(indices[i]);
+            if (value != null && !isJSONPrimitive(value)) {
+                return i;
+            }
+            startItem(i);
+            builder.append('"').append(indices[i]).append("\":");
+            if (value == null) {
+                appendNumber(number);
+            } else {
+                appendPrimitive(value);
+            }
+        }
+        return indices.length;
     }
 
     /**

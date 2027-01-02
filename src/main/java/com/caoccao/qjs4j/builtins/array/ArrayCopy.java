@@ -22,6 +22,8 @@ import com.caoccao.qjs4j.core.*;
 
 /** Copying indexed properties into a new array or species object. */
 final class ArrayCopy {
+    /** The most elements to copy from an array-like object without a look at the execution deadline. */
+    private static final int MAX_BULK_COUNT = 1 << 12;
     /** The most elements a copy can have: it stores every one, holes included, in a Java array. */
     private static final long MAX_COPY_LENGTH = Integer.MAX_VALUE - 8;
 
@@ -29,6 +31,11 @@ final class ArrayCopy {
     }
 
     static JSObject copySpeciesRange(JSContext context, JSObject object, long start, long count) {
+        // No object but an array can ask for a result of another kind.
+        JSValue[] elements = count <= MAX_BULK_COUNT ? object.copyElements(start, count) : null;
+        if (elements != null) {
+            return context.createJSArray(elements, true);
+        }
         JSObject result = ArraySpecies.createSpeciesObject(context, object, count);
         if (result == null) {
             return null;

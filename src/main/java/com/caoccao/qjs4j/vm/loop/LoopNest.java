@@ -448,25 +448,29 @@ public final class LoopNest extends GeneralValueLoop {
      *
      * @param object
      *            the register with the object
+     * @param names
+     *            the register with the array of the names that the loop goes through. The object can have got more
+     *            elements since then.
      * @param index
      *            the register with the number of the names that the loop has had
      */
-    record NamePosition(int object, int index) implements StackItem {
+    record NamePosition(int object, int names, int index) implements StackItem {
         @Override
         public void push(StackFrame frame, Batch batch) {
-            JSForInEnumerator enumerator = new JSForInEnumerator(frame.virtualMachine.context, batch.values[object]);
-            enumerator.skip((int) batch.numbers[index]);
+            JSForInEnumerator enumerator = JSForInEnumerator.at(frame.virtualMachine.context,
+                    (JSObject) batch.values[object], (JSArray) batch.values[names], (int) batch.numbers[index]);
             frame.pushStackValue(new JSInternalValue(enumerator));
         }
 
         @Override
         public int[] registers() {
-            return new int[]{object, index};
+            return new int[]{object, names, index};
         }
 
         @Override
         public StackItem replace(int from, int to) {
-            return new NamePosition(object == from ? to : object, index == from ? to : index);
+            return new NamePosition(object == from ? to : object, names == from ? to : names,
+                    index == from ? to : index);
         }
     }
 

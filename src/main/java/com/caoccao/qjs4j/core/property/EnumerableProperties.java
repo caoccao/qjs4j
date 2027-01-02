@@ -183,7 +183,7 @@ public final class EnumerableProperties {
      * @return the current value, or null when the caller must look up the original key
      */
     public JSValue readDataProperty(JSObject object, int index) {
-        if (object.getPlainShape() != shape || shape.getVersion() != version) {
+        if (object.getNamedShape() != shape || shape.getVersion() != version) {
             return null;
         }
         int offset = offsets[index];

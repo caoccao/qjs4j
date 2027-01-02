@@ -241,7 +241,9 @@ public final class BranchingValueLoop extends ValueLoop {
                             result = length(values[step.left()]);
                             break;
                         case ELEMENT :
-                            result = element(values[step.left()], numbers[step.right()]);
+                            result = step.expected()
+                                    ? ownElement(values[step.left()], numbers[step.right()])
+                                    : element(values[step.left()], numbers[step.right()]);
                             break;
                         case COMPUTED :
                             result = computed(values[step.left()], values[step.right()]);

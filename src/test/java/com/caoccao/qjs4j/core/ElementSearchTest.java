@@ -134,7 +134,7 @@ public class ElementSearchTest extends BaseTest {
     public void testStorageThatCannotBeReadDirectlyIsLeftToTheGenericAlgorithm() {
         JSNumber wanted = JSNumber.of(1);
         for (String script : new String[]{"Object.defineProperty([1, 2], 0, { get() { return 1; } })",
-                "Object.freeze([1])", "const a = [1]; a[100000] = 1; a", "Object.setPrototypeOf([1], [1])",
+                "const a = [1]; a[100000] = 1; a", "Object.setPrototypeOf([1], [1])",
                 "Object.setPrototypeOf([1], new Proxy({}, {}))"}) {
             JSArray array = (JSArray) resetContext().eval(script);
             assertThat(array.searchDense(context, ElementSearch.INDEX_OF, wanted, 0, 1)).as(script)

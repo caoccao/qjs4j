@@ -38,9 +38,9 @@ import java.util.Map;
  * A sort is such code as well. Its function compares two elements of a copy, which the built-in would sort in the same
  * way. The code has {@linkplain SortStep steps} for what it does with the copy as a whole.
  * <p>
- * Only a plan uses this code. A guard fails where an array has a hole or is no array at all, where a callback has made
- * it shorter, or where an array of another class is due, and the interpreter then calls the built-in itself. The code
- * need not handle any of that.
+ * Only a plan uses this code. A guard fails where an array has a hole that the code does not expect or is no array at
+ * all, where a callback has made it shorter, or where an array of another class is due, and the interpreter then calls
+ * the built-in itself. The code need not handle any of that.
  *
  * @param type
  *            what the built-in goes through
@@ -103,8 +103,10 @@ public record BuiltinCode(Kind kind, CollectionType type) {
      * @param count
      *            the number of arguments of the call. An accumulator starts with the first element if there is no other
      *            value for it.
+     * @param holes
+     *            whether to expect holes in the array, for a built-in that {@linkplain #skipsHoles leaves them out}
      */
-    JSBytecodeFunction createFunction(JSContext context, int count) {
+    JSBytecodeFunction createFunction(JSContext context, int count, boolean holes) {
         BytecodeEmitter emitter = new BytecodeEmitter();
         emitter.emitOpcode(Opcode.PUSH_THIS);
         emitter.emitPutLocal(SOURCE);
@@ -151,8 +153,18 @@ public record BuiltinCode(Kind kind, CollectionType type) {
             emitter.emitOpcode(Opcode.LT);
         }
         int exit = emitter.emitJump(Opcode.IF_FALSE);
+        int hole = -1;
+        if (holes) {
+            emitter.emitGetLocal(INDEX);
+            emitter.emitGetLocal(SOURCE);
+            emitter.emitOpcode(Opcode.IN);
+            hole = emitter.emitJump(Opcode.IF_FALSE);
+        }
         readElement(emitter, SOURCE, INDEX, ELEMENT);
         emitBody(emitter);
+        if (holes) {
+            emitter.patchJump(hole, emitter.currentOffset());
+        }
         step(emitter);
         emitter.patchJump(emitter.emitJump(Opcode.GOTO), start);
         emitter.patchJump(exit, emitter.currentOffset());
@@ -166,9 +178,13 @@ public record BuiltinCode(Kind kind, CollectionType type) {
         return createFunction(context, emitter);
     }
 
-    private static JSBytecodeFunction createFunction(JSContext context, BytecodeEmitter emitter) {
-        return new JSBytecodeFunction(context, emitter.build(LOCAL_COUNT), "", PARAMETERS, null, null, false, false,
-                false, false, true, null);
+    private JSBytecodeFunction createFunction(JSContext context, BytecodeEmitter emitter) {
+        JSBytecodeFunction function = new JSBytecodeFunction(context, emitter.build(LOCAL_COUNT), "", PARAMETERS, null,
+                null, false, false, false, false, true, null);
+        if (!findsHoles()) {
+            function.getTemplate().caches.markSkipsHoles();
+        }
+        return function;
     }
 
     /** Whether the built-in returns a new array. */
@@ -334,12 +350,25 @@ public record BuiltinCode(Kind kind, CollectionType type) {
         return STEPS.get(constant);
     }
 
+    /** Whether the callback gets undefined for a hole and for an element that it has removed. */
+    private boolean findsHoles() {
+        return switch (kind) {
+            case FIND, FIND_INDEX, FIND_LAST, FIND_LAST_INDEX -> true;
+            default -> false;
+        };
+    }
+
     private boolean isReverse() {
         return kind == Kind.FIND_LAST || kind == Kind.FIND_LAST_INDEX || kind == Kind.REDUCE_RIGHT;
     }
 
     private boolean reduces() {
         return kind == Kind.REDUCE || kind == Kind.REDUCE_RIGHT;
+    }
+
+    /** Whether the code can go on behind a hole. What {@link Kind#MAP} creates would have one at the same place. */
+    boolean skipsHoles() {
+        return type == CollectionType.ARRAY && !findsHoles() && !sorts() && kind != Kind.MAP;
     }
 
     /** Whether the callback compares two elements. */

@@ -17,6 +17,7 @@
 package com.caoccao.qjs4j.vm.loop;
 
 import com.caoccao.qjs4j.builtins.array.ArrayConstructor;
+import com.caoccao.qjs4j.builtins.array.ArrayPrototype;
 import com.caoccao.qjs4j.builtins.number.MathObject;
 import com.caoccao.qjs4j.builtins.object.FunctionPrototype;
 import com.caoccao.qjs4j.core.*;
@@ -444,7 +445,8 @@ public final class ValueLoopDecoder {
         int[] added;
         if (spread) {
             int source = stack[sp - 1];
-            if (isLiteral(source) && !((Literal) deferred.get(~source)).arguments) {
+            if (isLiteral(source)) {
+                // The iterator method of an arguments object is the same as that of an array.
                 added = elements(source);
             } else if (source >= 0 && sample(source) instanceof JSArray array && array.getLength() <= MAX_CREATED) {
                 added = unpack(source, (int) array.getLength());
@@ -921,7 +923,7 @@ public final class ValueLoopDecoder {
         JSShape excluded = null;
         if (isObjectLiteral(stack[names])) {
             excluded = shapeOf((ObjectLiteral) deferred.get(~stack[names]));
-            if (excluded == null) {
+            if (excluded == null || excluded.hasIndexProperties()) {
                 return false;
             }
         } else if (stack[names] < 0 || graph.get(stack[names]).literal != JSNull.INSTANCE) {
@@ -947,7 +949,8 @@ public final class ValueLoopDecoder {
         JSValue sample = sample(register);
         ObjectLiteral literal = (ObjectLiteral) deferred.get(~stack[target]);
         int count = literal.keys.length;
-        if (sample == null || !CopyLayout.isCopyable(sample) || count == MAX_CREATED || excluded != null && count > 0) {
+        if (sample == null || !CopyLayout.isCopyable(sample) || count == MAX_CREATED || excluded != null && count > 0
+                || literal.hasElements()) {
             // With another kind of value, the path would hardly ever get further than this.
             return false;
         }
@@ -1170,9 +1173,13 @@ public final class ValueLoopDecoder {
         InstanceLayout.Builder builder = new InstanceLayout.Builder(context, prototypeOf(literal));
         for (JSPropertyKey key : literal.keys) {
             // An assignment has made sure that it adds a property.
-            if ((isPrivate(key) ? builder.definePrivate(key) : builder.define(key)) < 0) {
+            if (key.toIndex() < 0 && (isPrivate(key) ? builder.definePrivate(key) : builder.define(key)) < 0) {
                 return null;
             }
+        }
+        if (literal.hasElements()) {
+            return new ElementsCreation(context.getRootShape(), builder.build(),
+                    Arrays.stream(literal.keys).mapToInt(JSPropertyKey::toIndex).toArray(), literal.values);
         }
         return literal.prototype == UNASSIGNED
                 ? LiteralCreation.ofObject(context, builder.build(), literal.values)
@@ -1395,8 +1402,10 @@ public final class ValueLoopDecoder {
                 return false;
             }
         }
-        return decodeInlined(lessons.getFunction(frame.virtualMachine.context, new Site(code, pc, builtin, count)),
-                builtin, method, UNASSIGNED, null, base, count);
+        boolean holes = builtin.skipsHoles() && object instanceof JSArray array && !array.isPacked();
+        return decodeInlined(
+                lessons.getFunction(frame.virtualMachine.context, new Site(code, pc, builtin, count, holes)), builtin,
+                method, UNASSIGNED, null, base, count);
     }
 
     /** Stack: callee receiver argument... -> result. */
@@ -1527,6 +1536,10 @@ public final class ValueLoopDecoder {
             }
             if (contract == JSNativeCallback.Contract.SCANNING) {
                 if (!separate(receiver)) {
+                    return false;
+                }
+            } else if (contract == JSNativeCallback.Contract.LISTING) {
+                if (arguments.length > 0 && !separate(arguments[0])) {
                     return false;
                 }
             } else if (contract == JSNativeCallback.Contract.TRAVERSING) {
@@ -1784,6 +1797,10 @@ public final class ValueLoopDecoder {
         }
         if (arguments == null) {
             return false;
+        }
+        if (isLiteral(receiver) && ((Literal) deferred.get(~receiver)).arguments
+                && sliceArguments(function, receiver, arguments, base)) {
+            return true;
         }
         sp = base;
         push(function);
@@ -2469,6 +2486,14 @@ public final class ValueLoopDecoder {
                 cost++;
                 return delete();
             }
+            case IN -> {
+                // Stack: key object -> boolean.
+                if (!hasValues(2)) {
+                    return false;
+                }
+                cost++;
+                return testProperty();
+            }
             case PUT_ARRAY_EL -> {
                 cost++;
                 return hasValues(3) && storeElement();
@@ -2488,6 +2513,17 @@ public final class ValueLoopDecoder {
                         cost++;
                         sp -= 2;
                         return push(element);
+                    }
+                }
+                if (sp > 1 && isObjectLiteral(stack[sp - 2]) && stack[sp - 1] >= 0
+                        && graph.get(stack[sp - 1]).literal instanceof JSNumber number) {
+                    ObjectLiteral literal = (ObjectLiteral) deferred.get(~stack[sp - 2]);
+                    int index = JSPropertyKey.toIndex(number);
+                    int element = index < 0 ? UNASSIGNED : literal.find(JSPropertyKey.fromIndex(index));
+                    if (element >= 0) {
+                        cost++;
+                        sp -= 2;
+                        return push(literal.values[element]);
                     }
                 }
                 if (!hasValues(2)) {
@@ -2866,8 +2902,12 @@ public final class ValueLoopDecoder {
         materialize(value);
         int slot = stack[value];
         ObjectLiteral literal = (ObjectLiteral) deferred.get(~stack[object]);
-        // Lists of registers cannot contain one another. An index would come before the other properties.
-        if (slot < 0 && !isVirtual(slot) || names(slot, stack[object]) || key.toArrayIndex() >= 0) {
+        // Lists of registers cannot contain one another.
+        if (slot < 0 && !isVirtual(slot) || names(slot, stack[object])) {
+            return false;
+        }
+        if (key.toArrayIndex() >= 0 && (key.toIndex() < 0 || literal.hasCopies() || literal.prototype != UNASSIGNED)) {
+            // A copy can bring elements along.
             return false;
         }
         if (literal.hasCopies() && isPrivate(key)) {
@@ -2929,7 +2969,7 @@ public final class ValueLoopDecoder {
             } else if (item instanceof Handler handler) {
                 items.add(new LoopNest.Handler(handler.position));
             } else if (item instanceof Enumerator enumerator && enumerator.index >= 0) {
-                items.add(new LoopNest.NamePosition(enumerator.object, enumerator.index));
+                items.add(new LoopNest.NamePosition(enumerator.object, enumerator.names, enumerator.index));
             } else if (item instanceof Traversal traversal && isPattern(i)) {
                 items.add(new LoopNest.CollectionPosition(traversal.iteration, traversal.source, traversal.index));
                 i += NumericLoop.Iteration.RECORD_SIZE - 1;
@@ -3053,6 +3093,7 @@ public final class ValueLoopDecoder {
         push(output);
         ValueLoopGraph.Operation operation = new ValueLoopGraph.Operation(opcode, left, right, output, block, cost);
         operation.caches = caches;
+        operation.expected = opcode == ValueLoop.ELEMENT && caches.skipsHoles();
         return graph.add(operation);
     }
 
@@ -3734,7 +3775,7 @@ public final class ValueLoopDecoder {
      */
     private boolean inheritsNothing(ObjectLiteral literal, JSPropertyKey key) {
         InstanceLayout.Builder builder = new InstanceLayout.Builder(frame.virtualMachine.context, prototypeOf(literal));
-        if (!builder.inheritsNothing(key)) {
+        if (key.toArrayIndex() >= 0 || !builder.inheritsNothing(key)) {
             return false;
         }
         Prototype condition = new Prototype(builder.build(), literal.prototype);
@@ -4423,12 +4464,15 @@ public final class ValueLoopDecoder {
     }
 
     /**
-     * The register of what an element reads as after a store, or -1. An array gives back the value. A typed array
-     * converts it.
+     * The register of what an element reads as after a store, or -1. An array and a plain object give back the value. A
+     * typed array converts it.
      */
     private int keepValue(int array, int value) {
-        if (!(sample(array) instanceof JSTypedArray typed)) {
-            emitCall(array, ValueLoopGraph.Kind.OTHER).intrinsic = InlinedFunction.ValueCheck.ARRAY;
+        JSValue sample = sample(array);
+        if (!(sample instanceof JSTypedArray typed)) {
+            emitCall(array, ValueLoopGraph.Kind.OTHER).intrinsic = sample != null && sample.getClass() == JSObject.class
+                    ? new InlinedFunction.ClassCheck(JSObject.class)
+                    : InlinedFunction.ValueCheck.ARRAY;
             sp--;
             return value;
         }
@@ -4776,10 +4820,18 @@ public final class ValueLoopDecoder {
     /** Stack: empty -> value. A key that is not a number can be the name of a property. */
     private boolean readElement(int receiver, int key) {
         Name name = enumerated.get(key);
-        if (name != null && name.object == receiver && stores.values().isEmpty()) {
+        if (name != null && name.object == receiver && stores.values().isEmpty()
+                && !(sample(receiver) instanceof JSObject object && object.getElementIndices().length > 0)) {
             return separateFields(receiver, null, null) && readNamed(name);
         }
-        boolean indexed = graph.get(key).unboxed;
+        if (caches.skipsHoles()) {
+            // The code of a built-in only has indices, and the read has to find an element.
+            key = number(key);
+            if (key == UNASSIGNED) {
+                return false;
+            }
+        }
+        boolean indexed = caches.skipsHoles() || graph.get(key).unboxed;
         if (!indexed && stores.values().isEmpty() && !(sample(key) instanceof JSNumber)) {
             if (!separateFields(receiver, null, null)) {
                 return false;
@@ -5249,9 +5301,9 @@ public final class ValueLoopDecoder {
     private void sampleElement(int receiver, int key) {
         JSValue object = sample(receiver);
         // The next plan is for elements that need not exist, if this one keeps meeting one.
-        graph.get(stack[sp - 1]).prefersNumber = !graph.isCautious()
-                && (object instanceof JSArray array && array.hasUnboxedElements()
-                        || object instanceof JSTypedArray typed && !typed.hasBigIntElements());
+        graph.get(stack[sp - 1]).prefersNumber = !graph.isCautious() && (object instanceof JSTypedArray typed
+                ? !typed.hasBigIntElements()
+                : object instanceof JSObject holder && holder.hasUnboxedElements());
         expectsNumbers |= graph.get(stack[sp - 1]).prefersNumber;
         JSValue index = sample(key);
         JSValue element = object == null || index == null ? null : ValueLoop.computed(object, index);
@@ -5449,6 +5501,9 @@ public final class ValueLoopDecoder {
         if (!separateFields(object, null, null)) {
             return false;
         }
+        if (!separate(object)) {
+            return false;
+        }
         if (stores.objects().isEmpty() && assignedGlobals.isEmpty()) {
             return true;
         }
@@ -5483,6 +5538,36 @@ public final class ValueLoopDecoder {
     }
 
     /**
+     * Stack: callee function argument... -> array. The array that {@code Array.prototype.slice.call(arguments, 1)}
+     * creates is another list of registers.
+     *
+     * @param function
+     *            what the call passes the arguments object to
+     * @return false when it is another function, or when the plan does not know the indices
+     */
+    private boolean sliceArguments(int function, int receiver, int[] arguments, int base) {
+        if (function < 0 || !(sample(function) instanceof JSNativeFunction slice)
+                || !slice.canCallDirect(frame.virtualMachine.context, ArrayPrototype.SLICE)) {
+            return false;
+        }
+        int[] elements = elements(receiver);
+        int[] range = {0, elements.length};
+        for (int i = 0; i < Math.min(arguments.length, range.length); i++) {
+            if (arguments[i] < 0 || !(graph.get(arguments[i]).literal instanceof JSNumber number)
+                    || number.value() != (int) number.value()) {
+                return false;
+            }
+            int index = (int) number.value();
+            range[i] = index < 0 ? Math.max(elements.length + index, 0) : Math.min(index, elements.length);
+        }
+        sp = base;
+        cost++;
+        emitCheck(function, ArrayPrototype.SLICE);
+        sp--;
+        return defer(new Literal(Arrays.copyOfRange(elements, range[0], Math.max(range[0], range[1])), false));
+    }
+
+    /**
      * What a call gets as its arguments from an array, or null when the plan does not know how many there are.
      *
      * @param array
@@ -5504,8 +5589,8 @@ public final class ValueLoopDecoder {
     }
 
     /**
-     * Stack: object -> enumerator. A loop goes through the names of an ordinary object, which nothing in a plan can add
-     * to or take from.
+     * Stack: object -> enumerator. A loop goes through the names that an ordinary object has at the start. A plan can
+     * only add elements, and takes nothing away.
      */
     private boolean startEnumeration() {
         cost++;
@@ -5516,6 +5601,9 @@ public final class ValueLoopDecoder {
             return false;
         }
         int object = stack[--sp];
+        if (!separate(object)) {
+            return false;
+        }
         JSValue known = sample(object);
         JSValue list = known == null ? null : Enumeration.NAMES.evaluate(frame.virtualMachine.context, known, 0, 0, 0);
         if (list == null) {
@@ -5548,8 +5636,7 @@ public final class ValueLoopDecoder {
             return startTraversal(CollectionIteration.of(type), source, true) && defer(Marker.RECORD)
                     && defer(Marker.RECORD);
         }
-        if (source < 0 && (!isLiteral(source) || ((Literal) deferred.get(~source)).arguments)) {
-            // An arguments object has an iterator method of its own.
+        if (source < 0 && !isLiteral(source)) {
             return false;
         }
         requireArrayIteration();
@@ -5615,7 +5702,8 @@ public final class ValueLoopDecoder {
         int value = stack[sp - 1];
         int key = number(stack[sp - 2]);
         int array = stack[sp - 3];
-        if (key == UNASSIGNED) {
+        if (key == UNASSIGNED || logs && !createCopies()) {
+            // A plain object can be the source of a copy that the plan has not made yet.
             return false;
         }
         store(GeneralValueLoop.PUT_ELEMENT, array, key, value);
@@ -5864,6 +5952,25 @@ public final class ValueLoopDecoder {
                 || !fresh.get(local) && graph.isDoubtful(new ValueLoop.Variable(ValueLoop.Source.LOCAL, local)))) {
             input(local);
         }
+        return true;
+    }
+
+    /**
+     * Stack: key object -> boolean. A store into a property only replaces its value, and one of an element can add it.
+     */
+    private boolean testProperty() {
+        int object = stack[--sp];
+        int key = stack[--sp];
+        if (!separate(object)) {
+            return false;
+        }
+        emitCall(object, ValueLoopGraph.Kind.ANY, key).intrinsic = PropertyTest.IN;
+        JSValue known = sample(object);
+        JSValue name = sample(key);
+        setSample(stack[sp - 1],
+                known == null || name == null
+                        ? null
+                        : PropertyTest.IN.evaluate(frame.virtualMachine.context, known, 1, name, JSUndefined.INSTANCE));
         return true;
     }
 
@@ -6396,7 +6503,7 @@ public final class ValueLoopDecoder {
 
         /** The function that stands for the built-in of a call. Every attempt has the same one. */
         JSBytecodeFunction getFunction(JSContext context, Site site) {
-            return builtins.computeIfAbsent(site, key -> key.builtin.createFunction(context, key.count));
+            return builtins.computeIfAbsent(site, key -> key.builtin.createFunction(context, key.count, key.holes));
         }
 
         LoopCode of(Bytecode code) {
@@ -6474,6 +6581,11 @@ public final class ValueLoopDecoder {
             return Arrays.asList(keys).contains(null);
         }
 
+        /** Whether a key is an index. */
+        boolean hasElements() {
+            return Arrays.stream(keys).anyMatch(key -> key != null && key.toIndex() >= 0);
+        }
+
         /** Whether the other object has the same layout. */
         boolean isSimilar(ObjectLiteral other) {
             return prototype == other.prototype && excluded == other.excluded && Arrays.equals(keys, other.keys);
@@ -6540,7 +6652,7 @@ public final class ValueLoopDecoder {
      * @param code
      *            the code with the instruction
      */
-    private record Site(Object code, int position, BuiltinCode builtin, int count) {
+    private record Site(Object code, int position, BuiltinCode builtin, int count, boolean holes) {
     }
 
     /**

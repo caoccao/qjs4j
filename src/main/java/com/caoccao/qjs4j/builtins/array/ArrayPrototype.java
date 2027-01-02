@@ -32,13 +32,15 @@ public final class ArrayPrototype {
     /** The methods whose error for a null or undefined receiver names them; the other methods share one text. */
     private static final Set<String> NAMED_FOR_NULL = Set.of("concat", "every", "filter", "find", "findIndex",
             "findLast", "findLastIndex", "forEach", "indexOf", "map", "reduce", "reduceRight", "some");
-
     /** A decoded loop must distinguish the original callback from user-defined methods named pop. */
     public static final JSNativeCallback POP = ArrayChange.POP;
+
     /** Appending and popping can cancel only when the dense slot is available and the reader is the original pop. */
     public static final JSNativeCallback PUSH = new JSNativeCallback.Write(ArrayPrototype::push, JSArray.class, 1,
             JSNativeCallback.Effect.REVERSIBLE, JSArray.APPEND,
             target -> ((JSArray) target).hasSpareDenseSlot() ? POP : null);
+    public static final JSNativeCallback.Query SLICE = new JSNativeCallback.Query(ArrayPrototype::slice,
+            DenseCopies::slice, JSNativeCallback.Contract.SCANNING);
 
     private static final JSPropertyKey[] UNSCOPABLE_KEYS = {JSPropertyKey.fromString("at"),
             JSPropertyKey.fromString("copyWithin"), JSPropertyKey.fromString("entries"),
@@ -215,10 +217,7 @@ public final class ArrayPrototype {
      * Get element at index from an array-like object. Uses JSArray fast path for actual arrays.
      */
     static JSValue getElement(JSContext context, JSObject object, long index) {
-        if (object instanceof JSArray array) {
-            return array.get(index);
-        }
-        return object.get(JSPropertyKey.fromIndexString(index));
+        return object instanceof JSArray array ? array.get(index) : object.readElement(index);
     }
 
     /**

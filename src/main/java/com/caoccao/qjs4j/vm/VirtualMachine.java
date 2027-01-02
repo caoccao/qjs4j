@@ -553,7 +553,7 @@ public final class VirtualMachine {
             // non-simple parameters. Pass isStrict=true so callee uses the shared intrinsic.
             argumentsObject = new JSArguments(context, args, true, null);
         }
-        context.transferPrototype(argumentsObject, JSObject.NAME);
+        argumentsObject.setPrototype(context.getObjectPrototype());
         frame.setArgumentsObject(mapped, argumentsObject);
         return argumentsObject;
     }

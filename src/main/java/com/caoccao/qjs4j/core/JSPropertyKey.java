@@ -455,6 +455,35 @@ public final class JSPropertyKey {
         return fromString(string.value());
     }
 
+    /**
+     * The index that a value is as a property key, if it is an integer or its decimal digits.
+     *
+     * @return -1 for any other key and for an index from 2^31 on
+     */
+    public static int toIndex(JSValue key) {
+        if (key instanceof JSNumber number) {
+            int index = (int) number.value();
+            return index == number.value() && index >= 0 ? index : -1;
+        }
+        return key instanceof JSString string ? toIndex(string.value()) : -1;
+    }
+
+    private static int toIndex(String name) {
+        int length = name.length();
+        if (length == 0 || length > MAX_ARRAY_INDEX_DIGITS || length > 1 && name.charAt(0) == '0') {
+            return -1;
+        }
+        long index = 0;
+        for (int i = 0; i < length; i++) {
+            char digit = name.charAt(i);
+            if (digit < '0' || digit > '9') {
+                return -1;
+            }
+            index = index * 10 + digit - '0';
+        }
+        return index <= Integer.MAX_VALUE ? (int) index : -1;
+    }
+
     private static final class IndexStrings {
         private static final JSPropertyKey[] KEYS = createKeys();
 

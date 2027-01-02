@@ -332,7 +332,9 @@ public class ValueLoop {
                             result = length(values[step.left]);
                             break;
                         case ELEMENT :
-                            result = element(values[step.left], numbers[step.right]);
+                            result = step.expected
+                                    ? ownElement(values[step.left], numbers[step.right])
+                                    : element(values[step.left], numbers[step.right]);
                             break;
                         case COMPUTED :
                             result = computed(values[step.left], values[step.right]);
@@ -566,7 +568,10 @@ public class ValueLoop {
         if (receiver instanceof JSString string) {
             return index < string.length() ? JSString.of(string.value().charAt(index)) : null;
         }
-        return receiver instanceof JSTypedArray array ? array.getElementOrUndefined(index) : null;
+        if (receiver instanceof JSTypedArray array) {
+            return array.getElementOrUndefined(index);
+        }
+        return receiver instanceof JSObject object ? object.findElement(index) : null;
     }
 
     /** An element that is a number. For anything else, {@link JSArray#isDenseNumber} is false. */
@@ -576,9 +581,16 @@ public class ValueLoop {
     }
 
     public static double elementNumber(JSValue receiver, int index) {
-        return receiver instanceof JSArray array && index >= 0
-                ? array.getDenseNumber(index)
-                : JSArray.toDenseNumber(element(receiver, index));
+        if (index >= 0) {
+            if (receiver instanceof JSArray array) {
+                return array.getDenseNumber(index);
+            }
+            double number = JSObject.getUnboxedElement(receiver, index);
+            if (JSArray.isDenseNumber(number)) {
+                return number;
+            }
+        }
+        return JSArray.toDenseNumber(element(receiver, index));
     }
 
     /** Whether a number is a 32-bit integer. A negative zero is not. */
@@ -605,6 +617,14 @@ public class ValueLoop {
             return array.getLength();
         }
         return receiver instanceof JSTypedArray array && array.hasIntrinsicLength() ? array.getLength() : -1;
+    }
+
+    /** The same for code that {@linkplain FunctionCaches#skipsHoles leaves out holes}: null unless there is one. */
+    public static JSValue ownElement(JSValue receiver, double key) {
+        int index = (int) key;
+        return receiver instanceof JSArray array
+                ? index == key && index >= 0 ? array.getDenseElement(index) : null
+                : element(receiver, key);
     }
 
     /** The operator {@code >>>}. */

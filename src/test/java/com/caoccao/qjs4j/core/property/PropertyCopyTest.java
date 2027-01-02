@@ -114,7 +114,8 @@ public class PropertyCopyTest extends BaseJavetTest {
     @Test
     public void testDescriptionNeedsSharedShapes() {
         JSShape root = context.getRootShape();
-        for (String object : new String[]{"{ get x() { return 1; } }", "{ 1: 1 }",
+        for (String object : new String[]{"{ get x() { return 1; } }",
+                "Object.defineProperty({}, 1, { value: 1, enumerable: true })",
                 "Object.fromEntries(Array.from({ length: 65 }, (_, i) => ['k' + i, i]))"}) {
             JSShape source = shape(object);
             source.findCopy(root, null, false, null);

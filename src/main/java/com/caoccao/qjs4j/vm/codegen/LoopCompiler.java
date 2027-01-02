@@ -155,10 +155,14 @@ final class LoopCompiler implements StepOperands {
             double.class, JSValue.class, Class.class, int.class);
     private static final JvmClass.Member GET_REFERENCE = JvmClass.Member.staticMethod(JSArray.class, "getReference",
             JSValue.class, JSValue.class, int.class);
+    private static final JvmClass.Member GET_REFERENCE_ELEMENT = JvmClass.Member.staticMethod(JSObject.class,
+            "getReferenceElement", JSValue.class, JSValue.class, int.class);
     private static final JvmClass.Member GET_SECOND = JvmClass.Member.method(RandomNumbers.class, "getSecond",
             long.class);
     private static final JvmClass.Member GET_UNBOXED = JvmClass.Member.staticMethod(JSArray.class, "getUnboxed",
             double.class, JSValue.class, int.class);
+    private static final JvmClass.Member GET_UNBOXED_ELEMENT = JvmClass.Member.staticMethod(JSObject.class,
+            "getUnboxedElement", double.class, JSValue.class, int.class);
     private static final JvmClass.Member HAS_INTRINSIC_ITERATION = JvmClass.Member.staticMethod(ArrayOperation.class,
             "hasIntrinsicIteration", boolean.class, JSContext.class, JSValue.class);
     private static final JvmClass.Member HAS_PENDING_EXCEPTION = JvmClass.Member.method(JSContext.class,
@@ -256,6 +260,8 @@ final class LoopCompiler implements StepOperands {
             double[].class);
     private static final JvmClass.Member OVERLAPS = JvmClass.Member.staticMethod(JSTypedArray.class, "overlaps",
             boolean.class, JSValue.class, JSValue.class);
+    private static final JvmClass.Member OWN_ELEMENT = JvmClass.Member.staticMethod(ValueLoop.class, "ownElement",
+            JSValue.class, JSValue.class, double.class);
     private static final JvmClass.Member PASSES = JvmClass.Member.field(ValueLoop.Batch.class, "passes", int.class);
     private static final JvmClass.Member PLACE = JvmClass.Member.field(ValueLoop.Batch.class, "place", int.class);
     private static final JvmClass.Member POSITION = JvmClass.Member.field(ValueLoop.Batch.class, "position", int.class);
@@ -279,6 +285,10 @@ final class LoopCompiler implements StepOperands {
     private static final JvmClass.Member REPEATS = JvmClass.Member.field(ValueLoop.Batch.class, "repeats", int.class);
     private static final JvmClass.Member REPLACE = JvmClass.Member.staticMethod(GeneralValueLoop.class, "replace",
             void.class, JSValue.class, int.class, JSValue.class);
+    private static final JvmClass.Member REPLACE_NUMBER = JvmClass.Member.staticMethod(JSObject.class, "replaceElement",
+            boolean.class, JSValue.class, int.class, double.class);
+    private static final JvmClass.Member REPLACE_REFERENCE = JvmClass.Member.staticMethod(JSObject.class,
+            "replaceElement", boolean.class, JSValue.class, int.class, JSValue.class);
     private static final JvmClass.Member RESERVE = JvmClass.Member.field(ValueLoop.Batch.class, "reserve", int.class);
     private static final JvmClass.Member RESOLVE_CALLEE = JvmClass.Member.staticMethod(LoopCompiler.class, "resolve",
             JSNativeCallback.Pure.class, JSContext.class, JSValue.class);
@@ -1179,12 +1189,14 @@ final class LoopCompiler implements StepOperands {
         }
         JSValue sample = samples[step.left()];
         boolean typed = sample instanceof JSTypedArray array && !array.hasBigIntElements();
+        boolean plain = isPlain(sample);
         boolean numeric = isNumeric(step);
         JvmCode.Label found = new JvmCode.Label();
         JvmCode.Label general = new JvmCode.Label();
-        if (sample instanceof JSArray array ? !array.hasUnboxedElements() : !numeric) {
+        if (sample instanceof JSArray || plain ? !((JSObject) sample).hasUnboxedElements() : !numeric) {
             index(step.right(), general);
-            value(step.left()).load(int.class, index).invoke(GET_REFERENCE).store(JSValue.class, result);
+            value(step.left()).load(int.class, index).invoke(plain ? GET_REFERENCE_ELEMENT : GET_REFERENCE)
+                    .store(JSValue.class, result);
             if (numeric) {
                 code.load(JSValue.class, result).instanceOf(JSNumber.class).jump(JvmCode.IFEQ, general);
                 code.load(JSValue.class, result).cast(JSNumber.class).invoke(NUMBER_VALUE).store(double.class, number);
@@ -1198,7 +1210,8 @@ final class LoopCompiler implements StepOperands {
             if (typed) {
                 code.push(sample.getClass(), Class.class);
             }
-            code.load(int.class, index).invoke(typed ? GET_NUMBER : GET_UNBOXED).store(double.class, number);
+            code.load(int.class, index).invoke(typed ? GET_NUMBER : plain ? GET_UNBOXED_ELEMENT : GET_UNBOXED)
+                    .store(double.class, number);
             if (forms.isExact(position)) {
                 keepInteger(step, general);
                 code.jump(JvmCode.GOTO, found);
@@ -1212,7 +1225,8 @@ final class LoopCompiler implements StepOperands {
             jumpIfNumber(code, true, found);
         }
         bindUsed(general);
-        boolean integer = forms.typeOf(step.right()) == int.class;
+        boolean present = step.expected() && !numeric;
+        boolean integer = !present && forms.typeOf(step.right()) == int.class;
         value(step.left());
         number(step.right(), integer ? int.class : double.class);
         if (numeric) {
@@ -1223,7 +1237,7 @@ final class LoopCompiler implements StepOperands {
             code.load(double.class, number);
             store(double.class, step.output());
         } else {
-            code.invoke(integer ? ELEMENT_AT : ELEMENT).store(JSValue.class, result);
+            code.invoke(present ? OWN_ELEMENT : integer ? ELEMENT_AT : ELEMENT).store(JSValue.class, result);
             code.load(JSValue.class, result).jump(JvmCode.IFNULL, failure);
             bindUsed(found);
             keepResult(step, true);
@@ -1903,7 +1917,16 @@ final class LoopCompiler implements StepOperands {
         }
         JvmCode.Label stored = new JvmCode.Label();
         JvmCode.Label general = new JvmCode.Label();
-        if (store.unboxed()) {
+        if (isPlain(samples[store.left()])) {
+            index(store.right(), general);
+            value(store.left()).load(int.class, index);
+            if (store.unboxed()) {
+                number(store.second()).invoke(REPLACE_NUMBER);
+            } else {
+                value(store.second()).invoke(REPLACE_REFERENCE);
+            }
+            code.jump(JvmCode.IFNE, stored);
+        } else if (store.unboxed()) {
             if (!(samples[store.left()] instanceof JSTypedArray array)) {
                 index(store.right(), general);
                 value(store.left()).load(int.class, index);
@@ -2395,6 +2418,11 @@ final class LoopCompiler implements StepOperands {
     /** Whether only the number that a step gives has readers, so that the step need not create an object for it. */
     private static boolean isNumeric(ValueLoop.Step step) {
         return step.toNumber() && !step.toValue();
+    }
+
+    /** Whether a receiver is a plain object, which has its elements in a store of their own. */
+    private static boolean isPlain(JSValue sample) {
+        return sample != null && sample.getClass() == JSObject.class;
     }
 
     /**

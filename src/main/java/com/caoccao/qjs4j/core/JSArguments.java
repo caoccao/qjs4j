@@ -29,7 +29,7 @@ import com.caoccao.qjs4j.vm.VarRef;
  * <p>
  * In a sloppy function with a simple parameter list, an element is the parameter at its position (ES2024 10.4.4): the
  * parameter has the value, and what this object's own storage has for the element is meaningless until the element is
- * unmapped, by deleting it, making it an accessor or making it read-only.
+ * unmapped, by deleting it, making it an accessor or making it read-only. The property itself is in the storage.
  * <p>
  * ECMAScript Specification: 10.2.11 FunctionDeclarationInstantiation
  */
@@ -89,52 +89,39 @@ public final class JSArguments extends JSObject {
         JSValue[] argumentValues = args != null ? args : JSValue.NO_ARGS;
         argumentCount = argumentValues.length;
         this.isStrict = isStrict;
-
-        // Set length property (writable, non-enumerable, configurable per ES spec)
-        defineProperty(JSPropertyKey.LENGTH, JSNumber.of(argumentValues.length),
-                JSPropertyDescriptor.DataState.ConfigurableWritable);
-
-        // Set indexed properties for each argument
-        for (int i = 0; i < argumentValues.length; i++) {
-            defineProperty(JSPropertyKey.fromIndex(i),
-                    JSPropertyDescriptor.dataDescriptor(argumentValues[i], JSPropertyDescriptor.DataState.All));
-        }
         parameterVarRefs = mappedVarRefs;
+        initializeElements(argumentValues);
 
-        // Handle callee and caller properties based on strict mode
+        JSValue length = JSNumber.of(argumentCount);
+        // CreateMappedArgumentsObject / CreateUnmappedArgumentsObject: @@iterator is %Array.prototype.values%,
+        // the intrinsic, not whatever Array.prototype[Symbol.iterator] or the global Symbol hold now.
+        JSObject arrayValues = context.getArrayPrototypeValuesIntrinsic();
+        // In strict mode, callee is an accessor property that throws a TypeError. Its getter and setter are the shared
+        // %ThrowTypeError% intrinsic, like those of Function.prototype.caller.
+        JSNativeFunction thrower = isStrict ? context.getThrowTypeErrorIntrinsic() : null;
+        if (arrayValues != null && (isStrict ? thrower != null : callee != null)) {
+            initializeProperties(context.getArgumentsShape(isStrict),
+                    new JSValue[]{length, isStrict ? JSUndefined.INSTANCE : callee, arrayValues});
+            if (isStrict) {
+                initializeAccessor(1, thrower, thrower);
+            }
+            return;
+        }
+
+        // Without a function or during the creation of the realm, some of the properties are missing.
+        defineProperty(JSPropertyKey.LENGTH, length, JSPropertyDescriptor.DataState.ConfigurableWritable);
         if (isStrict) {
-            // In strict mode, callee is an accessor property that throws TypeError
-            // Use the shared %ThrowTypeError% intrinsic from the context so that
-            // Function.prototype.caller/arguments getter === arguments.callee getter
-            JSNativeFunction thrower = context.getThrowTypeErrorIntrinsic();
             if (thrower == null) {
                 // Fallback if intrinsic not yet initialized
                 thrower = new JSNativeFunction(context, "ThrowTypeError", 0,
                         (childContext, thisArg, argsArray) -> childContext.throwTypeError(
                                 "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them"));
             }
-
-            // Define callee as accessor with thrower for both get and set
-            JSPropertyDescriptor calleeDescriptor = JSPropertyDescriptor.accessorDescriptor(thrower, // getter throws
-                    thrower, // setter throws
-                    JSPropertyDescriptor.AccessorState.None);
-            defineProperty(JSPropertyKey.CALLEE, calleeDescriptor);
-
-            // Note: arguments.caller is NOT defined in strict mode (returns undefined when accessed)
-            // This matches V8 behavior where arguments.caller is always undefined
-        } else {
-            // In non-strict mode, callee is a data property referencing the function
-            if (callee != null) {
-                defineProperty(JSPropertyKey.CALLEE, callee, JSPropertyDescriptor.DataState.ConfigurableWritable);
-            }
-
-            // Note: arguments.caller is NOT defined (returns undefined when accessed)
-            // This matches V8 behavior where arguments.caller is deprecated and undefined
+            defineProperty(JSPropertyKey.CALLEE,
+                    JSPropertyDescriptor.accessorDescriptor(thrower, thrower, JSPropertyDescriptor.AccessorState.None));
+        } else if (callee != null) {
+            defineProperty(JSPropertyKey.CALLEE, callee, JSPropertyDescriptor.DataState.ConfigurableWritable);
         }
-
-        // CreateMappedArgumentsObject / CreateUnmappedArgumentsObject: @@iterator is %Array.prototype.values%,
-        // the intrinsic, not whatever Array.prototype[Symbol.iterator] or the global Symbol hold now.
-        JSObject arrayValues = context.getArrayPrototypeValuesIntrinsic();
         if (arrayValues != null) {
             defineProperty(JSPropertyKey.SYMBOL_ITERATOR, arrayValues,
                     JSPropertyDescriptor.DataState.ConfigurableWritable);
@@ -185,14 +172,20 @@ public final class JSArguments extends JSObject {
         return descriptor;
     }
 
-    /** The parameter that an element is, or null when the key names no such element. */
-    private VarRef getParameter(JSPropertyKey key) {
+    /** The parameter that an element is, or null when there is no such element. */
+    private VarRef getParameter(int index) {
         VarRef[] parameters = parameterVarRefs;
-        if (parameters == null) {
-            return null;
-        }
-        int index = key.toIndex();
-        return index >= 0 && index < parameters.length ? parameters[index] : null;
+        return parameters != null && index >= 0 && index < parameters.length ? parameters[index] : null;
+    }
+
+    private VarRef getParameter(JSPropertyKey key) {
+        return parameterVarRefs == null ? null : getParameter(key.toIndex());
+    }
+
+    /** The value of the parameter that an element is, or null if it is none. */
+    JSValue getParameterValue(int index) {
+        VarRef parameter = getParameter(index);
+        return parameter == null ? null : parameter.get();
     }
 
     /**
@@ -200,6 +193,22 @@ public final class JSArguments extends JSObject {
      */
     public boolean isStrict() {
         return isStrict;
+    }
+
+    /**
+     * The values that an iteration of the object gives, if that runs no script.
+     *
+     * @param caller
+     *            the realm of the running code
+     * @return null when the object has to be iterated
+     */
+    public JSValue[] listValues(JSContext caller) {
+        // With its first shape, the object has its length and its iterator method in these slots.
+        return shape == context.getArgumentsShape(isStrict) && propertyValues[0] instanceof JSNumber length
+                && propertyValues[2] == context.getArrayPrototypeValuesIntrinsic() && context == caller
+                && context.isArrayIterationIntact() && length.value() >= 0 && length.value() == (int) length.value()
+                        ? copyElements(0, (int) length.value())
+                        : null;
     }
 
     @Override

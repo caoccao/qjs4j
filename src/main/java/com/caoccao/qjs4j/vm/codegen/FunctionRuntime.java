@@ -285,7 +285,7 @@ final class FunctionRuntime {
         } else {
             object = new JSArguments(context, arguments, true, null);
         }
-        context.transferPrototype(object, JSObject.NAME);
+        object.setPrototype(context.getObjectPrototype());
         return object;
     }
 
@@ -450,6 +450,11 @@ final class FunctionRuntime {
         }
         JSValue value = JSArray.getReference(receiver, index);
         if (value == null) {
+            number = JSObject.getUnboxedElement(receiver, index);
+            if (JSArray.isDenseNumber(number)) {
+                virtualMachine.number = number;
+                return null;
+            }
             value = ValueLoop.element(receiver, index);
         }
         return value != null ? value : CompiledFunction.MISSING;
@@ -732,10 +737,14 @@ final class FunctionRuntime {
         return receiver instanceof JSObject object && cache.put(object, value);
     }
 
-    /** Store an element. Return false if that takes more than a dense array. */
+    /** Store an element. Return false if that takes more than a dense array or a plain object. */
     static boolean putElement(JSValue receiver, int index, JSValue value, double number) {
-        if (index < 0 || !(receiver instanceof JSArray array)) {
+        if (index < 0) {
             return false;
+        }
+        if (!(receiver instanceof JSArray array)) {
+            return value == null && JSObject.replaceElement(receiver, index, number)
+                    || receiver instanceof JSObject object && object.tryStoreElement(index, box(value, number));
         }
         return value == null && (array.setDenseNumber(index, number) || array.fillHole(index, number))
                 || array.setDenseElement(index, box(value, number));

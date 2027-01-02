@@ -79,7 +79,13 @@ public final class CopyLayout {
                 copies[i].transfer(PROPERTY_LAYOUT.values((JSObject) elements[i]), values);
             }
         }
-        return create(context, shape, values);
+        JSObject object = create(context, shape, values);
+        for (int i = 0; i < slots.length; i++) {
+            if (slots[i] < 0 && elements[i] instanceof JSObject source) {
+                PROPERTY_LAYOUT.copyElements(object, source);
+            }
+        }
+        return object;
     }
 
     /** Whether a part has a source without properties. */
@@ -91,8 +97,10 @@ public final class CopyLayout {
     public boolean matches(JSValue[] elements) {
         JSShape[] sources = this.sources;
         for (int i = 0; i < sources.length; i++) {
-            if (slots[i] < 0
-                    && (sources[i] == null ? !isEmpty(elements[i]) : !matches(elements[i], sources[i], versions[i]))) {
+            if (slots[i] < 0 && (sources[i] == null
+                    ? !isEmpty(elements[i])
+                    : !(elements[i] instanceof JSObject source) || PROPERTY_LAYOUT.namedShape(source) != sources[i]
+                            || !isVersion(sources[i], versions[i]))) {
                 return false;
             }
         }
@@ -139,13 +147,13 @@ public final class CopyLayout {
     }
 
     /**
-     * Whether a value can be a source: copying its properties runs no script, and all of them are in its shape if it
-     * has any.
+     * Whether a value can be a source: copying its properties runs no script, and all of them are in its shape or its
+     * elements if it has any.
      */
     public static boolean isCopyable(JSValue value) {
         if (value instanceof JSObject object) {
-            JSShape shape = PROPERTY_LAYOUT.plainShape(object);
-            return shape != null && !shape.getEnumerableProperties().hasAccessors();
+            EnumerableProperties properties = object.findEnumerableProperties();
+            return properties != null && !properties.hasAccessors();
         }
         return isEmpty(value);
     }
@@ -156,10 +164,14 @@ public final class CopyLayout {
                 || value instanceof JSNumber || value instanceof JSBigInt || value instanceof JSSymbol;
     }
 
-    /** Whether a value is a plain object that has the shape. */
+    private static boolean isVersion(JSShape shape, int version) {
+        return version == CachedLayout.FIXED || shape.getVersion() == version;
+    }
+
+    /** Whether a value is a plain object without elements that has the shape. */
     public static boolean matches(JSValue value, JSShape shape, int version) {
         return value instanceof JSObject object && PROPERTY_LAYOUT.plainShape(object) == shape
-                && (version == CachedLayout.FIXED || shape.getVersion() == version);
+                && isVersion(shape, version);
     }
 
     /**
@@ -189,7 +201,7 @@ public final class CopyLayout {
             } else {
                 slots[i] = -1;
                 if (elements[i] instanceof JSObject object) {
-                    JSShape source = PROPERTY_LAYOUT.plainShape(object);
+                    JSShape source = PROPERTY_LAYOUT.namedShape(object);
                     copies[i] = source == null ? null : source.findCopy(shape, i == 0 ? excluded : null, false, null);
                     if (copies[i] == null) {
                         return null;

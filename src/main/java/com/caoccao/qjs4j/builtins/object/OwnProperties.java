@@ -62,6 +62,10 @@ public enum OwnProperties implements JSNativeCallback.Pure {
             }
             return context.createJSArray(entries, true);
         }
+        double[] numbers = this == VALUES ? object.enumerableNumbersFastPath() : null;
+        if (numbers != null) {
+            return context.createJSArray(numbers);
+        }
         JSValue[] members = this == VALUES
                 ? object.enumerableStringPropertyValuesFastPath()
                 : object.getClass() == JSObject.class ? object.enumerableStringKeyValuesFastPath() : null;
@@ -69,10 +73,10 @@ public enum OwnProperties implements JSNativeCallback.Pure {
         return members == null ? null : context.createJSArray(members, object.getClass() == JSObject.class);
     }
 
-    /** The names never change with a store that only replaces a value. */
+    /** The names never change with a store that only replaces a value. An element can be a new one. */
     @Override
     public Contract contract() {
-        return this == KEYS ? Contract.PURE : Contract.READING;
+        return this == KEYS ? Contract.LISTING : Contract.READING;
     }
 
     private JSValue enumerate(JSContext context, JSObject object) {

@@ -450,10 +450,13 @@ public final class PropertyOpcodes {
         JSValue indexValue = (JSValue) stack[--sp];
         JSValue objectValue = (JSValue) stack[--sp];
 
-        if (objectValue instanceof JSArray array && indexValue instanceof JSNumber number) {
+        if (objectValue instanceof JSObject object && indexValue instanceof JSNumber number) {
             double numericIndex = number.value();
             int index = (int) numericIndex;
-            if (index == numericIndex && index >= 0 && array.setDenseElement(index, assignedValue)) {
+            if (index == numericIndex && index >= 0
+                    && (object instanceof JSArray array
+                            ? array.setDenseElement(index, assignedValue)
+                            : object.tryStoreElement(index, assignedValue))) {
                 // Only a completed dense store can discard a statement's result here. A setter can throw.
                 int next = frame.pc + 1;
                 if (next < frame.instructions.length && frame.instructions[next] == OpcodeCodes.DROP) {

@@ -39,6 +39,7 @@ import com.caoccao.qjs4j.core.JSTypeError;
 import com.caoccao.qjs4j.core.JSURIError;
 import com.caoccao.qjs4j.core.JSUndefined;
 import com.caoccao.qjs4j.core.JSValue;
+import com.caoccao.qjs4j.core.property.JSShape;
 import com.caoccao.qjs4j.exceptions.JSErrorException;
 import com.caoccao.qjs4j.utils.JavaStack;
 import com.caoccao.qjs4j.vm.CallFrame;
@@ -67,6 +68,8 @@ public final class JSErrorReporter {
 
     // Stack trace capture
     private final List<JSStackFrame> errorFrames = new ArrayList<>();
+    private final JSShape errorShape;
+    private final JSShape errorShapeWithMessage;
     private List<StackTraceElement> errorStackTrace;
     private List<TraceFrame> lastFrames = List.of();
     private String lastFrameText = "";
@@ -76,6 +79,8 @@ public final class JSErrorReporter {
 
     public JSErrorReporter(JSContext context) {
         this.context = context;
+        errorShape = context.getRootShape().addProperty(JSPropertyKey.STACK, JSShape.ACCESSOR | JSShape.CONFIGURABLE);
+        errorShapeWithMessage = errorShape.addProperty(JSPropertyKey.MESSAGE, JSShape.WRITABLE | JSShape.CONFIGURABLE);
     }
 
     /**
@@ -154,7 +159,7 @@ public final class JSErrorReporter {
      *            the object
      * @return whether the property could be defined; it cannot on a non-extensible object
      */
-    public boolean defineStack(JSObject target) {
+    private boolean defineStack(JSObject target) {
         return target.defineProperty(JSPropertyKey.STACK, JSPropertyDescriptor.accessorDescriptor(getStackGetter(),
                 getStackSetter(), JSPropertyDescriptor.AccessorState.Configurable));
     }
@@ -263,6 +268,16 @@ public final class JSErrorReporter {
     }
 
     /**
+     * The shape of a new error. In V8, the {@code stack} accessor is the first property of an error, too.
+     *
+     * @param hasMessage
+     *            whether the error has a message of its own
+     */
+    public JSShape getErrorShape(boolean hasMessage) {
+        return hasMessage ? errorShapeWithMessage : errorShape;
+    }
+
+    /**
      * Get the error stack trace.
      */
     public List<StackTraceElement> getErrorStackTrace() {
@@ -280,7 +295,7 @@ public final class JSErrorReporter {
      * The shared getter of every error's own {@code stack} accessor, like V8's: nameless, length 0, and
      * {@code undefined} for anything without a captured trace.
      */
-    JSNativeFunction getStackGetter() {
+    public JSNativeFunction getStackGetter() {
         if (stackGetter == null) {
             stackGetter = new JSNativeFunction(context, "", 0, (childContext, thisArg, args) -> {
                 if (thisArg instanceof JSObject owner) {
@@ -299,7 +314,7 @@ public final class JSErrorReporter {
     /**
      * The shared setter of every error's own {@code stack} accessor: an assignment replaces the value for good.
      */
-    JSNativeFunction getStackSetter() {
+    public JSNativeFunction getStackSetter() {
         if (stackSetter == null) {
             stackSetter = new JSNativeFunction(context, "", 1, (childContext, thisArg, args) -> {
                 if (thisArg instanceof JSObject owner) {

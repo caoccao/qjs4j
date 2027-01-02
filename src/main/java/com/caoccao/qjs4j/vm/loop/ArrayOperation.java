@@ -120,7 +120,11 @@ public enum ArrayOperation implements JSNativeCallback.Pure {
     /** What an array pattern gets from an array that passes {@link #hasIntrinsicIteration}, or null. */
     public static JSValue item(JSValue receiver, int index) {
         JSArray array = (JSArray) receiver;
-        return index < array.getLength() ? array.getDenseElement(index) : JSUndefined.INSTANCE;
+        if (index >= array.getLength()) {
+            return JSUndefined.INSTANCE;
+        }
+        JSValue element = array.getDenseElement(index);
+        return element != null ? element : array.getMissingElement(index);
     }
 
     /** The same for a number. For anything else, {@link JSArray#isDenseNumber} is false. */

@@ -51,6 +51,8 @@ public final class UndoLog {
     private static final byte CHANGE = 6;
     private static final byte ELEMENT = 1;
     private static final byte ENTRY = 2;
+    /** An element past the end of an array, which had another length before. */
+    private static final byte EXTENDED = 11;
     private static final int INITIAL_CAPACITY = 16;
     /** The most elements of arrays that the log keeps for changes. A loop in a function can change them many times. */
     private static final int MAX_KEPT_ELEMENTS = 1 << 20;
@@ -82,7 +84,7 @@ public final class UndoLog {
      */
     public JSValue change(JSNativeCallback.Change change, JSContext context, JSValue receiver, int arity, JSValue first,
             JSValue second, JSObject source) {
-        if (!(receiver instanceof JSArray array) || array == source) {
+        if (!(receiver instanceof JSArray array) || GeneralValueLoop.changesSource(array, source)) {
             return null;
         }
         JSValue saved = change.save(context, array, first, second);
@@ -139,7 +141,7 @@ public final class UndoLog {
     }
 
     /**
-     * Store an element of an array or a typed array.
+     * Store an element of an array, a typed array or a plain object.
      *
      * @param source
      *            the collection that the loop iterates, which must not change
@@ -147,20 +149,29 @@ public final class UndoLog {
      */
     public boolean putElement(JSValue receiver, double key, double number, JSObject source) {
         int index = (int) key;
-        if (receiver instanceof JSArray array && index == key && array != source) {
+        if (receiver instanceof JSArray array && index == key && index >= 0 && array != source) {
             double before = array.getDenseNumber(index);
             if (JSArray.isDenseNumber(before) && array.setDenseNumber(index, number)) {
                 int entry = note(array, NUMBER, index);
                 numbers[entry] = before;
                 return true;
             }
-        } else if (GeneralValueLoop.acceptsElement(receiver, key, null, source)
-                && receiver instanceof JSTypedArray array) {
+        } else if (receiver instanceof JSTypedArray array) {
+            if (!GeneralValueLoop.acceptsElement(array, key, null, source)) {
+                return false;
+            }
             // Another view can read the bytes as something else, so all bits of a NaN matter.
             int entry = note(array, NUMBER, index);
             numbers[entry] = Double.longBitsToDouble(array.getBits(index));
             array.setElement(index, number);
             return true;
+        } else if (index == key) {
+            double before = JSObject.getUnboxedElement(receiver, index);
+            if (JSArray.isDenseNumber(before) && JSObject.replaceElement(receiver, index, number)) {
+                int entry = note((JSObject) receiver, NUMBER, index);
+                numbers[entry] = before;
+                return true;
+            }
         }
         return putElement(receiver, key, JSNumber.of(number), source);
     }
@@ -174,14 +185,19 @@ public final class UndoLog {
         if (receiver instanceof JSTypedArray array) {
             return putElement(array, key, ((JSNumber) value).value(), source);
         }
-        JSArray array = (JSArray) receiver;
-        if (index == array.getLength()) {
+        JSObject object = (JSObject) receiver;
+        if (!(object instanceof JSArray array)) {
+            int entry = note(object, ELEMENT, index);
+            values[entry] = object.getOwnElement(index);
+        } else if (index == array.getLength()) {
             note(array, APPENDED, index);
+        } else if (index > array.getLength()) {
+            note(array, EXTENDED, (int) array.getLength());
         } else {
             int entry = note(array, ELEMENT, index);
             values[entry] = array.getDenseElement(index);
         }
-        GeneralValueLoop.putElement(array, key, value);
+        GeneralValueLoop.putElement(object, key, value);
         return true;
     }
 
@@ -265,8 +281,15 @@ public final class UndoLog {
             switch (kinds[last]) {
                 case APPENDED -> ((JSArray) object).popDense();
                 case CHANGE -> changes[last].undo((JSArray) object, places[last], keys[last], values[last]);
-                case ELEMENT -> ((JSArray) object).setDenseElement(places[last], values[last]);
+                case ELEMENT -> {
+                    if (object instanceof JSArray array) {
+                        array.setDenseElement(places[last], values[last]);
+                    } else {
+                        object.restoreElement(places[last], values[last]);
+                    }
+                }
                 case ENTRY -> ((JSMap) object).mapSet(keys[last], values[last]);
+                case EXTENDED -> ((JSArray) object).setLength(places[last]);
                 case NEW_ENTRY -> {
                     if (object instanceof JSMap map) {
                         map.mapDelete(keys[last]);

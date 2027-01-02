@@ -16,6 +16,7 @@
 
 package com.caoccao.qjs4j.core.iterator;
 
+import com.caoccao.qjs4j.core.JSArray;
 import com.caoccao.qjs4j.core.JSContext;
 import com.caoccao.qjs4j.core.JSObject;
 import com.caoccao.qjs4j.core.JSPropertyKey;
@@ -39,6 +40,8 @@ public class JSForInEnumerator {
     private static final int MAX_PROTOTYPES = 8;
     private final JSContext context;
     private int index;
+    /** The indices that the first names stand for, if all of the names are those of the object's own properties. */
+    private int[] indices;
     /** The names to go through, which the enumerator does not change. */
     private JSValue[] names;
     private final JSObject rootObject;
@@ -46,15 +49,29 @@ public class JSForInEnumerator {
     private final JSShape shape;
     private int version;
 
+    private JSForInEnumerator(JSContext context, JSObject object, JSValue[] names, int index) {
+        this.context = context;
+        this.names = names;
+        this.index = index;
+        rootObject = object;
+        // Without elements, all of the names are in the shape. Otherwise each step looks for its own.
+        shape = object.getPlainShape();
+        if (shape != null) {
+            indices = object.getElementIndices();
+            version = shape.getVersion();
+        }
+    }
+
     /** Collect the keys of a value; what script that this runs throws is left pending in the context. */
     public JSForInEnumerator(JSContext context, JSValue object) {
         this.context = context;
         this.names = JSValue.NO_ARGS;
         this.index = 0;
         this.rootObject = object instanceof JSObject jsObject ? jsObject : null;
-        shape = rootObject == null ? null : findOwnNames(rootObject);
+        shape = rootObject != null && hasOnlyOwnNames(rootObject) ? rootObject.getNamedShape() : null;
         if (shape != null) {
-            names = shape.getEnumerableProperties().getNames();
+            indices = rootObject.getElementIndices();
+            names = rootObject.getOrderedNames();
             version = shape.getVersion();
         } else if (rootObject != null) {
             collectKeys();
@@ -102,14 +119,22 @@ public class JSForInEnumerator {
         names = keys.toArray(JSValue.NO_ARGS);
     }
 
+    /** Whether the object still has the property with a name. With the same shape, all of those in it are there. */
+    private boolean isUnchanged(int position) {
+        return position < indices.length
+                ? rootObject.keepsElement(indices, position)
+                : rootObject.getNamedShape() == shape && shape.getVersion() == version;
+    }
+
     /**
      * Get the next property key, or null if iteration is complete.
      */
     public JSValue next() {
         while (index < names.length) {
-            JSValue name = names[index++];
-            // The loop leaves out a property that its body has deleted. With the same shape, all of them are there.
-            if (shape != null && rootObject.getPlainShape() == shape && shape.getVersion() == version
+            int position = index++;
+            JSValue name = names[position];
+            // The loop leaves out a property that its body has deleted.
+            if (shape != null && isUnchanged(position)
                     || rootObject.isPropertyEnumerable(JSPropertyKey.fromString(((JSString) name).value()))
                     || context.hasPendingException()) {
                 return name;
@@ -118,30 +143,39 @@ public class JSForInEnumerator {
         return JSUndefined.INSTANCE;
     }
 
-    /** Take a number of names that the object still has. */
-    public void skip(int count) {
-        index += count;
+    /**
+     * The enumerator of a loop over the own properties of a plain object that has had some of its names. Since then,
+     * the object can have got elements, but it has no other new properties.
+     *
+     * @param list
+     *            all names of the loop, in an array without holes
+     * @param count
+     *            the number of names that the loop has had
+     */
+    public static JSForInEnumerator at(JSContext context, JSObject object, JSArray list, int count) {
+        JSValue[] names = new JSValue[(int) list.getLength()];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = list.getDenseElement(i);
+        }
+        return new JSForInEnumerator(context, object, names, count);
     }
 
     /**
-     * Find the shape of an object whose names are all that a loop over it goes through, because nothing on its
-     * prototype chain has a property to add. V8 has an enum cache for this case, which is by far the most common one.
-     *
-     * @return null when the names have to be collected
+     * Whether the names of a plain object are all that a loop over it goes through, because nothing on its prototype
+     * chain has a property to add. V8 has an enum cache for this case, which is by far the most common one.
      */
-    public static JSShape findOwnNames(JSObject root) {
-        JSShape own = root.getPlainShape();
-        if (own == null) {
-            return null;
+    public static boolean hasOnlyOwnNames(JSObject root) {
+        if (root.findEnumerableProperties() == null) {
+            return false;
         }
         JSObject object = root.getPrototype();
         for (int i = 0; object != null; i++) {
             JSShape inherited = object.getPlainShape();
             if (i == MAX_PROTOTYPES || inherited == null || inherited.getEnumerableProperties().getNameCount() != 0) {
-                return null;
+                return false;
             }
             object = object.getPrototype();
         }
-        return own;
+        return true;
     }
 }

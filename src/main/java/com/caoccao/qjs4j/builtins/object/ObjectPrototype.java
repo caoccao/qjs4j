@@ -253,8 +253,18 @@ public final class ObjectPrototype {
         return context.createJSArray(elements, true);
     }
 
-    /** Whether a plain object has a property, given a name that needs no conversion, or null for anything else. */
+    /**
+     * Whether a plain object has a property, or an array an element, given a key that needs no conversion, or null for
+     * anything else.
+     */
     public static JSValue findOwnProperty(JSContext context, JSValue target, JSValue name) {
+        int index = JSPropertyKey.toIndex(name);
+        if (index >= 0) {
+            return target instanceof JSObject object
+                    && (object.getClass() == JSObject.class || object instanceof JSArray)
+                            ? JSBoolean.valueOf(object.hasOwnIndex(index))
+                            : null;
+        }
         return target instanceof JSObject object && object.getClass() == JSObject.class
                 && (name instanceof JSString || name instanceof JSSymbol)
                         ? JSBoolean.valueOf(object.hasOwnProperty(JSPropertyKey.fromValue(context, name)))

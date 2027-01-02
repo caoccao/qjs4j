@@ -25,6 +25,7 @@
 - **Removed:** The static methods of `DataViewPrototype` that read and store numbers, and `getTime(...)`, `getTimezoneOffset(...)` and `valueOf(...)` of `DatePrototype`. Constants such as `DataViewPrototype.GET_INT8` and `DatePrototype.Component.TIME` take their place.
 - **Removed:** `RegExpStringIteratorPrototype` and `RegExpBytecode.canSearchLiteral(...)`. The iterators of `matchAll` are of type `JSIterator`.
 - **Removed:** `JSIntlSegmenter.createBreakIterator()`. `utils.unicode.segmentation.TextSegmenter` finds the boundaries.
+- **Removed:** The protected field `JSObject.sparseProperties`. Use the methods of `JSObject` to read and store elements.
 - **Removed:** `JSTypedArray.getObjectTag()`, in favor of `getTypedArrayName()`.
 - **Removed:** `JSTypedArrayKind.writeNumber(...)`, in favor of `JSTypedArray.setElement(...)`.
 - **Removed:** The static methods of `JSIntlDurationFormat` for numbers with English units, such as `formatWithUnit(...)`. `JSIntlNumberFormat` formats numbers with units in all languages.

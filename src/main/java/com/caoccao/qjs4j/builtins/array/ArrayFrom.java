@@ -47,7 +47,7 @@ final class ArrayFrom {
         for (long i = 0; i < length; i++) {
             context.checkExecutionInterrupt();
             JSPropertyKey key = JSPropertyKey.fromIndexString(i);
-            JSValue value = source.get(key);
+            JSValue value = source.readElement(i);
             if (context.hasPendingException()) {
                 return false;
             }
@@ -90,6 +90,12 @@ final class ArrayFrom {
                 return context.throwTypeError(JSCall.describeNonCallable(args[1]) + " is not a function");
             }
             mapFunction = args[1];
+        }
+        if (mapFunction == null && items instanceof JSArguments arguments && context.isArrayConstructor(thisArg)) {
+            JSValue[] values = arguments.listValues(context);
+            if (values != null) {
+                return context.createJSArray(values, true);
+            }
         }
         JSValue mapThisArg = JSValue.argumentOrUndefined(args, 2);
         if (items.isNullOrUndefined()) {

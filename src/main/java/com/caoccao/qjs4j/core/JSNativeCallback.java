@@ -91,6 +91,11 @@ public interface JSNativeCallback {
          * Register the object that the callback has created, once the call is certain to happen; see {@link Linking}.
          */
         LINKING,
+        /**
+         * Make sure that no store of an element which comes before the call in the script is still to be made if the
+         * first argument can get it. The result depends on which elements it has.
+         */
+        LISTING,
         /** Nothing. */
         PURE,
         /**

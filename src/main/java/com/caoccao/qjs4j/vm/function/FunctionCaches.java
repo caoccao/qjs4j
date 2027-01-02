@@ -119,6 +119,8 @@ public final class FunctionCaches {
     private JSPropertyKey[] propertyKeyCache;
     private JSPropertyCache[] putFieldCaches;
     private Object[] siteData;
+    /** See {@link #skipsHoles}. */
+    private boolean skipsHoles;
     /** The ends of loops since {@link #climbs} has run out. */
     private int unclimbed;
 
@@ -516,6 +518,11 @@ public final class FunctionCaches {
         climbs = MAX_CLIMBS;
     }
 
+    /** Note that the code {@linkplain #skipsHoles leaves out holes}. */
+    public void markSkipsHoles() {
+        skipsHoles = true;
+    }
+
     /**
      * Note how far a plan has gone, which tells whether the next activation should start one soon. That is good for
      * generated code and for loops that are shorter than a poll interval. A longer loop in another plan gains little
@@ -630,6 +637,15 @@ public final class FunctionCaches {
             siteData = new Object[bytecode.getLength()];
         }
         return siteData;
+    }
+
+    /**
+     * Whether the code stands for a built-in that only visits the elements that an array has. Its instructions do not
+     * look for a hole, and neither for the end of an array that a callback has made shorter. So a read has to find an
+     * element, or a plan leaves the rest to the built-in itself.
+     */
+    public boolean skipsHoles() {
+        return skipsHoles;
     }
 
     /** Whether the interpreter has polled for the loop around one that has ended. The next loop asks for itself. */

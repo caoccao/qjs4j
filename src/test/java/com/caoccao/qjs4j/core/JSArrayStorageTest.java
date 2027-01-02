@@ -17,11 +17,11 @@
 package com.caoccao.qjs4j.core;
 
 import com.caoccao.qjs4j.BaseJavetTest;
+import com.caoccao.qjs4j.core.property.ElementStore;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
-import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -342,7 +342,8 @@ public class JSArrayStorageTest extends BaseJavetTest {
         JSValue last = context.eval("var a = new Array(50000); a.fill(7, 49999); a");
         assertThat(storageOf(last, "doubleArray")).isInstanceOfSatisfying(double[].class,
                 doubles -> assertThat(doubles.length).isLessThan(50000));
-        assertThat(sparseOf(last)).isInstanceOfSatisfying(Map.class, map -> assertThat(map.size()).isEqualTo(1));
+        assertThat(sparseOf(last)).isInstanceOfSatisfying(ElementStore.class,
+                elements -> assertThat(elements.getSize()).isEqualTo(1));
         // A fill from the start, one whose first index is next to the capacity, and one that writes most of the
         // slots it adds are dense.
         for (String script : new String[]{"new Array(50000).fill(7)", "new Array(50000).fill(7, 12000)",
@@ -538,7 +539,7 @@ public class JSArrayStorageTest extends BaseJavetTest {
     }
 
     private static Object sparseOf(JSValue array) throws ReflectiveOperationException {
-        Field field = JSObject.class.getDeclaredField("sparseProperties");
+        Field field = JSObject.class.getDeclaredField("storedElements");
         field.setAccessible(true);
         return field.get(array);
     }

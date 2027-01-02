@@ -82,9 +82,7 @@ final class ArrayLikeElements {
     }
 
     JSValue getProperty(long index) {
-        return typedArray == null
-                ? object.get(JSPropertyKey.fromIndexString(index))
-                : typedArray.getElementOrUndefined(index);
+        return typedArray == null ? object.readElement(index) : typedArray.getElementOrUndefined(index);
     }
 
     JSValue reduce(JSValue[] args, boolean reverse) {
@@ -209,6 +207,15 @@ final class ArrayLikeElements {
             JSValue element = array.storedElement(index);
             if (element != null) {
                 return element;
+            }
+        }
+        if (index <= Integer.MAX_VALUE) {
+            JSValue element = object.findElement((int) index);
+            // A missing element reads as undefined, too.
+            if (element != null) {
+                return element != JSUndefined.INSTANCE || object.testElement((int) index) == JSBoolean.TRUE
+                        ? element
+                        : null;
             }
         }
         JSPropertyKey key = JSPropertyKey.fromIndexString(index);

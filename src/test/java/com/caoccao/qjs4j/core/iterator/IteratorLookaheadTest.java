@@ -58,8 +58,9 @@ public class IteratorLookaheadTest extends BaseJavetTest {
                 {"new Int16Array([7, 8]).entries()", "true", "0,1", "7,8"},
                 {"'ab'[Symbol.iterator]()", "false", "a,b", ""}, {"[].values()", "false", "", ""},
                 {"new Set().entries()", "true", "", ""},
-                // A hole, a getter and the end of the array stop the values.
-                {"[1, 2, , 4].values()", "false", "1,2", ""},
+                // A hole is undefined. A getter and the end of the array stop the values.
+                {"[1, 2, , 4].values()", "false", "1,2,undefined,4", ""},
+                {"Object.setPrototypeOf([1, 2, , 4], [0, 0, 3]).values()", "false", "1,2", ""},
                 {"Object.defineProperty([1, 2, 3], 1, { get() { return 5; } }).entries()", "true", "", ""}};
         for (String[] testCase : cases) {
             JSIterator iterator = (JSIterator) context.eval(testCase[0]);
@@ -89,7 +90,7 @@ public class IteratorLookaheadTest extends BaseJavetTest {
     @Test
     public void testPeekNumbers() {
         String[][] cases = {{"[1, 2.5, -0].values()", "1.0,2.5,-0.0"}, {"[1, 'a', null].values()", "1.0,-,-"},
-                {"[1, , 3].values()", "1.0,-,3.0"}, {"['a', , 3].values()", "-"}, {"[4, 5].keys()", "0.0,1.0"},
+                {"[1, , 3].values()", "1.0,-,3.0"}, {"['a', , 3].values()", "-,-,3.0"}, {"[4, 5].keys()", "0.0,1.0"},
                 {"new Set([1, 'x', 3]).values()", "1.0,-,3.0"}, {"new Uint8Array([7, 8]).values()", "7.0,8.0"},
                 {"new Float64Array(new BigUint64Array([0x7FFC0DEADBEEF001n]).buffer).values()", "NaN"},
                 {"'12'[Symbol.iterator]()", "-,-"}, {"[].values()", ""},

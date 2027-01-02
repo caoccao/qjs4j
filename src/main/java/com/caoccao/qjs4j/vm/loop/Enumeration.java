@@ -39,7 +39,10 @@ public enum Enumeration implements JSNativeCallback.Pure {
      * interpreter.
      */
     NAMES,
-    /** The property whose name has a position in the list, or null if a getter computes it. */
+    /**
+     * The property whose name has a position in the list, or null if a getter computes it. It is for an object without
+     * elements, because a store can add one and change the positions.
+     */
     VALUE;
 
     @Override
@@ -59,8 +62,10 @@ public enum Enumeration implements JSNativeCallback.Pure {
     }
 
     private static JSValue findNames(JSContext context, JSValue receiver) {
-        JSShape shape = receiver instanceof JSObject object ? JSForInEnumerator.findOwnNames(object) : null;
-        return shape == null ? null : shape.getEnumerableProperties().getNameList(context);
+        if (!(receiver instanceof JSObject object) || !JSForInEnumerator.hasOnlyOwnNames(object)) {
+            return null;
+        }
+        return object.getNameList(context);
     }
 
     private static JSValue readValue(JSValue receiver, int index) {

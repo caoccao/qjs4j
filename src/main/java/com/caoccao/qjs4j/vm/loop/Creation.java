@@ -24,7 +24,7 @@ import com.caoccao.qjs4j.core.JSValue;
  * folds the allocations of an object that is still being built in the same way.
  */
 public abstract sealed class Creation
-        permits BoundCreation, ClosureCreation, CopyCreation, InstanceCreation, LiteralCreation {
+        permits BoundCreation, ClosureCreation, CopyCreation, ElementsCreation, InstanceCreation, LiteralCreation {
     private final int[] sources;
 
     Creation(int[] sources) {

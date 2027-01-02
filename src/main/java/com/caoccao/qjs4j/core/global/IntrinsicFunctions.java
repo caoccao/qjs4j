@@ -116,7 +116,7 @@ enum IntrinsicFunctions {
         properties.method(Method.REVERSE, ArrayChange.REVERSE);
         properties.method("shift", 0, ArrayChange.SHIFT);
         properties.method("unshift", 1, ArrayChange.UNSHIFT);
-        properties.scanning(Method.SLICE, ArrayPrototype::slice, DenseCopies::slice);
+        properties.method(Method.SLICE, ArrayPrototype.SLICE);
         properties.traversing(Method.SORT, ArrayPrototype::sort, BuiltinCode.Kind.SORT, CollectionType.ARRAY);
         properties.method("splice", 2, ArrayChange.SPLICE);
         properties.scanning(Method.INCLUDES, ArrayPrototype::includes, ArrayPrototype.answer(ElementSearch.INCLUDES));
@@ -426,7 +426,7 @@ enum IntrinsicFunctions {
         properties.method("getOwnPropertySymbols", 1, ObjectConstructor::getOwnPropertySymbols);
         properties.method("hasOwn", 2, new JSNativeCallback.Query(ObjectConstructor::hasOwn,
                 (context, receiver, arity, first, second) -> ObjectPrototype.findOwnProperty(context, first, second),
-                JSNativeCallback.Contract.PURE));
+                JSNativeCallback.Contract.LISTING));
         properties.method("is", 2, ObjectConstructor::is);
         properties.method(Method.PREVENT_EXTENSIONS, ObjectConstructor::preventExtensions);
         properties.method("seal", 1, ObjectConstructor::seal);
@@ -452,7 +452,7 @@ enum IntrinsicFunctions {
         properties.method("__defineSetter__", 2, ObjectPrototype::__defineSetter__);
         properties.method("hasOwnProperty", 1, new JSNativeCallback.Query(ObjectPrototype::hasOwnProperty,
                 (context, receiver, arity, first, second) -> ObjectPrototype.findOwnProperty(context, receiver, first),
-                JSNativeCallback.Contract.PURE));
+                JSNativeCallback.Contract.SCANNING));
         properties.method("__lookupGetter__", 1, ObjectPrototype::__lookupGetter__);
         properties.method("__lookupSetter__", 1, ObjectPrototype::__lookupSetter__);
         properties.method("isPrototypeOf", 1, ObjectPrototype::isPrototypeOf);

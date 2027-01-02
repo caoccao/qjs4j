@@ -21,6 +21,7 @@ import com.caoccao.qjs4j.core.collection.JSWeakEntryTable;
 import com.caoccao.qjs4j.core.function.JSConstructorType;
 import com.caoccao.qjs4j.core.interop.JavaObjectConverter;
 import com.caoccao.qjs4j.core.module.JSModuleNamespace;
+import com.caoccao.qjs4j.core.property.ElementStore;
 import com.caoccao.qjs4j.core.property.EnumerableProperties;
 import com.caoccao.qjs4j.core.property.JSPropertyCache;
 import com.caoccao.qjs4j.core.property.JSShape;
@@ -32,6 +33,7 @@ import com.caoccao.qjs4j.exceptions.JSVirtualMachineException;
 import com.caoccao.qjs4j.vm.function.InstancePlan;
 
 import java.util.*;
+import java.util.stream.Stream;
 
 /**
  * Represents a JavaScript object. Based on QuickJS object implementation and its shapes.
@@ -73,6 +75,7 @@ public non-sealed class JSObject extends JSValue {
     /** The longest source text of a function that an error message has in full. */
     private static final int MAX_SOURCE_LENGTH_IN_ERROR = 128;
     public static final String NAME = "Object";
+    private static final int[] NO_INDICES = new int[0];
     /** {@link #objectFlags} bit: [[Extensible]] is false. */
     static final byte NOT_EXTENSIBLE = 1 << 5;
     /** @hidden The property caches use this accessor without exposing writable slots to callers. */
@@ -85,6 +88,13 @@ public non-sealed class JSObject extends JSValue {
         @Override
         protected void add(JSObject object, JSShape shape, JSValue value) {
             object.addOwnDataProperty(shape, value);
+        }
+
+        @Override
+        protected void copyElements(JSObject object, JSObject source) {
+            if (source.storedElements != null) {
+                object.copyElements(source.storedElements);
+            }
         }
 
         @Override
@@ -105,6 +115,11 @@ public non-sealed class JSObject extends JSValue {
         @Override
         protected JSObject getter(JSObject object, int offset) {
             return object.getterAt(offset);
+        }
+
+        @Override
+        public JSShape namedShape(JSObject object) {
+            return object.getNamedShape();
         }
 
         @Override
@@ -179,7 +194,15 @@ public non-sealed class JSObject extends JSValue {
     /** The slots few objects use; null until one of them is set. */
     private RareSlots rareSlots;
     protected JSShape shape;
-    protected Map<Integer, JSValue> sparseProperties; // For array indices
+    /**
+     * The properties with an array index as their key and default attributes, or null when there are none. A plain
+     * object and an {@code arguments} object keep them here, and an array those that are not in its dense storage. In
+     * any other object, and with other attributes, they are in the shape. No index is in both. Freezing or sealing a
+     * plain object or an array leaves the elements here. The flags of the object tell their attributes then.
+     * <p>
+     * Nearly every object leaves the field null. Its place is behind the fields that a new object fills.
+     */
+    ElementStore storedElements;
 
     /**
      * Create an empty object with no prototype. It starts with its realm's empty shape.
@@ -188,7 +211,6 @@ public non-sealed class JSObject extends JSValue {
         this.context = Objects.requireNonNull(context, "context");
         this.shape = context.getRootShape();
         this.propertyValues = JSValue.NO_ARGS;
-        this.sparseProperties = null;
         this.prototype = null;
     }
 
@@ -206,6 +228,18 @@ public non-sealed class JSObject extends JSValue {
         this.prototype = prototype;
         this.shape = shape;
         this.propertyValues = propertyValues;
+    }
+
+    /**
+     * Whether a store of an element into a plain object only adds it or replaces its value. Storing another element,
+     * there or in another object, does not change that.
+     *
+     * @param index
+     *            the index, which must not be negative
+     */
+    public final boolean acceptsElement(int index) {
+        return isPlain() && (storedElements != null && (objectFlags & FROZEN) == 0 && storedElements.contains(index)
+                || (objectFlags & NOT_EXTENSIBLE) == 0 && !shape.hasIndexProperties() && !inheritsElements());
     }
 
     /**
@@ -341,22 +375,40 @@ public non-sealed class JSObject extends JSValue {
         }
     }
 
-    /**
-     * Copy the enumerable properties of a plain object into this one, if neither object can run script. That takes one
-     * step for all of them where the shapes tell the place of each value.
-     *
-     * @param source
-     *            the object to copy from
-     * @param excluded
-     *            a shape with the names to leave out, or null
-     * @param assigns
-     *            whether to assign the properties, as {@code Object.assign} does, rather than define them
-     * @return false when the ordinary algorithm has to copy them
-     */
-    public final boolean copyProperties(JSObject source, JSShape excluded, boolean assigns) {
-        if (!isPlain() || (objectFlags & NOT_EXTENSIBLE) != 0 || !source.isPlain() || shape.isWatched()) {
-            return false;
+    /** Add the elements of another object, whose indices are not in the shape. */
+    final void copyElements(ElementStore source) {
+        ElementStore own = storedElements;
+        if (own == null) {
+            storedElements = source.copy();
+            return;
         }
+        for (int index : source.getIndices()) {
+            own.put(index, source.get(index));
+        }
+    }
+
+    /**
+     * Copy consecutive elements of an object that is no array, if it has all of them and that runs no script.
+     *
+     * @return null when the elements have to be read one by one
+     */
+    public final JSValue[] copyElements(long start, long count) {
+        if (this instanceof JSArray || !storesElements() || start + count > Integer.MAX_VALUE
+                || count > (storedElements == null ? 0 : storedElements.getSize())) {
+            return null;
+        }
+        JSValue[] values = new JSValue[(int) count];
+        for (int i = 0; i < values.length; i++) {
+            int index = (int) start + i;
+            if (!storedElements.contains(index)) {
+                return null;
+            }
+            values[i] = findElement(index);
+        }
+        return values;
+    }
+
+    private boolean copyNamedProperties(JSObject source, JSShape excluded, boolean assigns) {
         if (!source.shape.isShared() && shape.getPropertyCount() == 0
                 && source.shape.getPropertyCount() > JSShape.MAX_SHARED_PROPERTY_COUNT) {
             EnumerableProperties properties = source.shape.getEnumerableProperties();
@@ -382,9 +434,81 @@ public non-sealed class JSObject extends JSValue {
         return true;
     }
 
+    /**
+     * Copy the enumerable properties of a plain object into this one, if neither object can run script. That takes one
+     * step for all of them where the shapes tell the place of each value, and one for the elements.
+     *
+     * @param source
+     *            the object to copy from
+     * @param excluded
+     *            a shape with the names to leave out, or null
+     * @param assigns
+     *            whether to assign the properties, as {@code Object.assign} does, rather than define them
+     * @return false when the ordinary algorithm has to copy them
+     */
+    public final boolean copyProperties(JSObject source, JSShape excluded, boolean assigns) {
+        if (!isPlain() || (objectFlags & NOT_EXTENSIBLE) != 0 || !source.isPlain() || shape.isWatched()) {
+            return false;
+        }
+        ElementStore copied = source.storedElements;
+        if (copied != null && (shape.hasIndexProperties() || excluded != null && excluded.hasIndexProperties()
+                || assigns && inheritsElements()) || !copyNamedProperties(source, excluded, assigns)) {
+            return false;
+        }
+        if (copied != null) {
+            copyElements(copied);
+        }
+        return true;
+    }
+
     /** CreateDataProperty defines an own, writable, enumerable and configurable data property. */
     public boolean createDataProperty(JSPropertyKey key, JSValue value) {
         return defineProperty(key, value, JSPropertyDescriptor.DataState.All);
+    }
+
+    /**
+     * Define an element with default attributes.
+     *
+     * @return false, with nothing changed, when the index is a key of the shape or cannot be added
+     */
+    public final boolean defineElement(int index, JSValue value) {
+        if (storedElements != null && (objectFlags & SEALED) == 0 && storedElements.contains(index)) {
+            storedElements.put(index, value);
+            return true;
+        }
+        if ((objectFlags & NOT_EXTENSIBLE) != 0 || !storesElements()
+                || shape.hasIndexProperties() && getOwnPropertyOffset(JSPropertyKey.fromIndex(index)) >= 0) {
+            return false;
+        }
+        putElement(index, value);
+        return true;
+    }
+
+    /**
+     * Define a property whose key can be an index. An element that gets other attributes leaves the elements.
+     *
+     * @return what remains to be defined in the shape, or null if the property is an element now
+     */
+    private JSPropertyDescriptor defineElement(JSPropertyKey key, JSPropertyDescriptor descriptor) {
+        int index = key.toIndex();
+        if (index < 0) {
+            return descriptor;
+        }
+        JSValue element = storedElements == null ? null : storedElements.get(index);
+        JSPropertyDescriptor complete = descriptor;
+        if (element != null) {
+            // The fields that the descriptor has replace those of the element, the others stay.
+            complete = describeElement(element);
+            complete.mergeFrom(descriptor);
+        }
+        if (isElement(complete) && (element != null || storesElements() && getOwnPropertyOffset(key) < 0)) {
+            putElement(index, complete.getValue());
+            return null;
+        }
+        if (element != null) {
+            removeElement(index);
+        }
+        return complete;
     }
 
     /**
@@ -521,12 +645,15 @@ public non-sealed class JSObject extends JSValue {
     /**
      * [[DefineOwnProperty]] for a data descriptor. Equivalent to defineProperty(key,
      * JSPropertyDescriptor.dataDescriptor(value, state)). A plain object needs no descriptor for a property like those
-     * of an object literal that it does not have yet, or has with the same attributes. An array index can have a value
-     * elsewhere.
+     * of an object literal that it does not have yet, or has with the same attributes.
      */
     public boolean defineProperty(JSPropertyKey key, JSValue value, JSPropertyDescriptor.DataState state) {
-        if (state == JSPropertyDescriptor.DataState.All && getClass() == JSObject.class && value != null
-                && key.toArrayIndex() < 0) {
+        if (state == JSPropertyDescriptor.DataState.All && getClass() == JSObject.class && value != null) {
+            long index = key.toArrayIndex();
+            if (index >= 0) {
+                return index <= Integer.MAX_VALUE && defineElement((int) index, value)
+                        || defineProperty(key, JSPropertyDescriptor.dataDescriptor(value, state));
+            }
             boolean extensible = (objectFlags & NOT_EXTENSIBLE) == 0;
             JSShape next = extensible ? shape.findTransition(key, JSShape.DEFAULT_DATA) : null;
             if (next != null) {
@@ -552,12 +679,11 @@ public non-sealed class JSObject extends JSValue {
      * etc.).
      */
     protected void definePropertyInternal(JSPropertyKey key, JSPropertyDescriptor descriptor) {
-        // When defining a property (especially accessor), remove any sparse entry
-        // so the shape-based property takes precedence in get().
-        if (sparseProperties != null) {
-            long arrayIndex = key.toArrayIndex();
-            if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE) {
-                sparseProperties.remove((int) arrayIndex);
+        // Other objects have an index in the shape, too. They do without a call.
+        if (storedElements != null || getClass() == JSObject.class || this instanceof JSArguments) {
+            descriptor = defineElement(key, descriptor);
+            if (descriptor == null) {
+                return;
             }
         }
 
@@ -609,23 +735,13 @@ public non-sealed class JSObject extends JSValue {
      * @return true when the property is gone afterwards
      */
     public boolean delete(JSPropertyKey key, boolean throwOnFailure) {
-        boolean strictMode = throwOnFailure;
-        // Check sparse properties first.
-        long arrayIndex = key.toArrayIndex();
-        if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE && sparseProperties != null) {
-            int sparseIndex = (int) arrayIndex;
-            if (sparseProperties.containsKey(sparseIndex)) {
-                if ((objectFlags & (SEALED | FROZEN)) != 0) {
-                    if (strictMode) {
-                        context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString()
-                                + "' of " + getObjectDescriptionForError(true));
-                    }
-                    return false;
-                }
-                sparseProperties.remove(sparseIndex);
-                return true;
+        int index = storedElements == null ? -1 : key.toIndex();
+        if (index >= 0 && storedElements.contains(index)) {
+            if ((objectFlags & (SEALED | FROZEN)) != 0) {
+                return failDelete(key, throwOnFailure);
             }
-            // Not in sparse storage; continue checking shape-backed properties.
+            removeElement(index);
+            return true;
         }
 
         // Find property in shape and check if it exists
@@ -636,23 +752,14 @@ public non-sealed class JSObject extends JSValue {
 
         // Cannot delete an existing own property from sealed or frozen objects.
         if ((objectFlags & (SEALED | FROZEN)) != 0) {
-            if (strictMode) {
-                context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
-                        + getObjectDescriptionForError(true));
-            }
-            return false;
+            return failDelete(key, throwOnFailure);
         }
 
         int offset = shape.getPropertyOffset(shapeKey);
 
         // Check if property is configurable before removing
         if ((shape.getFlagsAt(offset) & JSShape.CONFIGURABLE) == 0) {
-            // In strict mode, throw TypeError when trying to delete non-configurable property
-            if (strictMode) {
-                context.getRunningContext().throwTypeError("Cannot delete property '" + key.toPropertyString() + "' of "
-                        + getObjectDescriptionForError(true));
-            }
-            return false;
+            return failDelete(key, throwOnFailure);
         }
 
         removeShapePropertyAt(offset);
@@ -668,26 +775,42 @@ public non-sealed class JSObject extends JSValue {
 
     /**
      * The {@code delete} operator can search the shape of a plain object by string or symbol directly, as
-     * {@link #getComputedProperty} does. With no indexed properties or sparse storage, no integer key can alias the
-     * string. A deletion that fails and every other object need the general algorithm.
+     * {@link #getComputedProperty} does, and its elements by a number. A deletion that fails and every other object
+     * need the general algorithm.
      */
     public final boolean deleteComputedProperty(JSContext caller, JSValue key) {
-        if (getClass() == JSObject.class && sparseProperties == null && (objectFlags & (SEALED | FROZEN)) == 0
-                && !shape.hasIndexProperties() && (key instanceof JSString || key instanceof JSSymbol)) {
+        if (getClass() != JSObject.class || (objectFlags & (SEALED | FROZEN)) != 0) {
+            return delete(JSPropertyKey.fromValue(caller, key));
+        }
+        if (key instanceof JSString || key instanceof JSSymbol) {
             // Avoid caching missing keys in the shared empty shape.
-            if (shape.getPropertyCount() == 0) {
+            int offset = shape.getPropertyCount() == 0
+                    ? -1
+                    : shape.getPropertyOffsetByRawKey(key instanceof JSString string ? string.value() : key);
+            if (offset >= 0 ? (shape.getFlagsAt(offset) & JSShape.CONFIGURABLE) != 0 : !mayBeIndex(key)) {
+                if (offset >= 0) {
+                    removeShapePropertyAt(offset);
+                }
                 return true;
             }
-            int offset = shape.getPropertyOffsetByRawKey(key instanceof JSString string ? string.value() : key);
-            if (offset < 0) {
-                return true;
-            }
-            if ((shape.getFlagsAt(offset) & JSShape.CONFIGURABLE) != 0) {
-                removeShapePropertyAt(offset);
+        } else if (storedElements != null) {
+            int index = JSPropertyKey.toIndex(key);
+            if (index >= 0 && storedElements.contains(index)) {
+                removeElement(index);
                 return true;
             }
         }
         return delete(JSPropertyKey.fromValue(caller, key));
+    }
+
+    /** The descriptor of an element with this value. The attributes depend on the flags of the object. */
+    final JSPropertyDescriptor describeElement(JSValue value) {
+        JSPropertyDescriptor descriptor = JSPropertyDescriptor.defaultData(value);
+        if ((objectFlags & (SEALED | FROZEN)) != 0) {
+            descriptor.setConfigurable(false);
+            descriptor.setWritable((objectFlags & FROZEN) == 0);
+        }
+        return descriptor;
     }
 
     /**
@@ -733,22 +856,33 @@ public non-sealed class JSObject extends JSValue {
         return getOrderedOwnKeys(true).toArray(new JSPropertyKey[0]);
     }
 
+    /** The values of the own enumerable properties of a plain object if all of them are numbers in its elements. */
+    public final double[] enumerableNumbersFastPath() {
+        EnumerableProperties properties = storedElements == null ? null : findEnumerableProperties();
+        return properties != null && properties.getNameCount() == 0 ? storedElements.toNumbers() : null;
+    }
+
     /**
      * Fast path for {@code Object.entries}: the name and the value of each own enumerable string property, one after
-     * the other. Returns null when reading them can run script, or when the shape does not have all of them.
+     * the other. Returns null when reading them can run script, or when the object is not a plain one.
      */
     public final JSValue[] enumerableStringEntriesFastPath() {
-        EnumerableProperties properties = isPlain() ? shape.getEnumerableProperties() : null;
+        EnumerableProperties properties = findEnumerableProperties();
         if (properties == null || properties.hasAccessors()) {
             return null;
         }
         JSValue[] names = properties.getNames();
         int[] offsets = properties.getOffsets();
-        JSValue[] entries = new JSValue[2 * names.length];
+        int count = storedElements == null ? 0 : storedElements.getSize();
+        JSValue[] entries = new JSValue[2 * (count + names.length)];
+        if (count > 0) {
+            storedElements.copyEntries(entries);
+            count *= 2;
+        }
         for (int i = 0; i < names.length; i++) {
             JSValue value = propertyValues[offsets[i]];
-            entries[2 * i] = names[i];
-            entries[2 * i + 1] = value != null ? value : JSUndefined.INSTANCE;
+            entries[count++] = names[i];
+            entries[count++] = value != null ? value : JSUndefined.INSTANCE;
         }
         return entries;
     }
@@ -757,7 +891,8 @@ public non-sealed class JSObject extends JSValue {
      * Fast path for own enumerable string property names as JS strings. Returns null when generic lookup is required.
      */
     public JSValue[] enumerableStringKeyValuesFastPath() {
-        return isPlain() ? shape.getEnumerableProperties().getNames().clone() : null;
+        EnumerableProperties properties = findEnumerableProperties();
+        return properties == null ? null : listNames(properties);
     }
 
     /**
@@ -765,14 +900,18 @@ public non-sealed class JSObject extends JSValue {
      * semantics are required.
      */
     public JSValue[] enumerableStringPropertyValuesFastPath() {
-        EnumerableProperties properties = isPlain() ? shape.getEnumerableProperties() : null;
+        EnumerableProperties properties = findEnumerableProperties();
         if (properties == null || properties.hasAccessors()) {
             return null;
         }
         int[] offsets = properties.getOffsets();
-        JSValue[] values = new JSValue[properties.getNameCount()];
-        for (int i = 0; i < values.length; i++) {
-            JSValue value = propertyValues[offsets[i]];
+        int count = storedElements == null ? 0 : storedElements.getSize();
+        JSValue[] values = new JSValue[count + properties.getNameCount()];
+        if (count > 0) {
+            storedElements.copyValues(values);
+        }
+        for (int i = count; i < values.length; i++) {
+            JSValue value = propertyValues[offsets[i - count]];
             values[i] = value != null ? value : JSUndefined.INSTANCE;
         }
         return values;
@@ -828,6 +967,15 @@ public non-sealed class JSObject extends JSValue {
         return false;
     }
 
+    /** Report that a property cannot be deleted. */
+    final boolean failDelete(JSPropertyKey key, boolean throwOnFailure) {
+        if (throwOnFailure) {
+            context.getRunningContext().throwTypeError(
+                    "Cannot delete property '" + key.toPropertyString() + "' of " + getObjectDescriptionForError(true));
+        }
+        return false;
+    }
+
     private boolean failSet(JSPropertyKey key, boolean throwOnFailure) {
         JSContext running = context.getRunningContext();
         if (throwOnFailure && running.isStrictMode()) {
@@ -865,12 +1013,17 @@ public non-sealed class JSObject extends JSValue {
      * @return the value, or null when an ordinary read must run
      */
     public final JSValue findComputedData(JSValue key) {
-        if (getClass() != JSObject.class || sparseProperties != null || rareSlots != null || shape.hasIndexProperties()
-                || shape.getPropertyCount() == 0 || !(key instanceof JSString || key instanceof JSSymbol)) {
+        if (getClass() != JSObject.class || rareSlots != null || storedElements == null && shape.hasIndexProperties()) {
             return null;
         }
-        int offset = shape.getPropertyOffsetByRawKey(key instanceof JSString string ? string.value() : key);
-        return offset >= 0 && (shape.getFlagsAt(offset) & JSShape.ACCESSOR) == 0 ? propertyValues[offset] : null;
+        if (shape.getPropertyCount() != 0 && (key instanceof JSString || key instanceof JSSymbol)) {
+            int offset = shape.getPropertyOffsetByRawKey(key instanceof JSString string ? string.value() : key);
+            if (offset >= 0) {
+                return (shape.getFlagsAt(offset) & JSShape.ACCESSOR) == 0 ? propertyValues[offset] : null;
+            }
+        }
+        // Only a key that is not in the shape can be an index.
+        return storedElements == null ? null : getOwnElement(JSPropertyKey.toIndex(key));
     }
 
     /**
@@ -898,6 +1051,39 @@ public non-sealed class JSObject extends JSValue {
             current = current.prototype;
         }
         return null;
+    }
+
+    /**
+     * What an ordinary read of an element gives, if that is certain without running script. A hole reads as undefined
+     * then, because nothing that the object inherits from has any elements. V8 has a protector for that.
+     *
+     * @param index
+     *            the index, which must not be negative
+     * @return null when an ordinary read has to find out
+     */
+    public final JSValue findElement(int index) {
+        if (this instanceof JSArray array) {
+            JSValue element = array.getDenseElement(index);
+            return element != null ? element : array.getMissingElement(index);
+        }
+        if (!storesElements()) {
+            return null;
+        }
+        JSValue element = this instanceof JSArguments arguments ? arguments.getParameterValue(index) : null;
+        if (element == null && storedElements != null) {
+            element = storedElements.get(index);
+        }
+        return element != null ? element : lacksElement() ? JSUndefined.INSTANCE : null;
+    }
+
+    /**
+     * The own enumerable properties of a plain object that come after its elements, or null if an index in the shape
+     * can come between them.
+     */
+    public final EnumerableProperties findEnumerableProperties() {
+        return isPlain() && (storedElements == null || !shape.hasIndexProperties())
+                ? shape.getEnumerableProperties()
+                : null;
     }
 
     /**
@@ -1002,14 +1188,14 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * For a computed read on a plain object, use a string or symbol directly to search its shape. Only a miss needs a
-     * property key for the prototype walk. Leave indexed storage, boxed primitives, subclasses and keys that need
-     * coercion to ordinary lookup in the caller's context.
+     * For a computed read on a plain object, use a string or symbol directly to search its shape, and a number to
+     * search its elements. Only a miss needs a property key for the prototype walk. Leave boxed primitives, subclasses
+     * and keys that need coercion to ordinary lookup in the caller's context.
      */
     public final JSValue getComputedProperty(JSContext caller, JSValue key) {
-        if (getClass() != JSObject.class || sparseProperties != null || rareSlots != null || shape.hasIndexProperties()
+        if (getClass() != JSObject.class || rareSlots != null || shape.hasIndexProperties()
                 || !(key instanceof JSString || key instanceof JSSymbol)) {
-            return get(JSPropertyKey.fromValue(caller, key));
+            return getIndexedProperty(caller, key);
         }
         // Avoid caching missing keys in the shared empty shape.
         if (shape.getPropertyCount() != 0) {
@@ -1028,7 +1214,9 @@ public non-sealed class JSObject extends JSValue {
                 }
             }
         }
-        return lookupPrototype(JSPropertyKey.fromValue(caller, key), this, 0, false);
+        return mayBeIndex(key)
+                ? getIndexedProperty(caller, key)
+                : lookupPrototype(JSPropertyKey.fromValue(caller, key), this, 0, false);
     }
 
     /**
@@ -1107,6 +1295,18 @@ public non-sealed class JSObject extends JSValue {
         return context;
     }
 
+    /** The indices of the {@linkplain #storedElements} in ascending order, in an array that must not change. */
+    public final int[] getElementIndices() {
+        return storedElements == null ? NO_INDICES : storedElements.getIndices();
+    }
+
+    /** The rest of {@link #getComputedProperty} for a key that can be an index or that needs the ordinary lookup. */
+    private JSValue getIndexedProperty(JSContext caller, JSValue key) {
+        int index = storedElements == null && shape.hasIndexProperties() ? -1 : JSPropertyKey.toIndex(key);
+        JSValue element = index < 0 ? null : findElement(index);
+        return element != null ? element : get(JSPropertyKey.fromValue(caller, key));
+    }
+
     /**
      * How to create the instances of a constructor.
      *
@@ -1115,6 +1315,21 @@ public non-sealed class JSObject extends JSValue {
     public final InstancePlan getInstancePlan() {
         RareSlots slots = rareSlots;
         return slots != null ? slots.instancePlan : null;
+    }
+
+    /** The shape of a plain object, which has all own properties of the object except for its elements, or null. */
+    public final JSShape getNamedShape() {
+        return isPlain() ? shape : null;
+    }
+
+    /**
+     * The names of the enumerable properties of a plain object as an array that no script may see. The caller has made
+     * sure that there is an order; see {@link #findEnumerableProperties}.
+     */
+    public final JSArray getNameList(JSContext caller) {
+        return storedElements == null
+                ? shape.getEnumerableProperties().getNameList(caller)
+                : storedElements.getNameList(caller, shape);
     }
 
     /**
@@ -1154,10 +1369,25 @@ public non-sealed class JSObject extends JSValue {
         return prefix + "[object " + getBuiltinTagForDiagnostics() + "]" + suffix;
     }
 
+    /**
+     * The names of the enumerable properties of a plain object, in an array that must not change. The caller has made
+     * sure that there is an order; see {@link #findEnumerableProperties}.
+     */
+    public final JSValue[] getOrderedNames() {
+        return storedElements == null ? shape.getEnumerableProperties().getNames() : storedElements.getNames(shape);
+    }
+
     private List<JSPropertyKey> getOrderedOwnKeys(boolean enumerableOnly) {
-        if (sparseProperties == null && shape.getDeletedPropertyCount() == 0) {
-            List<JSPropertyKey> fastPathKeys = null;
+        if (shape.getDeletedPropertyCount() == 0) {
             int propertyCount = shape.getPropertyCount();
+            List<JSPropertyKey> fastPathKeys = null;
+            if (storedElements != null) {
+                int[] indices = storedElements.getIndices();
+                fastPathKeys = new ArrayList<>(indices.length + propertyCount);
+                for (int index : indices) {
+                    fastPathKeys.add(JSPropertyKey.fromIndex(index));
+                }
+            }
             boolean fastPathEligible = true;
             for (int index = 0; index < propertyCount; index++) {
                 JSPropertyKey propertyKey = shape.getPropertyKeyAt(index);
@@ -1211,16 +1441,12 @@ public non-sealed class JSObject extends JSValue {
             }
         }
 
-        if (sparseProperties != null) {
-            for (Integer index : sparseProperties.keySet()) {
-                long unsignedIndex = Integer.toUnsignedLong(index);
-                if (seenNumericIndices.add(unsignedIndex)) {
-                    numericKeys.add(Map.entry(unsignedIndex, JSPropertyKey.fromIndex(index)));
-                }
-            }
+        for (int index : getElementIndices()) {
+            numericKeys.add(Map.entry((long) index, JSPropertyKey.fromIndex(index)));
         }
-
-        numericKeys.sort(Comparator.comparingLong(Map.Entry::getKey));
+        if (shape.hasIndexProperties()) {
+            numericKeys.sort(Comparator.comparingLong(Map.Entry::getKey));
+        }
 
         List<JSPropertyKey> ordered = new ArrayList<>(numericKeys.size() + stringKeys.size() + symbolKeys.size());
         for (Map.Entry<Long, JSPropertyKey> entry : numericKeys) {
@@ -1254,6 +1480,11 @@ public non-sealed class JSObject extends JSValue {
         }
         JSPropertyDescriptor descriptor = readOwnPropertyFromStorage(key);
         return descriptor != null && descriptor.isDataDescriptor() ? descriptor.getValue() : null;
+    }
+
+    /** What the {@linkplain #storedElements} have for an index, or null. No element has a negative one. */
+    public final JSValue getOwnElement(int index) {
+        return storedElements == null || index < 0 ? null : storedElements.get(index);
     }
 
     /**
@@ -1364,7 +1595,7 @@ public non-sealed class JSObject extends JSValue {
 
     /** The shape of a plain object, if it has all own properties of the object, or null. */
     public final JSShape getPlainShape() {
-        return isPlain() ? shape : null;
+        return storedElements == null && isPlain() ? shape : null;
     }
 
     /**
@@ -1455,22 +1686,30 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
-     * The in operator can search ordinary shapes by string or symbol directly, as getComputedProperty does. With no
-     * indexed properties or sparse storage, no integer key can alias the string. Only the general lookup needs a
-     * property key. Continue there from the last ordinary miss so that no prefix of the chain is searched twice.
+     * The in operator can search ordinary shapes by string or symbol directly, as getComputedProperty does, and
+     * elements by a number. No prefix of the chain is searched twice.
      */
     public final boolean hasComputedProperty(JSContext caller, JSValue key) {
+        // Only the general lookup needs a property key. Continue there from the last ordinary miss.
         JSObject previous = null;
-        if (key instanceof JSString || key instanceof JSSymbol) {
+        if (key instanceof JSNumber) {
+            int index = JSPropertyKey.toIndex(key);
+            JSBoolean found = index < 0 ? null : testElement(index);
+            if (found != null) {
+                return found == JSBoolean.TRUE;
+            }
+        } else if (key instanceof JSString || key instanceof JSSymbol) {
             Object rawKey = key instanceof JSString string ? string.value() : key;
             JSObject current = this;
             // Bound the walk even on cycles installed through the host API.
-            for (int depth = 0; depth < MAX_PROTOTYPE_DEPTH && current.getClass() == JSObject.class
-                    && current.sparseProperties == null && !current.shape.hasIndexProperties(); depth++) {
+            for (int depth = 0; depth < MAX_PROTOTYPE_DEPTH && current.getClass() == JSObject.class; depth++) {
                 JSShape shape = current.shape;
                 // Do not retain a missing name in the shared empty shape.
                 if (shape.getPropertyCount() != 0 && shape.getPropertyOffsetByRawKey(rawKey) >= 0) {
                     return true;
+                }
+                if (current.mayBeIndex(key)) {
+                    break;
                 }
                 previous = current;
                 current = current.prototype;
@@ -1512,6 +1751,12 @@ public non-sealed class JSObject extends JSValue {
         return getClass() == JSObject.class;
     }
 
+    /** Whether an object has an index as an own property. It must be a plain object or an array. */
+    public final boolean hasOwnIndex(int index) {
+        return hasPlainElement(index)
+                || shape.hasIndexProperties() && getOwnPropertyOffset(JSPropertyKey.fromIndex(index)) >= 0;
+    }
+
     /** Whether this object itself has a private element; see {@link #getOwnPrivatePropertyDescriptorDirect}. */
     public final boolean hasOwnPrivatePropertyDirect(JSPropertyKey key) {
         return getOwnPropertyOffset(key) >= 0;
@@ -1524,14 +1769,8 @@ public non-sealed class JSObject extends JSValue {
         if (getOwnPropertyOffset(key) >= 0) {
             return true;
         }
-        if (sparseProperties == null) {
-            return false;
-        }
-        long arrayIndex = key.toArrayIndex();
-        if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE) {
-            return sparseProperties.containsKey((int) arrayIndex);
-        }
-        return false;
+        int index = storedElements == null ? -1 : key.toIndex();
+        return index >= 0 && storedElements.contains(index);
     }
 
     /**
@@ -1548,6 +1787,44 @@ public non-sealed class JSObject extends JSValue {
         return getOwnPropertyOffset(key) >= 0;
     }
 
+    /** Whether an object has an index as an own property, apart from those in its shape. */
+    private boolean hasPlainElement(int index) {
+        return this instanceof JSArray array
+                ? array.hasElement(index)
+                : storedElements != null && storedElements.contains(index);
+    }
+
+    private boolean hasPlainElement(JSPropertyKey key) {
+        int index = key.toIndex();
+        return index >= 0 && hasPlainElement(index);
+    }
+
+    /** Whether the object has elements that were all numbers so far, and keeps them unboxed. */
+    public boolean hasUnboxedElements() {
+        return storedElements != null && storedElements.isNumeric();
+    }
+
+    /** Whether something on the prototype chain can have an element, or runs script to find out. */
+    boolean inheritsElements() {
+        return haveElements(prototype);
+    }
+
+    /** Whether the elements of an object that has none so far would be elements of this one, too. */
+    final boolean inheritsElementsFrom(JSObject other) {
+        // A proxy has no link of its own, and asking for one runs a trap. Nothing reads it ahead.
+        JSObject link = prototype;
+        for (int depth = 0; link != null && link != other && !link.mayHaveIndexedProperties()
+                && depth < MAX_PROTOTYPE_DEPTH; depth++) {
+            link = link.prototype;
+        }
+        return link == other;
+    }
+
+    /** Give a new object its functions for an accessor property in its shape. */
+    final void initializeAccessor(int offset, JSObject getter, JSObject setter) {
+        setAccessorFunctionsAt(offset, getter, setter);
+    }
+
     /** Installs a fresh prototype and its constructor backlink on a new function. */
     protected final void initializeConstructorPrototype(JSPropertyDescriptor.DataState attributes) {
         JSObject functionPrototype = new JSObject(context);
@@ -1555,6 +1832,20 @@ public non-sealed class JSObject extends JSValue {
                 JSPropertyDescriptor.dataDescriptor(this, JSPropertyDescriptor.DataState.ConfigurableWritable));
         definePropertyInternal(JSPropertyKey.PROTOTYPE,
                 JSPropertyDescriptor.dataDescriptor(functionPrototype, attributes));
+    }
+
+    /** Give a new object an element for each of these values, which stay the caller's. */
+    final void initializeElements(JSValue[] values) {
+        if (values.length > 0) {
+            JSValue[] copy = Arrays.copyOf(values, values.length, JSValue[].class);
+            // A caller in Java can leave out an argument.
+            for (int i = 0; i < copy.length; i++) {
+                if (copy[i] == null) {
+                    copy[i] = JSUndefined.INSTANCE;
+                }
+            }
+            storedElements = new ElementStore(copy);
+        }
     }
 
     /**
@@ -1573,6 +1864,14 @@ public non-sealed class JSObject extends JSValue {
                 setAccessorFunctionsAt(i, descriptors[i].getGetter(), descriptors[i].getSetter());
             }
         }
+    }
+
+    /**
+     * Give a new object its first properties with names. It takes over the values, one for each property in the shape.
+     */
+    final void initializeProperties(JSShape layout, JSValue[] values) {
+        shape = layout;
+        propertyValues = values;
     }
 
     /**
@@ -1612,6 +1911,13 @@ public non-sealed class JSObject extends JSValue {
      */
     public boolean isConstantPrototypeInitialized() {
         return (objectFlags & CONSTANT_PROTOTYPE_INITIALIZED) != 0;
+    }
+
+    /** Whether a complete descriptor is that of an element; see {@link #describeElement}. */
+    final boolean isElement(JSPropertyDescriptor descriptor) {
+        return descriptor.isDataDescriptor() && !descriptor.isAccessorDescriptor()
+                && descriptor.isWritable() == ((objectFlags & FROZEN) == 0) && descriptor.isEnumerable()
+                && descriptor.isConfigurable() == ((objectFlags & (SEALED | FROZEN)) == 0);
     }
 
     public boolean isExtensible() {
@@ -1708,20 +2014,22 @@ public non-sealed class JSObject extends JSValue {
      */
     public final boolean isOwnPropertyEnumerable(JSPropertyKey key) {
         if (getClass() == JSObject.class) {
-            // A plain object answers from its shape: no descriptor to build.
+            // A plain object answers from its shape, or has an element: no descriptor to build.
             int offset = getOwnPropertyOffset(key);
             if (offset >= 0) {
                 return (shape.getFlagsAt(offset) & JSShape.ENUMERABLE) != 0;
+            }
+            if (storedElements == null) {
+                return false;
             }
         }
         JSPropertyDescriptor descriptor = getOwnPropertyDescriptorRaw(key);
         return descriptor != null && descriptor.isEnumerable();
     }
 
-    /** Whether the shape has all own properties of this object, and none of them has a meaning of its own. */
+    /** Whether the shape and the elements have all own properties of this object, and none has a meaning of its own. */
     private boolean isPlain() {
-        return getClass() == JSObject.class && sparseProperties == null
-                && (rareSlots == null || rareSlots.primitiveValue == null);
+        return getClass() == JSObject.class && (rareSlots == null || rareSlots.primitiveValue == null);
     }
 
     /** Returns the enumerability of the first matching own or inherited property. */
@@ -1748,6 +2056,37 @@ public non-sealed class JSObject extends JSValue {
     }
 
     /**
+     * Whether the object still has one of its elements.
+     *
+     * @param indices
+     *            what {@link #getElementIndices} returned before
+     */
+    public final boolean keepsElement(int[] indices, int position) {
+        ElementStore own = storedElements;
+        return own != null && (own.isListing(indices) || own.contains(indices[position]));
+    }
+
+    /** Whether an index that is not among the elements is certainly no property of this object or its prototypes. */
+    private boolean lacksElement() {
+        return storesElements() && !shape.hasIndexProperties() && !inheritsElements();
+    }
+
+    /** The names of the enumerable properties, with those of the elements first. */
+    private JSValue[] listNames(EnumerableProperties properties) {
+        JSValue[] names = properties.getNames();
+        if (storedElements == null) {
+            return names.clone();
+        }
+        JSValue[] indices = storedElements.getNames();
+        if (names.length == 0) {
+            return indices.clone();
+        }
+        JSValue[] all = Arrays.copyOf(indices, indices.length + names.length);
+        System.arraycopy(names, 0, all, indices.length, names.length);
+        return all;
+    }
+
+    /**
      * Own-property lookup for {@link #getWithReceiver(JSPropertyKey, JSValue, int)}, without the prototype walk.
      * <p>
      * Split out so the walk can run as a loop over ordinary prototypes rather than one Java frame per link, while the
@@ -1761,13 +2100,11 @@ public non-sealed class JSObject extends JSValue {
      * @return the value, or {@code null} when this object has no own property for the key
      */
     protected JSValue lookupOwnForGet(JSPropertyKey key, JSValue receiver) {
-        if (sparseProperties != null) {
-            long index = key.toArrayIndex();
-            if (index >= 0 && index <= Integer.MAX_VALUE) {
-                JSValue value = sparseProperties.get((int) index);
-                if (value != null) {
-                    return value;
-                }
+        if (storedElements != null) {
+            int index = key.toIndex();
+            JSValue element = index >= 0 ? storedElements.get(index) : null;
+            if (element != null) {
+                return element;
             }
         }
         if (rareSlots != null && rareSlots.primitiveValue instanceof JSString string) {
@@ -1848,16 +2185,21 @@ public non-sealed class JSObject extends JSValue {
         return true;
     }
 
+    /** Whether a key that is not in the shape under its name can be an index that this object has. */
+    private boolean mayBeIndex(JSValue key) {
+        return (storedElements != null || shape.hasIndexProperties()) && JSPropertyKey.toIndex(key) >= 0;
+    }
+
     /**
      * Whether this object may have an own property whose key is an array index, as far as the array fast paths are
      * concerned (see {@link JSArray#hasFastElements()}). Every subclass that does not answer for itself answers true,
      * because exotic objects keep indexed properties outside the shape (string wrappers, typed arrays, arguments
-     * objects) or run script to find them (proxies). An ordinary object keeps every property in its shape.
+     * objects) or run script to find them (proxies). An ordinary object has elements, or the index in its shape.
      *
      * @return false only when this object certainly has no indexed own property
      */
     boolean mayHaveIndexedProperties() {
-        return getClass() != JSObject.class || shape.hasIndexProperties();
+        return storedElements != null || shape.hasIndexProperties() || getClass() != JSObject.class;
     }
 
     /** Move the functions of a property to a lower offset. The array can end before the values do. */
@@ -1892,6 +2234,13 @@ public non-sealed class JSObject extends JSValue {
         return true;
     }
 
+    private void putElement(int index, JSValue value) {
+        if (storedElements == null) {
+            storedElements = new ElementStore();
+        }
+        storedElements.put(index, value != null ? value : JSUndefined.INSTANCE);
+    }
+
     private RareSlots rareSlots() {
         RareSlots slots = rareSlots;
         if (slots == null) {
@@ -1899,6 +2248,12 @@ public non-sealed class JSObject extends JSValue {
             rareSlots = slots;
         }
         return slots;
+    }
+
+    /** Read an element in the ordinary way, without a property key if that is possible. */
+    public final JSValue readElement(long index) {
+        JSValue element = index >= 0 && index <= Integer.MAX_VALUE ? findElement((int) index) : null;
+        return element != null ? element : get(JSPropertyKey.fromIndexString(index));
     }
 
     /**
@@ -1917,15 +2272,9 @@ public non-sealed class JSObject extends JSValue {
             return descriptorAt(offset);
         }
 
-        long arrayIndex = key.toArrayIndex();
-        if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE && sparseProperties != null) {
-            JSValue sparseValue = sparseProperties.get((int) arrayIndex);
-            if (sparseValue != null) {
-                return JSPropertyDescriptor.defaultData(sparseValue);
-            }
-        }
-
-        return null;
+        int index = storedElements == null ? -1 : key.toIndex();
+        JSValue element = index >= 0 ? storedElements.get(index) : null;
+        return element != null ? describeElement(element) : null;
     }
 
     /**
@@ -1940,7 +2289,7 @@ public non-sealed class JSObject extends JSValue {
         shape = context.getRootShape();
         propertyValues = JSValue.NO_ARGS;
         accessorFunctions = null;
-        sparseProperties = null;
+        storedElements = null;
         prototype = null;
     }
 
@@ -1952,6 +2301,13 @@ public non-sealed class JSObject extends JSValue {
             System.arraycopy(accessorFunctions, start + 2, accessorFunctions, start, moved);
             accessorFunctions[start + moved] = null;
             accessorFunctions[start + moved + 1] = null;
+        }
+    }
+
+    private void removeElement(int index) {
+        storedElements.remove(index);
+        if (storedElements.isEmpty()) {
+            storedElements = null;
         }
     }
 
@@ -1985,6 +2341,15 @@ public non-sealed class JSObject extends JSValue {
         clearAccessorFunctionsAt(offset);
         if (shape.shouldCompact()) {
             compactProperties();
+        }
+    }
+
+    /** Undo {@link #storeElement}. The value is null if there was no such element before. */
+    public final void restoreElement(int index, JSValue value) {
+        if (value != null) {
+            putElement(index, value);
+        } else {
+            removeElement(index);
         }
     }
 
@@ -2057,6 +2422,21 @@ public non-sealed class JSObject extends JSValue {
         constructorType = type;
     }
 
+    /** [[Set]] for an element that this object has. */
+    private boolean setElement(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
+        if ((objectFlags & FROZEN) != 0) {
+            return failSet(key, throwOnFailure);
+        }
+        if (receiver != this) {
+            return setOnReceiver(key, value, receiver, throwOnFailure);
+        }
+        putElement(key.toIndex(), value);
+        if (this instanceof JSArguments arguments) {
+            arguments.storeParameter(key, value);
+        }
+        return true;
+    }
+
     /**
      * Set the [IsHTMLDDA] internal slot.
      */
@@ -2100,8 +2480,10 @@ public non-sealed class JSObject extends JSValue {
         if (context.hasPendingException()) {
             return false;
         }
-        // Step 5: Let keys be ? O.[[OwnPropertyKeys]]().
-        List<JSPropertyKey> keys = getOwnPropertyKeys();
+        // Step 5: Let keys be ? O.[[OwnPropertyKeys]](). The flags tell the attributes of the elements.
+        List<JSPropertyKey> keys = isPlain() || this instanceof JSArray
+                ? Stream.of(shape.getPropertyKeys()).filter(key -> !isPrivateSymbolKey(key)).toList()
+                : getOwnPropertyKeys();
         if (context.hasPendingException()) {
             return false;
         }
@@ -2142,6 +2524,9 @@ public non-sealed class JSObject extends JSValue {
     }
 
     private boolean setInternal(JSPropertyKey key, JSValue value, JSObject receiver, boolean throwOnFailure) {
+        if (storedElements != null && !(this instanceof JSArray) && hasPlainElement(key)) {
+            return setElement(key, value, receiver, throwOnFailure);
+        }
         // Check if property already exists
         int offset = getOwnPropertyOffset(key);
         if (offset >= 0) {
@@ -2205,6 +2590,12 @@ public non-sealed class JSObject extends JSValue {
                 }
                 break;
             }
+            if (ancestor.mayHaveIndexedProperties() && ancestor.hasPlainElement(key)) {
+                if ((ancestor.objectFlags & FROZEN) != 0) {
+                    return failSet(key, throwOnFailure);
+                }
+                break;
+            }
             ancestor = ancestor.prototype;
         }
 
@@ -2215,14 +2606,18 @@ public non-sealed class JSObject extends JSValue {
         if (receiver instanceof JSModuleNamespace namespace) {
             return throwOnFailure && namespace.setWithReceiverAndException(key, value, namespace);
         }
-        // An ordinary object storing a new named property on itself: setInternal has already found no own
-        // property, and only an array index could live outside the shape, so step 2c's descriptor lookup can only
-        // answer "none". CreateDataProperty adds the property then.
-        if (receiver == this && getClass() == JSObject.class && key.toArrayIndex() < 0) {
+        // A plain object storing a new property on itself: setInternal has already found no own property, so step 2c's
+        // descriptor lookup can only answer "none". CreateDataProperty adds the property then.
+        if (receiver == this && isPlain()) {
             if ((objectFlags & NOT_EXTENSIBLE) != 0) {
                 return failAddProperty(key, throwOnFailure);
             }
-            addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
+            int index = key.toIndex();
+            if (index >= 0) {
+                putElement(index, value);
+            } else {
+                addOwnDataProperty(key, value, JSShape.DEFAULT_DATA);
+            }
             return true;
         }
 
@@ -2286,16 +2681,6 @@ public non-sealed class JSObject extends JSValue {
             }
             return;
         }
-
-        long arrayIndex = key.toArrayIndex();
-        if (arrayIndex >= 0 && arrayIndex <= Integer.MAX_VALUE && sparseProperties != null) {
-            int sparseIndex = (int) arrayIndex;
-            if (sparseProperties.containsKey(sparseIndex)) {
-                sparseProperties.put(sparseIndex, value);
-                return;
-            }
-        }
-
         set(key, value);
     }
 
@@ -2432,6 +2817,64 @@ public non-sealed class JSObject extends JSValue {
         shape.onValueReplaced();
     }
 
+    /** Store an element that {@link #acceptsElement} has allowed. */
+    public final void storeElement(int index, JSValue value) {
+        putElement(index, value);
+    }
+
+    /**
+     * Whether an index with default attributes belongs to the {@linkplain #storedElements} rather than to the shape.
+     */
+    private boolean storesElements() {
+        return isPlain() || this instanceof JSArguments;
+    }
+
+    /**
+     * Whether the {@code in} operator finds a string or a symbol, if that is certain without running script.
+     *
+     * @return null when the ordinary lookup has to find out
+     */
+    public final JSBoolean testComputedProperty(JSValue key) {
+        if (!(key instanceof JSString || key instanceof JSSymbol)) {
+            int index = JSPropertyKey.toIndex(key);
+            return index < 0 ? null : testElement(index);
+        }
+        Object rawKey = key instanceof JSString string ? string.value() : key;
+        JSObject current = this;
+        for (int depth = 0; depth < MAX_PROTOTYPE_DEPTH && current.isPlain(); depth++) {
+            // Do not retain a missing name in the shared empty shape.
+            if (current.shape.getPropertyCount() != 0 && current.shape.getPropertyOffsetByRawKey(rawKey) >= 0) {
+                return JSBoolean.TRUE;
+            }
+            if (current.mayBeIndex(key)) {
+                // A plan can have a store into a prototype with elements still to make, as for testElement.
+                return depth == 0 ? testElement(JSPropertyKey.toIndex(key)) : null;
+            }
+            current = current.prototype;
+            if (current == null) {
+                return JSBoolean.FALSE;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Whether the {@code in} operator finds an index, if that is certain without running script.
+     *
+     * @param index
+     *            the index, which must not be negative
+     * @return null when the ordinary lookup has to find out
+     */
+    public final JSBoolean testElement(int index) {
+        if (hasPlainElement(index)) {
+            return JSBoolean.TRUE;
+        }
+        if (this instanceof JSArray ? !shape.hasIndexProperties() && !inheritsElements() : lacksElement()) {
+            return JSBoolean.FALSE;
+        }
+        return null;
+    }
+
     /**
      * Throw the TypeError V8 throws when DefinePropertyOrThrow on this object fails without an exception of its own.
      * <p>
@@ -2453,10 +2896,8 @@ public non-sealed class JSObject extends JSValue {
                     .throwTypeError("'defineProperty' on proxy: trap returned falsish for property '" + keyName + "'");
         }
         // Probe without reading the property: a module namespace's descriptor reads the binding, which throws in
-        // its temporal dead zone. A typed array's elements are not in storage, and reading them runs no script.
-        boolean ownProperty = this instanceof JSTypedArray
-                ? getOwnPropertyDescriptor(key) != null
-                : hasOwnProperty(key);
+        // its temporal dead zone.
+        boolean ownProperty = hasOwnProperty(key);
         if (!ownProperty && this instanceof JSTypedArray && key.isIndex()) {
             return context.throwTypeError("Invalid typed array index");
         }
@@ -2482,6 +2923,15 @@ public non-sealed class JSObject extends JSValue {
     @Override
     public String toString() {
         return "[object Object]";
+    }
+
+    /** Store an element into a plain object. Return false, with nothing changed, if that takes more. */
+    public final boolean tryStoreElement(int index, JSValue value) {
+        if (!acceptsElement(index)) {
+            return false;
+        }
+        putElement(index, value);
+        return true;
     }
 
     @Override
@@ -2525,6 +2975,45 @@ public non-sealed class JSObject extends JSValue {
         return slots.weakEntryTable;
     }
 
+    /**
+     * What a read gives for an element that a plain object keeps as a reference.
+     *
+     * @return the element, or null if there is none or the receiver is no plain object
+     */
+    public static JSValue getReferenceElement(JSValue receiver, int index) {
+        if (!(receiver instanceof JSObject object) || index < 0) {
+            return null;
+        }
+        ElementStore own = object.storedElements;
+        return own != null && object.getClass() == JSObject.class ? own.getReference(index) : null;
+    }
+
+    /**
+     * What a read gives for an element that a plain object keeps unboxed.
+     *
+     * @return the number, or a value for which {@link JSArray#isDenseNumber} is false
+     */
+    public static double getUnboxedElement(JSValue receiver, int index) {
+        if (!(receiver instanceof JSObject object) || index < 0) {
+            return JSArray.HOLE;
+        }
+        ElementStore own = object.storedElements;
+        return own != null && object.getClass() == JSObject.class ? own.getNumber(index) : JSArray.HOLE;
+    }
+
+    /** Whether an object or something on its prototype chain can have an element, or runs script to find out. */
+    static boolean haveElements(JSObject first) {
+        // A proxy answers for its own links. An object that inherits from a cycle counts as one with elements.
+        JSObject link = first;
+        for (int depth = 0; link != null; depth++) {
+            if (depth >= MAX_PROTOTYPE_DEPTH || link.mayHaveIndexedProperties()) {
+                return true;
+            }
+            link = link.prototype;
+        }
+        return false;
+    }
+
     protected static boolean isLegacyFunctionPropertyAccessible(JSFunction currentFunction) {
         if (currentFunction instanceof JSBytecodeFunction bytecodeFunction) {
             return !bytecodeFunction.isStrict() && bytecodeFunction.isConstructor() && !bytecodeFunction.isArrow()
@@ -2539,6 +3028,26 @@ public non-sealed class JSObject extends JSValue {
             return false;
         }
         return key.asSymbol().isPrivateName();
+    }
+
+    /** Overwrite an element that a plain object keeps unboxed. Return false if that takes more. */
+    public static boolean replaceElement(JSValue receiver, int index, double value) {
+        if (!(receiver instanceof JSObject object) || index < 0) {
+            return false;
+        }
+        ElementStore own = object.storedElements;
+        return own != null && object.getClass() == JSObject.class && (object.objectFlags & FROZEN) == 0
+                && own.replaceNumber(index, value);
+    }
+
+    /** The same for an element that is a reference. */
+    public static boolean replaceElement(JSValue receiver, int index, JSValue value) {
+        if (!(receiver instanceof JSObject object) || index < 0) {
+            return false;
+        }
+        ElementStore own = object.storedElements;
+        return own != null && object.getClass() == JSObject.class && (object.objectFlags & FROZEN) == 0
+                && own.replaceReference(index, value);
     }
 
     /** ECMAScript SameValue, including NaN equality and distinct signed zeroes. */

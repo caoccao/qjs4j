@@ -101,6 +101,8 @@ public final class JSPropertyCache {
     private final boolean cacheable;
     private final Entry[] entries;
     private int evictions;
+    /** The index that the key is, or -1. An object has such a property among its elements. */
+    private final int index;
     private final JSPropertyKey key;
     /**
      * Whether the site has met more shapes than the cache holds: its lookups then skip the entries and look the
@@ -130,6 +132,7 @@ public final class JSPropertyCache {
         this.key = key;
         this.operation = operation;
         this.entries = new Entry[MAX_ENTRIES];
+        this.index = key.toIndex();
         String name = key.isString() ? key.asString() : null;
         this.cacheable = name != null && key.toArrayIndex() < 0 && !"length".equals(name) && !"caller".equals(name)
                 && !"arguments".equals(name);
@@ -213,6 +216,10 @@ public final class JSPropertyCache {
      * @return true when defined; false when the general definition must run, or the cache does not serve definitions
      */
     public boolean define(JSContext context, JSObject object, JSValue value) {
+        if (index >= 0) {
+            return operation == Operation.DEFINE && object.getClass() == JSObject.class
+                    && object.defineElement(index, value);
+        }
         if (operation != Operation.DEFINE || object.getClass() != JSObject.class
                 || !PROPERTY_LAYOUT.extensible(object)) {
             return false;

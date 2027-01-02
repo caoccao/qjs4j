@@ -438,6 +438,7 @@ public class NumericLoopTest extends BaseJavetTest {
                 log.push(a(1555), b(1301));
                 log.join()
                 """);
+        disableGeneratedCode();
         JSBytecodeFunction loop = (JSBytecodeFunction) context.eval("""
                 (() => {
                   const keys = ['x', 'y'], target = { x: 1, y: 2 };
@@ -448,7 +449,6 @@ public class NumericLoopTest extends BaseJavetTest {
                   };
                 })()
                 """);
-        disableCompiledFunctions();
         assertNumberValue(loop.call(context, JSUndefined.INSTANCE, JSNumber.of(160000)), -160000);
         checkBudget(loop, -1);
     }
