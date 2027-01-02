@@ -126,7 +126,7 @@ final class CallPrinter {
         if (value instanceof String string) {
             text.append(quote(string));
         } else if (value instanceof Double number) {
-            text.append(DtoaConverter.convert(number));
+            DtoaConverter.append(text, number);
         } else if (value instanceof BigInteger) {
             text.append(INTERMEDIATE_VALUE);
         } else {

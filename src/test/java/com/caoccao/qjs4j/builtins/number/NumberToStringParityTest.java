@@ -35,6 +35,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class NumberToStringParityTest extends BaseJavetTest {
 
     @Test
+    public void testAppendDecimal() {
+        for (double d : new double[]{0, Double.MIN_VALUE, 1e-7, 1e-6, 0.000101, 0.1, 0.125, 1.005, 2.675, 3.000001,
+                19.00001, 123456789.123456, 0x1p30 - 0.5, 0x1p30, 0x1p30 + 0.5, 0x1p53, 1000000000000000128d, 1e21,
+                Double.MAX_VALUE, Double.POSITIVE_INFINITY, Double.NaN}) {
+            for (double number : new double[]{d, -d}) {
+                for (double value : new double[]{Math.nextDown(number), number, Math.nextUp(number)}) {
+                    StringBuilder text = new StringBuilder("value=");
+                    DtoaConverter.append(text, value);
+                    assertThat(text.toString()).isEqualTo("value=" + DtoaConverter.convert(value));
+                }
+            }
+        }
+    }
+
+    @Test
     public void testAutomaticExponentialUsesShortestDigitsAtPowersOfTwo() {
         assertStringWithJavet("(2 ** -24).toExponential()", "(-(2 ** -24)).toExponential()");
     }

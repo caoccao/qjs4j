@@ -29,6 +29,73 @@ import static org.assertj.core.api.Assertions.*;
 @Timeout(120)
 public class JSONStringifierTest extends BaseJavetTest {
     @Test
+    public void testArrayProperties() {
+        assertStringWithJavet("""
+                const values = [0, -0, NaN, Infinity, -Infinity, 1e-7, 1e-6, -0.02, 1.2, 1.000001, 2 ** 53, 1e22];
+                const record = { a: [], b: values, c: [true, null, 'x'], d: values, e: 42 };
+                JSON.stringify(record) + '|' + JSON.stringify(values)
+                """, """
+                const child = [1, 2, 3];
+                const parent = { a: child, b: child, c: 1 };
+                const before = JSON.stringify(parent);
+                Object.setPrototypeOf(child, { get toJSON() {
+                    delete parent.c;
+                    return function(key) { return key + this[1]; };
+                } });
+                before + '|' + JSON.stringify(parent)
+                """, """
+                const items = [1, 2, , 4];
+                const record = { a: [], items, next: 'old', end: true };
+                Object.setPrototypeOf(items, { get 2() {
+                    items.length = 3;
+                    record.next = 'new';
+                    record.extra = 1;
+                    return 9;
+                } });
+                JSON.stringify(record)
+                """, """
+                const items = ['first', { toJSON(key) {
+                    items.push('ignored');
+                    Object.defineProperty(record, 'tail', { get() { return 'updated'; } });
+                    return key;
+                } }, undefined, Symbol()];
+                const record = { items, tail: 0 };
+                JSON.stringify(record)
+                """, """
+                const record = { a: [1, 2, 3], b: [4, 5] };
+                JSON.stringify(record, (key, value) => key === '1' ? 42 : value) + '|' +
+                    JSON.stringify(record, ['b'], 2)
+                """);
+    }
+
+    @Test
+    public void testArrayPropertyCycles() {
+        assertErrorWithJavet("""
+                const record = { values: [true, null] };
+                record.values.push(record);
+                JSON.stringify(record)
+                """, """
+                const array = [];
+                array.push({ get first() { array[0] = 1; return { back: array }; } });
+                JSON.stringify(array)
+                """, """
+                const record = { values: [1, 2] };
+                record.values.push(record.values);
+                let root = record;
+                for (let i = 0; i < 20; i++) root = { child: root };
+                JSON.stringify(root)
+                """);
+        // Clearing the contents does not remove an ancestor from the serialization stack.
+        assertThat(resetContext().eval("""
+                const items = [];
+                items.push({ get child() { items.length = 0; return { back: items }; } });
+                let result;
+                try { result = JSON.stringify(items); } catch (e) { result = e.name; }
+                result
+                """).toString()).isEqualTo("TypeError");
+    }
+
+    @Test
     public void testChangesDuringEnumeration() {
         assertStringWithJavet("""
                 const calls = [];

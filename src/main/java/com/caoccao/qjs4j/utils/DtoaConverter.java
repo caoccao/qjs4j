@@ -42,6 +42,43 @@ public final class DtoaConverter {
     /** The longest result of {@link #convert(double)}, as for {@code -0.0000012345678901234567}. */
     public static final int MAX_SHORTEST_LENGTH = ShortestDecimal.MAX_LENGTH;
 
+    /** Append the default Number::toString spelling without an intermediate string for short decimals. */
+    public static void append(StringBuilder out, double value) {
+        long integer = (long) value;
+        if (integer == value && Math.abs(value) <= NumberPrototype.MAX_SAFE_INTEGER) {
+            out.append(integer);
+        } else if (!appendFraction(out, value)) {
+            out.append(formatShortest(value, false));
+        }
+    }
+
+    /**
+     * Below 2^30 the spacing of doubles is less than one millionth. At most one multiple of 10^-6 can round to the
+     * input. If it does, dropping its trailing zeros gives the shortest decimal, and even the smallest nonzero result
+     * uses fixed notation. The multiplication alone can round to an integer, so check the reverse conversion before
+     * writing anything.
+     */
+    private static boolean appendFraction(StringBuilder out, double value) {
+        final int scale = 1_000_000;
+        double magnitude = Math.abs(value);
+        double scaled = magnitude * scale;
+        long digits = (long) scaled;
+        if (magnitude >= 0x1p30 || digits != scaled || (double) digits / scale != magnitude) {
+            return false;
+        }
+        if (value < 0) {
+            out.append('-');
+        }
+        out.append(digits / scale).append('.');
+        int rest = (int) (digits % scale);
+        while (rest != 0) {
+            rest *= 10;
+            out.append((char) ('0' + rest / scale));
+            rest %= scale;
+        }
+        return true;
+    }
+
     private static void checkFractionDigits(int fractionDigits) {
         if (fractionDigits < 0 || fractionDigits > MAX_DIGITS) {
             throw new JSRangeErrorException("fractionDigits must be between 0 and " + MAX_DIGITS);
